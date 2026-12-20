@@ -122,11 +122,12 @@ def test_default_timeout_frees_session_capacity(use_http_app: bool, monkeypatch)
         self, *args: Any, session_idle_timeout: float | None = 0.5, **kwargs: Any
     ):
         # Shorten only the SDK default, preserving an explicit None from FastMCP.
+        kwargs["max_sessions"] = 1
         sdk_init(
             self,
             *args,
             session_idle_timeout=session_idle_timeout,
-            **{**kwargs, "max_sessions": 1},
+            **kwargs,
         )
 
     monkeypatch.setattr(StreamableHTTPSessionManager, "__init__", small_session_pool)

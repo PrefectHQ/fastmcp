@@ -1,4 +1,9 @@
-"""Deprecation bridge for legacy-httpx OpenAPI clients."""
+"""Deprecation bridge for legacy-httpx OpenAPI clients.
+
+These clients intentionally fall outside the httpx2-only type annotation.
+"""
+
+from typing import Any
 
 import pytest
 
@@ -52,7 +57,8 @@ async def test_legacy_client_warns_and_remains_usable() -> None:
             FastMCPDeprecationWarning,
             match="httpx.AsyncClient.*deprecated",
         ):
-            server = FastMCP.from_openapi(SPEC, client=client)
+            legacy_client: Any = client
+            server = FastMCP.from_openapi(SPEC, client=legacy_client)
 
         async with Client(server) as mcp_client:
             result = await mcp_client.call_tool("list_items", {})
@@ -70,7 +76,8 @@ async def test_legacy_client_preserves_http_error_details() -> None:
         base_url="https://api.example.com",
     ) as client:
         with pytest.warns(FastMCPDeprecationWarning):
-            server = FastMCP.from_openapi(SPEC, client=client)
+            legacy_client: Any = client
+            server = FastMCP.from_openapi(SPEC, client=legacy_client)
 
         async with Client(server) as mcp_client:
             with pytest.raises(ToolError, match="HTTP error 404") as exc_info:
@@ -101,7 +108,8 @@ async def test_legacy_client_preserves_transport_error_details(
         base_url="https://api.example.com",
     ) as client:
         with pytest.warns(FastMCPDeprecationWarning):
-            server = FastMCP.from_openapi(SPEC, client=client)
+            legacy_client: Any = client
+            server = FastMCP.from_openapi(SPEC, client=legacy_client)
 
         async with Client(server) as mcp_client:
             with pytest.raises(ToolError) as exc_info:

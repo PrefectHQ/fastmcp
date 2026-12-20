@@ -1,6 +1,7 @@
 """Transport error propagation from OpenAPI components."""
 
 from collections.abc import Callable
+from typing import Any
 
 import httpx2
 import pytest
@@ -109,7 +110,9 @@ async def test_legacy_request_error_remains_normalized() -> None:
         transport=transport, base_url="https://api.example.test"
     ) as client:
         with pytest.warns(FastMCPDeprecationWarning):
-            server = FastMCP.from_openapi(SPEC, client=client)
+            # Exercise the runtime bridge outside the httpx2-only annotation.
+            legacy_client: Any = client
+            server = FastMCP.from_openapi(SPEC, client=legacy_client)
         with pytest.raises(ToolError) as exc_info:
             await server.call_tool("slow", {})
 
