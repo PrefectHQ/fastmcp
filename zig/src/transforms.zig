@@ -197,6 +197,29 @@ pub const Selector = struct {
         return true;
     }
 
+    /// Whether both are written alike, and so match the same components.
+    fn same(a: Selector, b: Selector) bool {
+        if (a.all or b.all) return a.all == b.all;
+        return sameList([]const u8, a.names, b.names) and
+            sameList(components.Key, a.keys, b.keys) and
+            sameList([]const u8, a.tags, b.tags) and
+            sameList(Kind, a.kinds, b.kinds) and
+            (a.version == null) == (b.version == null) and
+            (a.version == null or a.version.?.eql(b.version.?));
+    }
+
+    fn sameList(comptime T: type, a: ?[]const T, b: ?[]const T) bool {
+        const x = a orelse return b == null;
+        const y = b orelse return false;
+        if (x.len != y.len) return false;
+        for (x, y) |i, j| if (!switch (T) {
+            []const u8 => eql(u8, i, j),
+            components.Key => i.eql(j),
+            else => i == j,
+        }) return false;
+        return true;
+    }
+
     fn contains(list: []const []const u8, text: []const u8) bool {
         for (list) |item| if (eql(u8, item, text)) return true;
         return false;
@@ -224,31 +247,63 @@ pub const Selector = struct {
 /// one that no rule matches keeps what it had. Rules may be added while
 /// requests are served.
 pub const Visibility = struct {
-    arena: std.heap.ArenaAllocator,
+    gpa: Allocator,
     lock: Io.Mutex = .init,
-    rules: std.ArrayList(Rule) = .empty,
+    rules: std.ArrayList(Kept) = .empty,
     changes: std.atomic.Value(u64) = .init(0),
 
     pub const Rule = struct { enabled: bool, of: Selector };
 
+    const Kept = struct { rule: Rule, arena: std.heap.ArenaAllocator.State };
+
     pub fn init(gpa: Allocator) Visibility {
-        return .{ .arena = .init(gpa) };
+        return .{ .gpa = gpa };
     }
 
     pub fn deinit(v: *Visibility) void {
-        v.arena.deinit();
+        for (v.rules.items) |kept| kept.arena.promote(v.gpa).deinit();
+        v.rules.deinit(v.gpa);
+        v.* = undefined;
     }
 
-    /// Adds `rules` at the end, together. They are copied.
+    /// Adds `rules` at the end, together. They are copied. Those before them
+    /// that no longer decide anything go, so that turning one thing on and
+    /// off again does not add up.
     pub fn add(v: *Visibility, io: Io, rules: []const Rule) Allocator.Error!void {
         v.lock.lockUncancelable(io);
         defer v.lock.unlock(io);
-        const a = v.arena.allocator();
-        try v.rules.ensureUnusedCapacity(a, rules.len);
         const before = v.rules.items.len;
-        errdefer v.rules.shrinkRetainingCapacity(before);
-        for (rules) |rule| v.rules.appendAssumeCapacity(.{ .enabled = rule.enabled, .of = try rule.of.copy(a) });
+        try v.rules.ensureUnusedCapacity(v.gpa, rules.len);
+        errdefer {
+            for (v.rules.items[before..]) |kept| kept.arena.promote(v.gpa).deinit();
+            v.rules.shrinkRetainingCapacity(before);
+        }
+        for (rules) |rule| {
+            var arena: std.heap.ArenaAllocator = .init(v.gpa);
+            errdefer arena.deinit();
+            const of = try rule.of.copy(arena.allocator());
+            v.rules.appendAssumeCapacity(.{ .rule = .{ .enabled = rule.enabled, .of = of }, .arena = arena.state });
+        }
+        v.dropOverruled();
         _ = v.changes.fetchAdd(1, .release);
+    }
+
+    /// Drops every rule that a later one overrules for all it matches.
+    fn dropOverruled(v: *Visibility) void {
+        const all = v.rules.items;
+        var kept: usize = 0;
+        for (all, 0..) |one, i| {
+            const overruled = for (all[i + 1 ..]) |later| {
+                if (later.rule.of.all or later.rule.of.same(one.rule.of)) break true;
+            } else false;
+            if (overruled) {
+                one.arena.promote(v.gpa).deinit();
+            } else {
+                all[kept] = one;
+                kept += 1;
+            }
+        }
+        v.rules.shrinkRetainingCapacity(kept);
     }
 
     pub fn generation(v: *const Visibility) u64 {
@@ -273,8 +328,8 @@ pub const Visibility = struct {
     }
 
     fn mark(v: *const Visibility, comptime kind: Kind, item: *Component(kind)) void {
-        for (v.rules.items) |rule| if (rule.of.matches(kind, item)) {
-            item.enabled = rule.enabled;
+        for (v.rules.items) |kept| if (kept.rule.of.matches(kind, item)) {
+            item.enabled = kept.rule.enabled;
         };
     }
 };
@@ -294,3 +349,53 @@ pub const VersionFilter = struct {
         return arena.dupe([]const u8, &.{id});
     }
 };
+
+const testing = std.testing;
+
+fn shownBy(v: *const Visibility, name: []const u8, tags: []const []const u8) bool {
+    var tool: components.Tool = .{ .info = .{ .name = name, .inputSchema = .{ .raw = "{}" } }, .tags = tags, .handler = .{ .ptr = undefined, .runFn = undefined } };
+    v.mark(.tool, &tool);
+    return tool.enabled;
+}
+
+test "turning things on and off does not add up, and the last rule still wins" {
+    const io = testing.io;
+    var v: Visibility = .init(testing.allocator);
+    defer v.deinit();
+    const internal: Selector = .{ .tags = &.{"internal"} };
+    const add: Selector = .{ .names = &.{"add"} };
+    for (0..100) |_| {
+        try v.add(io, &.{.{ .enabled = false, .of = internal }});
+        try testing.expect(!shownBy(&v, "add", &.{"internal"}));
+        try v.add(io, &.{.{ .enabled = true, .of = add }});
+        try testing.expect(shownBy(&v, "add", &.{"internal"}));
+        try testing.expect(!shownBy(&v, "sub", &.{"internal"}));
+        try v.add(io, &.{.{ .enabled = true, .of = internal }});
+        try testing.expect(shownBy(&v, "sub", &.{"internal"}));
+    }
+    try testing.expectEqual(2, v.rules.items.len);
+    try v.add(io, &.{ .{ .enabled = false, .of = .{ .all = true } }, .{ .enabled = true, .of = add } });
+    try testing.expectEqual(2, v.rules.items.len);
+    try testing.expect(shownBy(&v, "add", &.{}));
+    try testing.expect(!shownBy(&v, "sub", &.{}));
+}
+
+test "rules that cannot all be added are not added" {
+    const Run = struct {
+        fn run(gpa: Allocator) !void {
+            var v: Visibility = .init(gpa);
+            defer v.deinit();
+            try v.add(testing.io, &.{.{ .enabled = false, .of = .{ .names = &.{"add"} } }});
+            v.add(testing.io, &.{
+                .{ .enabled = true, .of = .{ .names = &.{"add"} } },
+                .{ .enabled = false, .of = .{ .keys = &.{.{ .kind = .tool, .id = "sub", .version = .parse("1") }}, .version = .{ .gte = .parse("1") }, .kinds = &.{.tool} } },
+            }) catch |err| {
+                try testing.expect(!shownBy(&v, "add", &.{}));
+                try testing.expectEqual(1, v.generation());
+                return err;
+            };
+            try testing.expect(shownBy(&v, "add", &.{}));
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Run.run, .{});
+}
