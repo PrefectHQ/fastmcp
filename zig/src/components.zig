@@ -106,8 +106,6 @@ pub fn Component(comptime component_kind: Kind) type {
         /// Set on one whose `auth` the caller did not pass, whatever a
         /// transform makes of it.
         refused: bool = false,
-        /// Whether a mounted server has it, and so has a say when it runs.
-        mounted: bool = false,
         /// Set on a resource that is a file of a skill, which is how
         /// `skills/list` finds it.
         skill: if (kind == .resource) ?SkillFile else void = if (kind == .resource) null else {},
@@ -191,7 +189,6 @@ pub fn Component(comptime component_kind: Kind) type {
                 .enabled = c.enabled,
                 .auth = checks,
                 .refused = c.refused,
-                .mounted = c.mounted,
                 .skill = if (kind == .resource) try copy(?SkillFile, arena, c.skill) else {},
                 .handler = c.handler,
             };
