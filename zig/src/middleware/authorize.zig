@@ -48,24 +48,21 @@ pub const Authorize = struct {
     }
 
     pub fn onCallTool(a: *const Authorize, ctx: *Context, params: middleware.Params(.call_tool), next: middleware.Next(.call_tool)) !middleware.Reply(.call_tool) {
-        const asked: Asked = .of(ctx);
-        defer asked.restore(ctx);
-        try a.admit(ctx, "tool", params.name, &.{.tool});
-        return next.run(ctx, params);
+        var chosen = ctx.*;
+        try a.admit(&chosen, "tool", params.name, &.{.tool});
+        return next.run(&chosen, params);
     }
 
     pub fn onReadResource(a: *const Authorize, ctx: *Context, params: middleware.Params(.read_resource), next: middleware.Next(.read_resource)) !middleware.Reply(.read_resource) {
-        const asked: Asked = .of(ctx);
-        defer asked.restore(ctx);
-        try a.admit(ctx, "resource", params.uri, &.{ .resource, .template });
-        return next.run(ctx, params);
+        var chosen = ctx.*;
+        try a.admit(&chosen, "resource", params.uri, &.{ .resource, .template });
+        return next.run(&chosen, params);
     }
 
     pub fn onGetPrompt(a: *const Authorize, ctx: *Context, params: middleware.Params(.get_prompt), next: middleware.Next(.get_prompt)) !middleware.Reply(.get_prompt) {
-        const asked: Asked = .of(ctx);
-        defer asked.restore(ctx);
-        try a.admit(ctx, "prompt", params.name, &.{.prompt});
-        return next.run(ctx, params);
+        var chosen = ctx.*;
+        try a.admit(&chosen, "prompt", params.name, &.{.prompt});
+        return next.run(&chosen, params);
     }
 
     /// Completions for what the caller may not use are those for something
@@ -86,7 +83,7 @@ pub const Authorize = struct {
         if (ref != .object) return false;
         const of = ref.object.get("type") orelse return false;
         if (of != .string) return false;
-        const here = ctx.here orelse return false;
+        const here = ctx.at.here;
         if (eql(u8, of.string, "ref/prompt")) {
             const name = ref.object.get("name") orelse return false;
             if (name != .string) return false;
@@ -108,15 +105,15 @@ pub const Authorize = struct {
     }
 
     /// Fails unless the caller may use what answers to `id`, which is the
-    /// first of `kinds` that does.
+    /// first of `kinds` that does, and settles on a version of it.
     fn admit(a: *const Authorize, ctx: *Context, comptime what: []const u8, id: []const u8, comptime kinds: []const Kind) !void {
         if (access.exempt(ctx)) return;
-        const here = ctx.here orelse return ctx.fail("Authorization failed for " ++ what ++ " '{s}': missing context", .{id});
+        const here = ctx.at.here;
         inline for (kinds) |kind| {
             try a.pin(kind, ctx, id);
             if (try here.shown.find(kind, ctx, id, wanted(ctx))) |found| {
                 const verdict = access.decide(a.checks, ctx, .of(&found)) catch |err| return switch (err) {
-                    error.Refused => if (ctx.failure != null) error.ToolFailed else error.Rejected,
+                    error.Refused => if (ctx.call.trouble.failure != null) error.ToolFailed else error.Rejected,
                     else => |e| e,
                 };
                 switch (verdict) {
@@ -136,7 +133,7 @@ pub const Authorize = struct {
     /// caller need not come back for each. Stops at one that looks at
     /// something else: what is behind it, the caller may never reach.
     fn withThoseAfter(a: *const Authorize, ctx: *Context, subject: access.Subject, missing: []const []const u8) ![]const []const u8 {
-        const all = ctx.here.?.authorizers;
+        const all = ctx.at.here.authorizers;
         const index = std.mem.indexOfScalar(*const Authorize, all, a) orelse return missing;
         var named: access.Scopes = .empty;
         for (missing) |scope| try named.put(ctx.arena, scope, {});
@@ -150,19 +147,19 @@ pub const Authorize = struct {
     /// this one and those before it have a say: a later one may count on
     /// something that middleware in between sets up, and chooses again.
     fn pin(a: *const Authorize, comptime kind: Kind, ctx: *Context, id: []const u8) !void {
-        if (ctx.version != null and !ctx.pinned) return;
-        for (try ctx.here.?.shown.listComponents(kind, ctx, id), 0..) |*item, i| {
+        if (ctx.version != null and !ctx.at.pinned) return;
+        for (try ctx.at.here.shown.listComponents(kind, ctx, id), 0..) |*item, i| {
             if (item.version == null and i == 0) return;
             if (!try a.lists(ctx, .of(item))) continue;
             if (i == 0) return;
             ctx.version = item.version orelse return;
-            ctx.pinned = true;
+            ctx.at.pinned = true;
             return;
         }
     }
 
     fn lists(a: *const Authorize, ctx: *Context, subject: access.Subject) !bool {
-        for (ctx.here.?.authorizers) |each| {
+        for (ctx.at.here.authorizers) |each| {
             if (!try access.allows(each.checks, ctx, subject)) return false;
             if (each == a) return true;
         }
@@ -172,18 +169,4 @@ pub const Authorize = struct {
     fn wanted(ctx: *const Context) ?versions.Spec {
         return if (ctx.version) |v| .{ .eq = v } else null;
     }
-
-    const Asked = struct {
-        version: ?[]const u8,
-        pinned: bool,
-
-        fn of(ctx: *const Context) Asked {
-            return .{ .version = ctx.version, .pinned = ctx.pinned };
-        }
-
-        fn restore(p: Asked, ctx: *Context) void {
-            ctx.version = p.version;
-            ctx.pinned = p.pinned;
-        }
-    };
 };

@@ -367,6 +367,54 @@ const Letters = struct {
     }
 };
 
+test "a change told of by an extension's method or a notification hook is a change" {
+    const Told = struct {
+        cache: mw.ResponseCache,
+        hook: Hook = .{},
+        runs: i64 = 0,
+
+        const Hook = struct {
+            pub fn onNotification(_: *Hook, ctx: *Context, message: mw.Message, next: mw.NextMessage) !mw.AnyReply {
+                try ctx.notifyResourceUpdated("x://r");
+                return next.run(ctx, message);
+            }
+        };
+
+        pub fn read(t: *@This(), ctx: *Context) ![]const u8 {
+            t.runs += 1;
+            return ctx.print("{d}", .{t.runs});
+        }
+
+        pub fn touch(_: *@This(), ctx: *Context) !void {
+            try ctx.notifyResourceUpdated("x://r");
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var app: Told = .{ .cache = .init(testing.allocator, .{}) };
+    defer app.cache.deinit();
+    var h: fastmcp.testing.Harness(fastmcp.Server(Told, .{
+        .name = "told",
+        .version = "0",
+        .resources = .{ .read = .{ .uri = "x://r" } },
+        .middleware = .{ "cache", "hook" },
+        .extensions = .{ .@"com.example/x" = .{ .methods = .{ .@"x/touch" = "touch" } } },
+    })) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    _ = try h.client.readResource(a, "x://r");
+    _ = try h.client.readResource(a, "x://r");
+    try testing.expectEqual(1, app.runs);
+    _ = try h.client.request(a, "x/touch", null);
+    _ = try h.client.readResource(a, "x://r");
+    try testing.expectEqual(2, app.runs);
+    try h.client.notify(a, "example/ping", null);
+    _ = try h.client.readResource(a, "x://r");
+    try testing.expectEqual(3, app.runs);
+}
+
 test "one caller's answers are not another's" {
     const io = testing.io;
     const gpa = testing.allocator;

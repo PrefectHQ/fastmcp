@@ -33,7 +33,7 @@
 //!
 //! What goes wrong further in arrives as an error from `next.run`: a tool's
 //! own error, `error.ToolFailed` after `ctx.fail` (the message is in
-//! `ctx.failure`), `error.InvalidArguments`, or `error.Rejected` after
+//! `ctx.errorMessage`), `error.InvalidArguments`, or `error.Rejected` after
 //! `ctx.reject`. It becomes the client's answer only once every middleware
 //! has seen it, so a hook may also replace it.
 //!
@@ -253,9 +253,7 @@ pub fn Chain(comptime Pointers: type) type {
                     const frame: *Frame = @ptrCast(@alignCast(ptr));
                     if (index == len) {
                         // A retry starts with nothing gone wrong yet.
-                        ctx.failure = null;
-                        ctx.pending = null;
-                        ctx.blame = null;
+                        ctx.call.trouble = .{};
                         return frame.terminal.run(ctx, message);
                     }
                     const M = @typeInfo(fields[index]).pointer.child;

@@ -5,7 +5,7 @@
     .{ .name = "lax: a boolean is read with spaces around it", .file = "src/arguments.zig", .old = "if (std.ascii.eqlIgnoreCase(text, word)) return .{ .bool = true };", .new = "if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, text, \" \"), word)) return .{ .bool = true };" },
     .{ .name = "strict: strings are read leniently anyway", .file = "src/root.zig", .old = "const settings = Settings.of(spec);", .new = "const settings = lenient: { var s = Settings.of(spec); s.strict_input_validation = false; break :lenient s; };" },
     .{ .name = "visibility: hiding is final", .file = "src/transforms.zig", .old = "item.enabled = rule.enabled;", .new = "item.enabled = item.enabled and rule.enabled;" },
-    .{ .name = "mount: the version asked for is lost", .file = "src/root.zig", .old = "ctx.version = call.version;", .new = "ctx.version = if (call.version) |_| null else call.version;" },
+    .{ .name = "mount: the version asked for is lost", .file = "src/root.zig", .old = "ctx.enter(&call.core.here, call.version)", .new = "ctx.enter(&call.core.here, null)" },
     .{ .name = "find: a hidden version hides the older ones", .file = "src/root.zig", .old = "if (spec_ != null) break;", .new = "break;" },
     .{ .name = "list: of equal names the last one is told", .file = "src/components.zig", .old = "} else if (versions.compareStable(item.version, entry.value_ptr.best.version) == .gt) {", .new = "} else {" },
     .{ .name = "registry: removing one version removes them all", .file = "src/registry.zig", .old = "(version == null or eql(u8, item.version orelse \"\", version.?))", .new = "(version == null or version != null)" },
