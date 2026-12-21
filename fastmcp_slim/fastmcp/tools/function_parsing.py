@@ -10,9 +10,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Generic, Union, get_args, get_origin, get_type_hints
 
 import mcp_types
-from annotated_types import BaseMetadata, GroupedMetadata
 from pydantic import PydanticSchemaGenerationError
-from pydantic.fields import FieldInfo
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 from typing_extensions import TypeAliasType
@@ -70,15 +68,15 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     """
     tp = _unwrap_type_alias(tp)
     if get_origin(tp) is Annotated:
-        tp, *metadata = get_args(tp)
-        # `Field(min_length=1)` and `conlist` constrain the sequence; a
-        # description or any other note does not.
-        if any(
-            m.metadata
-            if isinstance(m, FieldInfo)
-            else isinstance(m, (BaseMetadata, GroupedMetadata))
-            for m in metadata
-        ):
+        # Metadata constrains the sequence when it changes the schema, as
+        # `Field(min_length=1)`, `conlist`, `json_schema_extra` and
+        # `WithJsonSchema` do; a description or any other note does not.
+        inner = get_args(tp)[0]
+        if not _is_unconstrained_sequence(inner):
+            return False
+        try:
+            return _undescribed_schema(tp) == _undescribed_schema(inner)
+        except PydanticSchemaGenerationError:
             return False
     if tp in _UNCONSTRAINED_SEQUENCE_ORIGINS:
         return True
@@ -97,6 +95,16 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     if origin is tuple:
         return len(args) == 2 and args[0] is Any and args[1] is Ellipsis
     return all(a is Any for a in args)
+
+
+def _undescribed_schema(tp: Any) -> JsonSchemaValue:
+    """The output schema of *tp*, without its title and description."""
+    schema = get_cached_typeadapter(tp).json_schema(
+        mode="serialization",
+        by_alias=False,
+        schema_generator=_ToolOutputSchemaGenerator,
+    )
+    return {k: v for k, v in schema.items() if k not in ("title", "description")}
 
 
 def _unwrap_type_alias(tp: Any) -> Any:

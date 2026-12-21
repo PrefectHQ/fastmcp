@@ -14,7 +14,16 @@ from mcp_types import (
     ImageContent,
     TextContent,
 )
-from pydantic import AnyUrl, BaseModel, Field, TypeAdapter, conlist
+from pydantic import (
+    AfterValidator,
+    AnyUrl,
+    BaseModel,
+    Field,
+    PlainSerializer,
+    TypeAdapter,
+    WithJsonSchema,
+    conlist,
+)
 from typing_extensions import TypedDict
 
 from fastmcp import Client, FastMCP
@@ -700,6 +709,9 @@ class TestUnconstrainedSequenceReturns:
             tuple[Any, ...] | None,
             Annotated[list | None, "meta"],
             Annotated[list, "meta"] | None,
+            Annotated[list, Field(title="meta")] | None,
+            Annotated[list | None, Field(description="meta")],
+            Annotated[list, AfterValidator(lambda v: v)] | None,
             list | tuple,
             "bare",
         ],
@@ -731,6 +743,10 @@ class TestUnconstrainedSequenceReturns:
             Annotated[list[Any], Field(min_length=1)],
             Annotated[list[Any], Field(min_length=1)] | None,
             conlist(Any, min_length=1) | None,
+            Annotated[list[Any], Field(max_length=3)] | None,
+            Annotated[list[Any], Field(json_schema_extra={"minItems": 1})],
+            Annotated[list | None, Field(json_schema_extra={"minItems": 1})],
+            Annotated[list, PlainSerializer(str, return_type=str)] | None,
         ],
     )
     def test_a_constrained_sequence_still_infers(self, annotation):
@@ -740,6 +756,48 @@ class TestUnconstrainedSequenceReturns:
             return []
 
         assert Tool.from_function(func).output_schema is not None
+
+    @pytest.mark.parametrize(
+        "annotation",
+        [
+            Annotated[list[Any], Field(min_length=1)] | None,
+            Annotated[list[Any], Field(json_schema_extra={"minItems": 1})] | None,
+            Annotated[
+                list[Any],
+                WithJsonSchema({"type": "array", "items": {}, "minItems": 1}),
+            ]
+            | None,
+        ],
+    )
+    async def test_an_optional_sequence_keeps_its_advertised_constraint(
+        self, annotation
+    ):
+        mcp = FastMCP("test")
+
+        @mcp.tool
+        def numbers() -> annotation:  # type: ignore[valid-type]
+            return [1]
+
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+            result = await client.call_tool("numbers")
+
+        assert tools[0].output_schema is not None
+        array_schema = tools[0].output_schema["properties"]["result"]["anyOf"][0]
+        assert array_schema["minItems"] == 1
+        assert result.structured_content == {"result": [1]}
+
+    def test_metadata_without_a_schema_does_not_break_registration(self):
+        class Opaque:
+            pass
+
+        def func() -> (
+            Annotated[list, PlainSerializer(lambda v: Opaque(), return_type=Opaque)]
+            | None
+        ):
+            return []
+
+        assert Tool.from_function(func).output_schema is None
 
     @pytest.mark.parametrize("annotation", [list, list | None])
     async def test_an_image_is_not_duplicated_into_structured_content(self, annotation):
