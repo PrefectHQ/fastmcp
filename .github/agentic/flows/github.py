@@ -812,7 +812,12 @@ def still_open(live: Live | None, number: int) -> bool:
 def next_steps(
     review: dict, issues: list[dict], live: Live | None = None
 ) -> dict[int, str]:
-    """The next step for each open issue still waiting on a maintainer."""
+    """The next step for each open issue still waiting on a maintainer.
+
+    An issue triage left unchanged can still carry `needs:triage` from intake (a
+    request only a maintainer can carry out, say). It keeps the reviewer's next
+    step too, so the label never sits there without one.
+    """
     steps: dict[int, str] = {}
     for name in ATTENTION_BINS:
         for item in review["bins"].get(name, []):
@@ -820,6 +825,17 @@ def next_steps(
             if isinstance(number, int) and number not in steps:
                 if still_open(live, number):
                     steps[number] = action(name, item, live)
+    for item in review["bins"].get("unchanged", []):
+        number = item.get("issue_number")
+        if (
+            isinstance(number, int)
+            and number not in steps
+            and item.get("next_step")
+            and live is not None
+            and TRIAGE_LABEL in labels_of(live(number))
+            and still_open(live, number)
+        ):
+            steps[number] = action("unchanged", item, live)
     return steps
 
 
