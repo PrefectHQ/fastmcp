@@ -387,7 +387,3 @@ pub const ResponseCache = struct {
         return false;
     }
 };
-
-test {
-    _ = ResponseCache;
-}

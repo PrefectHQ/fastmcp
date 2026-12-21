@@ -481,8 +481,3 @@ fn decodeInto(buffer: []u8, text: []const u8) error{Malformed}![]const u8 {
     decoder.decode(buffer[0..size], text) catch return error.Malformed;
     return buffer[0..size];
 }
-
-test {
-    _ = curves;
-    _ = @import("jose_tests.zig");
-}

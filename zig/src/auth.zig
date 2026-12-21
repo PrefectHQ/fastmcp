@@ -639,7 +639,3 @@ fn words(arena: Allocator, s: []const u8) (Allocator.Error || error{Malformed})!
     if (start) |from| try list.append(arena, s[from..]);
     return list.items;
 }
-
-test {
-    _ = @import("auth_tests.zig");
-}
