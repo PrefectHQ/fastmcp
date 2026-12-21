@@ -52,6 +52,29 @@ describe('Zod v4', () => {
     }
   })
 
+  it('advertises the input side of the schema: defaults are optional, transforms keep their input type', async () => {
+    const schema = z.object({
+      city: z.string(),
+      units: z.enum(['c', 'f']).default('c'),
+      tags: z.string().transform((s) => s.split(',')),
+    })
+    const { client, close } = await withTool(schema, () => 'ok')
+    try {
+      const { tools } = await client.listTools()
+      const inputSchema = tools[0].inputSchema as Record<string, unknown>
+      expect(inputSchema.required).toEqual(['city', 'tags'])
+      expect(inputSchema.properties).toMatchObject({
+        units: { type: 'string', default: 'c' },
+        tags: { type: 'string' },
+      })
+      // The validator accepts a call that omits the defaulted field.
+      const result = await client.callTool({ name: 'x', arguments: { city: 'Paris', tags: 'a,b' } })
+      expect(result.isError).toBeFalsy()
+    } finally {
+      await close()
+    }
+  })
+
   it('validates input and passes typed args to the handler', async () => {
     const schema = z.object({ n: z.coerce.number() })
     let received: unknown

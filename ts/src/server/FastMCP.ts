@@ -830,7 +830,7 @@ export class FastMCP {
               const inputSchema =
                 t.inputSchema ??
                 (t.input
-                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger)
+                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger, 'input')
                   : { type: 'object' as const })
               const outputSchema =
                 t.outputSchema ??

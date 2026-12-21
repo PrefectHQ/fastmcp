@@ -107,6 +107,10 @@ export async function toJsonSchema(
   schema: StandardSchemaV1,
   context?: string,
   logger?: ResolvedLogger,
+  // Which side of the schema to describe. A tool's `input` is what the client
+  // sends, so fields with a `.default()` are optional and a `.transform()` is
+  // described by its input type; `output` describes the parsed value.
+  io: 'input' | 'output' = 'output',
 ): Promise<Record<string, unknown>> {
   // Strategy 1: schema-native .toJsonSchema() method (ArkType and any library following this convention)
   const maybeNative = schema as { toJsonSchema?: () => unknown }
@@ -125,8 +129,9 @@ export async function toJsonSchema(
   // Strategy 2: Zod v4 z.toJSONSchema()
   try {
     const { z } = await import('zod')
-    return (z as unknown as { toJSONSchema: (s: unknown) => Record<string, unknown> }).toJSONSchema(
+    return (z as unknown as { toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown> }).toJSONSchema(
       schema,
+      { io },
     )
   } catch (err) {
     logger?.debug('toJsonSchema strategy failed', { component: 'tool', strategy: 'zod-v4', error: err })
