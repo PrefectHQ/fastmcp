@@ -8,7 +8,7 @@ const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
-const versions = @import("versions.zig");
+const Version = @import("Version.zig");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
@@ -172,12 +172,12 @@ pub const Rename = struct {
 pub const Selector = struct {
     /// Names, or the URIs of resources and templates.
     names: ?[]const []const u8 = null,
-    /// `Component.key`s: `tool:add@1.0`, and `tool:add@` without a version.
-    keys: ?[]const []const u8 = null,
+    /// Exactly these: one without a version is not any version of it.
+    keys: ?[]const components.Key = null,
     /// Any one of these.
     tags: ?[]const []const u8 = null,
     /// Only components with a version in this range.
-    version: ?versions.Spec = null,
+    version: ?Version.Range = null,
     kinds: ?[]const Kind = null,
     /// Every component, whatever else is given.
     all: bool = false,
@@ -188,9 +188,9 @@ pub const Selector = struct {
         if (s.kinds) |kinds| if (std.mem.indexOfScalar(Kind, kinds, kind) == null) return false;
         if (s.names) |names| if (!contains(names, c.id()) and !contains(names, c.info.name)) return false;
         if (s.keys) |keys| for (keys) |key| {
-            if (c.hasKey(key)) break;
+            if (key.eql(c.key())) break;
         } else return false;
-        if (s.version) |spec| if (!spec.matches(c.version, false)) return false;
+        if (s.version) |range| if (!range.matches(c.version, false)) return false;
         if (s.tags) |tags| for (tags) |tag| {
             if (c.hasTag(tag)) break;
         } else return false;
@@ -204,19 +204,18 @@ pub const Selector = struct {
 
     fn copy(s: Selector, arena: Allocator) Allocator.Error!Selector {
         var out = s;
-        inline for (.{ "names", "keys", "tags" }) |field| if (@field(s, field)) |list| {
+        inline for (.{ "names", "tags" }) |field| if (@field(s, field)) |list| {
             const owned = try arena.alloc([]const u8, list.len);
             for (list, owned) |text, *o| o.* = try arena.dupe(u8, text);
             @field(out, field) = owned;
         };
         if (s.kinds) |kinds| out.kinds = try arena.dupe(Kind, kinds);
-        if (s.version) |spec| {
-            var v = spec;
-            inline for (.{ "eq", "gte", "lt" }) |field| if (@field(spec, field)) |text| {
-                @field(v, field) = try arena.dupe(u8, text);
-            };
-            out.version = v;
+        if (s.keys) |keys| {
+            const owned = try arena.alloc(components.Key, keys.len);
+            for (keys, owned) |key, *o| o.* = try key.clone(arena);
+            out.keys = owned;
         }
+        if (s.version) |range| out.version = try range.clone(arena);
         return out;
     }
 };
@@ -281,9 +280,9 @@ pub const Visibility = struct {
 };
 
 /// Shows only the versions in a range, as python FastMCP's `VersionFilter`:
-/// `.{ .range = .{ .gte = "2.0" } }`.
+/// `.{ .range = .{ .gte = .parse("2.0") } }`.
 pub const VersionFilter = struct {
-    range: versions.Spec,
+    range: Version.Range,
     /// Whether components without a version are shown.
     unversioned: bool = true,
 

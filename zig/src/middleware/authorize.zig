@@ -7,7 +7,6 @@ const Context = @import("../root.zig").Context;
 const access = @import("../access.zig");
 const components = @import("../components.zig");
 const middleware = @import("../middleware.zig");
-const versions = @import("../versions.zig");
 const Component = components.Component;
 const Kind = components.Kind;
 
@@ -111,7 +110,7 @@ pub const Authorize = struct {
         const here = ctx.at.here;
         inline for (kinds) |kind| {
             try a.pin(kind, ctx, id);
-            if (try here.shown.find(kind, ctx, id, wanted(ctx))) |found| {
+            if (try here.shown.find(kind, ctx, id, .exactly(ctx.version))) |found| {
                 const verdict = access.decide(a.checks, ctx, .of(&found)) catch |err| return switch (err) {
                     error.Refused => if (ctx.call.trouble.failure != null) error.ToolFailed else error.Rejected,
                     else => |e| e,
@@ -164,9 +163,5 @@ pub const Authorize = struct {
             if (each == a) return true;
         }
         return true;
-    }
-
-    fn wanted(ctx: *const Context) ?versions.Spec {
-        return if (ctx.version) |v| .{ .eq = v } else null;
     }
 };

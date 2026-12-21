@@ -208,14 +208,14 @@ test "composed, versioned and filtered servers answer as python FastMCP does" {
         if (comptime std.mem.eql(u8, label, "hidden")) {
             try server.disable(io, .{ .tags = &.{"internal"} });
             try server.disable(io, .{ .names = &.{ "data://kid/t/{x}", "data://a" } });
-            try server.disable(io, .{ .keys = &.{"tool:own@"} });
+            try server.disable(io, .{ .keys = &.{.{ .kind = .tool, .id = "own" }} });
         } else if (comptime std.mem.eql(u8, label, "child hides")) {
             try c.kid.disable(io, .{ .tags = &.{"math"} });
         } else if (comptime std.mem.eql(u8, label, "only")) {
-            try server.enableOnly(io, .{ .version = .{ .gte = "2" } });
+            try server.enableOnly(io, .{ .version = .{ .gte = .parse("2") } });
         } else if (comptime std.mem.eql(u8, label, "lt2")) {
             try server.disable(io, .{ .names = &.{"calc"} });
-            try server.enable(io, .{ .names = &.{"calc"}, .version = .{ .lt = "2" } });
+            try server.enable(io, .{ .names = &.{"calc"}, .version = .{ .lt = .parse("2") } });
         }
         try show(&c.h, a, &out.writer, label);
     }
@@ -307,7 +307,7 @@ const Dynamic = struct {
     fn tool(name: []const u8, version: ?[]const u8) fastmcp.Tool {
         return .{
             .info = .{ .name = name, .inputSchema = .{ .raw = "{\"type\":\"object\"}" } },
-            .version = version,
+            .version = if (version) |v| .parse(v) else null,
             .handler = .of(&echo),
         };
     }
@@ -566,7 +566,7 @@ test "transforms: a version range, then a namespace over the whole server" {
     var c: Composed = .{};
     try c.start();
     defer c.stop();
-    const below: fastmcp.transforms.VersionFilter = .{ .range = .{ .lt = "2" }, .unversioned = false };
+    const below: fastmcp.transforms.VersionFilter = .{ .range = .{ .lt = .parse("2") }, .unversioned = false };
     const all: fastmcp.transforms.Namespace = .{ .prefix = "all" };
     try c.h.server.addTransform(.of(&below));
     try c.h.server.addTransform(.of(&all));
@@ -638,7 +638,7 @@ test "tool changes answer as python FastMCP's ToolTransform" {
             .{ .argument = "d", .hide = true },
         } },
         .{ .tool = "need", .arguments = &.{.{ .argument = "x", .hide = true }} },
-        .{ .tool = "opt", .version = "3", .arguments = &.{.{ .argument = "n", .required = true, .examples = &.{ .{ .integer = 1 }, .{ .integer = 2 } } }} },
+        .{ .tool = "opt", .version = .parse("3"), .arguments = &.{.{ .argument = "n", .required = true, .examples = &.{ .{ .integer = 1 }, .{ .integer = 2 } } }} },
         .{ .tool = "ghost", .arguments = &.{.{ .argument = "zz", .name = "y" }} },
         .{ .tool = "gone", .name = "other" },
         .{ .tool = "off", .enabled = false },
@@ -812,9 +812,9 @@ test "components come and go while the server runs" {
     // Of one name and version there is one, and versions are all or none.
     var plus = extras.component(.tool, "plus");
     try testing.expectError(error.Duplicate, app.added.add(io, .tool, plus));
-    plus.version = "2";
+    plus.version = .parse("2");
     try testing.expectError(error.MixedVersions, app.added.add(io, .tool, plus));
-    plus.version = "a@b";
+    plus.version = .parse("a@b");
     try testing.expectError(error.InvalidVersion, app.added.add(io, .tool, plus));
     plus.version = null;
     plus.info.description = "new";
@@ -830,12 +830,12 @@ test "components come and go while the server runs" {
     try testing.expect(!app.added.remove(io, .tool, "plus", null));
     try testing.expectEqual(removed, app.added.generation());
     try testing.expectEqualStrings("Unknown tool: 'plus'", (try callVersion(&h, a, "plus", null, try json.parseFromSliceLeaky(json.Value, a, "{\"n\":1}", .{}))).failure.message);
-    plus.version = "1";
+    plus.version = .parse("1");
     try app.added.add(io, .tool, plus);
-    plus.version = "2";
+    plus.version = .parse("2");
     try app.added.add(io, .tool, plus);
-    try testing.expect(app.added.remove(io, .tool, "plus", "2"));
-    try testing.expect(!app.added.remove(io, .tool, "plus", "2"));
+    try testing.expect(app.added.remove(io, .tool, "plus", .parse("2")));
+    try testing.expect(!app.added.remove(io, .tool, "plus", .parse("2")));
     try testing.expectEqualStrings("41", try h.callText(a, "plus", .{ .n = 1 }));
 }
 

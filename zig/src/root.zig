@@ -84,13 +84,15 @@ pub const Registry = @import("registry.zig").Registry;
 pub const Settings = options_mod.Settings;
 pub const SkillOptions = options_mod.SkillOptions;
 /// Component versions: their order, and ranges of them.
-pub const versions = @import("versions.zig");
+pub const Version = @import("Version.zig");
 const arguments_mod = @import("arguments.zig");
 const options_mod = @import("options.zig");
 const coerce = options_mod.coerce;
 const access = @import("access.zig");
 /// What a component is, for providers and transforms of every kind.
 pub const Kind = components.Kind;
+/// What tells one component from another.
+pub const Key = components.Key;
 const Component = components.Component;
 
 const schema = mcp.schema;
@@ -117,7 +119,7 @@ pub const Context = struct {
     io: Io,
     /// The version of the component the client asked for, in the request's
     /// `_meta.fastmcp.version`. Null means the highest.
-    version: ?[]const u8,
+    version: ?Version,
     /// For fastmcp itself: where the request is on its way. What sends it
     /// on, into a mounted server say, does so with a changed copy of the
     /// context, so there is nothing to put back afterwards.
@@ -178,7 +180,7 @@ pub const Context = struct {
     };
 
     /// The same call, asking for `version` in the server `here`.
-    fn enter(ctx: *const Context, here: *const providers.Here, version: ?[]const u8) Context {
+    fn enter(ctx: *const Context, here: *const providers.Here, version: ?Version) Context {
         var inner = ctx.*;
         inner.version = version;
         inner.at = .{ .here = here, .census = ctx.at.census };
@@ -1315,12 +1317,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return &both.ctx;
             }
 
-            fn requestedVersion(req: *const mcp.Request) ?[]const u8 {
+            fn requestedVersion(req: *const mcp.Request) ?Version {
                 const meta = req.meta orelse return null;
                 const fastmcp = meta.get("fastmcp") orelse return null;
                 if (fastmcp != .object) return null;
                 const version = fastmcp.object.get("version") orelse return null;
-                return if (version == .string) version.string else null;
+                return if (version == .string) .parse(version.string) else null;
             }
 
             /// The app's methods and skills.
@@ -1409,7 +1411,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     switch (kind) {
                         .tool => for (tool_names, tool_list, tool_modes) |method, tool, mode| {
                             const options = coerce(ToolOptions, @field(tools, method));
-                            table = table ++ &[_]Component(kind){.{ .info = tool, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ToolMethod(method, tool.name, mode).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = tool, .version = if (options.version) |v| .parse(v) else null, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ToolMethod(method, tool.name, mode).run } }};
                         },
                         .resource, .template => for (resource_names, resource_kinds) |method, of| {
                             if ((of == .template) != (kind == .template)) continue;
@@ -1422,11 +1424,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             told.annotations = options.annotations;
                             told.icons = options.icons;
                             told._meta = options.meta;
-                            table = table ++ &[_]Component(kind){.{ .info = told, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ResourceMethod(method, of).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = told, .version = if (options.version) |v| .parse(v) else null, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = ResourceMethod(method, of).run } }};
                         },
                         .prompt => for (prompt_names, prompt_list) |method, prompt| {
                             const options = coerce(PromptOptions, @field(prompts, method));
-                            table = table ++ &[_]Component(kind){.{ .info = prompt, .version = options.version, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = PromptMethod(method, prompt.description).run } }};
+                            table = table ++ &[_]Component(kind){.{ .info = prompt, .version = if (options.version) |v| .parse(v) else null, .tags = options.tags, .auth = options.auth, .handler = .{ .ptr = undefined, .runFn = PromptMethod(method, prompt.description).run } }};
                         },
                     }
                     components.checkKeys(kind, table);
@@ -1487,7 +1489,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     const Call = struct {
                         core: *Core,
                         id: []const u8,
-                        version: ?[]const u8,
+                        version: ?Version,
 
                         pub fn run(call: *const @This(), ctx: *Context, given: kind.Params()) anyerror!kind.Reply() {
                             var params = given;
@@ -1531,7 +1533,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             /// What a request for `id` finds: the highest version that is shown.
-            fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!Found(kind) {
+            fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?Version.Range) anyerror!Found(kind) {
                 const answers = try h.answering(kind, ctx, id, spec_);
                 if (answers.shown.len > 0) return .{ .found = answers.shown[0] };
                 return if (answers.any) .hidden else .none;
@@ -1540,7 +1542,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// Every version of `id` that the caller is shown, the highest
             /// first, each once; with `spec_` only the highest that fits. And
             /// whether there is `any`, shown or not.
-            fn answering(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!struct { any: bool, shown: []const Component(kind) } {
+            fn answering(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?Version.Range) anyerror!struct { any: bool, shown: []const Component(kind) } {
                 var fitting: std.ArrayList(Component(kind)) = .empty;
                 for (try h.everything(kind, ctx, id)) |item| {
                     if (spec_) |s| if (!s.matches(item.version, true)) continue;
@@ -1548,7 +1550,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 }
                 std.mem.sort(Component(kind), fitting.items, {}, struct {
                     fn higher(_: void, a: Component(kind), b: Component(kind)) bool {
-                        return versions.compareStable(a.version, b.version) == .gt;
+                        return Version.orderStable(a.version, b.version) == .gt;
                     }
                 }.higher);
 
@@ -1557,7 +1559,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 while (i < fitting.items.len) {
                     const version = fitting.items[i].version;
                     var settled = false;
-                    while (i < fitting.items.len and versions.compareStable(fitting.items[i].version, version) == .eq) : (i += 1) {
+                    while (i < fitting.items.len and Version.orderStable(fitting.items[i].version, version) == .eq) : (i += 1) {
                         if (settled) continue;
                         // Of one that is turned off, another source may have
                         // its own. One that is kept from the caller is not
@@ -1569,10 +1571,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     if (spec_ != null) break;
                 }
                 return .{ .any = fitting.items.len > 0, .shown = shown.items };
-            }
-
-            fn wanted(ctx: *const Context) ?versions.Spec {
-                return if (ctx.version) |v| .{ .eq = v } else null;
             }
 
             fn listOp(comptime kind: Kind) Op {
@@ -1976,7 +1974,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// The tool itself, whatever middleware hides from the list.
             pub fn getTool(h: *Core, req: *mcp.Request, name: []const u8) !?schema.Tool {
                 const ctx = try h.context(req);
-                return switch (h.find(.tool, ctx, name, wanted(ctx)) catch |err| return protocolFailure(req, ctx, null, err)) {
+                return switch (h.find(.tool, ctx, name, .exactly(ctx.version)) catch |err| return protocolFailure(req, ctx, null, err)) {
                     .found => |tool| tool.info,
                     .hidden, .none => null,
                 };
@@ -1992,7 +1990,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             fn serveTool(h: *Core, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
-                return switch (try h.find(.tool, ctx, params.name, wanted(ctx))) {
+                return switch (try h.find(.tool, ctx, params.name, .exactly(ctx.version))) {
                     .found => |tool| tool.handler.run(ctx, params) catch |err| {
                         try blame(ctx, "calling tool", params.name);
                         return err;
@@ -2216,11 +2214,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             fn serveResource(h: *Core, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
-                const handler = switch (try h.find(.resource, ctx, params.uri, wanted(ctx))) {
+                const handler = switch (try h.find(.resource, ctx, params.uri, .exactly(ctx.version))) {
                     .found => |resource| resource.handler,
                     // A template that fits must not answer for what is hidden.
                     .hidden => return h.noResource(ctx, params.uri),
-                    .none => switch (try h.find(.template, ctx, params.uri, wanted(ctx))) {
+                    .none => switch (try h.find(.template, ctx, params.uri, .exactly(ctx.version))) {
                         .found => |template| components.Handler(.resource){ .ptr = template.handler.ptr, .runFn = template.handler.runFn },
                         .hidden, .none => return h.noResource(ctx, params.uri),
                     },
@@ -2281,7 +2279,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             fn servePrompt(h: *Core, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
-                return switch (try h.find(.prompt, ctx, params.name, wanted(ctx))) {
+                return switch (try h.find(.prompt, ctx, params.name, .exactly(ctx.version))) {
                     .found => |prompt| prompt.handler.run(ctx, params) catch |err| {
                         try blame(ctx, "rendering prompt", params.name);
                         return err;
@@ -2750,7 +2748,7 @@ test {
     _ = events;
     _ = middleware;
     _ = components;
-    _ = versions;
+    _ = Version;
     _ = arguments_mod;
     _ = Registry;
     _ = routes;

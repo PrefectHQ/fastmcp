@@ -216,7 +216,7 @@ pub const ResponseCache = struct {
         const out = try ctx.arena.alloc(components.Component(kind), stored.items.len);
         for (stored.items, out) |item, *to| to.* = .{
             .info = item.info,
-            .version = item.version,
+            .version = if (item.version) |v| .parse(v) else null,
             .tags = item.tags,
             .handler = .{ .ptr = undefined, .runFn = NotHere(kind).run },
         };
@@ -236,7 +236,7 @@ pub const ResponseCache = struct {
     fn keep(c: *ResponseCache, comptime of: Cached, ctx: *Context, key: []const u8, reply: mw.Reply(of.op()), ttl_ms: u64) (Allocator.Error || Io.Cancelable)!bool {
         const stored: Stored(of) = if (comptime listKind(of)) |kind| blk: {
             const items = try ctx.arena.alloc(Kept(kind), reply.len);
-            for (reply, items) |item, *to| to.* = .{ .info = item.info, .version = item.version, .tags = item.tags };
+            for (reply, items) |item, *to| to.* = .{ .info = item.info, .version = if (item.version) |v| v.text else null, .tags = item.tags };
             break :blk .{ .items = items };
         } else if (of == .call_tool) switch (reply) {
             .complete => |result| if (result.isError orelse false) return false else result,
@@ -285,7 +285,7 @@ pub const ResponseCache = struct {
         switch (of) {
             .list_tools, .list_resources, .list_prompts => {},
             .call_tool, .read_resource, .get_prompt => {
-                optional(&h, ctx.version);
+                optional(&h, if (ctx.version) |v| v.text else null);
                 part(&h, if (of == .read_resource) params.uri else params.name);
             },
         }
