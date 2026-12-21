@@ -292,7 +292,7 @@ const Dynamic = struct {
     broken: bool = false,
     tools: []const fastmcp.Tool = &.{},
 
-    pub fn listTools(d: *Dynamic, _: *Context) ![]const fastmcp.Tool {
+    pub fn listTools(d: *Dynamic, _: *Context, _: ?[]const u8) ![]const fastmcp.Tool {
         if (d.broken) return error.BackendDown;
         return d.tools;
     }
@@ -429,6 +429,61 @@ test "a provider that fails is left out, and the rest answer" {
     try testing.expectEqualStrings("Unknown tool: 'd_x'", missing.message);
     // Without the tasks extension the mounted tool is an ordinary call.
     try testing.expectEqualStrings("call", try h.callText(a, "w_slow", .{}));
+}
+
+test "of a tool two sources have, the one that is not turned off is listed and answers" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const Host = struct { first: Dynamic, second: Dynamic };
+    var off = Dynamic.tool("t", null);
+    off.enabled = false;
+    var app: Host = .{ .first = .{ .tools = &.{off} }, .second = .{ .tools = &.{Dynamic.tool("t", null)} } };
+    var h: Harness(fastmcp.Server(Host, .{ .name = "host", .version = "0", .mount = .{ .first = .{}, .second = .{} } })) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+
+    try testing.expectEqual(1, (try h.client.listTools(a, null)).result.get("tools").?.array.items.len);
+    try testing.expectEqualStrings("t", try h.callText(a, "t", .{}));
+}
+
+test "a transform of one tool or of all of them: what is listed is what answers" {
+    const Loud = struct {
+        pub fn changeTool(_: *const @This(), ctx: *Context, tool: fastmcp.Tool) !?fastmcp.Tool {
+            if (std.mem.eql(u8, tool.info.name, "secret")) return null;
+            var out = tool;
+            out.info.name = try std.ascii.allocUpperString(ctx.arena, tool.info.name);
+            return out;
+        }
+    };
+    const More = struct {
+        pub fn listTools(_: *const @This(), ctx: *Context, tools: []const fastmcp.Tool) ![]const fastmcp.Tool {
+            const count = try std.fmt.allocPrint(ctx.arena, "after_{d}", .{tools.len});
+            return std.mem.concat(ctx.arena, fastmcp.Tool, &.{ tools[1..], &.{Dynamic.tool(count, null)} });
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const Host = struct { tools: Dynamic };
+    var app: Host = .{ .tools = .{ .tools = &.{ Dynamic.tool("a", null), Dynamic.tool("b", null), Dynamic.tool("secret", null) } } };
+    var h: Harness(fastmcp.Server(Host, .{ .name = "host", .version = "0", .mount = .{ .tools = .{} } })) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    try h.server.addTransform(.of(&Loud{}));
+    try h.server.addTransform(.of(&More{}));
+
+    var names: std.ArrayList([]const u8) = .empty;
+    for ((try h.client.listTools(a, null)).result.get("tools").?.array.items) |tool| try names.append(a, tool.object.get("name").?.string);
+    try testing.expectEqualDeep(@as([]const []const u8, &.{ "B", "after_2" }), names.items);
+    for ([_][]const u8{ "a", "b", "secret", "A", "B", "after_2", "after_3" }) |name| {
+        const listed = for (names.items) |n| {
+            if (std.mem.eql(u8, n, name)) break true;
+        } else false;
+        try testing.expectEqual(listed, try h.call(a, name, .{}) == .result);
+    }
 }
 
 test "a server cannot be mounted on itself, directly or not" {
@@ -771,7 +826,9 @@ test "components come and go while the server runs" {
     try testing.expectEqualStrings("new", (try h.client.listTools(a, null)).result.get("tools").?.array.items[1].object.get("description").?.string);
 
     try testing.expect(app.added.remove(io, .tool, "plus", null));
+    const removed = app.added.generation();
     try testing.expect(!app.added.remove(io, .tool, "plus", null));
+    try testing.expectEqual(removed, app.added.generation());
     try testing.expectEqualStrings("Unknown tool: 'plus'", (try callVersion(&h, a, "plus", null, try json.parseFromSliceLeaky(json.Value, a, "{\"n\":1}", .{}))).failure.message);
     plus.version = "1";
     try app.added.add(io, .tool, plus);

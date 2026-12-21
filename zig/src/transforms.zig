@@ -8,12 +8,10 @@ const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
-const provider = @import("provider.zig");
 const versions = @import("versions.zig");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
-const Next = provider.Next;
 const tool_changes = @import("tool_changes.zig");
 
 pub const ToolChanges = tool_changes.ToolChanges;
@@ -28,17 +26,16 @@ pub const Forward = tool_changes.Forward;
 pub const Namespace = struct {
     prefix: []const u8,
 
-    pub fn listComponents(ns: *const Namespace, comptime kind: Kind, ctx: *Context, items: []const Component(kind)) anyerror![]const Component(kind) {
-        const out = try ctx.arena.dupe(Component(kind), items);
-        for (out) |*item| try ns.wrap(kind, ctx.arena, item);
+    pub fn changeComponent(ns: *const Namespace, comptime kind: Kind, ctx: *Context, item: Component(kind)) Allocator.Error!?Component(kind) {
+        var out = item;
+        try ns.wrap(kind, ctx.arena, &out);
         return out;
     }
 
-    pub fn getComponent(ns: *const Namespace, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec, next: Next(kind)) anyerror!?Component(kind) {
-        const inner = try ns.remove(kind, ctx.arena, id) orelse return null;
-        var found = try next.run(ctx, inner, spec) orelse return null;
-        try ns.wrap(kind, ctx.arena, &found);
-        return found;
+    pub fn originals(ns: *const Namespace, kind: Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+        return switch (kind) {
+            inline else => |k| arena.dupe([]const u8, &.{try ns.remove(k, arena, id) orelse return &.{}}),
+        };
     }
 
     /// `id` with the prefix.
@@ -136,23 +133,20 @@ pub const Rename = struct {
 
     pub const Pair = struct { from: []const u8, to: []const u8 };
 
-    pub fn listTools(r: *const Rename, ctx: *Context, tools: []const components.Tool) anyerror![]const components.Tool {
-        const out = try ctx.arena.dupe(components.Tool, tools);
-        for (out) |*tool| for (r.names) |pair| if (eql(u8, pair.from, tool.info.name)) {
-            try rename(ctx.arena, tool, pair.to);
+    pub fn changeTool(r: *const Rename, ctx: *Context, tool: components.Tool) Allocator.Error!?components.Tool {
+        var out = tool;
+        for (r.names) |pair| if (eql(u8, pair.from, tool.info.name)) {
+            try rename(ctx.arena, &out, pair.to);
             break;
         };
         return out;
     }
 
-    pub fn getTool(r: *const Rename, ctx: *Context, name: []const u8, spec: ?versions.Spec, next: Next(.tool)) anyerror!?components.Tool {
-        for (r.names) |pair| if (eql(u8, pair.to, name)) {
-            var found = try next.run(ctx, pair.from, spec) orelse return null;
-            try rename(ctx.arena, &found, pair.to);
-            return found;
-        };
-        for (r.names) |pair| if (eql(u8, pair.from, name)) return null;
-        return next.run(ctx, name, spec);
+    pub fn originals(r: *const Rename, kind: Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        if (kind == .tool) for (r.names) |pair| if (eql(u8, pair.to, id)) try out.append(arena, pair.from);
+        try out.append(arena, id);
+        return out.items;
     }
 
     fn rename(arena: Allocator, tool: *components.Tool, name: []const u8) Allocator.Error!void {
@@ -262,21 +256,21 @@ pub const Visibility = struct {
         return v.changes.load(.acquire);
     }
 
-    pub fn listComponents(v: *Visibility, comptime kind: Kind, ctx: *Context, items: []const Component(kind)) anyerror![]const Component(kind) {
-        v.lock.lockUncancelable(ctx.io);
-        defer v.lock.unlock(ctx.io);
-        if (v.rules.items.len == 0) return items;
-        const out = try ctx.arena.dupe(Component(kind), items);
-        for (out) |*item| v.mark(kind, item);
+    pub fn changeComponent(v: *Visibility, comptime kind: Kind, ctx: *Context, item: Component(kind)) error{}!?Component(kind) {
+        var out = item;
+        v.apply(kind, ctx.io, (&out)[0..1]);
         return out;
     }
 
-    pub fn getComponent(v: *Visibility, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec, next: Next(kind)) anyerror!?Component(kind) {
-        var found = try next.run(ctx, id, spec) orelse return null;
-        v.lock.lockUncancelable(ctx.io);
-        defer v.lock.unlock(ctx.io);
-        v.mark(kind, &found);
-        return found;
+    pub fn originals(_: *const Visibility, _: Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+        return arena.dupe([]const u8, &.{id});
+    }
+
+    /// Marks `items` as the rules have them, all by the same rules.
+    pub fn apply(v: *Visibility, comptime kind: Kind, io: Io, items: []Component(kind)) void {
+        v.lock.lockUncancelable(io);
+        defer v.lock.unlock(io);
+        for (items) |*item| v.mark(kind, item);
     }
 
     fn mark(v: *const Visibility, comptime kind: Kind, item: *Component(kind)) void {
@@ -293,15 +287,11 @@ pub const VersionFilter = struct {
     /// Whether components without a version are shown.
     unversioned: bool = true,
 
-    pub fn listComponents(f: *const VersionFilter, comptime kind: Kind, ctx: *Context, items: []const Component(kind)) anyerror![]const Component(kind) {
-        var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, items.len);
-        for (items) |item| if (f.range.matches(item.version, f.unversioned)) out.appendAssumeCapacity(item);
-        return out.items;
+    pub fn changeComponent(f: *const VersionFilter, comptime kind: Kind, _: *Context, item: Component(kind)) error{}!?Component(kind) {
+        return if (f.range.matches(item.version, f.unversioned)) item else null;
     }
 
-    pub fn getComponent(f: *const VersionFilter, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec, next: Next(kind)) anyerror!?Component(kind) {
-        const range = if (spec) |s| f.range.intersect(s) else f.range;
-        const found = try next.run(ctx, id, range) orelse return null;
-        return if (f.range.matches(found.version, f.unversioned)) found else null;
+    pub fn originals(_: *const VersionFilter, _: Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+        return arena.dupe([]const u8, &.{id});
     }
 };

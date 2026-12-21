@@ -331,7 +331,7 @@ const Single = struct {
         return true;
     }
 
-    pub fn listResources(s: *const Single, ctx: *Context) ![]const fastmcp.Resource {
+    pub fn listResources(s: *const Single, ctx: *Context, _: ?[]const u8) ![]const fastmcp.Resource {
         return ctx.arena.dupe(fastmcp.Resource, &.{.{
             .info = .{ .uri = "skill://one/SKILL.md", .name = "one" },
             .auth = s.auth,

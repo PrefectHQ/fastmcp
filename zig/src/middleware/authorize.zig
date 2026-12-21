@@ -90,13 +90,13 @@ pub const Authorize = struct {
         if (eql(u8, of.string, "ref/prompt")) {
             const name = ref.object.get("name") orelse return false;
             if (name != .string) return false;
-            const prompt = try here.shown.get(.prompt, ctx, name.string, null) orelse return true;
+            const prompt = try here.shown.find(.prompt, ctx, name.string, null) orelse return true;
             return access.allows(a.checks, ctx, .of(&prompt));
         }
         const uri = ref.object.get("uri") orelse return false;
         if (uri != .string) return false;
-        for (try here.shown.list(.template, ctx)) |*template| if (eql(u8, template.id(), uri.string)) return access.allows(a.checks, ctx, .of(template));
-        const template = try here.shown.get(.template, ctx, uri.string, null) orelse return true;
+        for (try here.shown.listComponents(.template, ctx, null)) |*template| if (eql(u8, template.id(), uri.string)) return access.allows(a.checks, ctx, .of(template));
+        const template = try here.shown.find(.template, ctx, uri.string, null) orelse return true;
         return access.allows(a.checks, ctx, .of(&template));
     }
 
@@ -114,7 +114,7 @@ pub const Authorize = struct {
         const here = ctx.here orelse return ctx.fail("Authorization failed for " ++ what ++ " '{s}': missing context", .{id});
         inline for (kinds) |kind| {
             try a.pin(kind, ctx, id);
-            if (try here.shown.get(kind, ctx, id, wanted(ctx))) |found| {
+            if (try here.shown.find(kind, ctx, id, wanted(ctx))) |found| {
                 const verdict = access.decide(a.checks, ctx, .of(&found)) catch |err| return switch (err) {
                     error.Refused => if (ctx.failure != null) error.ToolFailed else error.Rejected,
                     else => |e| e,
@@ -151,16 +151,14 @@ pub const Authorize = struct {
     /// something that middleware in between sets up, and chooses again.
     fn pin(a: *const Authorize, comptime kind: Kind, ctx: *Context, id: []const u8) !void {
         if (ctx.version != null and !ctx.pinned) return;
-        const shown = ctx.here.?.shown;
-        const highest = try shown.get(kind, ctx, id, null) orelse return;
-        if (highest.version == null or try a.lists(ctx, .of(&highest))) return;
-        var kept: std.ArrayList(Component(kind)) = .empty;
-        for (try shown.list(kind, ctx)) |*item| {
-            if (try item.answers(ctx.arena, id) and try a.lists(ctx, .of(item))) try kept.append(ctx.arena, item.*);
+        for (try ctx.here.?.shown.listComponents(kind, ctx, id), 0..) |*item, i| {
+            if (item.version == null and i == 0) return;
+            if (!try a.lists(ctx, .of(item))) continue;
+            if (i == 0) return;
+            ctx.version = item.version orelse return;
+            ctx.pinned = true;
+            return;
         }
-        const listed = try components.highest(kind, ctx.arena, kept.items, id, null) orelse return;
-        ctx.version = listed.version orelse return;
-        ctx.pinned = true;
     }
 
     fn lists(a: *const Authorize, ctx: *Context, subject: access.Subject) !bool {

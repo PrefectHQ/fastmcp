@@ -9,8 +9,6 @@ const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
-const provider = @import("provider.zig");
-const versions = @import("versions.zig");
 const root = @import("root.zig");
 const Context = root.Context;
 const Handler = components.Handler(.tool);
@@ -22,50 +20,29 @@ const log = std.log.scoped(.fastmcp);
 pub const ToolChanges = struct {
     changes: []const ToolChange,
 
-    pub fn listTools(t: *const ToolChanges, ctx: *Context, tools: []const components.Tool) anyerror![]const components.Tool {
-        var out: std.ArrayList(components.Tool) = try .initCapacity(ctx.arena, tools.len);
-        for (tools) |*tool| {
-            const change = t.of(tool.info.name) orelse {
-                out.appendAssumeCapacity(tool.*);
-                continue;
-            };
-            var problem: []const u8 = "";
-            out.appendAssumeCapacity(apply(change, ctx.arena, tool, &problem) catch |err| switch (err) {
-                error.DoesNotFit => {
-                    log.warn("the change to tool {s} does not fit, so the tool is left out: {s}", .{ tool.info.name, problem });
-                    continue;
-                },
-                else => |e| return e,
-            });
-        }
-        return out.items;
-    }
-
-    pub fn getTool(t: *const ToolChanges, ctx: *Context, name: []const u8, spec: ?versions.Spec, next: provider.Next(.tool)) anyerror!?components.Tool {
-        const change = t.to(name) orelse {
-            // Renamed away: the name is free, and nothing has it.
-            return if (t.of(name) == null) next.run(ctx, name, spec) else null;
-        };
-        var found = try next.run(ctx, change.tool, spec);
-        if (change.version) |version| if (spec) |s| {
-            if (!s.matches(version, false)) return null;
-            if (found == null) found = try next.run(ctx, change.tool, null);
-        };
+    pub fn changeTool(t: *const ToolChanges, ctx: *Context, tool: components.Tool) Allocator.Error!?components.Tool {
+        const change = t.of(tool.info.name) orelse return tool;
         var problem: []const u8 = "";
-        return apply(change, ctx.arena, &(found orelse return null), &problem) catch |err| switch (err) {
-            // A tool that has the new name itself is listed, so it answers.
-            error.DoesNotFit => if (!eql(u8, name, change.tool) and t.of(name) == null) next.run(ctx, name, spec) else null,
+        return apply(change, ctx.arena, &tool, &problem) catch |err| switch (err) {
+            error.DoesNotFit => {
+                log.warn("the change to tool {s} does not fit, so the tool is left out: {s}", .{ tool.info.name, problem });
+                return null;
+            },
             else => |e| return e,
         };
     }
 
-    fn of(t: *const ToolChanges, name: []const u8) ?*const ToolChange {
-        for (t.changes) |*change| if (eql(u8, change.tool, name)) return change;
-        return null;
+    pub fn originals(t: *const ToolChanges, kind: components.Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        if (kind == .tool) for (t.changes) |*change| {
+            if (eql(u8, change.name orelse change.tool, id)) try out.append(arena, change.tool);
+        };
+        if (kind != .tool or t.of(id) == null) try out.append(arena, id);
+        return out.items;
     }
 
-    fn to(t: *const ToolChanges, name: []const u8) ?*const ToolChange {
-        for (t.changes) |*change| if (eql(u8, change.name orelse change.tool, name)) return change;
+    fn of(t: *const ToolChanges, name: []const u8) ?*const ToolChange {
+        for (t.changes) |*change| if (eql(u8, change.tool, name)) return change;
         return null;
     }
 };

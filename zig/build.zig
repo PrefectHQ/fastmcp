@@ -104,4 +104,6 @@ const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "unknown_setting", .says = "fastmcp.Server has no option .mask_error_detail" },
     .{ .file = "unknown_tool_option", .says = "ToolOptions has no option .descripton" },
     .{ .file = "missing_name", .says = "fastmcp.Server needs .name" },
+    .{ .file = "unknown_provider_method", .says = "Source.listPrompt is not a method of a fastmcp.Provider" },
+    .{ .file = "unknown_transform_method", .says = "Hide.changeResources is not a method of a fastmcp.Transform" },
 };
