@@ -3,7 +3,7 @@
     .{ .name = "elicit: answers are not checked against the form", .file = "src/root.zig", .old = "return failure == null;", .new = "return failure == null or failure != null;" },
     .{ .name = "lax: underscores anywhere in a number", .file = "src/arguments.zig", .old = "if (!between) return null;", .new = "if (!between and text.len > 99) return null;" },
     .{ .name = "lax: a boolean is read with spaces around it", .file = "src/arguments.zig", .old = "if (std.ascii.eqlIgnoreCase(text, word)) return .{ .bool = true };", .new = "if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, text, \" \"), word)) return .{ .bool = true };" },
-    .{ .name = "strict: strings are read leniently anyway", .file = "src/root.zig", .old = "spec.strict_input_validation else false;", .new = "spec.strict_input_validation and false else false;" },
+    .{ .name = "strict: strings are read leniently anyway", .file = "src/root.zig", .old = "const settings = Settings.of(spec);", .new = "const settings = lenient: { var s = Settings.of(spec); s.strict_input_validation = false; break :lenient s; };" },
     .{ .name = "visibility: hiding is final", .file = "src/transforms.zig", .old = "item.enabled = rule.enabled;", .new = "item.enabled = item.enabled and rule.enabled;" },
     .{ .name = "mount: the version asked for is lost", .file = "src/root.zig", .old = "ctx.version = call.version;", .new = "ctx.version = if (call.version) |_| null else call.version;" },
     .{ .name = "find: a hidden version hides the older ones", .file = "src/root.zig", .old = "for (older.items, 0..) |version, i| {", .new = "for (older.items[0..0], 0..) |version, i| {" },

@@ -63,8 +63,21 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(agent);
     test_step.dependOn(&agent.step);
 
-    // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
     if (!b.isRoot()) return;
+
+    // Mistakes in what a server is declared with do not compile.
+    for (compile_errors) |case| {
+        const wrong = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(b.fmt("compile_errors/{s}.zig", .{case.file})),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "fastmcp", .module = mod }},
+        }) });
+        wrong.expect_errors = .{ .contains = case.says };
+        test_step.dependOn(&wrong.step);
+    }
+
+    // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
     if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
     // Most of a run is the engine, so it is built optimized. The library
     // under test keeps `optimize`, and so its safety checks.
@@ -86,3 +99,9 @@ pub fn build(b: *std.Build) void {
     b.step("install-pbt", "build the property tests").dependOn(&b.addInstallArtifact(pbt, .{ .dest_sub_path = "pbt" }).step);
     b.step("install-campaign", "build the pinned campaign runner").dependOn(&b.addInstallArtifact(hegel.artifact("hegel-campaign"), .{}).step);
 }
+
+const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
+    .{ .file = "unknown_setting", .says = "fastmcp.Server has no option .mask_error_detail" },
+    .{ .file = "unknown_tool_option", .says = "ToolOptions has no option .descripton" },
+    .{ .file = "missing_name", .says = "fastmcp.Server needs .name" },
+};
