@@ -9,6 +9,7 @@ const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
+const Version = @import("Version.zig");
 const root = @import("root.zig");
 const Context = root.Context;
 const Handler = components.Handler(.tool);
@@ -52,7 +53,7 @@ pub const ToolChange = struct {
     /// The tool's own name.
     tool: []const u8,
     name: ?[]const u8 = null,
-    version: ?[]const u8 = null,
+    version: ?Version = null,
     title: ?[]const u8 = null,
     /// `""` removes it.
     description: ?[]const u8 = null,

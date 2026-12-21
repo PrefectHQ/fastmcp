@@ -1,63 +1,92 @@
-//! Component versions, ordered as python FastMCP orders them: PEP 440
-//! versions (a leading `v` ignored), then any other string, alphabetically.
-//! A component without a version comes before all of them.
+//! The version of a component, read once, and ordered as python FastMCP
+//! orders them: PEP 440 versions (a leading `v` ignored), then any other
+//! string, alphabetically. A component without a version comes before all of
+//! them, which is why the functions here take optional ones.
+
+const Version = @This();
 
 const std = @import("std");
 const Order = std.math.Order;
+const Allocator = std.mem.Allocator;
+
+/// As it was written.
+text: []const u8,
+/// Null when it is none; slices of `text`.
+pep440: ?Pep440,
+
+/// Any text is a version. It is borrowed.
+pub fn parse(text: []const u8) Version {
+    return .{ .text = text, .pep440 = .parse(withoutPrefix(text)) };
+}
+
+pub fn clone(v: Version, arena: Allocator) Allocator.Error!Version {
+    return .parse(try arena.dupe(u8, v.text));
+}
+
+pub fn format(v: Version, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    return w.writeAll(v.text);
+}
+
+/// Equal ones may be spelled differently (`1` and `v1.0`).
+pub fn order(a: ?Version, b: ?Version) Order {
+    const x = a orelse return if (b == null) .eq else .lt;
+    const y = b orelse return .gt;
+    if (x.pep440) |p| return if (y.pep440) |q| p.order(q) else .lt;
+    return if (y.pep440 != null) .gt else std.mem.order(u8, x.text, y.text);
+}
+
+/// `order`, with equal versions ordered by their spelling, so that which of
+/// them is highest does not depend on the order they were added in.
+pub fn orderStable(a: ?Version, b: ?Version) Order {
+    const by_version = order(a, b);
+    if (by_version != .eq or a == null) return by_version;
+    return std.mem.order(u8, a.?.text, b.?.text);
+}
+
+/// Whether both are spelled alike, or neither is there.
+pub fn same(a: ?Version, b: ?Version) bool {
+    const x = a orelse return b == null;
+    const y = b orelse return false;
+    return std.mem.eql(u8, x.text, y.text);
+}
 
 /// Which versions of a component a request or a rule is about.
-pub const Spec = struct {
+pub const Range = struct {
     /// Exactly this version. `gte` and `lt` are then ignored.
-    eq: ?[]const u8 = null,
+    eq: ?Version = null,
     /// This version or later.
-    gte: ?[]const u8 = null,
+    gte: ?Version = null,
     /// Before this version.
-    lt: ?[]const u8 = null,
+    lt: ?Version = null,
 
-    /// Matches no version at all.
-    const nothing: Spec = .{ .eq = "__impossible__" };
+    /// What a request that names `version`, or none, is about.
+    pub fn exactly(version: ?Version) ?Range {
+        return if (version) |v| .{ .eq = v } else null;
+    }
 
-    /// Whether `version` fits. One without a version fits any spec when
+    /// Whether `version` fits. One without a version fits any range when
     /// looking a component up, and none when a rule picks components by
     /// version, so the caller says which (`unversioned`).
-    pub fn matches(spec: Spec, version: ?[]const u8, unversioned: bool) bool {
+    pub fn matches(range: Range, version: ?Version, unversioned: bool) bool {
         const v = version orelse return unversioned;
-        if (spec.eq) |eq| return compare(v, eq) == .eq;
-        if (spec.gte) |gte| if (compare(v, gte) == .lt) return false;
-        if (spec.lt) |lt| if (compare(v, lt) != .lt) return false;
+        if (range.eq) |eq| return order(v, eq) == .eq;
+        if (range.gte) |gte| if (order(v, gte) == .lt) return false;
+        if (range.lt) |lt| if (order(v, lt) != .lt) return false;
         return true;
     }
 
-    /// The versions that fit both.
-    pub fn intersect(a: Spec, b: Spec) Spec {
-        if (a.eq) |eq| return if (b.matches(eq, true)) a else nothing;
-        if (b.eq) |eq| return if (a.matches(eq, true)) b else nothing;
+    pub fn eql(a: Range, b: Range) bool {
+        return same(a.eq, b.eq) and same(a.gte, b.gte) and same(a.lt, b.lt);
+    }
+
+    pub fn clone(range: Range, arena: Allocator) Allocator.Error!Range {
         return .{
-            .gte = if (a.gte != null and b.gte != null) (if (compare(a.gte, b.gte) == .lt) b.gte else a.gte) else a.gte orelse b.gte,
-            .lt = if (a.lt != null and b.lt != null) (if (compare(a.lt, b.lt) == .gt) b.lt else a.lt) else a.lt orelse b.lt,
+            .eq = if (range.eq) |v| try v.clone(arena) else null,
+            .gte = if (range.gte) |v| try v.clone(arena) else null,
+            .lt = if (range.lt) |v| try v.clone(arena) else null,
         };
     }
 };
-
-/// The order of two versions; equal ones may be spelled differently (`1` and
-/// `v1.0`).
-pub fn compare(a: ?[]const u8, b: ?[]const u8) Order {
-    const x = a orelse return if (b == null) .eq else .lt;
-    const y = b orelse return .gt;
-    const p = Pep440.parse(withoutPrefix(x));
-    const q = Pep440.parse(withoutPrefix(y));
-    if (p != null and q != null) return p.?.order(q.?);
-    if (p != null) return .lt;
-    if (q != null) return .gt;
-    return std.mem.order(u8, x, y);
-}
-
-/// `compare`, with equal versions ordered by their spelling, so that which of
-/// them is highest does not depend on the order they were added in.
-pub fn compareStable(a: ?[]const u8, b: ?[]const u8) Order {
-    const by_version = compare(a, b);
-    return if (by_version != .eq) by_version else std.mem.order(u8, a orelse "", b orelse "");
-}
 
 fn withoutPrefix(version: []const u8) []const u8 {
     return std.mem.trimStart(u8, version, "v");
@@ -81,6 +110,7 @@ const Pep440 = struct {
     fn parse(text: []const u8) ?Pep440 {
         var p: Parser = .{ .rest = std.mem.trim(u8, text, " \t\n\r\x0b\x0c") };
         if (p.rest.len > 0 and (p.rest[0] == 'v' or p.rest[0] == 'V')) p.rest = p.rest[1..];
+        const whole = p.rest;
         var v: Pep440 = .{ .release = undefined };
 
         var first = p.digits() orelse return null;
@@ -88,14 +118,14 @@ const Pep440 = struct {
             v.epoch = first;
             first = p.digits() orelse return null;
         }
-        const start = first.ptr;
-        var end = p.rest.ptr;
+        const from = p.rest.len;
+        var left = from;
         while (p.rest.len > 1 and p.rest[0] == '.' and std.ascii.isDigit(p.rest[1])) {
             p.rest = p.rest[1..];
             _ = p.digits();
-            end = p.rest.ptr;
+            left = p.rest.len;
         }
-        v.release = start[0 .. @intFromPtr(end) - @intFromPtr(start)];
+        v.release = whole[whole.len - from - first.len ..][0 .. first.len + from - left];
 
         if (p.tag(&.{ "alpha", "a" })) |n| {
             v.pre = .{ .stage = .alpha, .number = n };
@@ -283,35 +313,42 @@ const ascending = [_][]const ?[]const u8{
     &.{"version1"},
 };
 
+fn parsed(text: ?[]const u8) ?Version {
+    return if (text) |t| .parse(t) else null;
+}
+
 test "versions order as python FastMCP orders them" {
     for (ascending, 0..) |lower, i| for (ascending, 0..) |higher, j| {
         const want = std.math.order(i, j);
-        for (lower) |a| for (higher) |b| if (compare(a, b) != want) {
-            std.debug.print("{?s} against {?s}: want {t}, got {t}\n", .{ a, b, want, compare(a, b) });
+        for (lower) |a| for (higher) |b| if (order(parsed(a), parsed(b)) != want) {
+            std.debug.print("{?s} against {?s}: want {t}, got {t}\n", .{ a, b, want, order(parsed(a), parsed(b)) });
             return error.TestWrongOrder;
         };
     };
 }
 
-test "a spec fits exact versions and ranges" {
-    try testing.expect((Spec{ .eq = "v1.0" }).matches("1", true));
-    try testing.expect(!(Spec{ .eq = "1.1" }).matches("1", true));
-    const range: Spec = .{ .gte = "1.0", .lt = "2.0" };
-    try testing.expect(range.matches("1.9", true));
-    try testing.expect(range.matches("1", true));
-    try testing.expect(!range.matches("2", true));
+test "a range fits exact versions and those between" {
+    try testing.expect((Range{ .eq = .parse("v1.0") }).matches(.parse("1"), true));
+    try testing.expect(!(Range{ .eq = .parse("1.1") }).matches(.parse("1"), true));
+    const range: Range = .{ .gte = .parse("1.0"), .lt = .parse("2.0") };
+    try testing.expect(range.matches(.parse("1.9"), true));
+    try testing.expect(range.matches(.parse("1"), true));
+    try testing.expect(!range.matches(.parse("2"), true));
     try testing.expect(range.matches(null, true));
     try testing.expect(!range.matches(null, false));
-
-    try testing.expectEqualStrings("1.5", range.intersect(.{ .eq = "1.5" }).eq.?);
-    try testing.expect(!range.intersect(.{ .eq = "3" }).matches("3", true));
-    const both = range.intersect(.{ .gte = "1.2", .lt = "3" });
-    try testing.expectEqualStrings("1.2", both.gte.?);
-    try testing.expectEqualStrings("2.0", both.lt.?);
 }
 
 test "equal versions have a highest" {
-    try testing.expectEqual(Order.eq, compare("1", "1.0"));
-    try testing.expectEqual(Order.lt, compareStable("1", "1.0"));
-    try testing.expectEqual(Order.gt, compareStable("1", null));
+    try testing.expectEqual(Order.eq, order(.parse("1"), .parse("1.0")));
+    try testing.expectEqual(Order.lt, orderStable(.parse("1"), .parse("1.0")));
+    try testing.expectEqual(Order.gt, orderStable(.parse("1"), null));
+    try testing.expectEqual(Order.eq, orderStable(null, null));
+}
+
+test "a version is read at compile time or at run time alike" {
+    const known: Version = comptime .parse("v1!2.10.3rc4.post5.dev6+local.7");
+    var text: [31]u8 = "v1!2.10.3rc4.post5.dev6+local.7".*;
+    const read: Version = .parse(&text);
+    try testing.expectEqualDeep(known, read);
+    try testing.expectEqualStrings("2.10.3", read.pep440.?.release);
 }

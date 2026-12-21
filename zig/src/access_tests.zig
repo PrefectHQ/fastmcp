@@ -490,7 +490,7 @@ const Versions = struct {
     inner: Authorize = .{ .checks = &.{.{ .tagged = .{ .tag = "b", .scopes = &.{"write"} } }} },
 
     pub fn x1(ctx: *Context) ![]const u8 {
-        return ctx.version orelse "none";
+        return if (ctx.version) |v| v.text else "none";
     }
     pub fn y1() ![]const u8 {
         return error.ToolFailed;

@@ -10,7 +10,7 @@ const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
-const versions = @import("versions.zig");
+const Version = @import("Version.zig");
 const Context = @import("root.zig").Context;
 const Check = @import("access.zig").Check;
 const SkillFile = @import("catalog.zig").SkillFile;
@@ -86,6 +86,42 @@ pub fn Handler(comptime kind: Kind) type {
     };
 }
 
+/// What tells one component from another. In text it is `tool:add@1.0`, as
+/// python FastMCP writes it: the kind, the name or URI, and the version after
+/// an `@` that is always there.
+pub const Key = struct {
+    kind: Kind,
+    /// The name, or the URI of a resource or template.
+    id: []const u8,
+    version: ?Version = null,
+
+    /// Null when `text` is no key. The key borrows it.
+    pub fn parse(text: []const u8) ?Key {
+        const colon = std.mem.indexOfScalar(u8, text, ':') orelse return null;
+        const at = std.mem.lastIndexOfScalar(u8, text, '@') orelse return null;
+        if (at < colon) return null;
+        const version = text[at + 1 ..];
+        return .{
+            .kind = std.meta.stringToEnum(Kind, text[0..colon]) orelse return null,
+            .id = text[colon + 1 .. at],
+            .version = if (version.len > 0) .parse(version) else null,
+        };
+    }
+
+    pub fn format(key: Key, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{t}:{s}@", .{ key.kind, key.id });
+        if (key.version) |v| try w.writeAll(v.text);
+    }
+
+    pub fn eql(a: Key, b: Key) bool {
+        return a.kind == b.kind and std.mem.eql(u8, a.id, b.id) and Version.same(a.version, b.version);
+    }
+
+    pub fn clone(key: Key, arena: Allocator) Allocator.Error!Key {
+        return .{ .kind = key.kind, .id = try arena.dupe(u8, key.id), .version = if (key.version) |v| try v.clone(arena) else null };
+    }
+};
+
 /// One tool, resource, resource template or prompt.
 pub fn Component(comptime component_kind: Kind) type {
     return struct {
@@ -97,7 +133,7 @@ pub fn Component(comptime component_kind: Kind) type {
         info: kind.Info(),
         /// Several versions of one component may exist side by side: lists
         /// show the highest, and a request may name another.
-        version: ?[]const u8 = null,
+        version: ?Version = null,
         tags: []const []const u8 = &.{},
         /// A component that is not enabled is neither listed nor found.
         enabled: bool = true,
@@ -120,25 +156,9 @@ pub fn Component(comptime component_kind: Kind) type {
             @field(c.info, kind.idField()) = value;
         }
 
-        /// `tool:add@1.0`, as python FastMCP writes it: the kind, the name or
-        /// URI, and the version after an `@` that is always there.
-        pub fn key(c: *const Self, arena: Allocator) Allocator.Error![]const u8 {
-            return std.mem.concat(arena, u8, &.{ @tagName(kind), ":", c.id(), "@", c.version orelse "" });
-        }
-
-        pub fn hasKey(c: *const Self, text: []const u8) bool {
-            const prefix = @tagName(kind) ++ ":";
-            const version = c.version orelse "";
-            const own = c.id();
-            return text.len == prefix.len + own.len + 1 + version.len and
-                std.mem.startsWith(u8, text, prefix) and
-                eql(u8, text[prefix.len..][0..own.len], own) and
-                text[prefix.len + own.len] == '@' and
-                std.mem.endsWith(u8, text, version);
-        }
-
-        pub fn sameKey(a: *const Self, b: *const Self) bool {
-            return eql(u8, a.id(), b.id()) and eql(u8, a.version orelse "", b.version orelse "");
+        /// Borrows the name and version.
+        pub fn key(c: *const Self) Key {
+            return .{ .kind = kind, .id = c.id(), .version = c.version };
         }
 
         pub fn hasTag(c: *const Self, tag: []const u8) bool {
@@ -170,7 +190,7 @@ pub fn Component(comptime component_kind: Kind) type {
             const sorted = try arena.dupe([]const u8, c.tags);
             std.mem.sort([]const u8, sorted, {}, lessThan);
             try fastmcp.put(arena, "tags", try strings(arena, sorted));
-            if (c.version) |v| try fastmcp.put(arena, "version", .{ .string = v });
+            if (c.version) |v| try fastmcp.put(arena, "version", .{ .string = v.text });
             if (all_versions.len > 0) try fastmcp.put(arena, "versions", try strings(arena, all_versions));
             try meta.put(arena, "fastmcp", .{ .object = fastmcp });
             info._meta = .{ .value = .{ .object = meta } };
@@ -184,7 +204,7 @@ pub fn Component(comptime component_kind: Kind) type {
             for (c.auth, checks) |from, *to| to.* = try from.clone(arena);
             return .{
                 .info = try copy(kind.Info(), arena, c.info),
-                .version = try copy(?[]const u8, arena, c.version),
+                .version = if (c.version) |v| try v.clone(arena) else null,
                 .tags = try copy([]const []const u8, arena, c.tags),
                 .enabled = c.enabled,
                 .auth = checks,
@@ -256,10 +276,10 @@ fn copyJson(arena: Allocator, value: json.Value) Allocator.Error!json.Value {
 /// the same name and version twice, or one name with and without a version.
 pub fn checkKeys(comptime kind: Kind, comptime items: []const Component(kind)) void {
     for (items, 0..) |a, i| {
-        if (a.version) |v| if (std.mem.indexOfScalar(u8, v, '@') != null)
+        if (a.version) |v| if (std.mem.indexOfScalar(u8, v.text, '@') != null)
             @compileError(@tagName(kind) ++ " " ++ a.id() ++ ": a version cannot contain @");
         for (items[0..i]) |b| if (eql(u8, a.id(), b.id())) {
-            if (a.sameKey(&b)) @compileError("two of the app's " ++ @tagName(kind) ++ "s are " ++ a.id() ++ "; give each its own .version");
+            if (a.key().eql(b.key())) @compileError("two of the app's " ++ @tagName(kind) ++ "s are " ++ a.id() ++ "; give each its own .version");
             if ((a.version == null) != (b.version == null)) @compileError(@tagName(kind) ++ " " ++ a.id() ++ " has a .version on one method and none on another");
         };
     }
@@ -310,11 +330,11 @@ pub fn matchTemplate(arena: Allocator, template: []const u8, uri: []const u8) Al
 
 /// The highest version among `items` that answers to `id` and fits `spec`.
 /// Of two that are equal, the first.
-pub fn highest(comptime kind: Kind, arena: Allocator, items: []const Component(kind), id: []const u8, spec: ?versions.Spec) Allocator.Error!?Component(kind) {
+pub fn highest(comptime kind: Kind, arena: Allocator, items: []const Component(kind), id: []const u8, spec: ?Version.Range) Allocator.Error!?Component(kind) {
     var best: ?*const Component(kind) = null;
     for (items) |*item| {
         if (spec) |s| if (!s.matches(item.version, true)) continue;
-        if (best) |b| if (versions.compareStable(item.version, b.version) != .gt) continue;
+        if (best) |b| if (Version.orderStable(item.version, b.version) != .gt) continue;
         if (try item.answers(arena, id)) best = item;
     }
     return if (best) |b| b.* else null;
@@ -330,7 +350,7 @@ pub fn listed(comptime kind: Kind, arena: Allocator, items: []const Component(ki
         const entry = groups.getOrPutAssumeCapacity(item.id());
         if (!entry.found_existing) {
             entry.value_ptr.* = .{ .best = item, .versioned = false, .members = .empty };
-        } else if (versions.compareStable(item.version, entry.value_ptr.best.version) == .gt) {
+        } else if (Version.orderStable(item.version, entry.value_ptr.best.version) == .gt) {
             entry.value_ptr.best = item;
         }
         if (item.version != null) entry.value_ptr.versioned = true;
@@ -348,7 +368,7 @@ pub fn listed(comptime kind: Kind, arena: Allocator, items: []const Component(ki
 fn versionsOf(comptime kind: Kind, arena: Allocator, members: []const *const Component(kind)) Allocator.Error![]const []const u8 {
     var found: std.StringArrayHashMapUnmanaged(void) = .empty;
     for (members) |member| {
-        if (member.version) |v| try found.put(arena, v, {});
+        if (member.version) |v| try found.put(arena, v.text, {});
         const meta = try member.metaObject(arena);
         const fastmcp = meta.get("fastmcp") orelse continue;
         if (fastmcp != .object) continue;
@@ -359,7 +379,7 @@ fn versionsOf(comptime kind: Kind, arena: Allocator, members: []const *const Com
     const all = try arena.dupe([]const u8, found.keys());
     std.mem.sort([]const u8, all, {}, struct {
         fn higher(_: void, a: []const u8, b: []const u8) bool {
-            return versions.compareStable(a, b) == .gt;
+            return Version.orderStable(.parse(a), .parse(b)) == .gt;
         }
     }.higher);
     return all;
@@ -389,18 +409,15 @@ test titleOf {
     try std.testing.expectEqualStrings("V2Sync", try titleOf(a, "v2sync"));
 }
 
-test "a key names the kind, the component and its version" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const none: Handler(.resource) = .{ .ptr = undefined, .runFn = undefined };
-    const plain: Resource = .{ .info = .{ .uri = "mail://a@b", .name = "m" }, .handler = none };
-    const second: Resource = .{ .info = .{ .uri = "mail://a@b", .name = "m" }, .version = "2", .handler = none };
-    try std.testing.expectEqualStrings("resource:mail://a@b@", try plain.key(a));
-    try std.testing.expectEqualStrings("resource:mail://a@b@2", try second.key(a));
-    for ([_]Resource{ plain, second }) |c| try std.testing.expect(c.hasKey(try c.key(a)));
-    try std.testing.expect(!plain.hasKey("resource:mail://a@b"));
-    try std.testing.expect(!plain.hasKey("resource:mail://a@b@2"));
-    try std.testing.expect(!second.hasKey("tool:mail://a@b@2"));
-    try std.testing.expect(!plain.sameKey(&second));
+test Key {
+    const plain: Key = .{ .kind = .resource, .id = "mail://a@b" };
+    const second: Key = .{ .kind = .resource, .id = "mail://a@b", .version = .parse("2") };
+    var buffer: [64]u8 = undefined;
+    for ([_]Key{ plain, second }, [_][]const u8{ "resource:mail://a@b@", "resource:mail://a@b@2" }) |key, text| {
+        try std.testing.expectEqualStrings(text, try std.fmt.bufPrint(&buffer, "{f}", .{key}));
+        try std.testing.expect(key.eql(Key.parse(text).?));
+    }
+    try std.testing.expect(!plain.eql(second));
+    try std.testing.expect(!second.eql(Key.parse("tool:mail://a@b@2").?));
+    for ([_][]const u8{ "", "tool", "tool:add", "tol:add@", "a@tool:add" }) |text| try std.testing.expectEqual(null, Key.parse(text));
 }

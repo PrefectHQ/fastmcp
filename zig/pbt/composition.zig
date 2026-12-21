@@ -112,8 +112,8 @@ const Rule = struct {
             .names = if (rule.name) |n| try arena.dupe([]const u8, &.{n}) else null,
             .tags = if (rule.tag) |t| try arena.dupe([]const u8, &.{t}) else null,
             .version = if (rule.from != null or rule.below != null) .{
-                .gte = if (rule.from) |v| try std.fmt.allocPrint(arena, "{d}", .{v}) else null,
-                .lt = if (rule.below) |v| try std.fmt.allocPrint(arena, "{d}", .{v}) else null,
+                .gte = if (rule.from) |v| .parse(try std.fmt.allocPrint(arena, "{d}", .{v})) else null,
+                .lt = if (rule.below) |v| .parse(try std.fmt.allocPrint(arena, "{d}", .{v})) else null,
             } else null,
         };
         if (rule.enabled) try server.enable(std.testing.io, of) else try server.disable(std.testing.io, of);
@@ -177,7 +177,7 @@ fn composed(_: void, case: *TestCase) anyerror!void {
         };
         const text = try std.fmt.allocPrint(arena, "{d}", .{exact});
         if (try case.int(u8, 0, 2) == 0) {
-            if (registry.remove(io, .tool, name, text) != removeRows(&added, name, exact)) return case.fail("removing says the wrong thing");
+            if (registry.remove(io, .tool, name, .parse(text)) != removeRows(&added, name, exact)) return case.fail("removing says the wrong thing");
             for (added.items) |row| if (std.mem.eql(u8, row.name, name)) case.event("one version of several removed");
             continue;
         }
@@ -185,7 +185,7 @@ fn composed(_: void, case: *TestCase) anyerror!void {
         tool.* = .{ .answer = try std.fmt.allocPrint(arena, "added {s}@{d} in step {d}", .{ name, exact, step }) };
         try registry.add(io, .tool, .{
             .info = .{ .name = name, .inputSchema = .{ .raw = "{\"type\":\"object\"}" } },
-            .version = text,
+            .version = .parse(text),
             .tags = &.{"x"},
             .handler = .of(tool),
         });

@@ -6,6 +6,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const components = @import("components.zig");
+const Version = @import("Version.zig");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
@@ -61,7 +62,7 @@ pub const Registry = struct {
 
     /// Adds a component. `Server.component` gives a method of an app as one.
     pub fn add(r: *Registry, io: Io, comptime kind: Kind, component: Component(kind)) AddError!void {
-        if (component.version) |v| if (std.mem.indexOfScalar(u8, v, '@') != null) return error.InvalidVersion;
+        if (component.version) |v| if (std.mem.indexOfScalar(u8, v.text, '@') != null) return error.InvalidVersion;
         r.lock.lockUncancelable(io);
         defer r.lock.unlock(io);
 
@@ -71,7 +72,7 @@ pub const Registry = struct {
             const old = &@field(entry.item, @tagName(kind));
             if (!eql(u8, old.id(), component.id())) continue;
             if ((old.version == null) != (component.version == null)) return error.MixedVersions;
-            if (!old.sameKey(&component)) continue;
+            if (!old.key().eql(component.key())) continue;
             switch (r.on_duplicate) {
                 .refuse => return error.Duplicate,
                 .ignore => return,
@@ -99,14 +100,14 @@ pub const Registry = struct {
 
     /// Removes one version of a component, or with null every version.
     /// Whether there was any.
-    pub fn remove(r: *Registry, io: Io, comptime kind: Kind, id: []const u8, version: ?[]const u8) bool {
+    pub fn remove(r: *Registry, io: Io, comptime kind: Kind, id: []const u8, version: ?Version) bool {
         r.lock.lockUncancelable(io);
         defer r.lock.unlock(io);
         var kept: usize = 0;
         for (r.entries.items) |entry| {
             if (entry.item == kind) {
                 const item = &@field(entry.item, @tagName(kind));
-                if (eql(u8, item.id(), id) and (version == null or eql(u8, item.version orelse "", version.?))) {
+                if (eql(u8, item.id(), id) and (version == null or Version.same(item.version, version))) {
                     entry.arena.promote(r.gpa).deinit();
                     continue;
                 }

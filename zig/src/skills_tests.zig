@@ -41,7 +41,7 @@ fn only(comptime uri: []const u8, comptime scope: []const u8) []const Check {
 }
 
 /// A server with nothing but skills.
-fn Kid(comptime skills: []const Skill, comptime checks: []const Check, comptime off: []const []const u8) type {
+fn Kid(comptime skills: []const Skill, comptime checks: []const Check, comptime off: []const fastmcp.Key) type {
     return struct {
         guard: Authorize = .{ .checks = checks },
         const Server = fastmcp.Server(@This(), .{
@@ -123,16 +123,16 @@ const servers = .{
                 .name = "top",
                 .version = "0",
                 .mount = .{ .kid = .{ .server = K.Server, .namespace = "team" } },
-                .visibility = &.{fastmcp.transforms.Visibility.Rule{ .enabled = false, .of = .{ .keys = &.{"resource:skill://team/deploy/refs/list.md@"} } }},
+                .visibility = &.{fastmcp.transforms.Visibility.Rule{ .enabled = false, .of = .{ .keys = &.{.{ .kind = .resource, .id = "skill://team/deploy/refs/list.md" }} } }},
             });
         };
     },
     .off_within = blk: {
-        const K = Kid(&.{ review, deploy, solo }, &.{}, &.{"resource:skill://review/SKILL.md@"});
+        const K = Kid(&.{ review, deploy, solo }, &.{}, &.{.{ .kind = .resource, .id = "skill://review/SKILL.md" }});
         break :blk Both(K, .{ .server = K.Server }, None, &.{}, &.{}, null);
     },
     .off_twin = blk: {
-        const K = Kid(&.{ review, solo }, &.{}, &.{"resource:skill://review/SKILL.md@"});
+        const K = Kid(&.{ review, solo }, &.{}, &.{.{ .kind = .resource, .id = "skill://review/SKILL.md" }});
         const Middle = Both(Pair, .{ .server = Pair.Server }, K, &.{}, &.{}, null);
         break :blk Both(Middle, .{ .server = Middle.Server }, None, &.{}, &.{}, null);
     },
@@ -287,7 +287,7 @@ test "a server offers skills once one that has some is mounted on it" {
     try testing.expectEqualStrings("Resource not found", try directory(&h, a, "skill://ops"));
 
     // A directory has no more than the caller may read.
-    try h.server.disable(testing.io, .{ .keys = &.{"resource:skill://team/ops/quiet/refs/b.md@"} });
+    try h.server.disable(testing.io, .{ .keys = &.{.{ .kind = .resource, .id = "skill://team/ops/quiet/refs/b.md" }} });
     try testing.expectEqualStrings("Resource not found", try directory(&h, a, "skill://team/ops/quiet/refs"));
 }
 

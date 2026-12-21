@@ -5,7 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const components = @import("components.zig");
-const versions = @import("versions.zig");
+const Version = @import("Version.zig");
 const mcp = @import("mcp");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
@@ -208,7 +208,7 @@ pub const Provider = struct {
     }
 
     /// The highest version of what answers to `id` that fits `spec`.
-    pub fn find(p: Provider, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
+    pub fn find(p: Provider, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?Version.Range) anyerror!?Component(kind) {
         return components.highest(kind, ctx.arena, try p.listComponents(kind, ctx, id), id, spec);
     }
 };
