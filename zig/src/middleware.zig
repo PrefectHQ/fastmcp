@@ -309,11 +309,3 @@ fn checkHooks(comptime M: type) void {
     }
     if (hooks == 0) @compileError("middleware " ++ @typeName(M) ++ " has no pub hook (see fastmcp.middleware)");
 }
-
-test {
-    _ = log;
-    _ = errors;
-    _ = limits;
-    _ = cache;
-    _ = authorize;
-}

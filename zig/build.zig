@@ -64,6 +64,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&agent.step);
 
     if (!b.isRoot()) return;
+    if (unreachedTestFiles(b)) |message| test_step.dependOn(&b.addFail(message).step);
 
     // Mistakes in what a server is declared with do not compile.
     for (compile_errors) |case| {
@@ -98,6 +99,41 @@ pub fn build(b: *std.Build) void {
     b.step("pbt", "run the property tests").dependOn(&run_pbt.step);
     b.step("install-pbt", "build the property tests").dependOn(&b.addInstallArtifact(pbt, .{ .dest_sub_path = "pbt" }).step);
     b.step("install-campaign", "build the pinned campaign runner").dependOn(&b.addInstallArtifact(hegel.artifact("hegel-campaign"), .{}).step);
+}
+
+/// Zig runs only the tests of files that the test root names, so a file left
+/// out of the list in `src/root.zig` is silently not tested.
+fn unreachedTestFiles(b: *std.Build) ?[]const u8 {
+    const io = b.graph.io;
+    const gpa = b.allocator;
+    var src = b.root.openDir(io, "src", .{ .iterate = true }) catch |err| return b.fmt("src: {t}", .{err});
+    defer src.close(io);
+    // The configure step is cached: it runs again when what it read changes.
+    b.dependOnFileContents(b.path("src/root.zig"));
+    b.dependOnDirectoryContents(b.path("src"));
+    const root = src.readFileAlloc(io, "root.zig", gpa, .unlimited) catch |err| return b.fmt("src/root.zig: {t}", .{err});
+
+    var missing: std.ArrayList(u8) = .empty;
+    var walker = src.walk(gpa) catch @panic("OOM");
+    defer walker.deinit();
+    while (walker.next(io) catch |err| return b.fmt("src: {t}", .{err})) |entry| {
+        const path = b.path(b.pathJoin(&.{ "src", entry.path }));
+        if (entry.kind == .directory) b.dependOnDirectoryContents(path);
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig") or std.mem.eql(u8, entry.path, "root.zig")) continue;
+        b.dependOnFileContents(path);
+        const source = src.readFileAlloc(io, entry.path, gpa, .unlimited) catch |err| return b.fmt("src/{s}: {t}", .{ entry.path, err });
+        if (!hasTest(source)) continue;
+        const listed = b.fmt("    _ = @import(\"{s}\");\n", .{entry.path});
+        if (std.mem.indexOf(u8, root, listed) == null) missing.print(gpa, "\n{s}", .{listed}) catch @panic("OOM");
+    }
+    if (missing.items.len == 0) return null;
+    return b.fmt("these tests never run; add their files to the list in src/root.zig:{s}", .{missing.items});
+}
+
+fn hasTest(source: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, source, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "test ")) return true;
+    return false;
 }
 
 const compile_errors = [_]struct { file: []const u8, says: []const u8 }{

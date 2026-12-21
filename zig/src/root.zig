@@ -110,6 +110,7 @@ test {
     _ = @import("access_tests.zig");
     _ = @import("arguments.zig");
     _ = @import("auth.zig");
+    _ = @import("auth_tests.zig");
     _ = @import("cache_tests.zig");
     _ = @import("catalog_tests.zig");
     _ = @import("components.zig");
@@ -118,7 +119,14 @@ test {
     _ = @import("events_tests.zig");
     _ = @import("fetch.zig");
     _ = @import("jose.zig");
+    _ = @import("jose/curves.zig");
+    _ = @import("jose_tests.zig");
     _ = @import("middleware.zig");
+    _ = @import("middleware/authorize.zig");
+    _ = @import("middleware/cache.zig");
+    _ = @import("middleware/errors.zig");
+    _ = @import("middleware/limits.zig");
+    _ = @import("middleware/log.zig");
     _ = @import("middleware_tests.zig");
     _ = @import("mount_tests.zig");
     _ = @import("registry.zig");
