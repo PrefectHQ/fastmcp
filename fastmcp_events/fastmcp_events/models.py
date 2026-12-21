@@ -19,8 +19,8 @@ class EventType(BaseModel):
     name: str
     description: str | None = None
     delivery: list[Literal["poll", "push", "webhook"]] = Field(min_length=1)
-    input_schema: dict[str, Any] | None = Field(default=None, alias="inputSchema")
-    payload_schema: dict[str, Any] | None = Field(default=None, alias="payloadSchema")
+    input_schema: dict[str, Any] = Field(alias="inputSchema")
+    payload_schema: dict[str, Any] = Field(alias="payloadSchema")
     meta: dict[str, Any] | None = Field(default=None, alias="_meta")
 
 

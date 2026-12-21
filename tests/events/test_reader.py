@@ -68,9 +68,7 @@ async def test_the_model_declares_a_read_event_type():
     async with client(server) as c:
         [event_type] = await list_events(c)
     assert event_type.name == "email.received"
-    assert event_type.input_schema is not None
     assert set(event_type.input_schema["properties"]) == {"sender", "redact"}
-    assert event_type.payload_schema is not None
 
 
 async def test_the_reader_reads_and_for_subscription_shapes():

@@ -65,7 +65,11 @@ class EventRegistration:
         self.log = log
         self.description = description or inspect.getdoc(model)
         self.meta = meta
-        self.input_schema: dict[str, Any] | None = None
+        self.input_schema: dict[str, Any] = {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        }
         self.payload_schema = compress_schema(
             model.model_json_schema(mode="serialization"), prune_titles=True
         )
@@ -100,11 +104,7 @@ class EventRegistration:
             name=self.name,
             description=self.description,
             delivery=delivery,
-            input_schema=(
-                self.input_schema
-                if self.input_schema is not None
-                else {"type": "object", "properties": {}, "additionalProperties": False}
-            ),
+            input_schema=self.input_schema,
             payload_schema=self.payload_schema,
             meta=self.meta,
         )
