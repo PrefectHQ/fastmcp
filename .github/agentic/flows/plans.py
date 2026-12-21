@@ -279,13 +279,7 @@ class PublicReview(ReviewFeedback):
         text = "\n".join([self.summary, self.requested_change, self.evidence])
         if len(text.split()) > 120:
             raise ValueError("Public review exceeds 120 words")
-        if re.search(
-            r"(?i)want:|commands actually executed|next action:|uv run |"
-            r"assignee.eligibility|issue.link gate|independent triage review run|"
-            r"[a-f0-9]{40}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|"
-            r"<[^>]+>|```",
-            text,
-        ):
+        if internal_text(text):
             raise ValueError("Public review contains internal execution material")
         return self
 
@@ -426,6 +420,12 @@ INTERNAL_TEXT = re.compile(
     r"[a-f0-9]{40}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|"
     r"<[^>]+>|```"
 )
+# A co-author trailer is public credit, and its address sits in angle brackets.
+CO_AUTHOR = re.compile(r"(?i)co-authored-by: [^<\n]*<[^<>\s@]+@[^<>\s@]+>")
+
+
+def internal_text(text: str) -> bool:
+    return bool(INTERNAL_TEXT.search(CO_AUTHOR.sub("", text)))
 
 
 class PrReview(BaseModel):
@@ -453,7 +453,7 @@ class PrReview(BaseModel):
         )
         if len(text.split()) > 180:
             raise ValueError("Public review exceeds 180 words")
-        if INTERNAL_TEXT.search(text):
+        if internal_text(text):
             raise ValueError("Public review contains internal execution material")
         return self
 

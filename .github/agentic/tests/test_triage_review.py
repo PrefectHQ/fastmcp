@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
 from flows.plans import (
     apply_disposition,
@@ -254,3 +255,33 @@ def test_repeated_norm_check_keeps_the_first_evidence():
     assert [item.summary for item in recommendation.norm_evidence] == [
         "Maintainer asked for a fix"
     ]
+
+
+def public_review(requested_change: str) -> dict:
+    return {
+        "pr_number": 7480,
+        "outcome": "findings",
+        "finding_ids": [{"id": "credit", "severity": "non_blocking"}],
+        "summary": "The fix passes; the reporter's credit is missing.",
+        "requested_change": requested_change,
+        "evidence": "All 140 resource tests pass at head.",
+    }
+
+
+def test_a_public_review_may_ask_for_a_co_author_trailer():
+    # 12-19: asking for the reporter's trailer failed #7470's delivery six times.
+    from flows.plans import PublicReview
+
+    PublicReview.model_validate(
+        public_review(
+            "Add `Co-authored-by: Noam <80835868+noamn99@users.noreply.github.com>`"
+            " to the description."
+        )
+    )
+
+
+def test_a_public_review_still_refuses_other_angle_bracket_text():
+    from flows.plans import PublicReview
+
+    with pytest.raises(ValidationError, match="internal execution material"):
+        PublicReview.model_validate(public_review("Fix <internal-run> first."))
