@@ -11,7 +11,7 @@ const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const Version = @import("Version.zig");
-const Context = @import("root.zig").Context;
+const Context = @import("Context.zig");
 const Check = @import("access.zig").Check;
 const SkillFile = @import("catalog.zig").SkillFile;
 

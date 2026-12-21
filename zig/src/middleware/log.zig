@@ -6,7 +6,7 @@ const Io = std.Io;
 
 const mcp = @import("mcp");
 const mw = @import("../middleware.zig");
-const Context = @import("../root.zig").Context;
+const Context = @import("../Context.zig");
 
 /// Where the built-in middleware writes its lines: `std.log` in the scope
 /// `fastmcp`, or a function of yours.

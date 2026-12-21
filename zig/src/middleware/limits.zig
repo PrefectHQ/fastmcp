@@ -8,7 +8,7 @@ const mcp = @import("mcp");
 const schema = mcp.schema;
 const mw = @import("../middleware.zig");
 const components = @import("../components.zig");
-const Context = @import("../root.zig").Context;
+const Context = @import("../Context.zig");
 const Sink = @import("log.zig").Sink;
 
 const rate_limited: mcp.jsonrpc.ErrorCode = @fromBackingInt(@intCast(-32000));

@@ -5,6 +5,11 @@ const std = @import("std");
 const mcp = @import("mcp");
 const transforms = @import("transforms.zig");
 const schema = mcp.schema;
+const json = std.json;
+const eql = std.mem.eql;
+const Check = @import("access.zig").Check;
+const Skill = @import("skill.zig").Skill;
+const Transform = @import("provider.zig").Transform;
 
 /// The options that mean the same whatever the app. The others name its
 /// methods and fields: `Keyed`.
@@ -118,4 +123,230 @@ fn coerceBut(comptime Rest: type, comptime T: type, comptime value: anytype, com
         else => {},
     }
     return value;
+}
+
+pub const ToolOptions = struct {
+    /// Defaults to the method name. Methods may share a name when each has
+    /// its own `.version`.
+    name: ?[]const u8 = null,
+    /// Clients are shown the highest version of a tool, and may ask for
+    /// another in the request's `_meta.fastmcp.version`. PEP 440 versions and
+    /// dates are ordered as such, anything else alphabetically.
+    version: ?[]const u8 = null,
+    /// Sent as `_meta.fastmcp.tags`, and to pick components by
+    /// (`.visibility`).
+    tags: []const []const u8 = &.{},
+    /// Who may see and call it: whoever passes all of these. To anyone else
+    /// there is no such tool.
+    auth: []const Check = &.{},
+    /// Extra `_meta`, a JSON object.
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
+    /// Defaults to the name in title case (`search_notes` → `Search Notes`).
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    annotations: ?schema.ToolAnnotations = null,
+    /// Whether the tool runs as a background task (the tasks extension,
+    /// SEP-2663), as python FastMCP's `task=`: `.optional` makes it a task
+    /// when the client declared the extension and an ordinary call when it
+    /// did not; `.required` refuses such a client (`-32021`).
+    task: TaskMode = .forbidden,
+    /// How long a call may take. Past it the tool is cancelled (what it
+    /// waits for gives `error.Canceled`, and `ctx.cancelled()` is true) and
+    /// the call fails. The client is answered once the tool has stopped, so
+    /// one that computes without waiting should look at `ctx.cancelled()`.
+    /// Does not apply to background tasks, which have a TTL.
+    timeout_ms: ?u64 = null,
+};
+
+/// `ToolOptions.task`.
+pub const TaskMode = enum { forbidden, optional, required };
+
+pub const ResourceOptions = struct {
+    /// A URI, or an RFC 6570 template whose variables are the fields of the
+    /// method's argument struct.
+    uri: []const u8,
+    /// Defaults to the method name.
+    name: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    /// Defaults to `text/plain` for strings and `application/json` for
+    /// anything serialized.
+    mime_type: ?[]const u8 = null,
+    annotations: ?schema.Annotations = null,
+    /// As for tools.
+    version: ?[]const u8 = null,
+    tags: []const []const u8 = &.{},
+    auth: []const Check = &.{},
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
+};
+
+pub const PromptOptions = struct {
+    /// Defaults to the method name.
+    name: ?[]const u8 = null,
+    title: ?[]const u8 = null,
+    description: ?[]const u8 = null,
+    /// As for tools.
+    version: ?[]const u8 = null,
+    tags: []const []const u8 = &.{},
+    auth: []const Check = &.{},
+    meta: ?schema.Json = null,
+    icons: ?[]const schema.Icon = null,
+};
+
+/// What `.completion` is asked: the values that fit what the user has typed
+/// so far for one argument.
+pub const CompletionRequest = struct {
+    of: union(enum) {
+        /// A prompt's name.
+        prompt: []const u8,
+        /// A resource template, or a URI that fits one.
+        resource: []const u8,
+    },
+    argument: []const u8,
+    /// As typed so far.
+    value: []const u8,
+    /// The arguments already chosen, when the client sent any.
+    chosen: ?json.ObjectMap = null,
+};
+
+/// What `.completion` may return to say more than a list of values does.
+pub const Completion = struct {
+    values: []const []const u8,
+    /// How many there are, if not all are here.
+    total: ?u64 = null,
+    has_more: ?bool = null,
+
+    /// The most the protocol lets one answer have; the rest is cut off.
+    pub const max_values = 100;
+};
+
+/// How a server or provider is mounted, at run time (`Server.mount`,
+/// `Server.addProvider`). In a spec's `.mount`, `.tool_names` is written
+/// `.{ .old = "new" }`.
+pub const MountOptions = struct {
+    /// Goes before everything mounted: tool `add` becomes `ns_add`, and
+    /// `data://x` becomes `data://ns/x`. Null leaves the names alone.
+    namespace: ?[]const u8 = null,
+    /// New names for tools, before the namespace is added.
+    tool_names: []const transforms.Rename.Pair = &.{},
+    /// Applied before either, the first of them innermost.
+    transforms: []const Transform = &.{},
+};
+
+/// An entry of `.events`.
+pub const EventOptions = struct {
+    /// The payload type: a struct whose fields are the payload schema. An
+    /// optional `pub fn forSubscription(event: T, args: Args) ?T` takes the
+    /// subscription arguments (`Args`, a struct, gives the input schema) and
+    /// decides per subscriber what it receives: the event, a changed copy,
+    /// or nothing, like python FastMCP's `for_subscription`.
+    payload: type,
+    /// The app method that reads the upstream: taking a
+    /// `fastmcp.EventPoll(payload)` and, each optional, the app and the
+    /// `*Context`, and returning
+    /// `!fastmcp.EventBatch(payload)`.
+    read: []const u8,
+    description: ?[]const u8 = null,
+};
+
+/// What the reader of payload `T` is asked (`.events`): the subscription's
+/// arguments (the `args` struct of `T.forSubscription`, or void when `T`
+/// has none), and the poll's cursor and limits. A null `cursor` means
+/// "start from now": return no events and the current position.
+pub fn EventPoll(comptime T: type) type {
+    return struct {
+        arguments: @import("method.zig").EventArgs(T),
+        cursor: ?[]const u8 = null,
+        /// Do not replay events older than this; set `truncated` when that
+        /// skipped some. Always null without a cursor.
+        max_age_ms: ?u64 = null,
+        /// The most events the batch may hold.
+        max_events: ?u64 = null,
+    };
+}
+
+/// What an event reader returns for one poll.
+pub fn EventBatch(comptime T: type) type {
+    return struct {
+        events: []const Event(T) = &.{},
+        /// The position after `events`, which the client sends back on its
+        /// next poll. Null for an event type that cannot replay.
+        cursor: ?[]const u8 = null,
+        truncated: bool = false,
+        has_more: bool = false,
+        /// Overrides `.event_poll_ms` for this answer.
+        next_poll_ms: ?u64 = null,
+    };
+}
+
+/// One event a reader reports, with its payload as a `T`.
+pub fn Event(comptime T: type) type {
+    return struct {
+        data: T,
+        /// The upstream's stable id, so clients can drop duplicates. Null
+        /// gets a random one, different on every poll.
+        event_id: ?[]const u8 = null,
+        /// When it happened (ISO 8601); null means now.
+        timestamp: ?[]const u8 = null,
+        meta: ?schema.Json = null,
+    };
+}
+
+/// A method a custom extension adds, served by a method of the app.
+pub const ExtensionMethod = struct {
+    /// The app's `pub` method.
+    method: []const u8,
+    /// The params field HTTP requests mirror in `Mcp-Name`, if any.
+    name_param: ?[]const u8 = null,
+};
+
+/// Transport settings for `Server.run`. Everything else comes from argv and
+/// the environment:
+///
+/// - `--stdio` serves one client on stdin/stdout.
+/// - otherwise streamable HTTP at `/mcp`, on `--port`, else `$PORT`, else
+///   8000. The interface is `--host`, else `$HOST`, else `0.0.0.0` when
+///   `$PORT` is set (a platform runs us) and `127.0.0.1` when it is not.
+/// - `$ALLOWED_HOSTS` (comma separated) adds public host names to the DNS
+///   rebinding allowlist.
+pub const RunOptions = struct {
+    /// Your own routes beside `/mcp`. Borrowed.
+    fallback: ?mcp.http.Route = null,
+    /// OAuth bearer verification at the endpoint. Borrowed.
+    auth: ?mcp.resource_server.Config = null,
+    response_mode: mcp.http.ResponseMode = .auto,
+};
+
+/// An entry of `.mount` as `MountOptions`.
+pub fn mountOf(comptime given: anytype) MountOptions {
+    const G = @TypeOf(given);
+    for (@typeInfo(G).@"struct".field_names) |f| if (!eql(u8, f, "server") and !@hasField(MountOptions, f)) @compileError(".mount has no option " ++ f);
+    var pairs: []const transforms.Rename.Pair = &.{};
+    if (@hasField(G, "tool_names")) for (@typeInfo(@TypeOf(given.tool_names)).@"struct".field_names) |from| {
+        pairs = pairs ++ &[_]transforms.Rename.Pair{.{ .from = from, .to = @field(given.tool_names, from) }};
+    };
+    return .{
+        .namespace = if (@hasField(G, "namespace")) given.namespace else null,
+        .tool_names = pairs,
+        .transforms = if (@hasField(G, "transforms")) given.transforms else &.{},
+    };
+}
+
+/// `.skills` as a slice of `Skill`: `&.{...}` or a tuple of them.
+pub fn skillsOf(comptime value: anytype) []const Skill {
+    comptime {
+        const T = @TypeOf(value);
+        if (@typeInfo(T) == .@"struct") {
+            const s = @typeInfo(T).@"struct";
+            if (!s.is_tuple and s.field_names.len > 0)
+                @compileError(".skills takes fastmcp.Skill values, e.g. &.{fastmcp.Skill.fromFiles(\"" ++ s.field_names[0] ++ "\", .{ .@\"SKILL.md\" = ... })}");
+            var list: [s.field_names.len]Skill = undefined;
+            for (s.field_names, &list) |name, *skill| skill.* = @field(value, name);
+            const final = list;
+            return &final;
+        }
+        return value;
+    }
 }

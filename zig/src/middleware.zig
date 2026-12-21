@@ -77,7 +77,7 @@ pub const Authorize = authorize.Authorize;
 const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
-const Context = @import("root.zig").Context;
+const Context = @import("Context.zig");
 
 /// What a message asks for.
 pub const Op = enum {
