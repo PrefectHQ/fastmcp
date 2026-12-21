@@ -6,7 +6,6 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const components = @import("components.zig");
-const versions = @import("versions.zig");
 const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
@@ -115,30 +114,21 @@ pub const Registry = struct {
             r.entries.items[kept] = entry;
             kept += 1;
         }
+        if (kept == r.entries.items.len) return false;
+        r.entries.shrinkRetainingCapacity(kept);
         _ = r.changes.fetchAdd(1, .release);
-        defer r.entries.shrinkRetainingCapacity(kept);
-        return kept < r.entries.items.len;
+        return true;
     }
 
-    pub fn listComponents(r: *Registry, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+    pub fn listComponents(r: *Registry, comptime kind: Kind, ctx: *Context, only: ?[]const u8) Allocator.Error![]const Component(kind) {
         r.lock.lockUncancelable(ctx.io);
         defer r.lock.unlock(ctx.io);
         var out: std.ArrayList(Component(kind)) = .empty;
         for (r.entries.items) |*entry| if (entry.item == kind) {
-            try out.append(ctx.arena, try @field(entry.item, @tagName(kind)).clone(ctx.arena));
+            const item = &@field(entry.item, @tagName(kind));
+            if (only) |id| if (!try item.answers(ctx.arena, id)) continue;
+            try out.append(ctx.arena, try item.clone(ctx.arena));
         };
         return out.items;
-    }
-
-    pub fn getComponent(r: *Registry, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-        r.lock.lockUncancelable(ctx.io);
-        defer r.lock.unlock(ctx.io);
-        var fitting: std.ArrayList(Component(kind)) = .empty;
-        for (r.entries.items) |*entry| if (entry.item == kind) {
-            const item = &@field(entry.item, @tagName(kind));
-            if (try item.answers(ctx.arena, id)) try fitting.append(ctx.arena, item.*);
-        };
-        const found = try components.highest(kind, ctx.arena, fitting.items, id, spec) orelse return null;
-        return try found.clone(ctx.arena);
     }
 };

@@ -98,6 +98,8 @@ pub fn main(init: std.process.Init) !void {
 - **components made up at run time.** a field with `listTools` (and
   `listResources`, `listTemplates`, `listPrompts`) is a `fastmcp.Provider`:
   mount it the same way. one that fails is logged and left out.
+  `listTools(self, ctx, only)` gives every version of every tool, and may
+  leave out those that do not answer to `only`.
 - **versions.** tools, resources and prompts of one name with different
   `.version`s: lists show the highest, and a request may ask for another in
   its `_meta.fastmcp.version`.
@@ -106,7 +108,9 @@ pub fn main(init: std.process.Init) !void {
   `enableOnly` while serving. rules pick by name, key, tag, version or kind,
   and the last that matches wins. what is hidden is neither listed nor
   found. `fastmcp.Transform` is the general form: it changes what any
-  provider shows, as `Namespace`, `Rename` and `VersionFilter` do.
+  provider shows, as `Namespace`, `Rename` and `VersionFilter` do. give it
+  `changeTool(self, ctx, tool) !?Tool`; what a tool is listed as is what
+  finds it.
 - **someone else's tool, changed.** `fastmcp.transforms.ToolChanges` renames
   and describes tools and their arguments, gives arguments defaults or hides
   them, and can run your own code around the call. give it to a mount

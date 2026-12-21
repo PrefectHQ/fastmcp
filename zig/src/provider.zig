@@ -1,9 +1,9 @@
-//! Where a server's components come from. A `Provider` lists components and
-//! finds one by name; the app's own methods, mounted servers and anything
+//! Where a server's components come from. A `Provider` lists components; the app's own methods, mounted servers and anything
 //! that makes components up at run time are all providers. A `Transform`
 //! changes what a provider shows: new names, some hidden.
 
 const std = @import("std");
+const Allocator = std.mem.Allocator;
 const components = @import("components.zig");
 const versions = @import("versions.zig");
 const mcp = @import("mcp");
@@ -11,9 +11,7 @@ const Context = @import("root.zig").Context;
 const Kind = components.Kind;
 const Component = components.Component;
 const Route = @import("routes.zig").Route;
-const access = @import("access.zig");
 const Authorize = @import("middleware/authorize.zig").Authorize;
-const log = std.log.scoped(.fastmcp);
 
 /// The server a request is in, which may be a mounted one.
 pub const Here = struct {
@@ -64,7 +62,7 @@ pub const News = struct {
         return sum;
     }
 
-    pub fn publish(n: *News, io: std.Io, change: mcp.hub.Change) std.mem.Allocator.Error!void {
+    pub fn publish(n: *News, io: std.Io, change: mcp.hub.Change) Allocator.Error!void {
         // Before anyone is told, since they will ask at once.
         _ = n.changes.fetchAdd(1, .release);
         if (n.hub) |hub| try hub.publish(io, change);
@@ -83,7 +81,7 @@ pub const News = struct {
     }
 
     /// Also tells `above` from now on.
-    pub fn follow(n: *News, io: std.Io, gpa: std.mem.Allocator, above: *News) std.mem.Allocator.Error!void {
+    pub fn follow(n: *News, io: std.Io, gpa: Allocator, above: *News) Allocator.Error!void {
         n.mutex.lockUncancelable(io);
         defer n.mutex.unlock(io);
         if (std.mem.indexOfScalar(*News, n.above.items, above) == null) try n.above.append(gpa, above);
@@ -99,24 +97,21 @@ pub const News = struct {
 /// A source of components. Make one with `Provider.of(&value)`, where
 /// `value`'s type has any of these `pub` methods:
 ///
-/// | method                                   | gives                        |
-/// |------------------------------------------|------------------------------|
-/// | `listTools(self, ctx)`                   | `![]const fastmcp.Tool`      |
-/// | `listResources(self, ctx)`               | `![]const fastmcp.Resource`  |
-/// | `listTemplates(self, ctx)`               | `![]const fastmcp.Template`  |
-/// | `listPrompts(self, ctx)`                 | `![]const fastmcp.Prompt`    |
-/// | `getTool(self, ctx, name, version)`      | `!?fastmcp.Tool`             |
-/// | `getResource(self, ctx, uri, version)`   | `!?fastmcp.Resource`         |
-/// | `getTemplate(self, ctx, uri, version)`   | `!?fastmcp.Template`         |
-/// | `getPrompt(self, ctx, name, version)`    | `!?fastmcp.Prompt`           |
+/// | method                                             | gives                       |
+/// |----------------------------------------------------|-----------------------------|
+/// | `listTools(self, ctx, only: ?[]const u8)`          | `![]const fastmcp.Tool`     |
+/// | `listResources(self, ctx, only: ?[]const u8)`      | `![]const fastmcp.Resource` |
+/// | `listTemplates(self, ctx, only: ?[]const u8)`      | `![]const fastmcp.Template` |
+/// | `listPrompts(self, ctx, only: ?[]const u8)`        | `![]const fastmcp.Prompt`   |
 ///
-/// A list has every version of every component. `version` is a
-/// `?fastmcp.versions.Spec`; a `get…` gives the highest version that fits,
-/// or null, and when left out picks it from the list. What they return is
-/// borrowed for the request, so allocate it from `ctx.arena` or keep it.
+/// Each gives every version of every component. With `only`, a name or the
+/// URI being read, those that do not answer to it are not needed, so one that
+/// can find it faster may leave the others out; one that ignores `only` is
+/// right too. What they return is borrowed for the request, so allocate it
+/// from `ctx.arena` or keep it.
 ///
-/// One whose `list…` fails is logged and left out, so that it does not take
-/// the others down with it.
+/// One that fails is logged and left out, so that it does not take the others
+/// down with it.
 ///
 /// One that changes while the server runs may have `generation(self) u64`,
 /// another number after each change, so that cached responses are not used
@@ -129,21 +124,18 @@ pub const Provider = struct {
     vtable: *const VTable,
 
     const VTable = struct {
-        tool: Methods(.tool),
-        resource: Methods(.resource),
-        template: Methods(.template),
-        prompt: Methods(.prompt),
+        tool: List(.tool) = null,
+        resource: List(.resource) = null,
+        template: List(.template) = null,
+        prompt: List(.prompt) = null,
         news: ?*const fn (*anyopaque) ?*News = null,
         generation: ?*const fn (*anyopaque) u64 = null,
         skills: ?*const fn (*anyopaque) bool = null,
-        routes: ?*const fn (*anyopaque, std.mem.Allocator, *std.ArrayList(Route)) std.mem.Allocator.Error!void = null,
+        routes: ?*const fn (*anyopaque, Allocator, *std.ArrayList(Route)) Allocator.Error!void = null,
     };
 
-    fn Methods(comptime kind: Kind) type {
-        return struct {
-            list: ?*const fn (*anyopaque, *Context) anyerror![]const Component(kind) = null,
-            get: ?*const fn (*anyopaque, *Context, []const u8, ?versions.Spec) anyerror!?Component(kind) = null,
-        };
+    fn List(comptime kind: Kind) type {
+        return ?*const fn (*anyopaque, *Context, ?[]const u8) anyerror![]const Component(kind);
     }
 
     pub fn of(ptr: anytype) Provider {
@@ -151,12 +143,20 @@ pub const Provider = struct {
         const T = @typeInfo(P).pointer.child;
         if (T == Provider) return ptr.*;
         const vtable = comptime blk: {
+            checkHooks(T, "fastmcp.Provider", &.{list_hooks});
             var any = false;
-            var v: VTable = .{ .tool = .{}, .resource = .{}, .template = .{}, .prompt = .{} };
+            var v: VTable = .{};
             for (std.enums.values(Kind)) |kind| {
-                const methods = methodsOf(kind, P, T);
-                if (methods.list != null or methods.get != null) any = true;
-                @field(v, @tagName(kind)) = methods;
+                const hook = list_hooks.get(kind);
+                const every_kind = @hasDecl(T, "listComponents");
+                if (!every_kind and !@hasDecl(T, hook)) continue;
+                any = true;
+                @field(v, @tagName(kind)) = struct {
+                    fn list(p: *anyopaque, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                        const self: P = @ptrCast(@alignCast(p));
+                        return if (every_kind) self.listComponents(kind, ctx, only) else @field(T, hook)(self, ctx, only);
+                    }
+                }.list;
             }
             if (!any) @compileError(@typeName(T) ++ " has no pub listTools, listResources, listTemplates or listPrompts (see fastmcp.Provider)");
             if (@hasDecl(T, "news")) v.news = struct {
@@ -171,7 +171,7 @@ pub const Provider = struct {
                 }
             }.skills;
             if (@hasDecl(T, "addRoutes")) v.routes = struct {
-                fn routes(p: *anyopaque, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+                fn routes(p: *anyopaque, arena: Allocator, out: *std.ArrayList(Route)) Allocator.Error!void {
                     return @as(P, @ptrCast(@alignCast(p))).addRoutes(arena, out);
                 }
             }.routes;
@@ -179,38 +179,6 @@ pub const Provider = struct {
             break :blk &final;
         };
         return .{ .ptr = @ptrCast(@constCast(ptr)), .vtable = vtable };
-    }
-
-    fn methodsOf(comptime kind: Kind, comptime P: type, comptime T: type) Methods(kind) {
-        const plural = switch (kind) {
-            .tool => "listTools",
-            .resource => "listResources",
-            .template => "listTemplates",
-            .prompt => "listPrompts",
-        };
-        const single = switch (kind) {
-            .tool => "getTool",
-            .resource => "getResource",
-            .template => "getTemplate",
-            .prompt => "getPrompt",
-        };
-        const all_kinds = @hasDecl(T, "listComponents");
-        const Calls = struct {
-            fn list(p: *anyopaque, ctx: *Context) anyerror![]const Component(kind) {
-                const self: P = @ptrCast(@alignCast(p));
-                return if (all_kinds) self.listComponents(kind, ctx) else @field(T, plural)(self, ctx);
-            }
-            fn get(p: *anyopaque, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-                const self: P = @ptrCast(@alignCast(p));
-                return if (all_kinds) self.getComponent(kind, ctx, id, spec) else @field(T, single)(self, ctx, id, spec);
-            }
-        };
-        if (!all_kinds and @hasDecl(T, single) and !@hasDecl(T, plural))
-            @compileError(@typeName(T) ++ " has " ++ single ++ " but no pub " ++ plural);
-        return .{
-            .list = if (all_kinds or @hasDecl(T, plural)) Calls.list else null,
-            .get = if (all_kinds or @hasDecl(T, single)) Calls.get else null,
-        };
     }
 
     /// Where the server this provider is announces its changes, if it is one.
@@ -229,19 +197,19 @@ pub const Provider = struct {
 
     /// Adds the HTTP routes of the server this provider is, if it is one,
     /// and of those mounted on it.
-    pub fn addRoutes(p: Provider, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+    pub fn addRoutes(p: Provider, arena: Allocator, out: *std.ArrayList(Route)) Allocator.Error!void {
         if (p.vtable.routes) |f| try f(p.ptr, arena, out);
     }
 
-    pub fn list(p: Provider, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-        const f = @field(p.vtable, @tagName(kind)).list orelse return &.{};
-        return f(p.ptr, ctx);
+    /// Every component, or with `only` at least those that answer to it.
+    pub fn listComponents(p: Provider, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+        const f = @field(p.vtable, @tagName(kind)) orelse return &.{};
+        return f(p.ptr, ctx, only);
     }
 
     /// The highest version of what answers to `id` that fits `spec`.
-    pub fn get(p: Provider, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-        if (@field(p.vtable, @tagName(kind)).get) |f| return f(p.ptr, ctx, id, spec);
-        return components.highest(kind, ctx.arena, try p.list(kind, ctx), id, spec);
+    pub fn find(p: Provider, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
+        return components.highest(kind, ctx.arena, try p.listComponents(kind, ctx, id), id, spec);
     }
 };
 
@@ -249,33 +217,33 @@ pub const Provider = struct {
 /// where `value`'s type has any of these `pub` methods, each with its
 /// counterpart for resources, templates and prompts:
 ///
-/// - `listTools(self, ctx, tools: []const Tool) ![]const Tool`
-/// - `getTool(self, ctx, name, version: ?versions.Spec, next: Next(.tool)) !?Tool`:
-///   `next.run(ctx, name, version)` looks the tool up further in. A tool
-///   renamed in the list is asked for by its new name here.
+/// - `changeTool(self, ctx, tool: Tool) !?Tool`: one tool as it is shown, or
+///   null when it is not.
+/// - `listTools(self, ctx, tools: []const Tool) ![]const Tool`: all of them,
+///   for one that adds tools or needs to see the others.
 ///
-/// The two must agree: what is listed under a name is what a request for
-/// that name finds. `generation(self) u64` is as for a `Provider`.
+/// Whatever a tool is listed as is what finds it. To find one, all are listed,
+/// unless `originals(self, kind: fastmcp.Kind, arena, id) ![]const []const u8`
+/// says what the one that is now called `id` may have been called before.
+/// `generation(self) u64` is as for a `Provider`.
 pub const Transform = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
 
     const VTable = struct {
-        tool: Methods(.tool),
-        resource: Methods(.resource),
-        template: Methods(.template),
-        prompt: Methods(.prompt),
+        tool: Methods(.tool) = .none,
+        resource: Methods(.resource) = .none,
+        template: Methods(.template) = .none,
+        prompt: Methods(.prompt) = .none,
+        originals: ?*const fn (*anyopaque, Kind, Allocator, []const u8) Allocator.Error![]const []const u8 = null,
         generation: ?*const fn (*anyopaque) u64 = null,
     };
 
-    pub fn generation(t: Transform) u64 {
-        return if (t.vtable.generation) |f| f(t.ptr) else 0;
-    }
-
     fn Methods(comptime kind: Kind) type {
-        return struct {
-            list: ?*const fn (*anyopaque, *Context, []const Component(kind)) anyerror![]const Component(kind) = null,
-            get: ?*const fn (*anyopaque, *Context, []const u8, ?versions.Spec, Next(kind)) anyerror!?Component(kind) = null,
+        return union(enum) {
+            none,
+            change: *const fn (*anyopaque, *Context, Component(kind)) anyerror!?Component(kind),
+            list: *const fn (*anyopaque, *Context, []const Component(kind)) anyerror![]const Component(kind),
         };
     }
 
@@ -284,14 +252,19 @@ pub const Transform = struct {
         const T = @typeInfo(P).pointer.child;
         if (T == Transform) return ptr.*;
         const vtable = comptime blk: {
+            checkHooks(T, "fastmcp.Transform", &.{ list_hooks, change_hooks });
             var any = false;
-            var v: VTable = .{ .tool = .{}, .resource = .{}, .template = .{}, .prompt = .{} };
+            var v: VTable = .{};
             for (std.enums.values(Kind)) |kind| {
-                const methods = methodsOf(kind, P, T);
-                if (methods.list != null) any = true;
-                @field(v, @tagName(kind)) = methods;
+                @field(v, @tagName(kind)) = methodsOf(kind, P, T);
+                if (@field(v, @tagName(kind)) != .none) any = true;
             }
-            if (!any) @compileError(@typeName(T) ++ " has no pub listTools, listResources, listTemplates or listPrompts (see fastmcp.Transform)");
+            if (!any) @compileError(@typeName(T) ++ " has neither pub changeTool nor listTools, nor one for another kind (see fastmcp.Transform)");
+            if (@hasDecl(T, "originals")) v.originals = struct {
+                fn originals(p: *anyopaque, kind: Kind, arena: Allocator, id: []const u8) Allocator.Error![]const []const u8 {
+                    return @as(P, @ptrCast(@alignCast(p))).originals(kind, arena, id);
+                }
+            }.originals;
             v.generation = generationOf(P, T);
             const final = v;
             break :blk &final;
@@ -300,31 +273,54 @@ pub const Transform = struct {
     }
 
     fn methodsOf(comptime kind: Kind, comptime P: type, comptime T: type) Methods(kind) {
-        const name = switch (kind) {
-            .tool => "Tool",
-            .resource => "Resource",
-            .template => "Template",
-            .prompt => "Prompt",
-        };
-        const plural = "list" ++ name ++ "s";
-        const single = "get" ++ name;
-        const all_kinds = @hasDecl(T, "listComponents");
-        const Calls = struct {
+        const change_hook = change_hooks.get(kind);
+        const list_hook = list_hooks.get(kind);
+        const every_kind = @hasDecl(T, "changeComponent");
+        const changes = every_kind or @hasDecl(T, change_hook);
+        if (changes and @hasDecl(T, list_hook))
+            @compileError(@typeName(T) ++ " has both " ++ change_hook ++ " and " ++ list_hook ++ "; a fastmcp.Transform takes one of them");
+        if (changes) return .{ .change = struct {
+            fn change(p: *anyopaque, ctx: *Context, item: Component(kind)) anyerror!?Component(kind) {
+                const self: P = @ptrCast(@alignCast(p));
+                return if (every_kind) self.changeComponent(kind, ctx, item) else @field(T, change_hook)(self, ctx, item);
+            }
+        }.change };
+        if (@hasDecl(T, list_hook)) return .{ .list = struct {
             fn list(p: *anyopaque, ctx: *Context, items: []const Component(kind)) anyerror![]const Component(kind) {
-                const self: P = @ptrCast(@alignCast(p));
-                return if (all_kinds) self.listComponents(kind, ctx, items) else @field(T, plural)(self, ctx, items);
+                return @field(T, list_hook)(@as(P, @ptrCast(@alignCast(p))), ctx, items);
             }
-            fn get(p: *anyopaque, ctx: *Context, id: []const u8, spec: ?versions.Spec, next: Next(kind)) anyerror!?Component(kind) {
-                const self: P = @ptrCast(@alignCast(p));
-                return if (all_kinds) self.getComponent(kind, ctx, id, spec, next) else @field(T, single)(self, ctx, id, spec, next);
-            }
-        };
-        if (!all_kinds and @hasDecl(T, plural) != @hasDecl(T, single))
-            @compileError(@typeName(T) ++ " needs both pub " ++ plural ++ " and pub " ++ single);
-        if (!all_kinds and !@hasDecl(T, plural)) return .{};
-        return .{ .list = Calls.list, .get = Calls.get };
+        }.list };
+        return .none;
+    }
+
+    pub fn generation(t: Transform) u64 {
+        return if (t.vtable.generation) |f| f(t.ptr) else 0;
     }
 };
+
+const Hooks = std.EnumArray(Kind, [:0]const u8);
+const list_hooks: Hooks = .init(.{ .tool = "listTools", .resource = "listResources", .template = "listTemplates", .prompt = "listPrompts" });
+const change_hooks: Hooks = .init(.{ .tool = "changeTool", .resource = "changeResource", .template = "changeTemplate", .prompt = "changePrompt" });
+
+/// Refuses a method that looks like a hook but is none, such as `listTool`.
+fn checkHooks(comptime T: type, comptime what: []const u8, comptime hooks: []const Hooks) void {
+    @setEvalBranchQuota(100_000);
+    const decls = switch (@typeInfo(T)) {
+        inline .@"struct", .@"union", .@"enum" => |info| info.decl_names,
+        else => return,
+    };
+    next: for (decls) |name| {
+        for ([_][]const u8{ "list", "get", "change" }) |verb| {
+            if (std.mem.startsWith(u8, name, verb) and name.len > verb.len and std.ascii.isUpper(name[verb.len])) break;
+        } else continue;
+        const F = @TypeOf(@field(T, name));
+        if (@typeInfo(F) != .@"fn") continue;
+        const params = @typeInfo(F).@"fn".param_types;
+        if (params.len < 2 or params[1] != *Context) continue;
+        for (hooks) |set| for (set.values) |hook| if (std.mem.eql(u8, name, hook)) continue :next;
+        @compileError(@typeName(T) ++ "." ++ name ++ " is not a method of a " ++ what);
+    }
+}
 
 fn generationOf(comptime P: type, comptime T: type) ?*const fn (*anyopaque) u64 {
     if (!@hasDecl(T, "generation")) return null;
@@ -335,21 +331,49 @@ fn generationOf(comptime P: type, comptime T: type) ?*const fn (*anyopaque) u64 
     }.generation;
 }
 
-/// The rest of a lookup, as a transform's `get…` receives it.
-pub fn Next(comptime kind: Kind) type {
-    return struct {
-        inner: Provider,
-        /// Those still to run, the innermost first.
-        transforms: []const Transform,
-
-        pub fn run(n: @This(), ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-            if (n.transforms.len == 0) return n.inner.get(kind, ctx, id, spec);
-            const outer = n.transforms[n.transforms.len - 1];
-            const rest: @This() = .{ .inner = n.inner, .transforms = n.transforms[0 .. n.transforms.len - 1] };
-            const f = @field(outer.vtable, @tagName(kind)).get orelse return rest.run(ctx, id, spec);
-            return f(outer.ptr, ctx, id, spec, rest);
-        }
+/// What `inner` has (its `listComponents(kind, ctx, only)`) as `transforms`
+/// leave it, the first of them innermost: everything, or with `only` just
+/// what answers to it afterwards.
+pub fn transformed(comptime kind: Kind, inner: anytype, transforms: []const Transform, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+    if (transforms.len == 0) return inner.listComponents(kind, ctx, only);
+    const outer = transforms[transforms.len - 1];
+    const rest = transforms[0 .. transforms.len - 1];
+    const arena = ctx.arena;
+    var out: std.ArrayList(Component(kind)) = .empty;
+    switch (@field(outer.vtable, @tagName(kind))) {
+        .none => return transformed(kind, inner, rest, ctx, only),
+        .change => |change| {
+            const from: []const ?[]const u8 = from: {
+                const id = only orelse break :from &.{null};
+                const originals = outer.vtable.originals orelse break :from &.{null};
+                const ids = try originals(outer.ptr, kind, arena, id);
+                const optional = try arena.alloc(?[]const u8, ids.len);
+                for (ids, optional) |given, *o| o.* = given;
+                break :from optional;
+            };
+            for (from) |id| for (try transformed(kind, inner, rest, ctx, id)) |item| {
+                try out.append(arena, try change(outer.ptr, ctx, item) orelse continue);
+            };
+        },
+        .list => |list| {
+            // It is not shown what is kept from the caller, but a request for
+            // that must still find that it is there.
+            var refused: std.ArrayList(Component(kind)) = .empty;
+            var given: std.ArrayList(Component(kind)) = .empty;
+            for (try transformed(kind, inner, rest, ctx, null)) |item| {
+                try (if (item.refused) &refused else &given).append(arena, item);
+            }
+            try out.appendSlice(arena, try list(outer.ptr, ctx, given.items));
+            try out.appendSlice(arena, refused.items);
+        },
+    }
+    const id = only orelse return out.items;
+    var kept: usize = 0;
+    for (out.items) |item| if (try item.answers(arena, id)) {
+        out.items[kept] = item;
+        kept += 1;
     };
+    return out.items[0..kept];
 }
 
 /// A provider seen through transforms, the first of them innermost.
@@ -357,17 +381,8 @@ pub const Layered = struct {
     inner: Provider,
     transforms: []const Transform,
 
-    pub fn listComponents(l: *const Layered, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-        var items = try l.inner.list(kind, ctx);
-        for (l.transforms) |t| if (@field(t.vtable, @tagName(kind)).list) |f| {
-            items = try f(t.ptr, ctx, items);
-        };
-        return items;
-    }
-
-    pub fn getComponent(l: *const Layered, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-        const next: Next(kind) = .{ .inner = l.inner, .transforms = l.transforms };
-        return next.run(ctx, id, spec);
+    pub fn listComponents(l: *const Layered, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+        return transformed(kind, l.inner, l.transforms, ctx, only);
     }
 
     pub fn news(l: *const Layered) ?*News {
@@ -384,89 +399,7 @@ pub const Layered = struct {
         return l.inner.servesSkills();
     }
 
-    pub fn addRoutes(l: *const Layered, arena: std.mem.Allocator, out: *std.ArrayList(Route)) std.mem.Allocator.Error!void {
+    pub fn addRoutes(l: *const Layered, arena: Allocator, out: *std.ArrayList(Route)) Allocator.Error!void {
         return l.inner.addRoutes(arena, out);
-    }
-};
-
-/// Several providers as one. Lists are joined in order. Of one component,
-/// the highest version any of them has is found, and of equal ones the first
-/// provider's. The first is the server itself, whose errors are the
-/// request's; any other that fails is left out.
-pub const Joined = struct {
-    providers: []const Provider,
-
-    pub fn generation(j: *const Joined) u64 {
-        var sum: u64 = 0;
-        for (j.providers) |p| sum +%= p.generation();
-        return sum;
-    }
-
-    pub fn listComponents(j: *const Joined, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-        if (j.providers.len == 1) return j.providers[0].list(kind, ctx);
-        var all: std.ArrayList(Component(kind)) = .empty;
-        for (j.providers, 0..) |p, i| {
-            const some = p.list(kind, ctx) catch |err| {
-                if (i == 0) return err;
-                try skip(ctx, err, "listing the " ++ @tagName(kind) ++ "s of", i);
-                continue;
-            };
-            try all.appendSlice(ctx.arena, some);
-        }
-        return all.items;
-    }
-
-    pub fn getComponent(j: *const Joined, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-        if (j.providers.len == 1) return j.providers[0].get(kind, ctx, id, spec);
-        var best: ?Component(kind) = null;
-        for (j.providers, 0..) |p, i| {
-            const found = p.get(kind, ctx, id, spec) catch |err| {
-                if (i == 0) return err;
-                try skip(ctx, err, "finding a " ++ @tagName(kind) ++ " of", i);
-                continue;
-            } orelse continue;
-            if (best) |b| if (versions.compareStable(found.version, b.version) != .gt) continue;
-            best = found;
-        }
-        return best;
-    }
-
-    /// Goes on without a provider that failed, unless the request itself
-    /// cannot go on.
-    fn skip(ctx: *Context, err: anyerror, comptime doing: []const u8, index: usize) error{ OutOfMemory, Canceled }!void {
-        switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.Canceled => return error.Canceled,
-            else => {},
-        }
-        log.warn("{s} provider {d} failed, so it is left out: {s}", .{ doing, index, ctx.errorMessage(err) });
-        ctx.failure = null;
-        if (ctx.request) |req| req.rejection = null;
-    }
-};
-
-/// Keeps back what the caller does not pass the checks of. The server asks
-/// again after its transforms, which may change what the checks look at.
-pub const Guarded = struct {
-    inner: Provider,
-
-    pub fn generation(g: *const Guarded) u64 {
-        return g.inner.generation();
-    }
-
-    pub fn listComponents(g: *const Guarded, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-        const all = try g.inner.list(kind, ctx);
-        if (ctx.census) return all;
-        var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
-        for (all) |*item| if (try access.allows(item.auth, ctx, .of(item))) out.appendAssumeCapacity(item.*);
-        return out.items;
-    }
-
-    /// One that is kept back is found, but marked: it must not seem missing.
-    pub fn getComponent(g: *const Guarded, comptime kind: Kind, ctx: *Context, id: []const u8, spec: ?versions.Spec) anyerror!?Component(kind) {
-        var found = try g.inner.get(kind, ctx, id, spec) orelse return null;
-        if (ctx.census) return found;
-        if (!try access.allows(found.auth, ctx, .of(&found))) found.refused = true;
-        return found;
     }
 };

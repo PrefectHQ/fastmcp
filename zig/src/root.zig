@@ -89,7 +89,8 @@ const arguments_mod = @import("arguments.zig");
 const options_mod = @import("options.zig");
 const coerce = options_mod.coerce;
 const access = @import("access.zig");
-const Kind = components.Kind;
+/// What a component is, for providers and transforms of every kind.
+pub const Kind = components.Kind;
 const Component = components.Component;
 
 const schema = mcp.schema;
@@ -1135,14 +1136,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             shown: Shown,
             authorizers: [authorizer_names.len]*const middleware.Authorize,
             children: Children,
-            own: Own,
             mounted: Mounted,
             visibility: transforms.Visibility,
+            /// What is served beside the app's own.
             sources: std.ArrayList(Provider) = .empty,
+            /// `Server.addTransform`, in order; `visibility` comes after them.
             changes: std.ArrayList(Transform) = .empty,
-            joined: providers.Joined,
-            guarded: providers.Guarded,
-            all: providers.Layered,
 
             pub const InitError = skills.Catalog.AddDirError || error{MountCycle};
 
@@ -1161,12 +1160,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     .shown = .{ .core = h },
                     .authorizers = undefined,
                     .children = undefined,
-                    .own = .{ .core = h },
                     .mounted = .{ .core = h },
                     .visibility = .init(gpa),
-                    .joined = undefined,
-                    .guarded = .{ .inner = .of(&h.joined) },
-                    .all = undefined,
                 };
                 inline for (authorizer_names, &h.authorizers) |name, *guard| guard.* = &@field(app, name);
                 errdefer h.deinitSelf();
@@ -1174,11 +1169,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     for (skill_list) |skill| try h.skills.add(skill.source());
                     for (settings.skill_dirs) |dir| _ = try h.skills.addRoot(io, Io.Dir.cwd(), dir);
                 }
-                try h.sources.append(h.arena.allocator(), .of(&h.own));
-                h.joined = .{ .providers = h.sources.items };
                 try h.visibility.add(io, settings.visibility);
-                try h.changes.append(h.arena.allocator(), .of(&h.visibility));
-                h.all = .{ .inner = .of(&h.guarded), .transforms = h.changes.items };
                 h.news.generationFn = generationOf;
 
                 var started: usize = 0;
@@ -1240,18 +1231,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 try h.sources.ensureUnusedCapacity(a, 1);
                 if (inner) |news| try news.follow(h.io, h.arena.child_allocator, &h.news);
                 h.sources.appendAssumeCapacity(if (layers.items.len == 0) source else .of(layered));
-                h.joined.providers = h.sources.items;
                 _ = h.news.changes.fetchAdd(1, .release);
             }
 
             fn generationOf(news: *providers.News) u64 {
                 const h: *Core = @alignCast(@fieldParentPtr("news", news));
-                return h.news.changes.load(.acquire) +% h.all.generation();
+                var sum = h.news.changes.load(.acquire) +% h.visibility.generation();
+                for (h.sources.items) |source| sum +%= source.generation();
+                for (h.changes.items) |change| sum +%= change.generation();
+                return sum;
             }
 
             fn addTransform(h: *Core, transform: Transform) Allocator.Error!void {
-                try h.changes.insert(h.arena.allocator(), h.changes.items.len - 1, transform);
-                h.all.transforms = h.changes.items;
+                try h.changes.append(h.arena.allocator(), transform);
                 _ = h.news.changes.fetchAdd(1, .release);
             }
 
@@ -1274,53 +1266,82 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return if (version == .string) version.string else null;
             }
 
-            /// The app's methods and skills, as a provider.
-            const Own = struct {
+            /// The app's methods and skills.
+            fn ofApp(h: *Core, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                const table = methodComponents(kind);
+                var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, table.len);
+                for (table) |item| {
+                    if (only) |id| if (!try item.answers(ctx.arena, id)) continue;
+                    var bound = item;
+                    bound.handler.ptr = h;
+                    out.appendAssumeCapacity(bound);
+                }
+                if (kind != .resource or !has_skills) return out.items;
+                const files = try h.catalog(ctx);
+                const SkillFile = struct {
+                    files: *const skills.Catalog,
+
+                    pub fn run(file: *const @This(), c: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
+                        return (try file.files.readResource(c.arena, params.uri)).?;
+                    }
+                };
+                const reader = try ctx.arena.create(SkillFile);
+                reader.* = .{ .files = files };
+                if (only) |uri| {
+                    if (try files.file(ctx.arena, uri)) |known| try out.append(ctx.arena, .{ .info = known.info, .skill = known.skill, .handler = .of(reader) });
+                } else for (try files.resources(ctx.arena)) |resource| {
+                    const known = (try files.file(ctx.arena, resource.uri)).?;
+                    try out.append(ctx.arena, .{ .info = resource, .skill = known.skill, .handler = .of(reader) });
+                }
+                return out.items;
+            }
+
+            /// The app's own components and then those of what is mounted,
+            /// before this server's transforms. An error of the app's own is
+            /// the request's; any other source that fails is left out.
+            fn gathered(h: *Core, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                const first = try h.ofApp(kind, ctx, only);
+                if (h.sources.items.len == 0) return first;
+                var all: std.ArrayList(Component(kind)) = .empty;
+                try all.appendSlice(ctx.arena, first);
+                for (h.sources.items, 1..) |source, i| {
+                    try all.appendSlice(ctx.arena, source.listComponents(kind, ctx, only) catch |err| {
+                        switch (err) {
+                            error.OutOfMemory, error.Canceled => return err,
+                            else => {},
+                        }
+                        log.warn("the " ++ @tagName(kind) ++ "s of provider {d} failed, so they are left out: {s}", .{ i, ctx.errorMessage(err) });
+                        ctx.failure = null;
+                        if (ctx.request) |req| req.rejection = null;
+                        continue;
+                    });
+                }
+                return all.items;
+            }
+
+            /// `gathered`, with what the caller does not pass the checks of
+            /// marked, as `transformed` takes it. `shows` asks again after
+            /// the transforms, which may change what the checks look at.
+            const Guarded = struct {
                 core: *Core,
 
-                pub fn listComponents(own: *const Own, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-                    const table = methodComponents(kind);
-                    const served: []const schema.Resource = if (kind == .resource and has_skills) try (try own.core.catalog(ctx)).resources(ctx.arena) else &.{};
-                    const out = try ctx.arena.alloc(Component(kind), table.len + served.len);
-                    for (table, out[0..table.len]) |item, *o| {
-                        o.* = item;
-                        o.handler.ptr = own.core;
-                    }
-                    if (kind == .resource and has_skills) for (served, out[table.len..]) |file, *o| {
-                        const skill = (try (try own.core.catalog(ctx)).file(ctx.arena, file.uri)).?.skill;
-                        o.* = .{ .info = file, .skill = skill, .handler = .{ .ptr = own.core, .runFn = readSkill } };
+                pub fn listComponents(g: Guarded, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                    const found = try ctx.arena.dupe(Component(kind), try g.core.gathered(kind, ctx, only));
+                    if (!ctx.census) for (found) |*item| {
+                        if (!try access.allows(item.auth, ctx, .of(item))) item.refused = true;
                     };
-                    return out;
-                }
-
-                pub fn getComponent(own: *const Own, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
-                    if (try components.highest(kind, ctx.arena, methodComponents(kind), id, spec_)) |item| {
-                        var found = item;
-                        found.handler.ptr = own.core;
-                        return found;
-                    }
-                    if (kind == .resource and has_skills) {
-                        const files = try own.core.catalog(ctx);
-                        const known = try files.file(ctx.arena, id) orelse return null;
-                        const SkillFile = struct {
-                            files: *const skills.Catalog,
-
-                            pub fn run(file: *const @This(), c: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
-                                return (try file.files.readResource(c.arena, params.uri)).?;
-                            }
-                        };
-                        const file = try ctx.arena.create(SkillFile);
-                        file.* = .{ .files = files };
-                        return .{ .info = known.info, .skill = known.skill, .handler = .of(file) };
-                    }
-                    return null;
-                }
-
-                fn readSkill(ptr: *anyopaque, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
-                    const core: *Core = @ptrCast(@alignCast(ptr));
-                    return try (try core.catalog(ctx)).readResource(ctx.arena, params.uri) orelse core.noResource(ctx, params.uri);
+                    return found;
                 }
             };
+
+            /// Every component as this server's transforms leave it, whether
+            /// the caller is shown it or not. The only way to one, for lists
+            /// and requests alike.
+            fn everything(h: *Core, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                const found = try ctx.arena.dupe(Component(kind), try providers.transformed(kind, Guarded{ .core = h }, h.changes.items, ctx, only));
+                h.visibility.apply(kind, ctx.io, found);
+                return found;
+            }
 
             /// What the app's methods serve, with `handler.ptr` still to be set
             /// to the core.
@@ -1363,30 +1384,22 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const Mounted = struct {
                 core: *Core,
 
-                pub fn listComponents(m: *const Mounted, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
+                pub fn listComponents(m: *const Mounted, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
                     const above = ctx.here;
                     ctx.here = &m.core.here;
                     defer ctx.here = above;
-                    const found = if (ctx.census)
+                    const found = if (only) |id|
+                        (try m.core.answering(kind, ctx, id, null)).shown
+                    else if (ctx.census)
                         try ServeList(kind).serve(m.core, ctx, {})
                     else
                         try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
                     const out = try ctx.arena.dupe(Component(kind), found);
-                    for (out) |*item| try m.wrap(kind, ctx.arena, item);
+                    for (out) |*item| {
+                        if (kind == .resource and only != null and item.skill != null and !try m.core.mayRead(ctx, item)) item.skill = null;
+                        try m.wrap(kind, ctx.arena, item);
+                    }
                     return out;
-                }
-
-                pub fn getComponent(m: *const Mounted, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
-                    const above = ctx.here;
-                    ctx.here = &m.core.here;
-                    defer ctx.here = above;
-                    var found = switch (try m.core.find(kind, ctx, id, spec_)) {
-                        .found => |f| f,
-                        .hidden, .none => return null,
-                    };
-                    if (kind == .resource and found.skill != null and !try m.core.mayRead(ctx, &found)) found.skill = null;
-                    try m.wrap(kind, ctx.arena, &found);
-                    return found;
                 }
 
                 pub fn servesSkills(m: *const Mounted) bool {
@@ -1458,15 +1471,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             const Shown = struct {
                 core: *Core,
 
-                pub fn listComponents(s: *const Shown, comptime kind: Kind, ctx: *Context) anyerror![]const Component(kind) {
-                    return ServeList(kind).serve(s.core, ctx, {});
-                }
-
-                pub fn getComponent(s: *const Shown, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!?Component(kind) {
-                    return switch (try s.core.find(kind, ctx, id, spec_)) {
-                        .found => |found| found,
-                        .hidden, .none => null,
-                    };
+                pub fn listComponents(s: *const Shown, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
+                    const id = only orelse return ServeList(kind).serve(s.core, ctx, {});
+                    return (try s.core.answering(kind, ctx, id, null)).shown;
                 }
             };
 
@@ -1478,42 +1485,45 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return union(enum) { found: Component(kind), hidden, none };
             }
 
-            /// What answers to `id`: the highest version that is shown. Every
-            /// version is looked up as if it had been asked for.
+            /// What a request for `id` finds: the highest version that is shown.
             fn find(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!Found(kind) {
-                var listed: ?[]const Component(kind) = null;
-                return h.findWith(kind, ctx, id, spec_, &listed);
+                const answers = try h.answering(kind, ctx, id, spec_);
+                if (answers.shown.len > 0) return .{ .found = answers.shown[0] };
+                return if (answers.any) .hidden else .none;
             }
 
-            /// `listed` keeps the list, if it took one, for the next lookup.
-            fn findWith(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec, listed: *?[]const Component(kind)) anyerror!Found(kind) {
-                const first = try h.all.getComponent(kind, ctx, id, spec_) orelse return .none;
-                if (try shows(ctx, &first)) return .{ .found = first };
-                if (spec_ != null and first.refused) return .hidden;
-                if (listed.* == null) listed.* = try h.all.listComponents(kind, ctx);
-                // Of one that is turned off, a mounted server may have its
-                // own. One that is kept from the caller is not made up for:
-                // they must not take another for it.
-                if (!first.refused) for (listed.*.?) |*twin| {
-                    if (twin.mounted and twin.sameKey(&first) and try shows(ctx, twin)) return .{ .found = twin.* };
-                };
-                if (spec_ != null) return .hidden;
-                // An older version may be shown, if asking for it finds it.
-                var older: std.ArrayList([]const u8) = .empty;
-                for (listed.*.?) |*item| if (item.version) |version| {
-                    if (try item.answers(ctx.arena, id)) try older.append(ctx.arena, version);
-                };
-                std.mem.sort([]const u8, older.items, {}, struct {
-                    fn newer(_: void, a: []const u8, b: []const u8) bool {
-                        return versions.compareStable(a, b) == .gt;
-                    }
-                }.newer);
-                for (older.items, 0..) |version, i| {
-                    if (i > 0 and eql(u8, version, older.items[i - 1])) continue;
-                    const other = try h.findWith(kind, ctx, id, .{ .eq = version }, listed);
-                    if (other == .found) return other;
+            /// Every version of `id` that the caller is shown, the highest
+            /// first, each once; with `spec_` only the highest that fits. And
+            /// whether there is `any`, shown or not.
+            fn answering(h: *Core, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?versions.Spec) anyerror!struct { any: bool, shown: []const Component(kind) } {
+                var fitting: std.ArrayList(Component(kind)) = .empty;
+                for (try h.everything(kind, ctx, id)) |item| {
+                    if (spec_) |s| if (!s.matches(item.version, true)) continue;
+                    if (try item.answers(ctx.arena, id)) try fitting.append(ctx.arena, item);
                 }
-                return .hidden;
+                std.mem.sort(Component(kind), fitting.items, {}, struct {
+                    fn higher(_: void, a: Component(kind), b: Component(kind)) bool {
+                        return versions.compareStable(a.version, b.version) == .gt;
+                    }
+                }.higher);
+
+                var shown: std.ArrayList(Component(kind)) = .empty;
+                var i: usize = 0;
+                while (i < fitting.items.len) {
+                    const version = fitting.items[i].version;
+                    var settled = false;
+                    while (i < fitting.items.len and versions.compareStable(fitting.items[i].version, version) == .eq) : (i += 1) {
+                        if (settled) continue;
+                        // Of one that is turned off, another source may have
+                        // its own. One that is kept from the caller is not
+                        // made up for: they must not take another for it.
+                        const item = &fitting.items[i];
+                        if (try shows(ctx, item)) try shown.append(ctx.arena, item.*) else if (!item.refused) continue;
+                        settled = true;
+                    }
+                    if (spec_ != null) break;
+                }
+                return .{ .any = fitting.items.len > 0, .shown = shown.items };
             }
 
             fn wanted(ctx: *const Context) ?versions.Spec {
@@ -1532,7 +1542,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             fn ServeList(comptime kind: Kind) type {
                 return struct {
                     fn serve(h: *Core, ctx: *Context, _: void) anyerror![]const Component(kind) {
-                        const all = try h.all.listComponents(kind, ctx);
+                        const all = try h.everything(kind, ctx, null);
                         var shown: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, all.len);
                         for (all) |*item| if (try shows(ctx, item)) shown.appendAssumeCapacity(item.*);
                         return shown.items;
@@ -1699,7 +1709,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// What this server says of the skill at `found`, a `SKILL.md`,
             /// or null when the caller would not read all of it: a file is
             /// kept from them, or another resource answers in its place.
-            fn publish(h: *Core, ctx: *Context, found: *const components.Resource, listed: *?[]const components.Resource) !?Published {
+            fn publish(h: *Core, ctx: *Context, found: *const components.Resource) !?Published {
                 const manifest = (found.skill orelse return null).skill orelse return null;
                 const uri = found.info.uri;
                 if (!std.mem.endsWith(u8, uri, "/" ++ mcp.skills.skill_file)) return null;
@@ -1708,7 +1718,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const files = try ctx.arena.alloc(schema.Resource, manifest.files.len);
                 for (manifest.files, told, files) |part, *t, *f| {
                     const at = try std.mem.concat(ctx.arena, u8, &.{ root, part.path });
-                    const served = switch (try h.findWith(.resource, ctx, at, null, listed)) {
+                    const served = switch (try h.find(.resource, ctx, at, null)) {
                         .found => |s| s,
                         .hidden, .none => return null,
                     };
@@ -1728,7 +1738,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 ctx.census = true;
                 defer ctx.census = false;
                 var count: std.array_hash_map.String(struct { usize, components.Resource }) = .empty;
-                for (try h.joined.listComponents(.resource, ctx)) |resource| {
+                for (try h.gathered(.resource, ctx, null)) |resource| {
                     if ((resource.skill orelse continue).skill == null) continue;
                     const entry = try count.getOrPut(ctx.arena, resource.info.uri);
                     entry.value_ptr.* = .{ if (entry.found_existing) entry.value_ptr[0] + 1 else 1, resource };
@@ -1749,19 +1759,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             /// The skill whose `SKILL.md` is `uri`, listed or not.
-            fn skillAt(h: *Core, ctx: *Context, uri: []const u8, listed: *?[]const components.Resource) !?Published {
+            fn skillAt(h: *Core, ctx: *Context, uri: []const u8) !?Published {
                 var times: usize = 0;
                 const found = found: {
                     ctx.census = true;
                     defer ctx.census = false;
-                    const one = try h.joined.getComponent(.resource, ctx, uri, null) orelse return null;
+                    const one = try components.highest(.resource, ctx.arena, try h.gathered(.resource, ctx, uri), uri, null) orelse return null;
                     if ((one.skill orelse return null).skill == null) return null;
-                    for (try h.joined.listComponents(.resource, ctx)) |resource| {
+                    for (try h.gathered(.resource, ctx, null)) |resource| {
                         if (eql(u8, resource.info.uri, uri) and resource.skill != null) times += 1;
                     }
                     break :found one;
                 };
-                return if (times > 1) null else h.publish(ctx, &found, listed);
+                return if (times > 1) null else h.publish(ctx, &found);
             }
 
             // The Skills extension's methods (`mcp.skills.extension`).
@@ -1773,18 +1783,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             fn allSkills(h: *Core, ctx: *Context) ![]const mcp.skills.Entry {
-                var listed: ?[]const components.Resource = null;
                 var out: std.ArrayList(mcp.skills.Entry) = .empty;
                 for (try h.skillFiles(ctx)) |*file| {
-                    if (try h.publish(ctx, file, &listed)) |skill| try out.append(ctx.arena, skill.entry);
+                    if (try h.publish(ctx, file)) |skill| try out.append(ctx.arena, skill.entry);
                 }
                 return out.items;
             }
 
             pub fn getSkill(h: *Core, req: *mcp.Request, params: mcp.skills.GetSkillParams) !mcp.skills.GetSkillResult {
                 var ctx = h.context(req);
-                var listed: ?[]const components.Resource = null;
-                const skill = h.skillAt(&ctx, params.uri, &listed) catch |err| return protocolFailure(req, &ctx, null, err);
+                const skill = h.skillAt(&ctx, params.uri) catch |err| return protocolFailure(req, &ctx, null, err);
                 return .{
                     .skill = (skill orelse return req.reject(.invalid_params, try ctx.print("Unknown skill URI: {s}", .{params.uri}))).entry,
                     .ttlMs = settings.cache_ttl_ms,
@@ -1824,7 +1832,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// The files of every skill the caller may use that is in `uri`,
             /// or that `uri` is in.
             fn filesNear(h: *Core, ctx: *Context, uri: []const u8) ![]const schema.Resource {
-                var listed: ?[]const components.Resource = null;
                 var files: std.array_hash_map.String(schema.Resource) = .empty;
                 const add = struct {
                     fn add(arena: Allocator, to: *@TypeOf(files), skill: ?Published) !void {
@@ -1832,16 +1839,16 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }
                 }.add;
                 for (try h.skillFiles(ctx)) |*file| {
-                    if (mcp.skills.under(file.info.uri, uri)) try add(ctx.arena, &files, try h.publish(ctx, file, &listed));
+                    if (mcp.skills.under(file.info.uri, uri)) try add(ctx.arena, &files, try h.publish(ctx, file));
                 }
                 // Those that are not listed: the app's own, and any around `uri`.
                 if (has_skills) for ((try h.catalog(ctx)).skills.items) |*skill| {
-                    if (!skill.listed and mcp.skills.under(skill.uri, uri)) try add(ctx.arena, &files, try h.skillAt(ctx, skill.uri, &listed));
+                    if (!skill.listed and mcp.skills.under(skill.uri, uri)) try add(ctx.arena, &files, try h.skillAt(ctx, skill.uri));
                 };
                 var above: ?[]const u8 = uri;
                 while (above) |dir| : (above = mcp.skills.parentOf(dir)) {
                     const at = try std.mem.concat(ctx.arena, u8, &.{ dir, "/" ++ mcp.skills.skill_file });
-                    if (!files.contains(at)) try add(ctx.arena, &files, try h.skillAt(ctx, at, &listed));
+                    if (!files.contains(at)) try add(ctx.arena, &files, try h.skillAt(ctx, at));
                 }
                 return files.values();
             }
