@@ -69,56 +69,69 @@ def _is_continuation_leg(context: MiddlewareContext[Any]) -> bool:
     )
 
 
-# A cached answer is only valid while the component that produced it can still
-# be reached. The lookups below apply the same visibility, session transforms
-# and component auth as the core path, so a component disabled after its result
-# was cached is refused instead of replayed. A lookup that cannot resolve the
-# request falls through to `call_next`, which raises or resolves as usual.
+# A cached answer is only valid while the component that produced it still
+# answers the request. Each entry stores the `key` of its producer, and a hit is
+# served only if the same lookup the core path makes, with the same visibility,
+# session transforms and component auth, still resolves to that key. A disabled
+# component, or another version taking over a versionless request, falls
+# through to `call_next`. Without a server there is nothing to resolve, so the
+# entry is served as before.
+_NO_SERVER_PRODUCER = "__no_server__"
 
 
-async def _tool_is_available(
+async def _tool_producer(
     context: MiddlewareContext[mcp_types.CallToolRequestParams],
-) -> bool:
+) -> str | None:
     fastmcp_ctx = context.fastmcp_context
     if fastmcp_ctx is None:
-        return True
+        return _NO_SERVER_PRODUCER
     server = fastmcp_ctx.fastmcp
     name = context.message.name
     version = _requested_version(context.message.meta)
-    if await server.get_tool(name, version=version) is not None:
-        return True
-    hashed = parse_hashed_backend_name(name)
-    if hashed is None:
-        return False
-    digest, local_name = hashed
-    return (
-        await server.get_tool_by_hash(digest, local_name, version=version) is not None
-    )
+    tool = await server.get_tool(name, version=version)
+    if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
+        digest, local_name = hashed
+        tool = await server.get_tool_by_hash(digest, local_name, version=version)
+    return tool.key if tool is not None else None
 
 
-async def _resource_is_available(
+async def _resource_producer(
     context: MiddlewareContext[mcp_types.ReadResourceRequestParams],
-) -> bool:
+) -> str | None:
     fastmcp_ctx = context.fastmcp_context
     if fastmcp_ctx is None:
-        return True
+        return _NO_SERVER_PRODUCER
     server = fastmcp_ctx.fastmcp
     uri = str(context.message.uri)
     version = _requested_version(context.message.meta)
-    if await server.get_resource(uri, version=version) is not None:
-        return True
-    return await server.get_resource_template(uri, version=version) is not None
+    resource, exists = await server._lookup_resource(uri, version=version)
+    if resource is not None:
+        return resource.key
+    # A hidden concrete resource shadows templates for its URI, as in
+    # `FastMCP.read_resource`.
+    if exists:
+        return None
+    template = await server.get_resource_template(uri, version=version)
+    return template.key if template is not None else None
 
 
-async def _prompt_is_available(
+async def _prompt_producer(
     context: MiddlewareContext[mcp_types.GetPromptRequestParams],
-) -> bool:
+) -> str | None:
     fastmcp_ctx = context.fastmcp_context
     if fastmcp_ctx is None:
-        return True
+        return _NO_SERVER_PRODUCER
     version = _requested_version(context.message.meta)
     prompt = await fastmcp_ctx.fastmcp.get_prompt(context.message.name, version)
-    return prompt is not None
+    return prompt.key if prompt is not None else None
+
+
+def _same_producer(cached: str | None, current: str | None) -> bool:
+    """Whether a cache entry was produced by the component now answering.
+
+    Entries written before producers were recorded have none, so they miss.
+    """
+    return current is not None and cached == current
 
 
 # Constants
@@ -159,12 +172,13 @@ class CacheableResourceResult(FastMCPBaseModel):
     meta: dict[str, Any] | None = None
     ttl_ms: int | None = None
     cache_scope: CacheScope | None = None
+    producer: str | None = None
 
     def get_size(self) -> int:
         return len(self.model_dump_json())
 
     @classmethod
-    def wrap(cls, value: ResourceResult) -> Self:
+    def wrap(cls, value: ResourceResult, producer: str | None = None) -> Self:
         return cls(
             contents=[
                 CacheableResourceContent(
@@ -182,6 +196,7 @@ class CacheableResourceResult(FastMCPBaseModel):
             meta=value.meta,
             ttl_ms=value.ttl_ms,
             cache_scope=value.cache_scope,
+            producer=producer,
         )
 
     def unwrap(self) -> ResourceResult:
@@ -208,15 +223,17 @@ class CacheableToolResult(FastMCPBaseModel):
     meta: dict[str, Any] | None
     is_error: bool = False
     raw_structured_content: bool = False
+    producer: str | None = None
 
     @classmethod
-    def wrap(cls, value: ToolResult) -> Self:
+    def wrap(cls, value: ToolResult, producer: str | None = None) -> Self:
         return cls(
             content=value.content,
             structured_content=value.structured_content,
             meta=value.meta,
             is_error=value.is_error,
             raw_structured_content=isinstance(value, RawStructuredToolResult),
+            producer=producer,
         )
 
     def unwrap(self) -> ToolResult:
@@ -251,18 +268,20 @@ class CacheablePromptResult(FastMCPBaseModel):
     messages: list[CacheableMessage]
     description: str | None = None
     meta: dict[str, Any] | None = None
+    producer: str | None = None
 
     def get_size(self) -> int:
         return len(self.model_dump_json())
 
     @classmethod
-    def wrap(cls, value: PromptResult) -> Self:
+    def wrap(cls, value: PromptResult, producer: str | None = None) -> Self:
         return cls(
             messages=[
                 CacheableMessage(role=m.role, content=m.content) for m in value.messages
             ],
             description=value.description,
             meta=value.meta,
+            producer=producer,
         )
 
     def unwrap(self) -> PromptResult:
@@ -552,9 +571,9 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        if (
-            cached_value := await self._call_tool_cache.get(key=cache_key)
-        ) and await _tool_is_available(context):
+        producer = await _tool_producer(context)
+        cached_value = await self._call_tool_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         tool_result: ToolResult = await call_next(context)
@@ -585,7 +604,7 @@ class ResponseCachingMiddleware(Middleware):
             return tool_result
 
         cacheable_tool_result: CacheableToolResult = CacheableToolResult.wrap(
-            value=tool_result
+            value=tool_result, producer=producer
         )
 
         await self._call_tool_cache.put(
@@ -621,11 +640,9 @@ class ResponseCachingMiddleware(Middleware):
         cache_key: str = _make_read_resource_cache_key(
             msg=context.message, auth_key=_get_auth_partition_key()
         )
-        cached_value: CacheableResourceResult | None
-
-        if (
-            cached_value := await self._read_resource_cache.get(key=cache_key)
-        ) and await _resource_is_available(context):
+        producer = await _resource_producer(context)
+        cached_value = await self._read_resource_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         value: ResourceResult = await call_next(context)
@@ -637,7 +654,7 @@ class ResponseCachingMiddleware(Middleware):
         if isinstance(value, InputRequiredResourceResult):
             return value
 
-        cached_value = CacheableResourceResult.wrap(value)
+        cached_value = CacheableResourceResult.wrap(value, producer=producer)
 
         await self._read_resource_cache.put(
             key=cache_key,
@@ -665,9 +682,9 @@ class ResponseCachingMiddleware(Middleware):
             msg=context.message, auth_key=_get_auth_partition_key()
         )
 
-        if (
-            cached_value := await self._get_prompt_cache.get(key=cache_key)
-        ) and await _prompt_is_available(context):
+        producer = await _prompt_producer(context)
+        cached_value = await self._get_prompt_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         value: PromptResult = await call_next(context)
@@ -679,7 +696,7 @@ class ResponseCachingMiddleware(Middleware):
         if isinstance(value, InputRequiredPromptResult):
             return value
 
-        cached_value = CacheablePromptResult.wrap(value)
+        cached_value = CacheablePromptResult.wrap(value, producer=producer)
 
         await self._get_prompt_cache.put(
             key=cache_key,
