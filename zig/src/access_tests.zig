@@ -197,7 +197,7 @@ pub fn Served(comptime Server: type) type {
             });
             if (name) |n| try headers.append(a, .{ .name = "mcp-name", .value = n.string });
             const body = try json.Stringify.valueAlloc(a, .{ .jsonrpc = "2.0", .id = 1, .method = method, .params = json.Value{ .object = params } }, .{});
-            const response = try s.http.fetcher().fetch(testing.io, a, .{ .method = .POST, .url = s.url, .headers = headers.items, .body = body, .timeout = .fromSeconds(30) });
+            const response = try s.http.fetcher().fetch(a, testing.io, .{ .method = .POST, .url = s.url, .headers = headers.items, .body = body, .timeout = .fromSeconds(30) });
             return (try json.parseFromSliceLeaky(json.Value, a, response.body, .{})).object;
         }
     };

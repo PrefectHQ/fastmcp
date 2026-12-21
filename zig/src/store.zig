@@ -11,7 +11,7 @@ const eql = std.mem.eql;
 /// given. Type-erased, like `std.mem.Allocator`: make one with
 /// `Store.of(&backend)`, where the backend's type has
 ///
-/// - `get(self, io, arena, collection, key) Store.Error!?[]const u8`
+/// - `get(self, arena, io, collection, key) Store.Error!?[]const u8`
 /// - `put(self, io, collection, key, value, Store.Put) Store.Error!bool`
 /// - `delete(self, io, collection, key) Store.Error!bool`
 ///
@@ -47,7 +47,7 @@ pub const Store = struct {
     };
 
     const VTable = struct {
-        get: *const fn (*anyopaque, Io, Allocator, []const u8, []const u8) Error!?[]const u8,
+        get: *const fn (*anyopaque, Allocator, Io, []const u8, []const u8) Error!?[]const u8,
         put: *const fn (*anyopaque, Io, []const u8, []const u8, []const u8, Put) Error!bool,
         delete: *const fn (*anyopaque, Io, []const u8, []const u8) Error!bool,
     };
@@ -55,8 +55,8 @@ pub const Store = struct {
     pub fn of(ptr: anytype) Store {
         const P = @TypeOf(ptr);
         const Calls = struct {
-            fn get(p: *anyopaque, io: Io, arena: Allocator, collection: []const u8, key: []const u8) Error!?[]const u8 {
-                return @as(P, @ptrCast(@alignCast(p))).get(io, arena, collection, key);
+            fn get(p: *anyopaque, arena: Allocator, io: Io, collection: []const u8, key: []const u8) Error!?[]const u8 {
+                return @as(P, @ptrCast(@alignCast(p))).get(arena, io, collection, key);
             }
             fn put(p: *anyopaque, io: Io, collection: []const u8, key: []const u8, value: []const u8, options: Put) Error!bool {
                 return @as(P, @ptrCast(@alignCast(p))).put(io, collection, key, value, options);
@@ -69,8 +69,8 @@ pub const Store = struct {
     }
 
     /// The live value, as JSON text in `arena`, or null.
-    pub fn get(s: Store, io: Io, arena: Allocator, collection: []const u8, key: []const u8) Error!?[]const u8 {
-        return s.vtable.get(s.ptr, io, arena, collection, key);
+    pub fn get(s: Store, arena: Allocator, io: Io, collection: []const u8, key: []const u8) Error!?[]const u8 {
+        return s.vtable.get(s.ptr, arena, io, collection, key);
     }
 
     /// Stores `value`, the text of a JSON object, over whatever is there.
@@ -145,7 +145,7 @@ pub const Memory = struct {
         return .of(m);
     }
 
-    pub fn get(m: *Memory, io: Io, arena: Allocator, collection: []const u8, key: []const u8) Store.Error!?[]const u8 {
+    pub fn get(m: *Memory, arena: Allocator, io: Io, collection: []const u8, key: []const u8) Store.Error!?[]const u8 {
         try m.mutex.lock(io);
         defer m.mutex.unlock(io);
         const entry = m.find(io, .{ .collection = collection, .key = key }) orelse return null;
@@ -256,7 +256,7 @@ test "a full store forgets what was written longest ago" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     for ([_][]const u8{ "a", "b", "c", "d" }, [_]bool{ true, false, true, true }) |key, there|
-        try testing.expectEqual(there, try store.get(io, arena.allocator(), "x", key) != null);
+        try testing.expectEqual(there, try store.get(arena.allocator(), io, "x", key) != null);
 }
 
 test "values nobody asks for again do not pile up" {

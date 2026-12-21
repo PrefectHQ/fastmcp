@@ -337,7 +337,7 @@ test "a replica that changed while it ran is on its own" {
 /// Answers with nonsense, or fails.
 const Broken = struct {
     nonsense: bool,
-    pub fn get(b: *Broken, _: std.Io, _: std.mem.Allocator, _: []const u8, _: []const u8) fastmcp.Store.Error!?[]const u8 {
+    pub fn get(b: *Broken, _: std.mem.Allocator, _: std.Io, _: []const u8, _: []const u8) fastmcp.Store.Error!?[]const u8 {
         return if (b.nonsense) "{\"surprise\":1}" else error.StoreFailed;
     }
     pub fn put(_: *Broken, _: std.Io, _: []const u8, _: []const u8, _: []const u8, _: fastmcp.Store.Put) fastmcp.Store.Error!bool {

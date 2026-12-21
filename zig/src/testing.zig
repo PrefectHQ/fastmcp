@@ -110,7 +110,7 @@ pub fn checkStore(io: Io, gpa: Allocator, store: Store) !void {
     const expect = struct {
         /// The same JSON, however it is spelled.
         fn holds(s: Store, i: Io, a: Allocator, collection: []const u8, key: []const u8, want: ?[]const u8) !void {
-            const got = try s.get(i, a, collection, key);
+            const got = try s.get(a, i, collection, key);
             if (want == null or got == null) return t.expect(want == null and got == null);
             const parsed = try json.parseFromSliceLeaky(json.Value, a, got.?, .{});
             try t.expectEqualStrings(want.?, try json.Stringify.valueAlloc(a, parsed, .{}));
@@ -126,7 +126,7 @@ pub fn checkStore(io: Io, gpa: Allocator, store: Store) !void {
     try expect(store, io, arena, one, "k", "{\"n\":2}");
 
     // What is read is a copy.
-    const read = try arena.dupe(u8, (try store.get(io, arena, one, "k")).?);
+    const read = try arena.dupe(u8, (try store.get(arena, io, one, "k")).?);
     @memset(read, 'x');
     try expect(store, io, arena, one, "k", "{\"n\":2}");
 

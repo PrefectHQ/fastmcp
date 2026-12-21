@@ -197,7 +197,7 @@ pub const ResponseCache = struct {
 
     /// The answer under `key`. A store that fails is one without an answer.
     fn read(c: *ResponseCache, comptime of: Cached, ctx: *Context, key: []const u8) (Allocator.Error || Io.Cancelable)!?mw.Reply(of.op()) {
-        const text = c.backend().get(ctx.io, ctx.arena, comptime of.op().method(), key) catch |err| switch (err) {
+        const text = c.backend().get(ctx.arena, ctx.io, comptime of.op().method(), key) catch |err| switch (err) {
             error.OutOfMemory, error.Canceled => |e| return e,
             else => {
                 log.warn("the response cache could not read, so it is passed over: {s}", .{@errorName(err)});
