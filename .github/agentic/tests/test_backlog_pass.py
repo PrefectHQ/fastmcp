@@ -709,3 +709,25 @@ def test_a_note_naming_the_company_is_still_held():
         NOW,
     )
     assert plans[0]["held"] == "the public note is empty, too long or not plain"
+
+
+def test_a_huge_pull_request_gives_bounded_evidence():
+    # 12-20: a 1,257-file PR made every hourly backlog run fail on its file list.
+    pull = {"head": {"sha": "abc"}, "base": {"ref": "main"}, "changed_files": 1257}
+    files = [{"filename": f"go/{n}.go", "patch": "+x"} for n in range(100)]
+
+    def read(path):
+        if path.endswith("/pulls/7558"):
+            return pull
+        if "/pulls/7558/files" in path:
+            return files
+        return None
+
+    def pages(path):
+        if path.endswith("/files"):
+            raise AssertionError("the file list is read one page at a time")
+        return []
+
+    evidence = backlog.pull_evidence(read, pages, 7558)
+    assert len(evidence["files"]) == 60
+    assert evidence["files_left_out"] == 1197
