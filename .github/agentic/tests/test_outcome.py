@@ -297,3 +297,25 @@ def test_live_state_rewrites_stale_pull_request_advice():
 def test_live_state_drops_issues_closed_since_intake():
     review = {"bins": {"evidence": [{"issue_number": 9}]}}
     assert outcome_lines(review, [], live_from({9: {"state": "closed"}})) == []
+
+
+def test_an_unchanged_issue_still_labeled_for_triage_keeps_its_next_step():
+    # #7523: a skipped CVE request kept `needs:triage` with no next step, so the
+    # health check called the hand-off missing.
+    review = {
+        "bins": {
+            "unchanged": [
+                {
+                    "issue_number": 7523,
+                    "next_step": "Request CVE IDs on both advisories.",
+                },
+                {"issue_number": 8, "next_step": "Nothing to do."},
+            ]
+        }
+    }
+    labeled = {7523: [{"name": "needs:triage"}], 8: []}
+
+    def live(number):
+        return {"state": "open", "labels": labeled[number]}
+
+    assert next_steps(review, [], live) == {7523: "Request CVE IDs on both advisories."}

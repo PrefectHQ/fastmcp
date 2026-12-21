@@ -34,6 +34,7 @@ from prefect.states import Crashed
 from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict, Field
 
+from flows.digest import record_next_step
 from flows.github import (
     CONFIG_VARIABLE,
     MAINTAINER_ASSOCIATIONS,
@@ -1117,11 +1118,22 @@ PRIORITY = {
 # A repair re-run that comes back flagged again needs a person, not a loop: try
 # once per issue revision and verdict code.
 MAX_REPAIR_TRIES = 1
+REPAIR_TRIED = "repair re-run already tried on this code"
+# The next step once that re-run is spent: no longer a broken record waiting on
+# triage, but a disagreement a maintainer settles.
+HANDED_OVER = (
+    "needs a maintainer: the reviewer still disputes triage's record after a re-run"
+)
 
 # Follow-through runs for one revision of one issue. Intake retries a failed issue
 # up to three times itself; past that the failure alert has fired, and the next
 # change to the issue starts over.
 MAX_TRIES = 3
+
+
+def spent_repairs(held: list[dict]) -> list[int]:
+    """Issues whose one repair re-run on this code came back flagged again."""
+    return [item["issue_number"] for item in held if item["held"] == REPAIR_TRIED]
 
 
 def verdict_code(runtime: dict) -> str:
@@ -1201,7 +1213,7 @@ def plan(
             continue
         attempt = tries(number, revision, why == REPAIR)
         if why == REPAIR and attempt >= MAX_REPAIR_TRIES:
-            held.append({**item, "held": "repair re-run already tried on this code"})
+            held.append({**item, "held": REPAIR_TRIED})
             continue
         if attempt >= MAX_TRIES:
             held.append({**item, "held": f"{attempt} runs on this revision failed"})
@@ -1528,6 +1540,8 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
         attempts(deployment_id, pinned["runtime"]),
         needs_repair,
     )
+    for number in spent_repairs(found["held"]):
+        record_next_step(context.flow_run.id, number, HANDED_OVER)
     started = []
     for item in found["dispatch"]:
         run_id = dispatch(deployment_id, pinned, item)
