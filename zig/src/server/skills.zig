@@ -64,7 +64,7 @@ pub fn Skills(comptime Core: type, comptime declared: type) type {
                 else
                     log.warn("{s} is on {d} servers, so it is not offered as a skill", .{ one[1].info.uri, one[0] });
             }
-            std.mem.sort(components.Resource, out.items, {}, struct {
+            std.mem.sortUnstable(components.Resource, out.items, {}, struct {
                 fn less(_: void, a: components.Resource, b: components.Resource) bool {
                     return std.mem.lessThan(u8, a.info.uri, b.info.uri);
                 }

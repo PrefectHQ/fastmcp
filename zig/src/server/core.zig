@@ -255,12 +255,13 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
         /// The app's methods and skills.
         fn ofApp(h: *Self, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
             const table = methodComponents(kind);
-            var out: std.ArrayList(Component(kind)) = try .initCapacity(ctx.arena, table.len);
-            for (table) |item| {
+            var out: std.ArrayList(Component(kind)) = .empty;
+            if (only == null) try out.ensureTotalCapacityPrecise(ctx.arena, table.len);
+            for (table) |*item| {
                 if (only) |id| if (!try item.answers(ctx.arena, id)) continue;
-                var bound = item;
+                const bound = try out.addOne(ctx.arena);
+                bound.* = item.*;
                 bound.handler.ptr = h;
-                out.appendAssumeCapacity(bound);
             }
             if (kind != .resource or !has_skills) return out.items;
             const files = try h.catalog(ctx);
@@ -470,13 +471,14 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
         /// first, each once; with `spec_` only the highest that fits. And
         /// whether there is `any`, shown or not.
         fn answering(h: *Self, comptime kind: Kind, ctx: *Context, id: []const u8, spec_: ?Version.Range) anyerror!struct { any: bool, shown: []const Component(kind) } {
-            var fitting: std.ArrayList(Component(kind)) = .empty;
-            for (try h.everything(kind, ctx, id)) |item| {
+            // Pointers, for `std.mem.sort` keeps 512 items on its stack.
+            var fitting: std.ArrayList(*const Component(kind)) = .empty;
+            for (try h.everything(kind, ctx, id)) |*item| {
                 if (spec_) |s| if (!s.matches(item.version, true)) continue;
                 if (try item.answers(ctx.arena, id)) try fitting.append(ctx.arena, item);
             }
-            std.mem.sort(Component(kind), fitting.items, {}, struct {
-                fn higher(_: void, a: Component(kind), b: Component(kind)) bool {
+            std.mem.sort(*const Component(kind), fitting.items, {}, struct {
+                fn higher(_: void, a: *const Component(kind), b: *const Component(kind)) bool {
                     return Version.orderStable(a.version, b.version) == .gt;
                 }
             }.higher);
@@ -491,7 +493,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
                     // Of one that is turned off, another source may have
                     // its own. One that is kept from the caller is not
                     // made up for: they must not take another for it.
-                    const item = &fitting.items[i];
+                    const item = fitting.items[i];
                     if (try shows(ctx, item)) try shown.append(ctx.arena, item.*) else if (!item.refused) continue;
                     settled = true;
                 }
