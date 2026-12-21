@@ -496,9 +496,10 @@ class EventsExtension(ServerExtension):
                 data={"kind": "event"},
             )
         arguments = arguments or {}
-        schema = registration.input_schema
-        if headers and schema is not None:
-            rejection = validate_mcp_param_headers(schema, arguments, headers)
+        if headers:
+            rejection = validate_mcp_param_headers(
+                registration.input_schema, arguments, headers
+            )
             if rejection is not None:
                 raise MCPError(code=HEADER_MISMATCH, message=rejection.message)
         return registration, arguments
