@@ -7,7 +7,7 @@ const json = std.json;
 const Allocator = std.mem.Allocator;
 const mcp = @import("mcp");
 const components = @import("components.zig");
-const Context = @import("root.zig").Context;
+const Context = @import("Context.zig");
 const log = std.log.scoped(.fastmcp);
 
 /// The component a check is about.

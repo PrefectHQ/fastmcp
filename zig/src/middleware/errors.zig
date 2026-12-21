@@ -5,7 +5,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
 const mw = @import("../middleware.zig");
-const Context = @import("../root.zig").Context;
+const Context = @import("../Context.zig");
 const Sink = @import("log.zig").Sink;
 
 /// Whether `err` says how the message went. Running out of memory, being

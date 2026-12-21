@@ -11,7 +11,7 @@ const components = @import("../components.zig");
 const wire = @import("../wire.zig");
 const Store = @import("../store.zig").Store;
 const Memory = @import("../store.zig").Memory;
-const Context = @import("../root.zig").Context;
+const Context = @import("../Context.zig");
 const ClientOf = @import("limits.zig").ClientOf;
 const log = std.log.scoped(.fastmcp);
 

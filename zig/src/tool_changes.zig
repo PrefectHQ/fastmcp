@@ -10,8 +10,7 @@ const mcp = @import("mcp");
 const schema = mcp.schema;
 const components = @import("components.zig");
 const Version = @import("Version.zig");
-const root = @import("root.zig");
-const Context = root.Context;
+const Context = @import("Context.zig");
 const Handler = components.Handler(.tool);
 const log = std.log.scoped(.fastmcp);
 

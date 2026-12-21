@@ -1,0 +1,61 @@
+//! What the app's methods take and return.
+
+const Context = @import("Context.zig");
+const Catalog = @import("catalog.zig").Catalog;
+
+/// What a method of `App` takes and returns.
+pub fn Signature(comptime App: type, comptime method: []const u8) type {
+    if (!@hasDecl(App, method)) @compileError(@typeName(App) ++ " has no pub method " ++ method);
+    const F = @TypeOf(@field(App, method));
+    const info = @typeInfo(F).@"fn";
+    var args_type: type = struct {};
+    var seen_args = false;
+    for (info.param_types) |P| {
+        const T = P orelse @compileError(method ++ ": generic parameters are not supported");
+        if (role(App, T) == .args) {
+            if (seen_args) @compileError(method ++ ": only one argument struct is allowed");
+            seen_args = true;
+            args_type = T;
+        }
+    }
+    const Ret = info.return_type orelse @compileError(method ++ ": generic return types are not supported");
+    const Res = switch (@typeInfo(Ret)) {
+        .error_union => |eu| eu.payload,
+        else => Ret,
+    };
+    const FinalArgs = args_type;
+    return struct {
+        pub const Args = FinalArgs;
+        pub const Return = Ret;
+        pub const Result = Res;
+    };
+}
+
+const Role = enum { app, context, args };
+
+pub fn role(comptime App: type, comptime P: type) Role {
+    if (P == *App or P == *const App) return .app;
+    if (P == *Context) return .context;
+    if (@typeInfo(P) == .@"struct") return .args;
+    @compileError("unsupported parameter type " ++ @typeName(P) ++ ": expected *App, *fastmcp.Context or an argument struct");
+}
+
+/// The subscription arguments of payload `T`: the second parameter of its
+/// `forSubscription`, or `void` when it has none.
+pub fn EventArgs(comptime T: type) type {
+    if (!@hasDecl(T, "forSubscription")) return void;
+    const info = @typeInfo(@TypeOf(T.forSubscription)).@"fn";
+    if (info.param_types.len != 2 or info.param_types[0] != T or info.return_type != ?T or @typeInfo(info.param_types[1].?) != .@"struct")
+        @compileError(@typeName(T) ++ ".forSubscription must be fn (" ++ @typeName(T) ++ ", args: struct {...}) ?" ++ @typeName(T));
+    return info.param_types[1].?;
+}
+
+pub fn checkLoader(comptime App: type, comptime name: []const u8) void {
+    if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .load_skills");
+    const info = @typeInfo(@TypeOf(@field(App, name))).@"fn";
+    const want = [_]type{ *App, *Context, *Catalog };
+    const ok = info.param_types.len == 3 and for (info.param_types, want) |P, W| {
+        if (P != W) break false;
+    } else true;
+    if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmcp.Context, *fastmcp.skills.Catalog) !void");
+}
