@@ -157,7 +157,7 @@ pub fn hasRoles(r: Check.Roles, claims: ?json.Value) bool {
 }
 
 /// `error.Refused`: a check refused in words of its own, which are in
-/// `ctx.failure` or the request's rejection.
+/// `ctx.call.trouble` or the request's rejection.
 pub const Refusal = error{ Refused, OutOfMemory, Canceled };
 
 /// Whether the client is one that checks do not apply to.
@@ -170,10 +170,10 @@ pub fn exempt(ctx: *const Context) bool {
 pub fn allows(checks: []const Check, ctx: *Context, subject: Subject) error{ OutOfMemory, Canceled }!bool {
     if (checks.len == 0 or exempt(ctx)) return true;
     // Nobody is told what a check had to say.
-    const failure = ctx.failure;
+    const trouble = ctx.call.trouble;
     const rejection = if (ctx.request) |req| req.rejection else null;
     defer {
-        ctx.failure = failure;
+        ctx.call.trouble = trouble;
         if (ctx.request) |req| req.rejection = rejection;
     }
     for (checks) |check| if (!(check.passes(ctx, subject) catch |err| switch (err) {

@@ -174,14 +174,13 @@ const Changed = struct {
                 return std.mem.lessThan(u8, a, b);
             }
         }.less);
-        ctx.invalid = null;
-        ctx.failure = try std.mem.concat(ctx.arena, u8, &.{ what, try std.mem.join(ctx.arena, ", ", names) });
+        ctx.call.trouble = .{ .failure = try std.mem.concat(ctx.arena, u8, &.{ what, try std.mem.join(ctx.arena, ", ", names) }) };
         return error.InvalidArguments;
     }
 
     /// Says what is wrong with an argument by the name the client gave it.
     fn renameProblem(c: *const Changed, ctx: *Context) Allocator.Error!void {
-        const problem = ctx.invalid orelse return;
+        const problem = ctx.call.trouble.invalid orelse return;
         if (problem.path.len == 0) return;
         const end = std.mem.indexOfScalarPos(u8, problem.path, 1, '/') orelse problem.path.len;
         for (c.visible) |a| if (eql(u8, problem.path[1..end], try escape(ctx.arena, a.old))) {

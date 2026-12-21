@@ -110,45 +110,63 @@ pub const Context = struct {
     /// in middleware around a notification.
     request: ?*mcp.Request,
     /// The background task this tool runs as, if any.
-    task: ?*mcp.tasks.Context = null,
-    /// Where change notifications go (`notifyResourceUpdated`).
-    hub: ?*mcp.hub.Hub = null,
-    /// The server this runs in, which may be a mounted one.
-    here: ?*const providers.Here = null,
+    task: ?*mcp.tasks.Context,
     /// Everything allocated here lives until the response is written (in
     /// a task: until its result is stored).
     arena: Allocator,
     io: Io,
-    /// Set by `fail`; the message the client sees.
-    failure: ?[]const u8 = null,
-    /// With `error.InvalidArguments`: which argument was wrong.
-    invalid: ?InvalidArguments = null,
-    /// Every elicitation answered so far in this call, across rounds:
-    /// read lazily from the sealed request state and this round's
-    /// `inputResponses`.
-    answers: ?json.ObjectMap = null,
-    /// What `elicit` asked for this round.
-    pending: ?schema.NamedInputRequest = null,
     /// The version of the component the client asked for, in the request's
     /// `_meta.fastmcp.version`. Null means the highest.
-    version: ?[]const u8 = null,
-    /// `version` is not what the client asked for but what
-    /// `middleware.Authorize` chose from those the caller may use.
-    pinned: bool = false,
-    /// With `error.Timeout`: that the tool ran past `ToolOptions.timeout_ms`.
-    overdue: ?[]const u8 = null,
-    /// Set once it has.
-    late: std.atomic.Value(bool) = .init(false),
-    /// What was running when an error came up.
-    blame: ?Blame = null,
-    /// Runs tools in the background: that of the server the client talks
-    /// to, also for the tools of a mounted one.
-    tasks: ?*mcp.tasks.Manager = null,
-    /// Set while a server takes stock of what it and those mounted on it
-    /// have, whoever may see it.
-    census: bool = false,
-    /// What `.load_skills` gave, once it ran for this request.
-    loaded: std.ArrayList(Loaded) = .empty,
+    version: ?[]const u8,
+    /// For fastmcp itself: where the request is on its way. What sends it
+    /// on, into a mounted server say, does so with a changed copy of the
+    /// context, so there is nothing to put back afterwards.
+    at: At,
+    /// For fastmcp itself: what all copies of the context share.
+    call: *Call,
+
+    pub const At = struct {
+        /// The server this runs in, which may be a mounted one.
+        here: *const providers.Here,
+        /// `version` is not what the client asked for but what
+        /// `middleware.Authorize` chose from those the caller may use.
+        pinned: bool = false,
+        /// A server takes stock of what it and those mounted on it have,
+        /// whoever may see it.
+        census: bool = false,
+    };
+
+    pub const Call = struct {
+        /// Where the client that is answered listens for changes. Null with
+        /// `.subscriptions = false`.
+        hub: ?*mcp.hub.Hub,
+        /// Runs tools in the background: that of the server the client
+        /// talks to, also for the tools of a mounted one.
+        tasks: ?*mcp.tasks.Manager,
+        trouble: Trouble = .{},
+        /// Every elicitation answered so far in this call, across rounds:
+        /// read lazily from the sealed request state and this round's
+        /// `inputResponses`.
+        answers: ?json.ObjectMap = null,
+        /// Set once a tool ran past its `ToolOptions.timeout_ms`.
+        late: std.atomic.Value(bool) = .init(false),
+        /// What `.load_skills` gave, once it ran for this request.
+        loaded: std.ArrayList(Loaded) = .empty,
+    };
+
+    /// What goes with an error. A retry starts with none.
+    pub const Trouble = struct {
+        /// Set by `fail`; the message the client sees.
+        failure: ?[]const u8 = null,
+        /// With `error.InvalidArguments`: which argument was wrong.
+        invalid: ?InvalidArguments = null,
+        /// With `error.InputRequired`: what `elicit` asked for this round.
+        pending: ?schema.NamedInputRequest = null,
+        /// With `error.Timeout`: that the tool ran too long.
+        overdue: ?[]const u8 = null,
+        /// What was running when the error came up.
+        blame: ?Blame = null,
+    };
 
     const Loaded = struct { core: *const anyopaque, catalog: *const skills.Catalog };
 
@@ -158,6 +176,20 @@ pub const Context = struct {
         /// Whether the client is told no more than that.
         masked: bool,
     };
+
+    /// The same call, asking for `version` in the server `here`.
+    fn enter(ctx: *const Context, here: *const providers.Here, version: ?[]const u8) Context {
+        var inner = ctx.*;
+        inner.version = version;
+        inner.at = .{ .here = here, .census = ctx.at.census };
+        return inner;
+    }
+
+    fn takingStock(ctx: *const Context) Context {
+        var inner = ctx.*;
+        inner.at.census = true;
+        return inner;
+    }
 
     /// The value of HTTP request header `name` (case-insensitive), or null
     /// on stdio and when absent. Borrowed for the request.
@@ -179,7 +211,7 @@ pub const Context = struct {
     /// resource or prompt it is a JSON-RPC error carrying the message.
     /// `return ctx.fail("no space for {s}", .{project});`
     pub fn fail(ctx: *Context, comptime fmt: []const u8, args: anytype) error{ ToolFailed, OutOfMemory } {
-        ctx.failure = try std.fmt.allocPrint(ctx.arena, fmt, args);
+        ctx.call.trouble.failure = try std.fmt.allocPrint(ctx.arena, fmt, args);
         return error.ToolFailed;
     }
 
@@ -187,7 +219,7 @@ pub const Context = struct {
     /// `fail` or `reject` when there is one, else the error's name.
     pub fn errorMessage(ctx: *const Context, err: anyerror) []const u8 {
         switch (err) {
-            error.ToolFailed, error.InvalidArguments => if (ctx.failure) |text| return text,
+            error.ToolFailed, error.InvalidArguments => if (ctx.call.trouble.failure) |text| return text,
             error.Rejected => if (ctx.request) |req| if (req.rejection) |r| return r.message,
             else => {},
         }
@@ -226,7 +258,7 @@ pub const Context = struct {
     /// Whether the client cancelled this request (or task, or its TTL ran
     /// out), or the tool is past its `timeout_ms`.
     pub fn cancelled(ctx: *const Context) bool {
-        if (ctx.late.load(.acquire)) return true;
+        if (ctx.call.late.load(.acquire)) return true;
         if (ctx.task) |t| return t.cancelled();
         const req = ctx.request orelse return false;
         return req.cancelled();
@@ -267,9 +299,9 @@ pub const Context = struct {
     /// Says what is wrong with a tool's arguments, beside
     /// `error.InvalidArguments`.
     pub fn invalidArguments(ctx: *Context, what: InvalidArguments) Allocator.Error!void {
-        ctx.invalid = what;
+        ctx.call.trouble.invalid = what;
         const colon = if (what.path.len > 0) ": " else "";
-        ctx.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}{s}{s}", .{ what.tool, what.path, colon, what.message });
+        ctx.call.trouble.failure = try ctx.print("Input validation error: Invalid arguments for tool {s}: {s}{s}{s}", .{ what.tool, what.path, colon, what.message });
     }
 
     /// `arguments` read as `input_schema` has them (`"3"` for an integer is
@@ -291,10 +323,10 @@ pub const Context = struct {
     }
 
     fn publish(ctx: *Context, change: mcp.hub.Change) Allocator.Error!void {
-        if (ctx.here) |here| if (change == .resource_updated) here.news.update(ctx.io) else return here.news.publish(ctx.io, change);
-        if (ctx.request) |req| return req.publish(change);
-        const hub = ctx.hub orelse return;
-        return hub.publish(ctx.io, change);
+        const news = ctx.at.here.news;
+        if (change != .resource_updated) return news.publish(ctx.io, change);
+        news.update(ctx.io);
+        if (ctx.call.hub) |hub| try hub.publish(ctx.io, change);
     }
 
     /// The user's answer to an elicitation: the form's values, or that
@@ -345,7 +377,7 @@ pub const Context = struct {
         }
         const answers = try ctx.gathered();
         const raw = answers.get(key) orelse {
-            ctx.pending = .{ .key = key, .request = .{ .form = .{
+            ctx.call.trouble.pending = .{ .key = key, .request = .{ .form = .{
                 .message = message,
                 .requestedSchema = .{ .raw = comptime zschema.schemaOf(T, form_options) },
             } } };
@@ -382,7 +414,7 @@ pub const Context = struct {
 
     /// `answers`, read on first use.
     fn gathered(ctx: *Context) !*json.ObjectMap {
-        if (ctx.answers == null) {
+        if (ctx.call.answers == null) {
             var map: json.ObjectMap = .empty;
             const req = ctx.request.?;
             if (req.request_state) |state| if (answersOf(ctx.arena, state)) |carried| {
@@ -393,9 +425,9 @@ pub const Context = struct {
                 var it = fresh.iterator();
                 while (it.next()) |e| try map.put(ctx.arena, e.key_ptr.*, e.value_ptr.*);
             }
-            ctx.answers = map;
+            ctx.call.answers = map;
         }
-        return &ctx.answers.?;
+        return &ctx.call.answers.?;
     }
 
     /// The field of the request state fastmcp writes; state a tool minted
@@ -412,7 +444,7 @@ pub const Context = struct {
     /// The `input_required` result for what `elicit` asked, carrying every
     /// answer so far.
     fn inputRequired(ctx: *Context) !?schema.InputRequiredResult {
-        const pending = ctx.pending orelse return null;
+        const pending = ctx.call.trouble.pending orelse return null;
         const answers = try ctx.gathered();
         var state: json.ObjectMap = .empty;
         try state.put(ctx.arena, answers_field, .{ .object = answers.* });
@@ -1247,15 +1279,40 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 _ = h.news.changes.fetchAdd(1, .release);
             }
 
-            fn context(h: *Core, req: *mcp.Request) Context {
-                return .{
-                    .request = req,
-                    .arena = req.arena,
-                    .io = req.io,
-                    .here = &h.here,
-                    .tasks = h.tasks,
-                    .version = requestedVersion(req),
+            fn context(h: *Core, req: *mcp.Request) Allocator.Error!*Context {
+                return h.begin(.{ .request = req });
+            }
+
+            /// The context of whatever the server is asked to do; there is
+            /// no other way to one.
+            fn begin(h: *Core, what: union(enum) {
+                request: *mcp.Request,
+                notification: mcp.Notification,
+                task: struct { *mcp.tasks.Context, TaskJob },
+            }) Allocator.Error!*Context {
+                const arena, const io = switch (what) {
+                    .task => |t| .{ t[0].arena, t[0].io },
+                    inline else => |message| .{ message.arena, message.io },
                 };
+                const both = try arena.create(struct { ctx: Context, call: Context.Call });
+                both.call = .{
+                    .hub = switch (what) {
+                        .request => |req| req.hub,
+                        .notification => h.news.hub,
+                        .task => |t| t[1].hub,
+                    },
+                    .tasks = if (what == .request) h.tasks else null,
+                };
+                both.ctx = .{
+                    .request = if (what == .request) what.request else null,
+                    .task = if (what == .task) what.task[0] else null,
+                    .arena = arena,
+                    .io = io,
+                    .version = if (what == .request) requestedVersion(what.request) else null,
+                    .at = .{ .here = &h.here },
+                    .call = &both.call,
+                };
+                return &both.ctx;
             }
 
             fn requestedVersion(req: *const mcp.Request) ?[]const u8 {
@@ -1311,7 +1368,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             else => {},
                         }
                         log.warn("the " ++ @tagName(kind) ++ "s of provider {d} failed, so they are left out: {s}", .{ i, ctx.errorMessage(err) });
-                        ctx.failure = null;
+                        ctx.call.trouble = .{};
                         if (ctx.request) |req| req.rejection = null;
                         continue;
                     });
@@ -1327,7 +1384,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
                 pub fn listComponents(g: Guarded, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
                     const found = try ctx.arena.dupe(Component(kind), try g.core.gathered(kind, ctx, only));
-                    if (!ctx.census) for (found) |*item| {
+                    if (!ctx.at.census) for (found) |*item| {
                         if (!try access.allows(item.auth, ctx, .of(item))) item.refused = true;
                     };
                     return found;
@@ -1385,18 +1442,17 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 core: *Core,
 
                 pub fn listComponents(m: *const Mounted, comptime kind: Kind, ctx: *Context, only: ?[]const u8) anyerror![]const Component(kind) {
-                    const above = ctx.here;
-                    ctx.here = &m.core.here;
-                    defer ctx.here = above;
+                    var inner = ctx.enter(&m.core.here, ctx.version);
+                    inner.at.pinned = ctx.at.pinned;
                     const found = if (only) |id|
-                        (try m.core.answering(kind, ctx, id, null)).shown
-                    else if (ctx.census)
-                        try ServeList(kind).serve(m.core, ctx, {})
+                        (try m.core.answering(kind, &inner, id, null)).shown
+                    else if (ctx.at.census)
+                        try ServeList(kind).serve(m.core, &inner, {})
                     else
-                        try m.core.through(listOp(kind), ServeList(kind).serve, ctx, {});
+                        try m.core.through(listOp(kind), ServeList(kind).serve, &inner, {});
                     const out = try ctx.arena.dupe(Component(kind), found);
                     for (out) |*item| {
-                        if (kind == .resource and only != null and item.skill != null and !try m.core.mayRead(ctx, item)) item.skill = null;
+                        if (kind == .resource and only != null and item.skill != null and !try m.core.mayRead(&inner, item)) item.skill = null;
                         try m.wrap(kind, ctx.arena, item);
                     }
                     return out;
@@ -1440,21 +1496,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                                 .resource => params.uri = call.id,
                                 .template => {},
                             }
-                            const asked = ctx.version;
-                            const pinned = ctx.pinned;
-                            const above = ctx.here;
-                            ctx.version = call.version;
-                            ctx.pinned = false;
-                            ctx.here = &call.core.here;
-                            defer {
-                                ctx.version = asked;
-                                ctx.pinned = pinned;
-                                ctx.here = above;
-                            }
+                            var inner = ctx.enter(&call.core.here, call.version);
                             return switch (kind) {
-                                .tool => call.core.through(.call_tool, serveTool, ctx, params),
-                                .resource, .template => call.core.through(.read_resource, serveResource, ctx, params),
-                                .prompt => call.core.through(.get_prompt, servePrompt, ctx, params),
+                                .tool => call.core.through(.call_tool, serveTool, &inner, params),
+                                .resource, .template => call.core.through(.read_resource, serveResource, &inner, params),
+                                .prompt => call.core.through(.get_prompt, servePrompt, &inner, params),
                             };
                         }
                     };
@@ -1477,7 +1523,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             };
 
             fn shows(ctx: *Context, item: anytype) !bool {
-                return ctx.census or item.enabled and !item.refused and try access.allows(item.auth, ctx, .of(item));
+                return ctx.at.census or item.enabled and !item.refused and try access.allows(item.auth, ctx, .of(item));
             }
 
             fn Found(comptime kind: Kind) type {
@@ -1551,8 +1597,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             /// One page of a list, as clients are told it.
             fn list(h: *Core, comptime kind: Kind, req: *mcp.Request, params: schema.ListParams) !struct { []const kind.Info(), ?[]const u8 } {
-                var ctx = h.context(req);
-                const found = h.through(listOp(kind), ServeList(kind).serve, &ctx, {}) catch |err| return protocolFailure(req, &ctx, "Error listing " ++ @tagName(kind) ++ "s", err);
+                const ctx = try h.context(req);
+                const found = h.through(listOp(kind), ServeList(kind).serve, ctx, {}) catch |err| return protocolFailure(req, ctx, "Error listing " ++ @tagName(kind) ++ "s", err);
                 return pageOf(kind.Info(), req, try components.listed(kind, req.arena, found), params);
             }
 
@@ -1568,8 +1614,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// Remembers what was running, for the client's error message.
             /// Of nested servers, the innermost.
             fn blame(ctx: *Context, comptime doing: []const u8, id: []const u8) Allocator.Error!void {
-                if (ctx.blame != null) return;
-                ctx.blame = .{ .text = try ctx.print("Error " ++ doing ++ " '{s}'", .{id}), .masked = settings.mask_error_details };
+                if (ctx.call.trouble.blame != null) return;
+                ctx.call.trouble.blame = .{ .text = try ctx.print("Error " ++ doing ++ " '{s}'", .{id}), .masked = settings.mask_error_details };
             }
 
             fn noResource(_: *Core, ctx: *Context, uri: []const u8) error{ Rejected, OutOfMemory } {
@@ -1631,9 +1677,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         return error.Rejected;
                     }
                 };
-                var ctx = h.context(req);
+                const ctx = try h.context(req);
                 // The answer has been sent, so this only lets them see it.
-                _ = Chain.runOuter(h.middlewares(), &ctx, .{
+                _ = Chain.runOuter(h.middlewares(), ctx, .{
                     .method = req.method,
                     .params = .{ .other = req.params },
                 }, .{ .ptr = h, .runFn = Refused.run }) catch {};
@@ -1654,13 +1700,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         }
                     }
                 };
-                var ctx = h.context(req);
-                const reply = Chain.run(h.middlewares(), &ctx, .{
+                const ctx = try h.context(req);
+                const reply = Chain.run(h.middlewares(), ctx, .{
                     .method = req.method,
                     .params = @unionInit(middleware.AnyParams, @tagName(op), req.params),
                 }, .{ .ptr = next, .runFn = Terminal.run }) catch |err| {
                     if (req.answer != .pending) return;
-                    return protocolFailure(req, &ctx, null, err);
+                    return protocolFailure(req, ctx, null, err);
                 };
                 if (@as(?json.ObjectMap, @field(reply, @tagName(op)))) |object| return next.send(object);
                 if (req.answer == .pending) return next.run();
@@ -1673,8 +1719,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         return .notification;
                     }
                 };
-                var ctx: Context = .{ .request = null, .arena = notification.arena, .io = notification.io };
-                _ = try Chain.run(h.middlewares(), &ctx, .{
+                const ctx = try h.begin(.{ .notification = notification });
+                _ = try Chain.run(h.middlewares(), ctx, .{
                     .method = notification.method,
                     .params = .{ .notification = notification.params },
                 }, .{ .ptr = h, .runFn = Terminal.run });
@@ -1684,11 +1730,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// `.load_skills` adds for it.
             fn catalog(h: *Core, ctx: *Context) !*const skills.Catalog {
                 const name = settings.load_skills orelse return &h.skills;
-                for (ctx.loaded.items) |loaded| if (loaded.core == @as(*const anyopaque, h)) return loaded.catalog;
+                for (ctx.call.loaded.items) |loaded| if (loaded.core == @as(*const anyopaque, h)) return loaded.catalog;
                 const per_request = try ctx.arena.create(skills.Catalog);
                 per_request.* = try h.skills.copy(ctx.arena);
                 try @field(App, name)(h.app, ctx, per_request);
-                try ctx.loaded.append(ctx.arena, .{ .core = h, .catalog = per_request });
+                try ctx.call.loaded.append(ctx.arena, .{ .core = h, .catalog = per_request });
                 return per_request;
             }
 
@@ -1734,10 +1780,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             /// these move away is not offered. One that two servers have at
             /// one URI is left out, for either could answer.
             fn skillFiles(h: *Core, ctx: *Context) ![]const components.Resource {
-                ctx.census = true;
-                defer ctx.census = false;
+                var all = ctx.takingStock();
                 var count: std.array_hash_map.String(struct { usize, components.Resource }) = .empty;
-                for (try h.gathered(.resource, ctx, null)) |resource| {
+                for (try h.gathered(.resource, &all, null)) |resource| {
                     if ((resource.skill orelse continue).skill == null) continue;
                     const entry = try count.getOrPut(ctx.arena, resource.info.uri);
                     entry.value_ptr.* = .{ if (entry.found_existing) entry.value_ptr[0] + 1 else 1, resource };
@@ -1761,11 +1806,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             fn skillAt(h: *Core, ctx: *Context, uri: []const u8) !?Published {
                 var times: usize = 0;
                 const found = found: {
-                    ctx.census = true;
-                    defer ctx.census = false;
-                    const one = try components.highest(.resource, ctx.arena, try h.gathered(.resource, ctx, uri), uri, null) orelse return null;
+                    var all = ctx.takingStock();
+                    const one = try components.highest(.resource, ctx.arena, try h.gathered(.resource, &all, uri), uri, null) orelse return null;
                     if ((one.skill orelse return null).skill == null) return null;
-                    for (try h.gathered(.resource, ctx, null)) |resource| {
+                    for (try h.gathered(.resource, &all, null)) |resource| {
                         if (eql(u8, resource.info.uri, uri) and resource.skill != null) times += 1;
                     }
                     break :found one;
@@ -1775,8 +1819,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             // The Skills extension's methods (`mcp.skills.extension`).
             pub fn listSkills(h: *Core, req: *mcp.Request, params: schema.ListParams) !mcp.skills.ListSkillsResult {
-                var ctx = h.context(req);
-                const all = h.allSkills(&ctx) catch |err| return protocolFailure(req, &ctx, null, err);
+                const ctx = try h.context(req);
+                const all = h.allSkills(ctx) catch |err| return protocolFailure(req, ctx, null, err);
                 const some, const next = try pageOf(mcp.skills.Entry, req, all, params);
                 return .{ .skills = some, .nextCursor = next, .ttlMs = settings.cache_ttl_ms, .cacheScope = settings.cache_scope };
             }
@@ -1790,8 +1834,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn getSkill(h: *Core, req: *mcp.Request, params: mcp.skills.GetSkillParams) !mcp.skills.GetSkillResult {
-                var ctx = h.context(req);
-                const skill = h.skillAt(&ctx, params.uri) catch |err| return protocolFailure(req, &ctx, null, err);
+                const ctx = try h.context(req);
+                const skill = h.skillAt(ctx, params.uri) catch |err| return protocolFailure(req, ctx, null, err);
                 return .{
                     .skill = (skill orelse return req.reject(.invalid_params, try ctx.print("Unknown skill URI: {s}", .{params.uri}))).entry,
                     .ttlMs = settings.cache_ttl_ms,
@@ -1800,8 +1844,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn readDirectory(h: *Core, req: *mcp.Request, params: mcp.skills.ReadDirectoryParams) !mcp.skills.ReadDirectoryResult {
-                var ctx = h.context(req);
-                const files = h.filesNear(&ctx, params.uri) catch |err| return protocolFailure(req, &ctx, null, err);
+                const ctx = try h.context(req);
+                const files = h.filesNear(ctx, params.uri) catch |err| return protocolFailure(req, ctx, null, err);
                 var children: std.ArrayList(schema.Resource) = .empty;
                 var dirs: std.array_hash_map.String(void) = .empty;
                 for (files) |file| {
@@ -1880,14 +1924,14 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                         } else try decodeArgs(Args, req, given, "Invalid arguments for event " ++ name);
                         const Poll = EventPoll(T);
                         if (comptime Signature(App, o.read).Args != Poll) @compileError("event reader " ++ o.read ++ " must take a fastmcp.EventPoll(" ++ @typeName(T) ++ ")");
-                        var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                        const ctx = try h.context(req);
                         const poll: Poll = .{
                             .arguments = args,
                             .cursor = cursor,
                             .max_age_ms = ectx.max_age_ms,
                             .max_events = ectx.max_events,
                         };
-                        const batch: EventBatch(T) = h.invoke(o.read, &ctx, poll) catch |err| return protocolFailure(req, &ctx, null, err);
+                        const batch: EventBatch(T) = h.invoke(o.read, ctx, poll) catch |err| return protocolFailure(req, ctx, null, err);
                         var occurrences: std.ArrayList(events.Occurrence) = .empty;
                         for (batch.events) |event| {
                             const data: T = if (comptime Args != void) T.forSubscription(event.data, args) orelse continue else event.data;
@@ -1912,10 +1956,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             fn runMethod(h: *Core, comptime method: []const u8, req: *mcp.Request) !schema.Json {
                 const sig = Signature(App, method);
-                var ctx: Context = .{ .request = req, .arena = req.arena, .io = req.io };
+                const ctx = try h.context(req);
                 const params: json.Value = .{ .object = req.params orelse .empty };
                 const args = try decodeArgs(sig.Args, req, params, "Invalid params");
-                const value = h.invoke(method, &ctx, args) catch |err| return protocolFailure(req, &ctx, null, err);
+                const value = h.invoke(method, ctx, args) catch |err| return protocolFailure(req, ctx, null, err);
                 const R = sig.Result;
                 if (R == schema.Json) return value;
                 if (R == void) return .{ .raw = "{}" };
@@ -1931,19 +1975,19 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             /// The tool itself, whatever middleware hides from the list.
             pub fn getTool(h: *Core, req: *mcp.Request, name: []const u8) !?schema.Tool {
-                var ctx = h.context(req);
-                return switch (h.find(.tool, &ctx, name, wanted(&ctx)) catch |err| return protocolFailure(req, &ctx, null, err)) {
+                const ctx = try h.context(req);
+                return switch (h.find(.tool, ctx, name, wanted(ctx)) catch |err| return protocolFailure(req, ctx, null, err)) {
                     .found => |tool| tool.info,
                     .hidden, .none => null,
                 };
             }
 
             pub fn callTool(h: *Core, req: *mcp.Request, params: schema.CallToolParams) !mcp.ToolOutcome {
-                var ctx = h.context(req);
-                return h.through(.call_tool, serveTool, &ctx, params) catch |err| {
+                const ctx = try h.context(req);
+                return h.through(.call_tool, serveTool, ctx, params) catch |err| {
                     if (err == error.InputRequired) if (try ctx.inputRequired()) |asked| return .{ .input_required = asked };
-                    try blame(&ctx, "calling tool", params.name);
-                    return .{ .complete = try failedTool(req.arena, &ctx, err) };
+                    try blame(ctx, "calling tool", params.name);
+                    return .{ .complete = try failedTool(req.arena, ctx, err) };
                 };
             }
 
@@ -1992,12 +2036,12 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     error.OutOfMemory => |e| return e,
                     error.Rejected => {
                         req.rejection = null;
-                        ctx.failure = "Invalid arguments for tool " ++ name ++ ": arguments do not match the tool's input schema";
+                        ctx.call.trouble.failure = "Invalid arguments for tool " ++ name ++ ": arguments do not match the tool's input schema";
                         return error.InvalidArguments;
                     },
                 };
                 if (mode != .forbidden) {
-                    if (ctx.tasks) |manager| if (mcp.tasks.declared(req.client_capabilities)) {
+                    if (ctx.call.tasks) |manager| if (mcp.tasks.declared(req.client_capabilities)) {
                         const job: TaskJob = .{ .core = h, .hub = req.hub };
                         return manager.start(req, params, .required, TaskRun(method, name).run, job);
                     };
@@ -2030,7 +2074,7 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 return struct {
                     fn run(job: TaskJob, task: *mcp.tasks.Context) !schema.CallToolResult {
                         const sig = Signature(App, method);
-                        var ctx: Context = .{ .request = null, .task = task, .hub = job.hub, .here = &job.core.here, .arena = task.arena, .io = task.io };
+                        const ctx = try job.core.begin(.{ .task = .{ task, job } });
                         var arguments = task.params.arguments orelse json.Value{ .object = .empty };
                         if (!settings.strict_input_validation) arguments = try arguments_mod.forType(sig.Args, task.arena, arguments);
                         const args: sig.Args = if (@typeInfo(sig.Args).@"struct".field_names.len == 0) .{} else mcp.json_decode.fromValue(
@@ -2042,11 +2086,11 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                             error.OutOfMemory => |e| return e,
                             else => return task.reject(.invalid_params, "Invalid arguments for tool " ++ name),
                         };
-                        const value = job.core.invoke(method, &ctx, args) catch |err| {
+                        const value = job.core.invoke(method, ctx, args) catch |err| {
                             const e: anyerror = err;
                             if (e == error.InputRequired) return task.reject(.internal_error, "a background task asks with ctx.elicit, which waits; it cannot stop for input");
-                            try blame(&ctx, "calling tool", name);
-                            return failedTool(task.arena, &ctx, e);
+                            try blame(ctx, "calling tool", name);
+                            return failedTool(task.arena, ctx, e);
                         };
                         return switch (try toolResult(sig.Result, task.arena, value)) {
                             .complete => |c| c,
@@ -2065,8 +2109,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     }
                 };
                 // A retry starts afresh.
-                ctx.late.store(false, .release);
-                ctx.overdue = null;
+                ctx.call.late.store(false, .release);
+                ctx.call.trouble = .{};
                 const limit: Io.Duration = .fromMilliseconds(limit_ms);
                 var buffer: [2]Race = undefined;
                 var race: Io.Select(Race) = .init(ctx.io, &buffer);
@@ -2077,12 +2121,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     .done => |result| return result,
                     .late => |slept| try slept,
                 }
-                ctx.late.store(true, .release);
+                ctx.call.late.store(true, .release);
                 race.cancelDiscard();
                 log.warn("tool {s} timed out after {d} ms", .{ name, limit_ms });
-                ctx.failure = null;
-                ctx.pending = null;
-                ctx.overdue = comptime std.fmt.comptimePrint("Tool '{s}' execution timed out after {d}s", .{ name, @as(f64, @floatFromInt(limit_ms)) / 1000 });
+                ctx.call.trouble = .{ .overdue = comptime std.fmt.comptimePrint("Tool '{s}' execution timed out after {d}s", .{ name, @as(f64, @floatFromInt(limit_ms)) / 1000 }) };
                 return error.Timeout;
             }
 
@@ -2116,13 +2158,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 const id = params.ref.object.get(if (prompt) "name" else "uri") orelse .null;
                 if (id != .string) return req.reject(.invalid_params, invalid);
 
-                var ctx = h.context(req);
+                const ctx = try h.context(req);
                 const none: schema.CompleteResult = .{ .completion = .{ .values = &.{} } };
-                const seen = if (prompt) try h.find(.prompt, &ctx, id.string, null) == .found else try h.seesTemplate(&ctx, id.string);
+                const seen = if (prompt) try h.find(.prompt, ctx, id.string, null) == .found else try h.seesTemplate(ctx, id.string);
                 if (!seen) return none;
 
                 const chosen = if (params.context) |c| c.arguments else null;
-                const answer = h.invoke(method, &ctx, .{
+                const answer = h.invoke(method, ctx, .{
                     .of = if (prompt) .{ .prompt = id.string } else .{ .resource = id.string },
                     .argument = params.argument.name,
                     .value = params.argument.value,
@@ -2169,8 +2211,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn readResource(h: *Core, req: *mcp.Request, params: schema.ReadResourceParams) !schema.ReadResourceResult {
-                var ctx = h.context(req);
-                return h.through(.read_resource, serveResource, &ctx, params) catch |err| return protocolFailure(req, &ctx, "Error reading resource", err);
+                const ctx = try h.context(req);
+                return h.through(.read_resource, serveResource, ctx, params) catch |err| return protocolFailure(req, ctx, "Error reading resource", err);
             }
 
             fn serveResource(h: *Core, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
@@ -2234,8 +2276,8 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             }
 
             pub fn getPrompt(h: *Core, req: *mcp.Request, params: schema.GetPromptParams) !schema.GetPromptResult {
-                var ctx = h.context(req);
-                return h.through(.get_prompt, servePrompt, &ctx, params) catch |err| return protocolFailure(req, &ctx, "Error rendering prompt", err);
+                const ctx = try h.context(req);
+                return h.through(.get_prompt, servePrompt, ctx, params) catch |err| return protocolFailure(req, ctx, "Error rendering prompt", err);
             }
 
             fn servePrompt(h: *Core, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
@@ -2384,11 +2426,11 @@ fn skillsOf(comptime value: anytype) []const Skill {
     }
 }
 
-/// What the client is told of `err`, with `ctx.blame` set.
+/// What the client is told of `err`, with `ctx.call.trouble.blame` set.
 fn failureMessage(arena: Allocator, ctx: *const Context, err: anyerror) Allocator.Error![]const u8 {
-    if (err == error.ToolFailed or err == error.InvalidArguments) if (ctx.failure) |text| return text;
-    const b = ctx.blame.?;
-    const why = if (err == error.Timeout) ctx.overdue orelse @errorName(err) else @errorName(err);
+    if (err == error.ToolFailed or err == error.InvalidArguments) if (ctx.call.trouble.failure) |text| return text;
+    const b = ctx.call.trouble.blame.?;
+    const why = if (err == error.Timeout) ctx.call.trouble.overdue orelse @errorName(err) else @errorName(err);
     return if (b.masked) b.text else std.fmt.allocPrint(arena, "{s}: {s}", .{ b.text, why });
 }
 
@@ -2414,7 +2456,7 @@ fn protocolFailure(req: *mcp.Request, ctx: *Context, doing: ?[]const u8, err: an
         log.warn("{s}: ctx.elicit is for tools", .{req.method});
         return req.reject(.internal_error, "elicitation is only supported in tools");
     }
-    if (ctx.blame == null) ctx.blame = .{ .text = doing orelse "failed", .masked = false };
+    if (ctx.call.trouble.blame == null) ctx.call.trouble.blame = .{ .text = doing orelse "failed", .masked = false };
     return req.reject(.internal_error, try failureMessage(req.arena, ctx, err));
 }
 
