@@ -71,3 +71,27 @@ def test_a_write_is_not_retried(monkeypatch) -> None:
     with pytest.raises(urllib.error.HTTPError):
         GitHub("token").request("repos/PrefectHQ/fastmcp/issues/1", {"state": "closed"})
     assert calls == [1]
+
+
+def full_pages(monkeypatch) -> list[str]:
+    calls = []
+
+    def request(self, path, body=None, *, method=None):
+        calls.append(path)
+        return [{"n": len(calls)}] * 100
+
+    monkeypatch.setattr(GitHub, "request", request)
+    return calls
+
+
+def test_a_limited_read_of_a_huge_collection_stops_at_the_limit(monkeypatch) -> None:
+    # 12-20: a 1,257-file PR failed every backlog and PR review run for a day.
+    calls = full_pages(monkeypatch)
+    files = GitHub("token").pages("repos/o/r/pulls/1/files", limit=300)
+    assert len(files) == 300 and len(calls) == 3
+
+
+def test_an_unlimited_read_of_a_huge_collection_still_refuses(monkeypatch) -> None:
+    full_pages(monkeypatch)
+    with pytest.raises(ValueError, match="publication bound"):
+        GitHub("token").pages("repos/o/r/issues")

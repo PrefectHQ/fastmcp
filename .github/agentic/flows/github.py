@@ -95,7 +95,9 @@ class GitHub:
                 time.sleep(delays[attempt])
         raise AssertionError("unreachable")
 
-    def pages(self, path: str) -> list[dict]:
+    def pages(self, path: str, *, limit: int | None = None) -> list[dict]:
+        """Every item of a collection, or only its first `limit` items. Without a
+        limit, a collection past ten pages raises rather than come back partial."""
         result = []
         for page in range(1, 11):
             separator = "&" if "?" in path else "?"
@@ -103,6 +105,8 @@ class GitHub:
             if not isinstance(batch, list):
                 raise ValueError("Expected a complete GitHub collection")
             result.extend(batch)
+            if limit is not None and len(result) >= limit:
+                return result[:limit]
             if len(batch) < 100:
                 return result
         raise ValueError("GitHub collection exceeded the publication bound")
