@@ -561,15 +561,27 @@ def settle(
         }
         if isinstance(error, EvidenceChanged):
             result["status"] = "stale"
+    context = None
+    if requires_review(destination):
+        try:
+            context = assessment_context(item)
+        except EvidenceChanged as error:
+            destination = "operational"
+            result = {
+                "issue_number": number,
+                "error": type(error).__name__,
+                "detail": str(error)[:1000],
+                "status": "stale",
+            }
     announce(number, stage, outcome, destination)
     pending = {**state, "destination": destination, "result": result}
-    if not requires_review(destination):
+    if context is None:
         return deliver(pending)
     bundles = instructions.load(_github().request, base)
     return {
         "review_request": {
             "instructions": bundles["triage_review_instructions"],
-            "context": {**assessment_context(item), "outcome": result},
+            "context": {**context, "outcome": result},
         },
         "pending": pending,
     }
