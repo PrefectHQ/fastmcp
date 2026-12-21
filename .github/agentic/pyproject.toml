@@ -3,7 +3,7 @@ name = "fastmcp-agentic-maintenance"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "prefect==3.9.5",
+    "prefect==3.9.8",
     "httpx>=0.29,<0.30",
     "pyjwt[crypto]>=2.10,<3",
     "turbopuffer>=3.2.2,<4",
