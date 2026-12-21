@@ -1463,7 +1463,6 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                     item.handler = .of(call);
                     // The mounted server sees to it.
                     item.auth = &.{};
-                    item.mounted = true;
                 }
             };
 
