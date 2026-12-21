@@ -75,6 +75,19 @@ describe('Zod v4', () => {
     }
   })
 
+  it('keeps an object root when the input side of the schema has none', async () => {
+    const schema = z.unknown().pipe(z.object({ n: z.number() }))
+    const { client, close } = await withTool(schema, () => 'ok')
+    try {
+      const { tools } = await client.listTools()
+      const inputSchema = tools[0].inputSchema as Record<string, unknown>
+      expect(inputSchema.type).toBe('object')
+      expect(inputSchema.properties).toMatchObject({ n: { type: 'number' } })
+    } finally {
+      await close()
+    }
+  })
+
   it('validates input and passes typed args to the handler', async () => {
     const schema = z.object({ n: z.coerce.number() })
     let received: unknown

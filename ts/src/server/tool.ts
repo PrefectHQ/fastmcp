@@ -129,10 +129,21 @@ export async function toJsonSchema(
   // Strategy 2: Zod v4 z.toJSONSchema()
   try {
     const { z } = await import('zod')
-    return (z as unknown as { toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown> }).toJSONSchema(
-      schema,
-      { io },
-    )
+    const zodToJsonSchema = (z as unknown as {
+      toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown>
+    }).toJSONSchema
+    const result = zodToJsonSchema(schema, { io })
+    // A tool's inputSchema must have an object root. The input side of a schema
+    // such as `z.unknown().pipe(z.object(...))` has none, so keep the output side there.
+    if (io === 'input' && result.type !== 'object') {
+      try {
+        const output = zodToJsonSchema(schema, { io: 'output' })
+        if (output.type === 'object') return output
+      } catch {
+        // fall through to the input-side result
+      }
+    }
+    return result
   } catch (err) {
     logger?.debug('toJsonSchema strategy failed', { component: 'tool', strategy: 'zod-v4', error: err })
     // fall through
