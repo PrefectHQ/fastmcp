@@ -14,7 +14,7 @@ from mcp_types import (
     ImageContent,
     TextContent,
 )
-from pydantic import AnyUrl, BaseModel, Field, TypeAdapter
+from pydantic import AnyUrl, BaseModel, Field, TypeAdapter, conlist
 from typing_extensions import TypedDict
 
 from fastmcp import Client, FastMCP
@@ -692,6 +692,8 @@ class TestUnconstrainedSequenceReturns:
             Sequence[Any],
             tuple[Any, ...],
             Annotated[list, "meta"],
+            Annotated[list, Field(description="meta")],
+            Annotated[list, Field(description="meta")] | None,
             list | None,
             list[Any] | None,
             Sequence | None,
@@ -726,6 +728,9 @@ class TestUnconstrainedSequenceReturns:
             Sequence[str],
             list[int] | None,
             list | str,
+            Annotated[list[Any], Field(min_length=1)],
+            Annotated[list[Any], Field(min_length=1)] | None,
+            conlist(Any, min_length=1) | None,
         ],
     )
     def test_a_constrained_sequence_still_infers(self, annotation):

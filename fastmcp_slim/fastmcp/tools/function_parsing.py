@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Generic, Union, get_args, get_origin, get_type_hints
 
 import mcp_types
+from annotated_types import BaseMetadata, GroupedMetadata
 from pydantic import PydanticSchemaGenerationError
+from pydantic.fields import FieldInfo
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 from typing_extensions import TypeAliasType
@@ -68,7 +70,16 @@ def _is_unconstrained_sequence(tp: Any) -> bool:
     """
     tp = _unwrap_type_alias(tp)
     if get_origin(tp) is Annotated:
-        tp = get_args(tp)[0]
+        tp, *metadata = get_args(tp)
+        # `Field(min_length=1)` and `conlist` constrain the sequence; a
+        # description or any other note does not.
+        if any(
+            m.metadata
+            if isinstance(m, FieldInfo)
+            else isinstance(m, (BaseMetadata, GroupedMetadata))
+            for m in metadata
+        ):
+            return False
     if tp in _UNCONSTRAINED_SEQUENCE_ORIGINS:
         return True
     origin = get_origin(tp)
