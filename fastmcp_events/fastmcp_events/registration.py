@@ -100,7 +100,11 @@ class EventRegistration:
             name=self.name,
             description=self.description,
             delivery=delivery,
-            input_schema=self.input_schema,
+            input_schema=(
+                self.input_schema
+                if self.input_schema is not None
+                else {"type": "object", "properties": {}, "additionalProperties": False}
+            ),
             payload_schema=self.payload_schema,
             meta=self.meta,
         )
