@@ -11,8 +11,10 @@ from fastmcp.cli.client import (
     _call_result_to_dict,
     _content_block_to_dict,
     _handle_prompt,
+    _handle_resource,
 )
 from fastmcp.prompts import Message, PromptResult
+from fastmcp.resources import ResourceContent, ResourceResult
 
 
 @pytest.mark.parametrize(
@@ -162,3 +164,45 @@ async def test_prompt_json_preserves_embedded_resource(
             }
         ]
     }
+
+
+async def test_resource_json_preserves_metadata(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = FastMCP()
+
+    @server.resource("bundle://report")
+    def report() -> ResourceResult:
+        return ResourceResult(
+            [
+                ResourceContent(
+                    "summary",
+                    meta={"filename": "summary.txt", "zero": 0},
+                ),
+                ResourceContent(b"abc", meta={"filename": "raw.bin"}),
+                ResourceContent("plain"),
+            ]
+        )
+
+    async with Client(server) as client:
+        await _handle_resource(client, "bundle://report", True)
+
+    assert json.loads(capsys.readouterr().out) == [
+        {
+            "uri": "bundle://report",
+            "mimeType": "text/plain",
+            "text": "summary",
+            "_meta": {"filename": "summary.txt", "zero": 0},
+        },
+        {
+            "uri": "bundle://report",
+            "mimeType": "application/octet-stream",
+            "blob": "YWJj",
+            "_meta": {"filename": "raw.bin"},
+        },
+        {
+            "uri": "bundle://report",
+            "mimeType": "text/plain",
+            "text": "plain",
+        },
+    ]

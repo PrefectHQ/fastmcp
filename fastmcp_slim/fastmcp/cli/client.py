@@ -867,24 +867,14 @@ async def _handle_resource(
     contents = await client.read_resource(uri)
 
     if json_output:
-        data = []
-        for block in contents:
-            if isinstance(block, mcp_types.TextResourceContents):
-                data.append(
-                    {
-                        "uri": str(block.uri),
-                        "mimeType": block.mime_type,
-                        "text": block.text,
-                    }
-                )
-            elif isinstance(block, mcp_types.BlobResourceContents):
-                data.append(
-                    {
-                        "uri": str(block.uri),
-                        "mimeType": block.mime_type,
-                        "blob": block.blob,
-                    }
-                )
+        data = [
+            block.model_dump(mode="json", by_alias=True, exclude_none=True)
+            for block in contents
+            if isinstance(
+                block,
+                (mcp_types.TextResourceContents, mcp_types.BlobResourceContents),
+            )
+        ]
         console.print_json(json.dumps(data))
         return
 
