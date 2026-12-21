@@ -131,6 +131,17 @@ def test_an_assessment_environment_failure_is_delivered_as_operational(steps):
     assert steps["claims"].released == [(7529, "operational", 3)]
 
 
+def test_a_contribution_moving_before_review_is_delivered_as_stale(steps, monkeypatch):
+    def moved(record):
+        raise EvidenceChanged("Contribution changed while collecting revision evidence")
+
+    monkeypatch.setattr(item, "assessment_context", moved)
+    result = item.settle(state(), assessment=assessment("evidence_needed"))
+    assert result["done"]["destination"] == "operational"
+    assert result["done"]["result"]["status"] == "stale"
+    assert steps["claims"].released == [(7529, "operational", 3)]
+
+
 def test_no_assessment_at_all_is_operational(steps):
     result = item.settle(state())
     assert result["done"]["destination"] == "operational"

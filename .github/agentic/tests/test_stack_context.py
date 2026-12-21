@@ -240,6 +240,19 @@ def test_contribution_moving_during_collection_is_a_requeued_change():
     assert attention(review, {1}) == []
 
 
+def test_activity_on_the_same_head_keeps_revision_evidence():
+    # A comment, label or our own review moves updated_at but not the diffs.
+    from flows.runtime import revisions
+
+    def read(path):
+        if path.endswith("/pulls/7"):
+            return {"head": {"sha": "e" * 40}, "updated_at": "later"}
+        return {"status": "ahead", "files": [], "commits": [], "total_commits": 0}
+
+    pr = {"number": 7, "head_sha": "e" * 40, "base_sha": "d" * 40, "updated_at": "x"}
+    assert revisions(pr, read)["current_diff"]["head_sha"] == "e" * 40
+
+
 def test_fixing_and_canonical_prs_outrank_prs_that_only_mention_the_issue():
     def pr(number, body="Related to #1", **extra):
         return {
