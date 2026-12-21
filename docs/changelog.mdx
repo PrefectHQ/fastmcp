@@ -6,6 +6,56 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v4.2.11a1" description="2026-12-21">
+
+**[v4.2.11a1: Event Horizon](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11a1)**
+
+Events can now span processes. `RemoteEventLog` points `emit()` and `events/poll` at one HTTP service, so a client resumes from its cursor whichever replica answers and across restarts. Set `FASTMCP_EVENTS_REMOTE_URL` to select it without changing server code; an explicit `log=` still wins. Events without subscription parameters now advertise an empty `inputSchema`, which the TypeScript client requires, and the Python client now rejects an `events/list` entry that omits `inputSchema` or `payloadSchema`, as the spec does.
+
+**`ProxyProvider` now holds one backend session per frontend request.** A proxied call with a cold component cache connects to the backend once instead of twice, and concurrent requests get separate sessions. If your client factory returns the same disconnected client to every request and you relied on concurrent requests sharing its session, pass `session_scope="operation"` to keep the old behavior.
+
+`OAuthProxy` accepts workload authorization grants, so an unattended agent can call a server as itself without client registration: configure `workload_grant=WorkloadGrant(...)` from `fastmcp.experimental.auth`. The `mcp` extra now requires truststore 0.10.5 or newer, which closes a certificate verification gap in earlier versions on macOS and Windows. This prerelease also decodes `type`-list arguments in `fastmcp call` the way it decodes `anyOf`, and returns an empty OpenAPI response body as empty text instead of a blob.
+
+Thanks to our 5 contributors, including 1 first-time contributor.
+
+### Breaking Changes ⚠️
+* Reuse proxy backend sessions within requests by [@jakekaplan](https://github.com/jakekaplan) in [#4860](https://github.com/PrefectHQ/fastmcp/pull/4860)
+### Enhancements ✨
+* Exempt urllib3 from the dependency cooldown and lock 2.8.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7512](https://github.com/PrefectHQ/fastmcp/pull/7512)
+* Show one current triage review per PR by [@zzstoatzz](https://github.com/zzstoatzz) in [#7449](https://github.com/PrefectHQ/fastmcp/pull/7449)
+* Accept workload authorization grants on the OAuth proxy by [@zzstoatzz](https://github.com/zzstoatzz) in [#7517](https://github.com/PrefectHQ/fastmcp/pull/7517)
+* Show SDK conformance as a grid of cells by [@zzstoatzz](https://github.com/zzstoatzz) in [#7557](https://github.com/PrefectHQ/fastmcp/pull/7557)
+* Support the MCP Events extension in the TypeScript client by [@jakekaplan](https://github.com/jakekaplan) in [#7574](https://github.com/PrefectHQ/fastmcp/pull/7574)
+* Release fastmcp-ts 1.20.0 by [@jakekaplan](https://github.com/jakekaplan) in [#7576](https://github.com/PrefectHQ/fastmcp/pull/7576)
+* Add RemoteEventLog for sharing emitted events over HTTP by [@jakekaplan](https://github.com/jakekaplan) in [#7546](https://github.com/PrefectHQ/fastmcp/pull/7546)
+### Fixes 🐞
+* ts: bound the introspection body read with the verifier's deadline by [@zzstoatzz](https://github.com/zzstoatzz) in [#7439](https://github.com/PrefectHQ/fastmcp/pull/7439)
+* Release fastmcp-ts 1.19.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7441](https://github.com/PrefectHQ/fastmcp/pull/7441)
+* Coerce type-list CLI values like the equivalent anyOf by [@1SS28](https://github.com/1SS28) in [#7387](https://github.com/PrefectHQ/fastmcp/pull/7387)
+* Do not return an empty OpenAPI response body as a blob by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+* Require truststore 0.10.5 or newer with the mcp extra by [@zzstoatzz](https://github.com/zzstoatzz) in [#7509](https://github.com/PrefectHQ/fastmcp/pull/7509)
+* Include inputSchema for events without subscription parameters by [@jakekaplan](https://github.com/jakekaplan) in [#7580](https://github.com/PrefectHQ/fastmcp/pull/7580)
+### Docs 📚
+* Docs: compare FastMCP authorization and Arcade tool permissions (CON-272) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7432](https://github.com/PrefectHQ/fastmcp/pull/7432)
+* Docs: connect FastMCP tools to Microsoft Copilot Studio (CON-274) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7434](https://github.com/PrefectHQ/fastmcp/pull/7434)
+* Revert the Arcade comparison docs page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7510](https://github.com/PrefectHQ/fastmcp/pull/7510)
+* Remove the Copilot Studio page and trim Tools page app examples by [@zzstoatzz](https://github.com/zzstoatzz) in [#7511](https://github.com/PrefectHQ/fastmcp/pull/7511)
+* docs: say what the docs are for by [@zzstoatzz](https://github.com/zzstoatzz) in [#7514](https://github.com/PrefectHQ/fastmcp/pull/7514)
+* Update docs banner for FastMCP 4.2 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7447](https://github.com/PrefectHQ/fastmcp/pull/7447)
+* Trim the client timeout tutorial and a pinned version from the docs by [@zzstoatzz](https://github.com/zzstoatzz) in [#7513](https://github.com/PrefectHQ/fastmcp/pull/7513)
+### Other Changes 🦾
+* Flag issues and PRs that miss the issue and PR format by [@zzstoatzz](https://github.com/zzstoatzz) in [#7465](https://github.com/PrefectHQ/fastmcp/pull/7465)
+* Refresh example, triage and CI dependency pins by [@zzstoatzz](https://github.com/zzstoatzz) in [#7508](https://github.com/PrefectHQ/fastmcp/pull/7508)
+* Cut unused triage pieces and move every plan to schema 0.5 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7527](https://github.com/PrefectHQ/fastmcp/pull/7527)
+* Show the SDK conformance table on the status page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7556](https://github.com/PrefectHQ/fastmcp/pull/7556)
+
+## New Contributors
+* @DavitGamtenadze made their first contribution in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+
+**Full Changelog**: [v4.2.10...v4.2.11a1](https://github.com/PrefectHQ/fastmcp/compare/v4.2.10...v4.2.11a1)
+
+</Update>
+
 <Update label="v4.2.10" description="2026-12-15">
 
 **[v4.2.10: Hang Ten](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.10)**

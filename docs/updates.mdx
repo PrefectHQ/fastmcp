@@ -6,6 +6,18 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.11a1" description="December 21, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.11a1: Event Horizon"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11a1"
+cta="Read the release notes"
+>
+Events can now span processes. `RemoteEventLog` points `emit()` and `events/poll` at one HTTP service, so a client resumes from its cursor whichever replica answers and across restarts. Set `FASTMCP_EVENTS_REMOTE_URL` to select it without changing server code; an explicit `log=` still wins. Events without subscription parameters now advertise an empty `inputSchema`, which the TypeScript client requires, and the Python client now rejects an `events/list` entry that omits `inputSchema` or `payloadSchema`, as the spec does.
+
+Thanks to our 5 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.10" description="December 15, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.10: Hang Ten"
