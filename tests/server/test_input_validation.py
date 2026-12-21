@@ -24,6 +24,7 @@ from pydantic import (
     SecretStr,
     StrictInt,
     field_validator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -32,7 +33,7 @@ from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.transforms import ToolTransform
 from fastmcp.tools.base import Tool, ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.tools.tool_transform import ArgTransform, ToolTransformConfig
 
 
 class UserProfile(BaseModel):
@@ -328,6 +329,34 @@ class TestStrictModeAcceptsJsonValues:
         assert isinstance(result.content[0], TextContent)
         assert result.content[0].text == "s3cret"
 
+    @pytest.mark.parametrize(
+        "transform",
+        [
+            ArgTransform(hide=True, default_factory=lambda: datetime.date(2026, 1, 1)),
+            ArgTransform(default=datetime.date(2026, 1, 1)),
+        ],
+    )
+    async def test_json_value_is_accepted_beside_a_python_transform_default(
+        self, transform
+    ):
+        def paint(color: Color, when: datetime.date) -> str:
+            return f"{color.value} {when.isoformat()}"
+
+        mcp = FastMCP("TestServer", strict_input_validation=True)
+        mcp.add_tool(
+            Tool.from_tool(
+                Tool.from_function(paint),
+                name="paint_dated",
+                transform_args={"when": transform},
+            )
+        )
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("paint_dated", {"color": "red"})
+            assert result.data == "red 2026-01-01"
+            with pytest.raises(ToolError):
+                await client.call_tool("paint_dated", {"color": "blue"})
+
 
 class TestFieldLevelStrictness:
     """Strictness declared on the parameter itself must survive lax server mode."""
@@ -383,6 +412,111 @@ class TestFieldLevelStrictness:
             result = await client.call_tool("echo", {"value": "5"})
             assert isinstance(result.content[0], TextContent)
             assert result.content[0].text == "5"
+
+    @pytest.mark.parametrize(
+        ("annotation", "value", "expected"),
+        [
+            (Annotated[Color, Field(strict=True)], "red", Color.RED),
+            (
+                Annotated[datetime.date, Field(strict=True)],
+                "2026-01-01",
+                datetime.date(2026, 1, 1),
+            ),
+            (
+                Annotated[uuid.UUID, Field(strict=True)],
+                "12345678-1234-5678-1234-567812345678",
+                uuid.UUID("12345678-1234-5678-1234-567812345678"),
+            ),
+            (Annotated[tuple[int, int], Field(strict=True)], [1, 2], (1, 2)),
+        ],
+    )
+    async def test_strict_field_accepts_json_value(self, annotation, value, expected):
+        mcp = FastMCP("TestServer")
+        received = []
+
+        async def tool_fn(arg):
+            received.append(arg)
+            return "ok"
+
+        tool_fn.__annotations__["arg"] = annotation
+        mcp.tool(tool_fn, name="check")
+
+        async with Client(mcp) as client:
+            await client.call_tool("check", {"arg": value})
+
+        assert received == [expected]
+
+    async def test_strict_model_config_accepts_json_values(self):
+        class Order(BaseModel):
+            model_config = ConfigDict(strict=True)
+            id: uuid.UUID
+            due: datetime.date
+            count: int
+
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def place(order: Order) -> str:
+            return f"{order.id} {order.due.isoformat()} {order.count}"
+
+        order = {"id": "12345678-1234-5678-1234-567812345678", "due": "2026-01-01"}
+        async with Client(mcp) as client:
+            result = await client.call_tool("place", {"order": {**order, "count": 2}})
+            assert result.data == "12345678-1234-5678-1234-567812345678 2026-01-01 2"
+            with pytest.raises(ToolError):
+                await client.call_tool("place", {"order": {**order, "count": "2"}})
+
+    async def test_rejected_python_object_is_not_retried_as_json(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def check(color: Annotated[Color, Field(strict=True)], name: str) -> str:
+            return name
+
+        with pytest.raises(ValidationError):
+            await mcp.call_tool(
+                "check", {"color": "red", "name": datetime.date(2026, 1, 1)}
+            )
+
+    async def test_retry_validates_the_arguments_as_sent(self):
+        class Page(BaseModel):
+            start: int = Field(ge=1)
+
+            @model_validator(mode="before")
+            @classmethod
+            def one_based(cls, data: Any) -> Any:
+                data["start"] += 1
+                return data
+
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def read(page: Page) -> int:
+            return page.start
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool("read", {"page": {"start": -1}})
+
+    async def test_unserializable_argument_keeps_the_validation_error(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def echo(value: int) -> int:
+            return value
+
+        with pytest.raises(ValidationError):
+            await mcp.call_tool("echo", {"value": "\ud800"})
+
+    async def test_unconvertible_python_argument_keeps_the_validation_error(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def check(color: Annotated[Color, Field(strict=True)], data: bytes) -> str:
+            return color.value
+
+        with pytest.raises(ValidationError):
+            await mcp.call_tool("check", {"color": "red", "data": b"\xff"})
 
 
 class TestValidationErrorMessages:

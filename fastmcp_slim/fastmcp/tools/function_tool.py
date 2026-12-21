@@ -25,10 +25,15 @@ import anyio
 import mcp_types
 from mcp.shared.exceptions import MCPError
 from mcp_types import Icon, ToolAnnotations
-from pydantic import Field, TypeAdapter
+from pydantic import Field, PydanticSchemaGenerationError, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from pydantic.json_schema import SkipJsonSchema
-from pydantic_core import to_json
+from pydantic_core import (
+    PydanticSerializationError,
+    from_json,
+    to_json,
+    to_jsonable_python,
+)
 
 from fastmcp.decorators import get_fastmcp_meta
 from fastmcp.exceptions import ValidationError
@@ -176,7 +181,7 @@ def _is_json_data(value: Any) -> bool:
 
 
 def _validate_input(
-    type_adapter: TypeAdapter[Any], value: Any, *, strict: bool | None
+    type_adapter: TypeAdapter[Any], value: dict[str, Any], *, strict: bool | None
 ) -> Any:
     """Validate tool input with *type_adapter*, honoring ``strict``.
 
@@ -188,10 +193,70 @@ def _validate_input(
     such as the string ``"10"`` for an ``int``. Python objects passed by an
     in-process caller are validated as Python, since serializing them can lose
     information (a ``SecretStr`` serializes masked).
+
+    Other input is validated as Python first: strictness declared on a
+    parameter (``Strict()``, a strict model) applies there too, and a
+    transformed tool adds its defaults as Python objects. If only JSON
+    arguments are rejected, the call is validated again as the JSON a client
+    would send, so their JSON spellings are accepted in every mode.
     """
-    if not strict or not _is_json_data(value):
+    if strict and _is_json_data(value):
+        return type_adapter.validate_json(to_json(value), strict=True)
+    try:
+        # Taken before validating, since a validator may change a list or dict
+        # it is given.
+        sent = to_json(
+            {
+                name: item
+                for name, item in value.items()
+                if isinstance(item, (list, dict))
+            }
+        )
+    except PydanticSerializationError:
+        sent = None
+    try:
         return type_adapter.validate_python(value, strict=strict)
-    return type_adapter.validate_json(to_json(value), strict=True)
+    except PydanticValidationError as e:
+        retry = _as_sent(value, sent, e)
+        if retry is not None:
+            try:
+                return type_adapter.validate_json(retry, strict=strict)
+            except PydanticValidationError:
+                pass
+        raise
+
+
+def _as_sent(
+    value: dict[str, Any], sent: bytes | None, error: PydanticValidationError
+) -> bytes | None:
+    """*value* as the JSON a client would send, for validating it again.
+
+    *sent* holds its lists and dicts as they were before validation. ``None``
+    if *error* rejects anything but JSON arguments, so a Python object is
+    never accepted in a form its parameter rejected, or if a Python argument
+    doesn't convert back to an equal value, as a ``SecretStr`` serializes
+    masked.
+    """
+    if sent is None:
+        return None
+    arguments = from_json(sent)
+    json_args = {name for name, item in value.items() if _is_json_data(item)}
+    if not all(err["loc"] and err["loc"][0] in json_args for err in error.errors()):
+        return None
+    try:
+        for name, item in value.items():
+            if name in json_args:
+                arguments.setdefault(name, item)
+                continue
+            converted = to_jsonable_python(item)
+            if get_cached_typeadapter(type(item)).validate_python(converted) != item:
+                return None
+            arguments[name] = converted
+        return to_json(arguments)
+    except (PydanticSchemaGenerationError, ValueError):
+        # ValueError covers pydantic's validation and serialization errors and
+        # what a value raises itself, such as undecodable bytes.
+        return None
 
 
 F = TypeVar("F", bound=Callable[..., Any])
