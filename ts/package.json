@@ -1,6 +1,6 @@
 {
   "name": "@prefecthq/fastmcp-ts",
-  "version": "1.19.1",
+  "version": "1.20.0",
   "description": "🏎️  The official FastMCP TypeScript library - build MCP servers and clients, fast 🏎️",
   "type": "module",
   "exports": {
@@ -136,11 +136,11 @@
   "dependencies": {
     "@clack/prompts": "^1.2.0",
     "@jitl/quickjs-singlefile-mjs-release-sync": "^0.32.0",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/core": "^2.4.0",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/core": "^2.6.0",
     "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
-    "@modelcontextprotocol/server-legacy": "^2.4.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@modelcontextprotocol/server-legacy": "^2.6.0",
     "@standard-schema/spec": "^1.1.0",
     "@types/express": "^5.0.6",
     "chalk": "^6.0.0",

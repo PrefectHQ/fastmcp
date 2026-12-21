@@ -258,8 +258,12 @@ def pr_context(github: GitHub, pr: dict) -> dict:
             "additions": item["additions"],
             "deletions": item["deletions"],
         }
-        for item in github.pages(f"repos/{REPOSITORY}/pulls/{number}/files")
-    ][:MAX_FILES]
+        # A huge PR (a vendored tree, a new language) lists thousands of files;
+        # the review only reads the first MAX_FILES.
+        for item in github.pages(
+            f"repos/{REPOSITORY}/pulls/{number}/files", limit=MAX_FILES
+        )
+    ]
     return {
         "number": number,
         "title": pr["title"],
