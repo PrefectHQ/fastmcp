@@ -518,3 +518,43 @@ test "tokens over HTTP, with keys and answers fetched over HTTP" {
         } else try testing.expectError(error.Unauthorized, answer);
     }
 }
+
+test "running out of memory is not a refusal, and leaks nothing" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const signer: Signer = try .init("one");
+    const token = try signer.token(a, "{\"sub\":\"u\",\"scope\":\"a b\",\"x\":[1,{\"y\":2.5}]}");
+    // The key of RFC 8410: an algorithm's name, then the bytes.
+    const der = "\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00".* ++ signer.pair.public_key.toBytes();
+    const base64 = std.base64.standard.Encoder;
+    var text: [base64.calcSize(der.len)]u8 = undefined;
+    const pem = try std.fmt.allocPrint(a, "-----BEGIN PUBLIC KEY-----\n{s}\n-----END PUBLIC KEY-----\n", .{base64.encode(&text, &der)});
+
+    const Run = struct {
+        fn signed(gpa: Allocator, key: []const u8, given: []const u8) !void {
+            var jwt: auth.Jwt = try .init(gpa, testing.io, .{ .key = .{ .public_key = key }, .algorithm = .EdDSA, .audience = .any });
+            defer jwt.deinit();
+            try valid(gpa, jwt.verifier(), given);
+        }
+        fn introspected(gpa: Allocator) !void {
+            var canned: Canned = .{ .body = "{\"active\":true,\"client_id\":\"c\",\"sub\":\"s\",\"scope\":\"a b\",\"x\":[1,{\"y\":2.5}]}" };
+            var v: auth.Introspection = .init(gpa, testing.io, .{
+                .url = "https://idp.example.com/introspect",
+                .client_id = "me",
+                .client_secret = "secret",
+                .cache_ttl = .fromSeconds(3600),
+                .fetcher = canned.fetcher(),
+            });
+            defer v.deinit();
+            for (0..2) |_| try valid(gpa, v.verifier(), "t");
+        }
+        fn valid(gpa: Allocator, v: auth.Verifier, given: []const u8) !void {
+            var request: std.heap.ArenaAllocator = .init(gpa);
+            defer request.deinit();
+            try testing.expect(try v.verify(request.allocator(), testing.io, given, here) == .valid);
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Run.signed, .{ pem, token });
+    try testing.checkAllAllocationFailures(testing.allocator, Run.introspected, .{});
+}
