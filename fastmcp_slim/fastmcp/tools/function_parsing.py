@@ -18,7 +18,11 @@ from typing_extensions import TypeVar as TypeVarExt
 
 from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.docstring_parsing import ParsedDocstring, parse_docstring
-from fastmcp.utilities.json_schema import compress_schema, is_object_schema
+from fastmcp.utilities.json_schema import (
+    compress_schema,
+    is_object_schema,
+    prune_optional_null_variants,
+)
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.prefab import is_prefab_type
 from fastmcp.utilities.types import (
@@ -321,6 +325,10 @@ class ParsedFunction:
         )
 
         input_schema = compress_schema(raw_input_schema, prune_titles=True)
+
+        # Optional parameters: drop redundant {"type": "null"} variants so
+        # strict client-side validators accept the schema.
+        input_schema = prune_optional_null_variants(input_schema)
 
         # Pruning drops every title, since Pydantic derives one from each
         # parameter name. Restore the ones the author wrote with

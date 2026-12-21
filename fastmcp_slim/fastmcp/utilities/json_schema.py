@@ -1131,3 +1131,54 @@ def is_object_schema(
         _root_schema=root_schema,
         _seen_refs=seen_refs | {ref},
     )
+
+
+def prune_optional_null_variants(schema: dict[str, Any]) -> dict[str, Any]:
+    """Remove ``{"type": "null"}`` variants from optional properties' ``anyOf``.
+
+    Pydantic renders ``Optional[int]`` (``int | None``) as
+    ``{"anyOf": [{"type": "integer"}, {"type": "null"}]}``. For a parameter
+    with a default, optionality is already expressed by its absence from
+    ``required``, so the null variant is redundant -- and some MCP clients'
+    schema validators reject ``{"type": "null"}`` subschemas, making the
+    tool unusable.
+
+    Only top-level properties are rewritten, and only when the property is
+    not required, so:
+
+    * required ``X | None`` parameters keep their null variant (a value must
+      be provided and null is a legal value for them);
+    * ``Optional[Union[int, str]]`` keeps an ``anyOf`` over the non-null
+      variants instead of collapsing to a single arm;
+    * ``Literal`` types (``enum``-based), nested schemas (``items``,
+      ``$defs``, ...) and ``oneOf``/``allOf`` keys are untouched.
+
+    When exactly one non-null variant remains, the ``anyOf`` is collapsed
+    into it; sibling keys such as ``default`` and ``description`` win over
+    the collapsed arm's keys so author-provided metadata is preserved.
+    """
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return schema
+    required = set(schema.get("required") or [])
+    for name, prop in properties.items():
+        if name in required or not isinstance(prop, dict):
+            continue
+        variants = prop.get("anyOf")
+        if not isinstance(variants, list):
+            continue
+        null_arms = [v for v in variants if isinstance(v, dict) and v.get("type") == "null"]
+        if len(null_arms) != 1:
+            continue
+        remaining = [v for v in variants if v not in null_arms]
+        if not remaining:
+            # A lone-null anyOf: there is nothing valid left to collapse to.
+            continue
+        if len(remaining) == 1 and isinstance(remaining[0], dict):
+            properties[name] = {
+                **remaining[0],
+                **{k: v for k, v in prop.items() if k != "anyOf"},
+            }
+        else:
+            prop["anyOf"] = remaining
+    return schema
