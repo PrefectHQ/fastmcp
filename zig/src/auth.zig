@@ -310,7 +310,7 @@ const KeySet = struct {
         defer scratch.deinit();
         const temporary = scratch.allocator();
         const fetcher = set.fetcher orelse set.client.fetcher();
-        const response = try fetcher.fetch(set.io, temporary, .{
+        const response = try fetcher.fetch(temporary, set.io, .{
             .url = set.url,
             .headers = &.{.{ .name = "accept", .value = "application/json" }},
         });
@@ -430,7 +430,7 @@ pub const Introspection = struct {
         std.crypto.hash.sha2.Sha256.hash(token, &digest, .{});
         const key = std.fmt.bytesToHex(digest, .lower);
         const cache = v.cache.store();
-        if (try cache.get(io, arena, collection, &key)) |found|
+        if (try cache.get(arena, io, collection, &key)) |found|
             return json.parseFromSliceLeaky(Known, arena, found, .{});
 
         const answer = try v.ask(arena, io, token, resource);
@@ -464,7 +464,7 @@ pub const Introspection = struct {
             .post => try fields.appendSlice(arena, &.{ .{ "client_id", o.client_id }, .{ "client_secret", o.client_secret } }),
         }
         const fetcher = o.fetcher orelse v.client.fetcher();
-        const response = try fetcher.fetch(io, arena, .{
+        const response = try fetcher.fetch(arena, io, .{
             .url = o.url,
             .method = .POST,
             .headers = headers.items,

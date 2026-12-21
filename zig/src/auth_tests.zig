@@ -37,7 +37,7 @@ const Canned = struct {
         return .{ .ptr = c, .fetchFn = fetch };
     }
 
-    fn fetch(ptr: *anyopaque, io: Io, arena: Allocator, request: fetching.Request) anyerror!fetching.Response {
+    fn fetch(ptr: *anyopaque, arena: Allocator, io: Io, request: fetching.Request) auth.Fetcher.Error!fetching.Response {
         const c: *Canned = @ptrCast(@alignCast(ptr));
         _ = c.calls.fetchAdd(1, .monotonic);
         c.last = request;
@@ -361,7 +361,7 @@ test "a request that takes too long is given up" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     var canned: Canned = .{ .body = "", .sleep = .fromSeconds(3600) };
-    try testing.expectError(error.Timeout, canned.fetcher().fetch(testing.io, arena.allocator(), .{ .url = "", .timeout = .fromMilliseconds(5) }));
+    try testing.expectError(error.Timeout, canned.fetcher().fetch(arena.allocator(), testing.io, .{ .url = "", .timeout = .fromMilliseconds(5) }));
 }
 
 test "keys that an algorithm cannot use are refused at once" {
