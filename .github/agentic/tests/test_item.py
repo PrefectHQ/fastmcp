@@ -339,3 +339,30 @@ def test_publication_survives_a_main_move_but_not_an_issue_change(steps, monkeyp
     }
     with pytest.raises(EvidenceChanged):
         item.publish(settings, result, original, "main")
+
+
+def test_micromamba_download_retries_and_checks_its_hash(monkeypatch):
+    import hashlib
+    import io
+    import urllib.error
+
+    good = b"micromamba archive"
+    replies = [
+        urllib.error.HTTPError(item.MICROMAMBA, 404, "Not Found", {}, None),
+        good,
+    ]
+
+    def urlopen(url, timeout):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return io.BytesIO(reply)
+
+    monkeypatch.setattr(item.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(item.time, "sleep", lambda _: None)
+    monkeypatch.setattr(item, "MICROMAMBA_SHA256", hashlib.sha256(good).hexdigest())
+    assert item.micromamba() == good
+
+    replies.append(b"something else")
+    with pytest.raises(RuntimeError, match="pinned hash"):
+        item.micromamba()
