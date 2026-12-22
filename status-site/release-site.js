@@ -223,14 +223,16 @@
       hide();
     };
     draw();
-    const ro = new ResizeObserver(() => {
+    // only the chart now showing redraws on resize, never one it replaced
+    host._ro?.disconnect();
+    host._ro = new ResizeObserver(() => {
       if (host.isConnected && Math.abs(host.clientWidth - (host._w || 0)) > 4) {
         host._w = host.clientWidth;
         draw();
       }
     });
     host._w = host.clientWidth;
-    ro.observe(host);
+    host._ro.observe(host);
   }
 
   function niceTicks(max, count = 4) {
