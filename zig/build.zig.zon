@@ -1,6 +1,6 @@
 .{
     .name = .fastmcp,
-    .version = "0.1.0-alpha.2",
+    .version = "0.1.0-alpha.3",
     .fingerprint = 0x29576fb9a98f8e75,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
