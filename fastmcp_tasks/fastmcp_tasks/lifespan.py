@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from redis.credentials import CredentialProvider
 
     from fastmcp.server.server import FastMCP
+    from fastmcp.utilities.components import FastMCPComponent
     from fastmcp_tasks.settings import DocketSettings
 
 logger = get_logger(__name__)
@@ -47,7 +48,10 @@ async def docket_lifespan(
     from docket import Depends, Docket, Worker
 
     import fastmcp
-    from fastmcp_tasks.components import register_component_with_docket
+    from fastmcp_tasks.components import (
+        colliding_components,
+        register_component_with_docket,
+    )
     from fastmcp_tasks.context import restore_task_snapshot
     from fastmcp_tasks.dependencies import (
         _current_docket,
@@ -81,7 +85,20 @@ async def docket_lifespan(
         credential_provider=credential_provider,
     ) as docket:
         server._docket = docket
+        registered: dict[str, FastMCPComponent] = {}
         for component in task_components:
+            # Two components can share a key (two mounts without namespaces
+            # that expose the same tool name). Docket keeps one function per
+            # name, so register the one a call resolves to, the first, rather
+            # than letting a later one replace it.
+            if component.key in registered:
+                logger.warning(
+                    f"Task component {component.key!r} is defined more than once; "
+                    "background tasks run the first definition."
+                )
+                colliding_components(docket)[component.key] = registered[component.key]
+                continue
+            registered[component.key] = component
             register_component_with_docket(component, docket)
 
         docket_token = _current_docket.set(docket)

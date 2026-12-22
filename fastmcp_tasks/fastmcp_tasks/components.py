@@ -25,6 +25,7 @@ from __future__ import annotations
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from pydantic import ValidationError as PydanticValidationError
 
@@ -50,6 +51,14 @@ if TYPE_CHECKING:
 
     from docket import Docket
     from docket.execution import Execution
+
+
+_colliding: WeakKeyDictionary[Docket, dict[str, FastMCPComponent]] = WeakKeyDictionary()
+
+
+def colliding_components(docket: Docket) -> dict[str, FastMCPComponent]:
+    """The component registered for each key that several components shared."""
+    return _colliding.setdefault(docket, {})
 
 
 def register_component_with_docket(component: FastMCPComponent, docket: Docket) -> None:
