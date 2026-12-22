@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-maintenance/1",
   "publisher": "fastmcp-actions",
-  "as_of": "2026-12-22T05:54:34Z",
+  "as_of": "2026-12-22T06:13:39Z",
   "automations": [
     {
       "id": "issue-link-gate",
@@ -14,8 +14,8 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml",
       "window": "7d",
       "counts": {
-        "passed": 270,
-        "blocked": 44
+        "passed": 272,
+        "blocked": 46
       },
       "daily": [
         {
@@ -56,9 +56,9 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 34,
+          "succeeded": 36,
           "failed": 0,
-          "blocked": 1
+          "blocked": 3
         }
       ]
     },
@@ -73,7 +73,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 300,
+        "succeeded": 301,
         "failed": 0
       },
       "daily": [
@@ -115,7 +115,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 12,
+          "succeeded": 13,
           "failed": 0,
           "blocked": 0
         }
@@ -132,7 +132,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 309,
+        "succeeded": 316,
         "failed": 0
       },
       "daily": [
@@ -174,7 +174,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 56,
+          "succeeded": 63,
           "failed": 0,
           "blocked": 0
         }
@@ -309,7 +309,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/minimize-resolved-reviews.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 186,
+        "succeeded": 193,
         "failed": 30
       },
       "daily": [
@@ -351,7 +351,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 60,
+          "succeeded": 67,
           "failed": 3,
           "blocked": 0
         }
@@ -553,18 +553,18 @@
     }
   ],
   "main": {
-    "sha": "53d8b84005a55f51883fc9a94e6e31fef8ca0fd2",
-    "url": "https://github.com/PrefectHQ/fastmcp/commit/53d8b84005a55f51883fc9a94e6e31fef8ca0fd2",
+    "sha": "b362ad18d007cb18b600121bc78342c94edd70a0",
+    "url": "https://github.com/PrefectHQ/fastmcp/commit/b362ad18d007cb18b600121bc78342c94edd70a0",
     "checks": [
       {
         "name": "CI",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50984796189"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50987950731"
       },
       {
         "name": "CodeQL",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50984795506"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/50987949627"
       }
     ]
   },
@@ -582,12 +582,12 @@
   "attention": {
     "schema": "fastmcp-attention/1",
     "repo": "PrefectHQ/fastmcp",
-    "as_of": "2026-12-22T05:53:35.621634+00:00",
+    "as_of": "2026-12-22T06:12:29.428359+00:00",
     "profile": "public-issue-signals",
     "judge": "jev",
     "assessment_model": "jev:jev-latest",
-    "judged": 88,
-    "examined": 90,
+    "judged": 86,
+    "examined": 88,
     "has_more": false,
     "selection": "newest open issues",
     "items": [
@@ -3889,94 +3889,6 @@
         ]
       },
       {
-        "number": 7361,
-        "title": "TypeScript tools with non-object output schemas fail after listTools()",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/7361",
-        "updated_at": "2026-12-16T09:43:09+00:00",
-        "score": 7.75,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.98,
-          "actionable": 0.99,
-          "severity": 0.7166666666666667,
-          "security": 0.03,
-          "spec": 0.71,
-          "downstream": 0.14
-        },
-        "input_digest": "44656360789bd8bc74c37002be4f935ce9c6149cf026a2ae54831b602f2a7633",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 2.15
-          },
-          {
-            "signal": "neglect",
-            "text": "awaiting maintainer reply",
-            "contribution": 1.5
-          },
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.47
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.09
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 0.99
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.71
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.65
-          },
-          {
-            "signal": "engagement",
-            "text": "community engagement",
-            "contribution": 0.36
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.21
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.12
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          7628
-        ]
-      },
-      {
         "number": 7578,
         "title": "OpenAPI resource reads fail on 204 responses with a JSON content type",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/7578",
@@ -4305,89 +4217,6 @@
         "linked_prs": [
           7494,
           7502
-        ]
-      },
-      {
-        "number": 7436,
-        "title": "TypeScript tool output validation rejects intermediate input_required results",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/7436",
-        "updated_at": "2026-12-16T09:42:57+00:00",
-        "score": 7.52,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.98,
-          "actionable": 0.99,
-          "severity": 0.6933333333333334,
-          "security": 0.04,
-          "spec": 0.65,
-          "downstream": 0.12
-        },
-        "input_digest": "4c4d06aafda9dac07d822b30e3c75748c923aa82ab4325b9a6ec5883acdddc11",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 2.08
-          },
-          {
-            "signal": "neglect",
-            "text": "awaiting maintainer reply",
-            "contribution": 1.5
-          },
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.47
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.25
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 0.99
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.75
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.65
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.18
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.16
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          7628
         ]
       },
       {
@@ -7333,6 +7162,32 @@
         "linked_prs": []
       },
       {
+        "number": 7624,
+        "title": "Installing a server into Cursor or Claude Desktop rewrites the other servers in the config file",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/7624",
+        "updated_at": "2026-12-22T06:01:28+00:00",
+        "score": 1.74,
+        "kind": "unclassified",
+        "judged": false,
+        "assessment": null,
+        "input_digest": "56c24848dc61d05bd1e1601f279393c7f8479fa3f00fef4cace78710c5727bc2",
+        "reasons": [
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 1.38
+          },
+          {
+            "signal": "engagement",
+            "text": "community engagement",
+            "contribution": 0.36
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
         "number": 7380,
         "title": "okf support",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/7380",
@@ -7397,27 +7252,6 @@
             "signal": "security",
             "text": "security-sensitive report",
             "contribution": 0.12
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": []
-      },
-      {
-        "number": 7624,
-        "title": "Installing a server into Cursor or Claude Desktop rewrites the other servers in the config file",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/7624",
-        "updated_at": "2026-12-22T04:42:11+00:00",
-        "score": 1.38,
-        "kind": "unclassified",
-        "judged": false,
-        "assessment": null,
-        "input_digest": "56c24848dc61d05bd1e1601f279393c7f8479fa3f00fef4cace78710c5727bc2",
-        "reasons": [
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 1.38
           }
         ],
         "maintainer_replied": false,
