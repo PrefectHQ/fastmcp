@@ -1000,9 +1000,11 @@ def _build_dataclass(
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
             prop_schema = {}
         elif prop_schema.get("$ref") == "#":
-            # Check for self-reference in property
+            # "#" is the conversion root, not the class being built here.
             conversion = _conversion.get()
-            field_type = conversion.reference(conversion.enclosing_class)
+            field_type = conversion.reference(
+                conversion.root_class or conversion.enclosing_class
+            )
         else:
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
 

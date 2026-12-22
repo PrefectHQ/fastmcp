@@ -158,3 +158,17 @@ async def test_client_tool_result_with_module_function_title(calls: list[Any]) -
 
     assert calls == []
     assert type(result.data.b[0]) is type(result.data)
+
+
+@pytest.mark.parametrize("model", [False, True], ids=["dataclass", "pydantic"])
+def test_nested_direct_reference_resolves_to_the_root(model: bool) -> None:
+    child = obj({"parent": ROOT}, model=model, title="Child")
+    schema = obj(
+        {"id": {"type": "integer"}, "child": child}, model=model, title="Parent"
+    )
+    result = json_schema_to_type_adapter(schema).validate_python(
+        {"id": 1, "child": {"parent": {"id": 2}}}
+    )
+
+    assert type(result.child.parent) is type(result)
+    assert result.child.parent.id == 2
