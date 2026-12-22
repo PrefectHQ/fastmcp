@@ -283,3 +283,32 @@ async def test_refresh_token_is_not_sent_to_a_server_named_by_an_unfinished_logi
             await http.get(f"{SERVER}/mcp")
 
     assert token_requests_to(network, other) == []
+
+
+@pytest.mark.parametrize(
+    ("issuer", "token_requests"),
+    [
+        pytest.param(ISSUER, [f"{ISSUER}/token"], id="same-issuer"),
+        pytest.param("https://original.example.com", [], id="other-issuer"),
+    ],
+)
+async def test_issuer_bound_static_client_refreshes_after_a_restart(
+    issuer: str, token_requests: list[str]
+):
+    network = Network()
+    stored = await restarted_client(network)
+    oauth = OAuth(
+        f"{SERVER}/mcp",
+        client_id="client",
+        client_secret="secret",
+        issuer=issuer,
+        token_storage=stored.token_storage_adapter._key_value_store,
+        httpx_client_factory=network.client,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(network), auth=oauth
+    ) as http:
+        await http.get(f"{SERVER}/mcp")
+
+    assert network.token_requests == token_requests

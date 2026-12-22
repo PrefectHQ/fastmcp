@@ -91,12 +91,18 @@ async def test_reloaded_refresh_token_is_not_sent_before_issuer_check():
         collection="mcp-oauth-token-expiry",
     )
 
+    def not_found(**kwargs: object) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(404))
+        )
+
     oauth = OAuth(
         mcp_url=MCP_URL,
         client_id="pre-registered",
         client_secret="S3CRET",
         issuer=LEGIT_ISSUER,
         token_storage=storage,
+        httpx_client_factory=not_found,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     )
     flow = oauth.async_auth_flow(httpx.Request("POST", MCP_URL))
     first = await flow.__anext__()

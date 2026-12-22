@@ -414,22 +414,6 @@ class OAuth(OAuthClientProvider):
             self.context.client_info = self._static_client_info
             await self.token_storage_adapter.set_client_info(self._static_client_info)
 
-        # Authorization server metadata isn't persisted, so refreshing a
-        # reloaded token would fall back to the MCP server's own /token
-        # endpoint and send the issuer-bound secret there unchecked. Drop the
-        # refresh token so the next 401 rediscovers and checks the issuer.
-        tokens = self.context.current_tokens
-        if (
-            self._issuer is not None
-            and self._static_client_info is not None
-            and self.context.oauth_metadata is None
-            and tokens is not None
-            and tokens.refresh_token is not None
-        ):
-            self.context.current_tokens = tokens.model_copy(
-                update={"refresh_token": None}
-            )
-
         if self.context.current_tokens and self.context.current_tokens.expires_in:
             stored_expiry = await self.token_storage_adapter.get_token_expiry()
             if stored_expiry is not None:
@@ -510,11 +494,15 @@ class OAuth(OAuthClientProvider):
                     )
                     break
 
-            recorded = self.context.token_issuer
-            if recorded is not None and not _issuers_match(
-                recorded, self.context.current_issuer()
-            ):
-                return
+            # The token belongs to the server that issued it, and pre-registered
+            # credentials to the one they were registered with.
+            registered = self._issuer if self._static_client_info else None
+            for issuer in (self.context.token_issuer, registered):
+                if issuer is not None and not _issuers_match(
+                    issuer, self.context.current_issuer()
+                ):
+                    self.context.auth_server_url = None
+                    return
 
             for url in build_oauth_authorization_server_metadata_discovery_urls(
                 self.context.auth_server_url, self.context.server_url
