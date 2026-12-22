@@ -43,11 +43,28 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# How long a task's input state (outstanding requests and delivered responses)
-# lives before expiring. With end-and-reenter no worker is held while a task is
-# input_required, so this bounds only how long durable input state survives, not
-# any worker slot.
+# Redis mapping TTL buffer: keep task metadata and input state a little longer
+# than the Docket execution TTL so a client polling right at the edge still
+# resolves the task and parked input keys never expire ahead of the execution.
+TASK_MAPPING_TTL_BUFFER_SECONDS = 15 * 60
+
+# Retained for backwards compatibility; task input state defaults to
+# `task_key_ttl_seconds(docket)` so it never expires ahead of the execution.
 INPUT_TTL_SECONDS = 3600
+
+
+def task_key_ttl_seconds(docket: Docket) -> int:
+    """Wall-clock TTL for a task's Redis metadata and input-state keys.
+
+    Docket's ``execution_ttl`` plus a buffer, so keys written or refreshed now
+    comfortably outlive the execution-retention window. Sliding expiration on
+    each poll keeps them alive for long legs and long waits on input.
+    """
+    return max(
+        1,
+        int(docket.execution_ttl.total_seconds()) + TASK_MAPPING_TTL_BUFFER_SECONDS,
+    )
+
 
 # Reconstruct a typed response from its stored `{"type": name, "data": dump}`
 # form so a re-entered leg reads a real `ElicitResult` (etc.) on
@@ -246,7 +263,7 @@ async def store_outstanding(
     leg: int,
     serialized_requests: dict[str, dict[str, Any]],
     request_state: str | None,
-    ttl_seconds: int = INPUT_TTL_SECONDS,
+    ttl_seconds: int | None = None,
 ) -> None:
     """Persist a leg's outstanding input requests plus its carried state.
 
@@ -257,6 +274,7 @@ async def store_outstanding(
     when the leg carried one and cleared otherwise, so it travels to the next
     leg verbatim.
     """
+    ttl = max(1, task_key_ttl_seconds(docket) if ttl_seconds is None else ttl_seconds)
     requests_key = _requests_key(docket, task_scope, task_id, leg)
     map_key = _map_key(docket, task_scope, task_id, leg)
     state_key = _request_state_key(docket, task_scope, task_id)
@@ -266,15 +284,15 @@ async def store_outstanding(
             surfaced = _mint_surfaced_key(task_id)
             await redis.hset(requests_key, surfaced, json.dumps(payload))
             await redis.hset(map_key, surfaced, tool_key)
-        await redis.expire(requests_key, ttl_seconds)
-        await redis.expire(map_key, ttl_seconds)
+        await redis.expire(requests_key, ttl)
+        await redis.expire(map_key, ttl)
         # The answers that drove this leg have been consumed by the body that
         # just parked, so drop them: responses accumulate per leg (a client may
         # answer a multi-request ask one key at a time), and a stale carry-over
         # would make the next leg look already-answered.
         await redis.delete(_input_responses_key(docket, task_scope, task_id))
         if request_state is not None:
-            await redis.set(state_key, request_state, ex=ttl_seconds)
+            await redis.set(state_key, request_state, ex=ttl)
         else:
             await redis.delete(state_key)
 
@@ -371,7 +389,7 @@ async def store_input_responses(
     task_scope: str | None,
     task_id: str,
     translated: dict[str, mcp_types.Result],
-    ttl_seconds: int = INPUT_TTL_SECONDS,
+    ttl_seconds: int | None = None,
 ) -> None:
     """Store translated responses for the next leg to read via ``ctx``.
 
@@ -384,6 +402,7 @@ async def store_input_responses(
     re-enters once every request has been answered. Callers hold the per-task
     update lock, so the read-modify-write cannot interleave.
     """
+    ttl = max(1, task_key_ttl_seconds(docket) if ttl_seconds is None else ttl_seconds)
     stored = {
         tool_key: {
             "type": type(result).__name__,
@@ -401,7 +420,7 @@ async def store_input_responses(
                 existing = {}
             if isinstance(existing, dict):
                 stored = {**existing, **stored}
-        await redis.set(responses_key, json.dumps(stored), ex=ttl_seconds)
+        await redis.set(responses_key, json.dumps(stored), ex=ttl)
 
 
 async def discard_outstanding(
@@ -436,6 +455,30 @@ async def clear_outstanding(
     async with docket.redis() as redis:
         await redis.delete(_requests_key(docket, task_scope, task_id, leg))
         await redis.delete(_map_key(docket, task_scope, task_id, leg))
+
+
+async def refresh_input_state_ttl(
+    docket: Docket,
+    task_scope: str | None,
+    task_id: str,
+    leg: int,
+    ttl_seconds: int,
+) -> None:
+    """Extend a task's durable input-state TTLs (sliding expiration).
+
+    A parked guard leg's Docket execution is already ``COMPLETED``; its
+    outstanding requests hash is what makes ``tasks/get`` report
+    ``input_required`` instead of a finished task carrying ``None``. Refreshing
+    the current leg's requests and mapping hashes alongside carried
+    ``request_state`` and accumulated ``input_responses`` keeps them alive for
+    as long as the task is actively polled. Missing keys are a Redis no-op.
+    """
+    ttl = max(1, ttl_seconds)
+    async with docket.redis() as redis:
+        await redis.expire(_requests_key(docket, task_scope, task_id, leg), ttl)
+        await redis.expire(_map_key(docket, task_scope, task_id, leg), ttl)
+        await redis.expire(_request_state_key(docket, task_scope, task_id), ttl)
+        await redis.expire(_input_responses_key(docket, task_scope, task_id), ttl)
 
 
 def _cancelled_key(docket: Docket, task_scope: str | None, task_id: str) -> str:

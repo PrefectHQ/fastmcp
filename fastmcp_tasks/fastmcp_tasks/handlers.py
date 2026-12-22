@@ -34,7 +34,6 @@ from fastmcp.utilities.tasks import DEFAULT_POLL_INTERVAL_MS
 from fastmcp.utilities.versions import VersionSpec
 from fastmcp_tasks.context import get_task_scope, refresh_snapshot_ttl
 from fastmcp_tasks.creation import (
-    TASK_MAPPING_TTL_BUFFER_SECONDS,
     enqueue_task_leg,
     registered_component_for_key,
 )
@@ -49,9 +48,11 @@ from fastmcp_tasks.input_store import (
     read_outstanding_inputs,
     refresh_args_ttl,
     refresh_current_leg_ttl,
+    refresh_input_state_ttl,
     release_update_lock,
     save_current_leg,
     store_input_responses,
+    task_key_ttl_seconds,
     translate_responses,
 )
 from fastmcp_tasks.keys import (
@@ -114,16 +115,6 @@ def _ttl_ms(docket: Docket) -> int:
     return int(docket.execution_ttl.total_seconds() * 1000)
 
 
-def _task_key_ttl_seconds(docket: Docket) -> int:
-    """Wall-clock TTL for a task's Redis metadata keys.
-
-    Docket's ``execution_ttl`` plus a buffer (matching task creation), so a key
-    written or refreshed now comfortably outlives the execution-retention
-    window. Sliding expiration on each poll keeps it alive for long legs.
-    """
-    return int(docket.execution_ttl.total_seconds()) + TASK_MAPPING_TTL_BUFFER_SECONDS
-
-
 async def _lookup_task(
     docket: Docket, task_scope: str | None, task_id: str
 ) -> tuple[Any, str, int, str | None, int]:
@@ -160,7 +151,7 @@ async def _lookup_task(
     # Sliding expiration: an actively-polled task refreshes its routing keys so
     # they never expire mid-execution — a resumed leg that runs longer than the
     # keys' wall-clock TTL would otherwise strand `_lookup_task` on the base leg.
-    refresh_ttl = _task_key_ttl_seconds(docket)
+    refresh_ttl = task_key_ttl_seconds(docket)
     async with docket.redis() as redis:
         await redis.expire(meta_key, refresh_ttl)
         await redis.expire(created_at_key, refresh_ttl)
@@ -173,6 +164,11 @@ async def _lookup_task(
     # restores the submitting caller from it, and with encryption configured a
     # missing snapshot fails the task instead of degrading to an anonymous run.
     await refresh_snapshot_ttl(docket, task_scope, task_id, refresh_ttl)
+    # Parked input state must outlive the polling window alongside the routing
+    # keys: if the outstanding requests hash expires while the parked leg's
+    # COMPLETED execution is still in Docket, `tasks/get` reports a finished
+    # task with `None`.
+    await refresh_input_state_ttl(docket, task_scope, task_id, leg_number, refresh_ttl)
 
     created_at = created_at_bytes.decode("utf-8") if created_at_bytes else None
 
@@ -450,7 +446,13 @@ async def tasks_update(
 
         # Store the answers for the next leg to read. They accumulate: a client
         # may answer a multi-request ask one update at a time.
-        await store_input_responses(docket, task_scope, task_id, translated)
+        await store_input_responses(
+            docket,
+            task_scope,
+            task_id,
+            translated,
+            ttl_seconds=task_key_ttl_seconds(docket),
+        )
 
         # A partial update retires only the keys it answered, leaving the task
         # `input_required` with the rest surfaced; the leg re-enters only once
@@ -492,7 +494,7 @@ async def tasks_update(
             task_id,
             next_leg_key,
             next_leg,
-            _task_key_ttl_seconds(docket),
+            task_key_ttl_seconds(docket),
         )
         # The answered leg's surfaced keys are now superseded; drop them so they
         # are never reused (SEP-2663 L350).
