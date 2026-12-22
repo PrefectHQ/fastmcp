@@ -18,6 +18,7 @@ import * as v from 'valibot'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { FastMCP } from 'fastmcp-ts/server'
 import { createTestClient } from '../helpers/createTestClient'
+import { connectEra, describeEachEra } from '../helpers/eras'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function withTool(
@@ -114,6 +115,28 @@ describe('Zod v4', () => {
       expect(spy).not.toHaveBeenCalled()
     } finally {
       await close()
+    }
+  })
+})
+
+describeEachEra('Zod v4 input schemas without an object root', (combo) => {
+  it.each([
+    ['the output side cannot be converted', z.unknown().pipe(z.object({ csv: z.string().transform((s) => s.split(',')) }))],
+    ['neither side is an object', z.union([z.object({ a: z.string() }), z.object({ b: z.string() })])],
+  ])('falls back to { type: object } and keeps the tools/list page valid when %s', async (_name, schema) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mcp = new FastMCP({ name: 'test' })
+    mcp.tool({ name: 'rootless', description: 'test tool', input: schema }, () => 'ok')
+    mcp.tool({ name: 'other', description: 'test tool', input: z.object({ n: z.number() }) }, () => 'ok')
+    const { client, close } = await connectEra(mcp, combo)
+    try {
+      const { tools } = await client.listTools()
+      expect(tools.map((t) => t.name)).toEqual(['rootless', 'other'])
+      expect(tools[0].inputSchema).toEqual({ type: 'object' })
+      expect(tools[1].inputSchema.properties).toMatchObject({ n: { type: 'number' } })
+    } finally {
+      await close()
+      warn.mockRestore()
     }
   })
 })

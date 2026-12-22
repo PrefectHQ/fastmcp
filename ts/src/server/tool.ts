@@ -133,15 +133,14 @@ export async function toJsonSchema(
       toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown>
     }).toJSONSchema
     const result = zodToJsonSchema(schema, { io })
-    // A tool's inputSchema must have an object root. The input side of a schema
-    // such as `z.unknown().pipe(z.object(...))` has none, so keep the output side there.
+    // A tool's inputSchema must have an object root, or clients reject the whole
+    // tools/list page. The input side of a schema such as `z.unknown().pipe(z.object(...))`
+    // has none, so describe the output side there. When that has none either, or cannot
+    // be converted, the `{ type: 'object' }` fallback below applies.
     if (io === 'input' && result.type !== 'object') {
-      try {
-        const output = zodToJsonSchema(schema, { io: 'output' })
-        if (output.type === 'object') return output
-      } catch {
-        // fall through to the input-side result
-      }
+      const output = zodToJsonSchema(schema, { io: 'output' })
+      if (output.type !== 'object') throw new Error('Tool input schema has no object root')
+      return output
     }
     return result
   } catch (err) {
