@@ -173,15 +173,17 @@ class EventRegistration:
         An emitted event was dumped from the model, so it is only rebuilt when
         there is a hook to run; a reader's event is always checked against it.
         """
-        if from_reader:
-            # Readers can supply native Python values. Isolate nested data
-            # from mutations by this subscription's validators and hook.
-            instance = self.model.model_validate(copy.deepcopy(event.data))
-        elif self._hook is None:
+        if self._hook is None and not from_reader:
             return event
-        else:
-            # emit() stored JSON values. Parsing them afresh per subscription
-            # restores strict types such as dates using JSON validation rules.
+        # Preserve Python validation for readers and already valid values.
+        # JSON validation can reinterpret strings in unions like datetime | str.
+        try:
+            instance = self.model.model_validate(copy.deepcopy(event.data))
+        except ValidationError:
+            if from_reader:
+                raise
+            # emit() stored JSON values, which strict fields like date may
+            # only accept in JSON mode.
             instance = self.model.model_validate_json(json.dumps(event.data))
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:

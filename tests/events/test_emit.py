@@ -110,61 +110,59 @@ async def test_poll_returns_emitted_events_that_match_the_subscription():
     assert not api.truncated and not api.has_more
 
 
-class StrictDay(BaseModel):
-    model_config = ConfigDict(strict=True)
-    day: date
-
-
-class FilteredDay(StrictDay):
-    def for_subscription(self) -> FilteredDay:
-        return self
-
-
-@pytest.mark.parametrize("model", [StrictDay, FilteredDay])
-async def test_replay_strict_date_with_or_without_hook(model: type[StrictDay]):
-    server = FastMCP("dates")
+async def test_replay_preserves_strings_that_also_parse_as_timestamps():
+    server = FastMCP("records")
     events = EventsExtension()
     server.add_extension(events)
-    events.event("day")(model)
+
+    @events.event("record")
+    class Record(BaseModel):
+        value: datetime | str
+
+        def for_subscription(self) -> Record:
+            return self
 
     async with client(server) as c:
-        start = await poll_events_mcp(c, "day")
-        await events.emit(model(day=date(2026, 12, 14)))
-        result = await poll_events_mcp(c, "day", cursor=start.cursor)
+        start = await poll_events_mcp(c, "record")
+        await events.emit(Record(value="1234567890"))
+        result = await poll_events_mcp(c, "record", cursor=start.cursor)
 
-    assert [event.data for event in result.events] == [{"day": "2026-12-14"}]
+    assert [event.data for event in result.events] == [{"value": "1234567890"}]
 
 
-async def test_strict_replay_restores_enum_without_coercing_integer_strings():
+async def test_strict_replay_restores_dates_and_enums_without_coercing_integers():
     server = FastMCP("alerts")
     log = InMemoryEventLog()
     events = EventsExtension(log=log)
     server.add_extension(events)
-    seen: list[Severity] = []
+    seen: list[tuple[date, Severity]] = []
 
     @events.event("alert")
     class StrictAlert(BaseModel):
         model_config = ConfigDict(strict=True)
+        day: date
         severity: Severity
         count: int
 
         def for_subscription(self) -> StrictAlert:
-            seen.append(self.severity)
+            seen.append((self.day, self.severity))
             return self
 
     async with client(server) as c:
         start = await poll_events_mcp(c, "alert")
-        await events.emit(StrictAlert(severity=Severity.HIGH, count=1))
+        day = date(2026, 12, 14)
+        await events.emit(StrictAlert(day=day, severity=Severity.HIGH, count=1))
         result = await poll_events_mcp(c, "alert", cursor=start.cursor)
-        assert [e.data for e in result.events] == [{"severity": "high", "count": 1}]
+        expected = {"day": "2026-12-14", "severity": "high", "count": 1}
+        assert [e.data for e in result.events] == [expected]
         assert type(result.events[0].data["count"]) is int
-        assert seen == [Severity.HIGH]
+        assert seen == [(day, Severity.HIGH)]
 
-        await log.append("alert", Event(data={"severity": "high", "count": "1"}))
+        await log.append("alert", Event(data={**expected, "count": "1"}))
         with pytest.raises(MCPError) as caught:
             await poll_events_mcp(c, "alert", cursor=result.cursor)
         assert caught.value.error.code == INVALID_PARAMS
-        assert seen == [Severity.HIGH]
+        assert seen == [(day, Severity.HIGH)]
 
 
 async def test_for_subscription_sees_the_payload_as_emitted():
