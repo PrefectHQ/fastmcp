@@ -5,7 +5,8 @@
 //! model's to make up. `ctx.elicit` asks for it: the call ends with a form for
 //! the client to show, and the tool runs again from the top once the user
 //! has answered, with the answer this time. So the tool reads as straight-line
-//! code, and the server keeps nothing between the two runs.
+//! code, and the server keeps nothing between the two runs. Someone else may
+//! take the last copy between them, which is why `borrow` looks twice.
 //!
 //!     zig build run-library -- --stdio
 
@@ -15,6 +16,8 @@ const Context = fastmcp.Context;
 
 pub const Library = struct {
     books: []Book,
+    /// Held to read or change how many copies are out.
+    lock: std.Io.Mutex = .init,
 
     pub const Book = struct {
         title: []const u8,
@@ -29,7 +32,7 @@ pub const Library = struct {
 
     pub fn borrow(self: *Library, ctx: *Context, args: ByTitle) ![]const u8 {
         const lent = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
-        if (lent.out == lent.copies) return ctx.fail("every copy of {s} is lent out", .{lent.title});
+        if (try self.available(ctx, lent) == 0) return ctx.fail("every copy of {s} is lent out", .{lent.title});
 
         const asked = try ctx.print("Which library card should {s} go on?", .{lent.title});
         const card = switch (try ctx.elicit("card", Card, asked)) {
@@ -38,22 +41,21 @@ pub const Library = struct {
         };
         if (card.len != 8) return ctx.fail("a library card number has 8 digits, not {d}", .{card.len});
 
-        lent.out += 1;
+        if (!try self.take(ctx, lent)) return ctx.fail("the last copy of {s} was just lent out", .{lent.title});
         try ctx.notifyResourceUpdated(try bookUri(ctx, lent.title));
         return ctx.print("{s} is lent on card {s}, due back in three weeks", .{ lent.title, card });
     }
 
-    pub fn give_back(self: *Library, ctx: *Context, args: ByTitle) ![]const u8 {
+    pub fn giveBack(self: *Library, ctx: *Context, args: ByTitle) ![]const u8 {
         const lent = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
-        if (lent.out == 0) return ctx.fail("no copy of {s} is lent out", .{lent.title});
-        lent.out -= 1;
+        if (!try self.putBack(ctx, lent)) return ctx.fail("no copy of {s} is lent out", .{lent.title});
         try ctx.notifyResourceUpdated(try bookUri(ctx, lent.title));
         return ctx.print("thanks for bringing back {s}", .{lent.title});
     }
 
     pub fn book(self: *Library, ctx: *Context, args: ByTitle) !Shelf {
         const found = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
-        return .{ .title = found.title, .author = found.author, .available = found.copies - found.out };
+        return .{ .title = found.title, .author = found.author, .available = try self.available(ctx, found) };
     }
 
     /// Titles that start with what the user typed so far.
@@ -71,6 +73,30 @@ pub const Library = struct {
         pub const json_schema = .{ .fields = .{ .number = .{ .description = "the 8 digits on the back of the card" } } };
     };
 
+    fn available(self: *Library, ctx: *Context, of: *const Book) !u8 {
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
+        return of.copies - of.out;
+    }
+
+    /// Whether there was a copy left to take.
+    fn take(self: *Library, ctx: *Context, of: *Book) !bool {
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
+        if (of.out == of.copies) return false;
+        of.out += 1;
+        return true;
+    }
+
+    /// Whether there was a copy out to put back.
+    fn putBack(self: *Library, ctx: *Context, of: *Book) !bool {
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
+        if (of.out == 0) return false;
+        of.out -= 1;
+        return true;
+    }
+
     fn find(self: *Library, title: []const u8) ?*Book {
         for (self.books) |*b| if (std.ascii.eqlIgnoreCase(b.title, title)) return b;
         return null;
@@ -86,7 +112,7 @@ pub const Server = fastmcp.Server(Library, .{
     .version = "0.1.0",
     .tools = .{
         .borrow = .{ .description = "Lend a book to the user. Asks them for their library card." },
-        .give_back = .{ .description = "Take a lent book back." },
+        .giveBack = .{ .name = "give_back", .description = "Take a lent book back." },
     },
     .resources = .{
         .book = .{ .uri = "library://book/{title}", .description = "A book, and how many copies are on the shelf." },
@@ -107,6 +133,7 @@ const shelf = [_]Library.Book{
 };
 
 const testing = std.testing;
+const overlapping = @import("overlap.zig");
 const json = std.json;
 
 /// A user who gives their card number when asked, or declines.
@@ -161,4 +188,25 @@ test "titles are suggested as the user types one" {
     try testing.expectEqual(2, values.len);
     try testing.expectEqualStrings("Dune", values[0]);
     try testing.expectEqualStrings("Dubliners", values[1]);
+}
+
+test "readers who want the last copy at once cannot all have it" {
+    var h: fastmcp.testing.HarnessWith(Server, Reader) = undefined;
+    var books = shelf;
+    var library: Library = .{ .books = &books };
+    try h.startWith(testing.io, testing.allocator, &library, .{ .card = "20261222" });
+    defer h.stop();
+
+    for (0..50) |_| {
+        try overlapping.overlap(testing.io, &h, struct {
+            fn call(harness: *fastmcp.testing.HarnessWith(Server, Reader), arena: std.mem.Allocator, _: usize) !void {
+                _ = harness.callText(arena, "borrow", .{ .title = "Dubliners" }) catch |err| switch (err) {
+                    error.ToolError => {},
+                    else => |e| return e,
+                };
+            }
+        }.call);
+        try testing.expectEqual(1, books[1].out);
+        books[1].out = 0;
+    }
 }
