@@ -340,7 +340,10 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
 
             const platform_port = env.get("PORT");
             const port_text = port orelse platform_port orelse "8000";
-            const port_number = std.fmt.parseInt(u16, port_text, 10) catch return error.InvalidPort;
+            const port_number = std.fmt.parseInt(u16, port_text, 10) catch {
+                log.err("{s} is not a port", .{port_text});
+                return error.InvalidPort;
+            };
             const address = host orelse env.get("HOST") orelse if (platform_port != null) "0.0.0.0" else "127.0.0.1";
 
             var hosts: std.ArrayList([]const u8) = .empty;
