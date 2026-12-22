@@ -26,45 +26,46 @@ pub const Standup = struct {
     limits: fastmcp.middleware.RateLimit,
 
     pub const Update = struct { author: []const u8, text: []const u8 };
+    pub const Post = struct { text: []const u8 };
 
     pub fn init(gpa: std.mem.Allocator) Standup {
         return .{ .gpa = gpa, .limits = .{ .gpa = gpa, .max_requests_per_second = 2, .client_of = fastmcp.middleware.perToken } };
     }
 
-    pub fn deinit(s: *Standup) void {
-        s.clear();
-        s.updates.deinit(s.gpa);
-        s.limits.deinit();
+    pub fn deinit(standup: *Standup) void {
+        standup.clear();
+        standup.updates.deinit(standup.gpa);
+        standup.limits.deinit();
     }
 
     /// The author is whoever the token says, never what the caller claims.
-    pub fn post(s: *Standup, ctx: *Context, args: struct { text: []const u8 }) ![]const u8 {
+    pub fn post(standup: *Standup, ctx: *Context, update: Post) ![]const u8 {
         const author = ctx.auth().?.client_id orelse return ctx.fail("this token names no one", .{});
-        const text = try s.gpa.dupe(u8, args.text);
-        errdefer s.gpa.free(text);
-        const owned = try s.gpa.dupe(u8, author);
-        errdefer s.gpa.free(owned);
-        try s.updates.append(s.gpa, .{ .author = owned, .text = text });
+        const text = try standup.gpa.dupe(u8, update.text);
+        errdefer standup.gpa.free(text);
+        const owned = try standup.gpa.dupe(u8, author);
+        errdefer standup.gpa.free(owned);
+        try standup.updates.append(standup.gpa, .{ .author = owned, .text = text });
         return ctx.print("posted for {s}", .{author});
     }
 
-    pub fn today(s: *Standup, ctx: *Context) ![]const u8 {
-        if (s.updates.items.len == 0) return "nobody has posted yet";
+    pub fn today(standup: *Standup, ctx: *Context) ![]const u8 {
+        if (standup.updates.items.len == 0) return "nobody has posted yet";
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
-        for (s.updates.items) |update| try out.writer.print("{s}: {s}\n", .{ update.author, update.text });
+        for (standup.updates.items) |update| try out.writer.print("{s}: {s}\n", .{ update.author, update.text });
         return out.written();
     }
 
-    pub fn clear(s: *Standup) void {
-        for (s.updates.items) |update| {
-            s.gpa.free(update.author);
-            s.gpa.free(update.text);
+    pub fn clear(standup: *Standup) void {
+        for (standup.updates.items) |update| {
+            standup.gpa.free(update.author);
+            standup.gpa.free(update.text);
         }
-        s.updates.clearRetainingCapacity();
+        standup.updates.clearRetainingCapacity();
     }
 
-    pub fn health(s: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
-        return .fromJson(request.arena, .{ .status = "ok", .updates = s.updates.items.len });
+    pub fn health(standup: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        return .fromJson(request.arena, .{ .status = "ok", .updates = standup.updates.items.len });
     }
 };
 

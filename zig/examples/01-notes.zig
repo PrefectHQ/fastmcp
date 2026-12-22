@@ -9,22 +9,16 @@
 
 const std = @import("std");
 const fastmcp = @import("fastmcp");
+const Context = fastmcp.Context;
 
 pub const Notes = struct {
     gpa: std.mem.Allocator,
-    notes: std.ArrayList(Note) = .empty,
+    list: std.ArrayList(Note) = .empty,
 
     pub const Note = struct { title: []const u8, body: []const u8 };
 
-    pub fn deinit(app: *Notes) void {
-        for (app.notes.items) |kept| {
-            app.gpa.free(kept.title);
-            app.gpa.free(kept.body);
-        }
-        app.notes.deinit(app.gpa);
-    }
-
-    pub fn add(app: *Notes, ctx: *fastmcp.Context, args: struct {
+    /// What `add` is given. Its fields are the tool's arguments.
+    pub const Draft = struct {
         title: []const u8,
         body: []const u8,
 
@@ -32,42 +26,55 @@ pub const Notes = struct {
             .title = .{ .description = "a few words, unique among the notes" },
             .body = .{ .description = "the note itself, in markdown" },
         } };
-    }) !struct { id: usize } {
-        if (app.find(args.title) != null) return ctx.fail("there is already a note called {s}", .{args.title});
-        const title = try app.gpa.dupe(u8, args.title);
-        errdefer app.gpa.free(title);
-        const body = try app.gpa.dupe(u8, args.body);
-        errdefer app.gpa.free(body);
-        try app.notes.append(app.gpa, .{ .title = title, .body = body });
-        return .{ .id = app.notes.items.len - 1 };
+    };
+    pub const Query = struct { text: []const u8 };
+    pub const ByTitle = struct { title: []const u8 };
+
+    pub fn deinit(notes: *Notes) void {
+        for (notes.list.items) |kept| {
+            notes.gpa.free(kept.title);
+            notes.gpa.free(kept.body);
+        }
+        notes.list.deinit(notes.gpa);
     }
 
-    pub fn search(app: *Notes, ctx: *fastmcp.Context, args: struct { text: []const u8 }) ![]const []const u8 {
+    /// Returns how many notes there are now.
+    pub fn add(notes: *Notes, ctx: *Context, draft: Draft) !usize {
+        if (notes.find(draft.title) != null) return ctx.fail("there is already a note called {s}", .{draft.title});
+        const title = try notes.gpa.dupe(u8, draft.title);
+        errdefer notes.gpa.free(title);
+        const body = try notes.gpa.dupe(u8, draft.body);
+        errdefer notes.gpa.free(body);
+        try notes.list.append(notes.gpa, .{ .title = title, .body = body });
+        return notes.list.items.len;
+    }
+
+    pub fn search(notes: *Notes, ctx: *Context, query: Query) ![]const []const u8 {
         var found: std.ArrayList([]const u8) = .empty;
-        for (app.notes.items) |kept| {
-            if (contains(kept.title, args.text) or contains(kept.body, args.text)) try found.append(ctx.arena, kept.title);
+        for (notes.list.items) |kept| {
+            if (contains(kept.title, query.text) or contains(kept.body, query.text)) try found.append(ctx.arena, kept.title);
         }
         return found.items;
     }
 
-    pub fn titles(app: *Notes, ctx: *fastmcp.Context) ![]const []const u8 {
-        const out = try ctx.arena.alloc([]const u8, app.notes.items.len);
-        for (out, app.notes.items) |*title, kept| title.* = kept.title;
+    pub fn titles(notes: *Notes, ctx: *Context) ![]const []const u8 {
+        const out = try ctx.arena.alloc([]const u8, notes.list.items.len);
+        for (out, notes.list.items) |*title, kept| title.* = kept.title;
         return out;
     }
 
-    pub fn note(app: *Notes, ctx: *fastmcp.Context, args: struct { title: []const u8 }) ![]const u8 {
-        const found = app.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
+    pub fn note(notes: *Notes, ctx: *Context, wanted: ByTitle) ![]const u8 {
+        const found = notes.find(wanted.title) orelse return ctx.fail("no note called {s}", .{wanted.title});
         return found.body;
     }
 
-    pub fn review(app: *Notes, ctx: *fastmcp.Context, args: struct { title: []const u8 }) ![]const u8 {
-        const found = app.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
+    pub fn review(notes: *Notes, ctx: *Context, wanted: ByTitle) ![]const u8 {
+        const found = notes.find(wanted.title) orelse return ctx.fail("no note called {s}", .{wanted.title});
         return ctx.print("Read my note \"{s}\" and tell me what is unclear or missing.\n\n{s}", .{ found.title, found.body });
     }
 
-    fn find(app: *Notes, title: []const u8) ?Note {
-        for (app.notes.items) |n| if (std.ascii.eqlIgnoreCase(n.title, title)) return n;
+    fn find(notes: *Notes, title: []const u8) ?Note {
+        for (notes.list.items) |kept| if (std.ascii.eqlIgnoreCase(kept.title, title)) return kept;
         return null;
     }
 
@@ -111,7 +118,7 @@ test "a note added by a tool can be searched for and read" {
     defer arena.deinit();
     const a = arena.allocator();
 
-    _ = try h.callText(a, "add", .{ .title = "release", .body = "tag mcp first, then fastmcp" });
+    try testing.expectEqualStrings("1", try h.callText(a, "add", .{ .title = "release", .body = "tag mcp first, then fastmcp" }));
     try testing.expectError(error.ToolError, h.callText(a, "add", .{ .title = "Release", .body = "again" }));
     try testing.expectEqualStrings("[\"release\"]", try h.callText(a, "search", .{ .text = "MCP" }));
     try testing.expectEqualStrings("tag mcp first, then fastmcp", try h.readText(a, "notes://note/release"));

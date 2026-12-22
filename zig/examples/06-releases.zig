@@ -20,13 +20,14 @@ pub const Releases = struct {
 
     pub const Merge = struct { number: u32, title: []const u8, label: Label, after: []const u8 };
     pub const Label = enum { feature, fix, chore };
+    pub const Since = struct { since: []const u8 };
 
     /// Every pull request merged after the tag `since`, oldest first.
-    pub fn merged(r: *const Releases, ctx: *Context, args: struct { since: []const u8 }) ![]const Merge {
-        const start = for (r.history, 0..) |merge, i| {
-            if (std.mem.eql(u8, merge.after, args.since)) break i;
-        } else return ctx.fail("no tag named {s}", .{args.since});
-        return r.history[start..];
+    pub fn merged(releases: *const Releases, ctx: *Context, tag: Since) ![]const Merge {
+        const start = for (releases.history, 0..) |merge, i| {
+            if (std.mem.eql(u8, merge.after, tag.since)) break i;
+        } else return ctx.fail("no tag named {s}", .{tag.since});
+        return releases.history[start..];
     }
 };
 

@@ -13,6 +13,7 @@
 const std = @import("std");
 const Io = std.Io;
 const fastmcp = @import("fastmcp");
+const Context = fastmcp.Context;
 
 pub const Reports = struct {
     ledger: []const Entry,
@@ -26,24 +27,28 @@ pub const Reports = struct {
         cents: i64,
     };
 
-    pub fn month(app: *Reports, ctx: *fastmcp.Context, args: struct {
+    pub const Month = struct {
         month: []const u8,
 
         pub const json_schema = .{ .fields = .{ .month = .{ .description = "YYYY-MM", .pattern = "^[0-9]{4}-[0-9]{2}$" } } };
-    }) !struct {
+    };
+
+    pub const Summary = struct {
         month: []const u8,
         entries: usize,
         total_cents: i64,
         largest_customer: ?[]const u8,
-    } {
+    };
+
+    pub fn month(reports: *Reports, ctx: *Context, asked: Month) !Summary {
         var by_customer: std.StringArrayHashMapUnmanaged(i64) = .empty;
         var entries: usize = 0;
         var total: i64 = 0;
         const days = 31;
         for (1..days + 1) |d| {
-            try ctx.io.sleep(app.day_delay, .awake);
-            const day = try ctx.print("{s}-{d:0>2}", .{ args.month, d });
-            for (app.ledger) |entry| {
+            try ctx.io.sleep(reports.day_delay, .awake);
+            const day = try ctx.print("{s}-{d:0>2}", .{ asked.month, d });
+            for (reports.ledger) |entry| {
                 if (!std.mem.eql(u8, entry.day, day)) continue;
                 entries += 1;
                 total += entry.cents;
@@ -61,7 +66,7 @@ pub const Reports = struct {
                 most = cents;
             }
         }
-        return .{ .month = args.month, .entries = entries, .total_cents = total, .largest_customer = largest };
+        return .{ .month = asked.month, .entries = entries, .total_cents = total, .largest_customer = largest };
     }
 };
 
