@@ -52,7 +52,7 @@ def check(name: str, conclusion: str | None, id: int = 1) -> dict:
     return {"id": id, "name": name, "conclusion": conclusion, "status": "completed"}
 
 
-GREEN = [check("Tests: Python 3.12 on ubuntu-latest", "success")]
+GREEN = [check("Python / Tests: Python 3.12 on ubuntu-latest", "success")]
 LIBRARY = [{"filename": "fastmcp_slim/fastmcp/server/server.py"}]
 
 

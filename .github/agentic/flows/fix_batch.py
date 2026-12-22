@@ -118,7 +118,9 @@ def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
     for run in sorted(runs, key=lambda r: r["id"]):
         latest[run["name"]] = run
     if not any(
-        run.get("conclusion") == "success" and name.startswith("Tests")
+        run.get("conclusion") == "success"
+        # CI's reusable workflows put their own name first: "Python / Tests: ...".
+        and name.split(" / ")[-1].startswith(("Tests", "TS tests"))
         for name, run in latest.items()
     ):
         return "its tests never ran on the latest commit"
