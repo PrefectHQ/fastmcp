@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-22T02:58:49+00:00",
- "source_commit": "81f9a396da5fd32f098427eb8b7e3007855f8167",
+ "generated_at": "2026-12-22T03:00:41+00:00",
+ "source_commit": "f5c967e42b82eb4ff4378aa8a71e3e5cda622b97",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -767,16 +767,16 @@
    "module": "fastmcp.client.client",
    "path": "fastmcp_slim/fastmcp/client/client.py",
    "public": true,
-   "statements": 428,
-   "hit": 191,
+   "statements": 435,
+   "hit": 197,
    "functions": 51,
    "functions_hit": 25,
    "symbols": [
     {
      "name": "Client",
      "kind": "class",
-     "statements": 407,
-     "hit": 179
+     "statements": 414,
+     "hit": 185
     }
    ],
    "tests": 8,
@@ -2262,9 +2262,9 @@
    "module": "fastmcp.server.auth.providers.aws",
    "path": "fastmcp_slim/fastmcp/server/auth/providers/aws.py",
    "public": true,
-   "statements": 23,
+   "statements": 27,
    "hit": 0,
-   "functions": 4,
+   "functions": 5,
    "functions_hit": 0,
    "symbols": [
     {
@@ -3603,10 +3603,10 @@
    "module": "fastmcp.server.providers.openapi.components",
    "path": "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
    "public": true,
-   "statements": 191,
-   "hit": 43,
-   "functions": 22,
-   "functions_hit": 9,
+   "statements": 197,
+   "hit": 46,
+   "functions": 24,
+   "functions_hit": 10,
    "symbols": [
     {
      "name": "OpenAPIResource",
@@ -3623,8 +3623,8 @@
     {
      "name": "OpenAPITool",
      "kind": "class",
-     "statements": 52,
-     "hit": 29
+     "statements": 57,
+     "hit": 32
     }
    ],
    "tests": 2,
@@ -4903,7 +4903,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 781,
-   "hit": 474,
+   "hit": 470,
    "functions": 70,
    "functions_hit": 53,
    "symbols": [],
