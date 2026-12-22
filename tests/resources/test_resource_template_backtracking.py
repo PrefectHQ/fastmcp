@@ -2,6 +2,8 @@ import time
 
 import pytest
 
+from fastmcp import FastMCP
+from fastmcp.exceptions import NotFoundError
 from fastmcp.resources.template import (
     MAX_SHARED_SEGMENT_LENGTH,
     match_uri_template,
@@ -14,10 +16,16 @@ SLOW_FAILURES = [
     ("test://a/{x}{y}/end", "test://a/" + "a" * 20000 + "/bad"),
     ("data://pair/{a}|{b}", "data://pair/" + "|" * 20000 + "/"),
     ("data://pair/{a}|{b}", "data://pair/" + "%7C" * 80 + "/"),
+    ("data://{a*}/{b*}/end", "data://" + "a/" * 16000),
+    ("data://{a*}/{b*}/{c*}/end", "data://" + "a/" * 1000),
+    ("data://{a*}.{b}/{c*}/end", "data://" + "x.y/" * 10000),
+    ("data://a/{a}{b}{c}{d}{e}/end", "data://a/" + "a" * 150 + "/end!"),
 ]
 
 
-@pytest.mark.parametrize("template,uri", SLOW_FAILURES)
+@pytest.mark.parametrize(
+    "template,uri", SLOW_FAILURES, ids=[template for template, _ in SLOW_FAILURES]
+)
 def test_failing_match_is_fast(template: str, uri: str):
     start = time.perf_counter()
     assert match_uri_template(uri, template) is None
@@ -44,6 +52,23 @@ def test_failing_match_is_fast(template: str, uri: str):
             "resource://prefix_hello_world_suffix",
             {"name": "hello_world"},
         ),
+        ("data://{a*}/{b*}/end", "data://x/y/z/end", {"a": "x/y", "b": "z"}),
+        (
+            "data://{a*}/{b*}/{c*}/end",
+            "data://w/x%20y/z/v/end",
+            {"a": "w/x y", "b": "z", "c": "v"},
+        ),
+        (
+            "data://{a*}.{b}/{c*}/end",
+            "data://x.y/z/end",
+            {"a": "x", "b": "y", "c": "z"},
+        ),
+        (
+            "data://a/{a}{b}{c}{d}{e}/end",
+            "data://a/uvwxyz/end",
+            {"a": "uv", "b": "w", "c": "x", "d": "y", "e": "z"},
+        ),
+        ("data://{a*}/{b*}{?q}", "data://x/y/z?q=1", {"a": "x/y", "b": "z", "q": "1"}),
     ],
 )
 def test_split_among_variables_is_unchanged(
@@ -68,3 +93,24 @@ def test_long_segment_shared_by_variables_does_not_match():
 def test_long_segment_with_one_variable_still_matches():
     long = "a" * (MAX_SHARED_SEGMENT_LENGTH * 4)
     assert match_uri_template(f"docs://x/{long}", "docs://x/{name}") == {"name": long}
+
+
+def test_long_uri_shared_by_wildcards_still_matches():
+    long = "/".join(["a"] * 16000)
+    assert match_uri_template(f"data://{long}/b/end", "data://{a*}/{b*}/end") == {
+        "a": long,
+        "b": "b",
+    }
+
+
+async def test_failing_read_is_fast():
+    mcp = FastMCP("backtracking")
+
+    @mcp.resource("data://{a*}/{b*}/end")
+    def pair(a: str, b: str) -> str:
+        return a + b
+
+    start = time.perf_counter()
+    with pytest.raises(NotFoundError):
+        await mcp.read_resource("data://" + "a/" * 16000)
+    assert time.perf_counter() - start < 0.5
