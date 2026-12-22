@@ -45,8 +45,16 @@ the result later; `ctx.progress` reports how far along it is either way.
 ## calls overlap
 
 the server answers requests at the same time, on stdio as on HTTP, so two
-calls can be inside one method at once. whatever they share and either of
-them changes needs a lock, and so does reading it:
+calls can be inside one method at once. there are two ways to keep them out
+of each other's state.
+
+`.serial = true` runs the app's methods one at a time, each result copied
+before the next one starts. it fits a server whose methods are quick. a slow
+one holds up the rest, so a tool with `.task` is refused beside it. your own
+background work, middleware and `.auth` checks still run alongside.
+
+without it, whatever calls share and either of them changes needs a lock, and
+so does reading it:
 
 ```zig
 try self.mutex.lock(ctx.io);
@@ -57,7 +65,7 @@ a method that only reads what never changes needs none, nor does one without
 state. do not hold a lock across `ctx.elicit`: in a background task it waits
 for the user. let go before asking, and check again after.
 
-without a lock, an update can be lost or a list freed while it is being read,
+with neither, an update can be lost or a list freed while it is being read,
 often only under load. the examples test their tools with several clients at
 once.
 

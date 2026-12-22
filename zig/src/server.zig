@@ -85,7 +85,7 @@ const payload_options: zschema.Options = .{ .required = .all, .closed = false, .
 ///   but its events and extension methods stay its own.
 ///
 /// Requests are answered at the same time: the app's methods may run
-/// alongside each other and themselves.
+/// alongside each other and themselves, unless `.serial = true`.
 pub fn Server(comptime App: type, comptime spec: anytype) type {
     const declared = Declared(App, spec);
     const settings = declared.settings;
