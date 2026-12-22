@@ -75,6 +75,7 @@ if TYPE_CHECKING:
 
     from fastmcp.server.context import Context
     from fastmcp.server.extensions import ToolCallContinuation, ToolCallOutcome
+    from fastmcp.tools.tool_transform import TransformedTool
 
 logger = get_logger(__name__)
 
@@ -383,24 +384,28 @@ async def _submit_through_mounts(
     from fastmcp.tools.tool_transform import TransformedTool
 
     worker_mount = _wrapped_mount(_registered_component(tool, context))
+    # What the call resolves to: the transforms it passes, then the tool.
+    resolved: list[Any] = []
 
     async def descend(
         current: Any, arguments: dict[str, Any] | None, *, gate_only: bool
     ) -> Any:
         mounted = _wrapped_mount(current)
         if mounted is not None and not _same_mounted_tool(mounted, worker_mount):
+            resolved.append(_transform_step(current))
             outcome = await _run_transform_gate(current, arguments)
             if gate_only or outcome is not _GATE_PASSED:
                 # A mount level that answered the call itself (a refusal or a
                 # cached result) answers the submission too, as it does for a
                 # mount without a transform.
                 return outcome
-            _require_registered_target(current, tool, context)
+            _require_registered_target(resolved, tool, context)
             return await create_task(tool, arguments, context)
         if not isinstance(current, FastMCPProviderTool):
+            resolved.extend(_transform_path(current))
             if gate_only:
                 return _GATE_PASSED
-            _require_registered_target(current, tool, context)
+            _require_registered_target(resolved, tool, context)
             return await create_task(tool, arguments, context)
         server = current._server
         name = current._original_name or current.name
@@ -542,28 +547,45 @@ def _with_version_meta(
     return merged
 
 
-def _require_registered_target(resolved: Any, tool: Any, context: Context) -> None:
+def _transform_step(transformed: TransformedTool) -> tuple[Any, ...]:
+    """What a transform does to a call: its argument mapping and custom function."""
+    custom = transformed.fn is not transformed.forwarding_fn
+    return transformed.transform_args, transformed.fn if custom else None
+
+
+def _transform_path(tool: Any) -> list[Any]:
+    """The transforms a tool applies, outermost first, then what it runs."""
+    from fastmcp.tools.function_tool import FunctionTool
+    from fastmcp.tools.tool_transform import TransformedTool
+
+    path: list[Any] = []
+    while isinstance(tool, TransformedTool):
+        path.append(_transform_step(tool))
+        tool = tool.parent_tool
+    path.append(tool.fn if isinstance(tool, FunctionTool) else tool)
+    return path
+
+
+def _require_registered_target(
+    resolved: list[Any], tool: Any, context: Context
+) -> None:
     """Refuse a task whose worker would run a different tool than the call resolved.
 
     When several components shared the tool's key at startup, the worker runs
     the one registered then. A call can resolve to another of them, for example
-    because the first is disabled or hidden from the caller. Only the registered
-    tool itself, or one with the same function, is known to match; anything else
-    is refused.
+    because the first is disabled or hidden from the caller. `resolved` is the
+    call's `_transform_path`; the task is refused unless the registered tool's
+    is the same.
     """
-    from fastmcp.tools.function_tool import FunctionTool
-
     docket = context.fastmcp._docket or _current_docket.get()
     if docket is None:
         return
     registered = colliding_components(docket).get(tool.key)
-    if registered is None or resolved is registered:
+    if registered is None:
         return
-    if (
-        isinstance(resolved, FunctionTool)
-        and isinstance(registered, FunctionTool)
-        and resolved.fn is registered.fn
-    ):
+    path = _transform_path(registered)
+    # Tools compare by value, so match the one that runs by identity.
+    if resolved[-1] is path[-1] and resolved[:-1] == path[:-1]:
         return
     raise ToolError(
         f"Tool {tool.name!r} can't run as a background task: more than one "

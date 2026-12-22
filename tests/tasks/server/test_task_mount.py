@@ -676,6 +676,41 @@ class TestMiddlewareWithMountedTasks:
         assert final.result["structuredContent"]["result"] == "public:2"
         assert ran == ["public", "public"]
 
+    async def test_colliding_renamed_tools_run_the_first(self):
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+
+        def child(name: str) -> FastMCP:
+            server = FastMCP(name)
+
+            @server.tool(task=True)
+            async def save(x: int) -> str:
+                return f"{name}:{x}"
+
+            return server
+
+        for name in ("first", "second"):
+            parent.mount(child(name), tool_names={"save": "renamed"})
+        parent.add_transform(
+            ToolTransform(
+                {
+                    "renamed": ToolTransformConfig(
+                        arguments={"x": ArgTransformConfig(name="y")}
+                    )
+                }
+            )
+        )
+
+        async with running_task_server(parent):
+            foreground = await parent.call_tool("renamed", {"y": 1})
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "renamed", {"y": 1})).task_id
+            )
+
+        assert foreground.structured_content == {"result": "first:1"}
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == "first:1"
+
     async def test_one_custom_tool_on_two_mounts_runs_as_a_task(self):
         class CustomTool(Tool):
             async def run(self, arguments: dict) -> ToolResult:
