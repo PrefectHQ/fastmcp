@@ -178,6 +178,19 @@ client = Client(
 )
 ```
 
+To try a public Streamable HTTP server without credentials, connect to the read-only [Health Vietnam MCP endpoint](https://healthvietnam.com/mcp) at `https://healthvietnam.com/mcp`. Some public endpoints sit behind a reverse proxy or WAF that blocks the default `python-httpx` User-Agent, so pass an explicit `User-Agent` header with `StreamableHttpTransport`:
+
+```python
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+transport = StreamableHttpTransport(
+    url="https://healthvietnam.com/mcp",
+    headers={"User-Agent": "my-fastmcp-client/1.0"},
+)
+client = Client(transport)
+```
+
 ### SSL Verification
 
 By default, HTTPS connections verify the server's SSL certificate using the operating system's trust store through HTTPX2. You can customize this behavior with the `verify` parameter; see [HTTPX2's SSL guide](https://pydantic.dev/docs/httpx2/advanced/ssl/).
