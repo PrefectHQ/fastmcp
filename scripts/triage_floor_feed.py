@@ -663,6 +663,79 @@ def session(pds: str, path: str | None, now: datetime) -> tuple[str, str]:
     return fresh["did"], fresh["accessJwt"]
 
 
+ITEM_PLAN = "fastmcp-triage-item"
+PLAN_FILE = ".github/agentic/code-plans/item.json"
+
+
+def plan_edges(plan: dict) -> list[tuple[str, str]]:
+    """Which step feeds which in an item plan."""
+    return sorted(
+        {
+            (edge["from"]["node"], edge["to"]["node"])
+            for edge in plan["edges"]
+            if edge["from"].get("type") == "node_output"
+        }
+    )
+
+
+def plan_record(published: dict, now: datetime) -> dict:
+    """The item plan's shape -> floor.plan record, so the floor draws its map from
+    the plan triage actually runs instead of a hand-kept station list.
+
+    Only node ids, kinds, model names and edges go out: no scripts, objectives,
+    connection ids or workspace detail.
+    """
+    plan = published["plan"]
+    nodes = []
+    for node_id, node in plan["nodes"].items():
+        entry = {
+            "id": node_id,
+            "kind": "agent" if node["kind"] == "AgentNode" else "code",
+        }
+        model = (node.get("model") or {}).get("id")
+        if isinstance(model, str):
+            entry["model"] = model
+        nodes.append(entry)
+    edges = plan_edges(plan)
+    return {
+        "$type": f"{NSID}.plan",
+        "repo": REPO,
+        "flow": published["flow"],
+        "nodes": nodes,
+        "edges": [{"from": a, "to": b} for a, b in edges],
+        "updatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def put_plan(pds: str, did: str, token: str, record: dict) -> bool:
+    """Write the plan record when its shape changed; returns whether it wrote."""
+    rkey = f"{REPO_KEY}.item"
+    current = xrpc_get(
+        pds,
+        "com.atproto.repo.getRecord",
+        {"repo": did, "collection": f"{NSID}.plan", "rkey": rkey},
+    )
+    shape = {k: v for k, v in record.items() if k != "updatedAt"}
+    if (
+        current
+        and {k: v for k, v in current["value"].items() if k != "updatedAt"} == shape
+    ):
+        return False
+    xrpc(
+        pds,
+        "com.atproto.repo.putRecord",
+        {
+            "repo": did,
+            "collection": f"{NSID}.plan",
+            "rkey": rkey,
+            "record": record,
+            "validate": False,
+        },
+        token,
+    )
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -690,6 +763,11 @@ def main() -> int:
         moved = flow(previous["open"], snap["open"]) if previous else None
         put_day(pds, did, token, day_record(snap, now), moved)
     print("published snapshot" if wrote else "a newer snapshot was already published")
+    if os.path.exists(PLAN_FILE):
+        with open(PLAN_FILE) as handle:
+            record = plan_record(json.load(handle), now)
+        if put_plan(pds, did, token, record):
+            print("published plan")
     return 0
 
 

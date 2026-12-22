@@ -153,8 +153,12 @@ def current_principal() -> str | None:
     token = get_access_token()
     if token is None:
         return None
-    components: list[str | None] = list(principal_components(token))
-    if not token.subject:
+    client_id, issuer, subject = principal_components(token)
+    # A custom verifier may put the subject only in the claims.
+    if not subject and (claimed := (token.claims or {}).get("sub")):
+        subject = str(claimed)
+    components: list[str | None] = [client_id, issuer, subject]
+    if not subject:
         components.append(
             hashlib.sha256(token.token.encode("utf-8", "surrogatepass")).hexdigest()
         )

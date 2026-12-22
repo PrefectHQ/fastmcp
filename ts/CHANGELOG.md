@@ -1,5 +1,17 @@
 # @prefecthq/fastmcp-ts
 
+## 1.20.0
+
+### Minor Changes
+
+- 9c298d4: `Client` supports the MCP Events extension (SEP-3415). Opt in with `capabilities.extensions[EVENTS_EXTENSION_ID]`, then call `listEvents()` to see a server's event types and `subscribeEvents()` to receive their events. The subscription picks push or poll delivery, tracks the cursor, drops repeated events, and recovers from transient failures. The MCP SDK marks Events experimental, so these methods may change in a minor release. The MCP SDK packages now require 2.6.0 or later.
+
+## 1.19.1
+
+### Patch Changes
+
+- 8ebf135: `introspectionVerifier`'s `timeoutMs` now bounds the response body read as well as the request, even when the body stream ignores the abort signal.
+
 ## 1.19.0
 
 ### Minor Changes

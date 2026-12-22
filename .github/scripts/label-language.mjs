@@ -24,34 +24,27 @@ export function languagesFromIssueBody(body) {
     .map(([key]) => key);
 }
 
-export async function labelLanguages(github, context, core) {
-  const { owner, repo } = context.repo;
-  let number;
-  let keys;
-  let current;
-  if (context.eventName === "issues") {
-    const issue = context.payload.issue;
-    number = issue.number;
-    current = issue.labels.map((label) => label.name);
-    keys = languagesFromIssueBody(issue.body);
-  } else {
-    const pr = context.payload.pull_request;
-    number = pr.number;
-    current = pr.labels.map((label) => label.name);
-    const files = await github.paginate(github.rest.pulls.listFiles, {
-      owner,
-      repo,
-      pull_number: number,
-      per_page: 100,
-    });
-    keys = languagesOf(
-      files.flatMap((file) =>
-        file.previous_filename
-          ? [file.filename, file.previous_filename]
-          : [file.filename],
-      ),
-    );
-  }
+// TypeScript moved into this repository on this day (#7182); its issues lived in
+// PrefectHQ/fastmcp-ts before that.
+export const TS_IMPORTED_AT = "2026-12-09T00:00:00Z";
+
+async function pullLanguages(github, owner, repo, number) {
+  const files = await github.paginate(github.rest.pulls.listFiles, {
+    owner,
+    repo,
+    pull_number: number,
+    per_page: 100,
+  });
+  return languagesOf(
+    files.flatMap((file) =>
+      file.previous_filename
+        ? [file.filename, file.previous_filename]
+        : [file.filename],
+    ),
+  );
+}
+
+async function addMissing(github, owner, repo, number, current, keys, core) {
   const missing = keys.map(labelFor).filter((name) => !current.includes(name));
   if (!missing.length) {
     core.info(`#${number}: nothing to add (found ${keys.join(", ") || "none"})`);
@@ -65,4 +58,44 @@ export async function labelLanguages(github, context, core) {
   });
   core.info(`#${number}: added ${missing.join(", ")}`);
   return missing;
+}
+
+export async function labelLanguages(github, context, core) {
+  const { owner, repo } = context.repo;
+  const item = context.payload.issue || context.payload.pull_request;
+  const current = item.labels.map((label) => label.name);
+  const keys =
+    context.eventName === "issues"
+      ? languagesFromIssueBody(item.body)
+      : await pullLanguages(github, owner, repo, item.number);
+  return addMissing(github, owner, repo, item.number, current, keys, core);
+}
+
+// Labels every open issue and pull request that has no `lang:` label yet.
+// Returns {number: labels added}.
+export async function backfillLanguages(github, context, core) {
+  const { owner, repo } = context.repo;
+  const items = await github.paginate(github.rest.issues.listForRepo, {
+    owner,
+    repo,
+    state: "open",
+    per_page: 100,
+  });
+  const added = {};
+  for (const item of items) {
+    if (item.user?.type !== "User") continue;
+    const current = item.labels.map((label) => label.name);
+    if (current.some((name) => name.startsWith(LABEL_PREFIX))) continue;
+    let keys;
+    if (item.pull_request) {
+      keys = await pullLanguages(github, owner, repo, item.number);
+    } else {
+      keys = languagesFromIssueBody(item.body);
+      if (!keys.length && item.created_at < TS_IMPORTED_AT) keys = ["python"];
+    }
+    const labels = await addMissing(github, owner, repo, item.number, current, keys, core);
+    if (labels.length) added[item.number] = labels;
+  }
+  core.info(`Labeled ${Object.keys(added).length} of ${items.length} open items`);
+  return added;
 }

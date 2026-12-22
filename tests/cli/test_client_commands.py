@@ -243,6 +243,55 @@ class TestParseToolArguments:
         result = parse_tool_arguments(("query=hello", "limit=10"), None, self.SCHEMA)
         assert result == {"query": "hello", "limit": 10}
 
+    @pytest.mark.parametrize(
+        ("raw", "types", "expected"),
+        [
+            ("[1]", ["array", "object"], [1]),
+            ('{"a": 1}', ["array", "object"], {"a": 1}),
+            ("[1]", ["integer", "array", "null"], [1]),
+            ("[1]", ["string", "array"], "[1]"),
+            ("true", ["boolean", "array"], "true"),
+        ],
+    )
+    def test_type_list_matches_any_of(self, raw, types, expected):
+        """A ``type`` list is coerced like the same union spelled as ``anyOf``."""
+
+        def parse(prop: dict[str, Any]) -> Any:
+            schema = {"type": "object", "properties": {"v": prop}}
+            return parse_tool_arguments((f"v={raw}",), None, schema)["v"]
+
+        by_type = parse({"type": types})
+        by_any_of = parse({"anyOf": [{"type": t} for t in types]})
+        assert by_type == by_any_of == expected
+
+    @pytest.mark.parametrize(
+        "branches",
+        [
+            [False, {"type": "string"}],
+            [{"type": "string"}, False],
+            [True, {"type": "string"}],
+            [{"type": "string"}, True],
+        ],
+    )
+    def test_type_list_beside_union_keeps_string(self, branches):
+        """A ``type`` list next to ``oneOf`` still passes a plain string through."""
+        prop = {"type": ["string", "array"], "oneOf": branches}
+        schema = {"type": "object", "properties": {"v": prop}, "required": ["v"]}
+        assert parse_tool_arguments(("v=hello",), None, schema) == {"v": "hello"}
+
+    def test_unconstrained_boolean_property(self):
+        schema = {"type": "object", "properties": {"value": True}}
+        assert parse_tool_arguments(("value=hello",), None, schema) == {
+            "value": "hello"
+        }
+
+    def test_union_with_false_branch_and_integer(self):
+        schema = {
+            "type": "object",
+            "properties": {"value": {"anyOf": [False, {"type": "integer"}]}},
+        }
+        assert parse_tool_arguments(("value=42",), None, schema) == {"value": 42}
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
@@ -410,6 +459,16 @@ class TestFormatToolSignature:
             required=["query"],
         )
         assert format_tool_signature(tool) == "my_tool(query: str)"
+
+    def test_boolean_properties(self):
+        tool = self._make_tool(
+            properties={"value": True, "unused": False, "limit": {"type": "integer"}},
+            required=["value", "limit"],
+        )
+        assert (
+            format_tool_signature(tool)
+            == "my_tool(value: any, unused: any = ..., limit: int)"
+        )
 
     def test_optional_param_with_default(self):
         tool = self._make_tool(

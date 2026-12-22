@@ -433,3 +433,15 @@ def test_slim_keeps_assignees_and_the_issues_a_pr_closes():
     assert pr["links"] == [12, 13, 14]
     issue = feed.slim(base | {"body": "fixes #12"})
     assert issue["links"] == []
+
+
+def test_plan_record_is_the_item_plan_shape_without_scripts():
+    published = json.loads(
+        (Path(__file__).parents[1] / ".github/agentic/code-plans/item.json").read_text()
+    )
+    record = feed.plan_record(published, datetime(2026, 12, 18, tzinfo=UTC))
+    ids = [node["id"] for node in record["nodes"]]
+    assert ids[0] == "prepare" and ids[-1] == "deliver"
+    assert {"from": "review", "to": "deliver"} in record["edges"]
+    text = json.dumps(record)
+    assert "script" not in text and "connection" not in text and "__" not in text

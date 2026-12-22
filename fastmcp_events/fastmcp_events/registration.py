@@ -65,7 +65,11 @@ class EventRegistration:
         self.log = log
         self.description = description or inspect.getdoc(model)
         self.meta = meta
-        self.input_schema: dict[str, Any] | None = None
+        self.input_schema: dict[str, Any] = {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        }
         self.payload_schema = compress_schema(
             model.model_json_schema(mode="serialization"), prune_titles=True
         )
@@ -218,9 +222,16 @@ class EventRegistration:
                 delivered = self.deliver(event, arguments, validate=False)
                 if delivered is not None:
                     events.append(delivered)
-            cursor = read.cursor
             if not read.more:
-                return EventBatch(events=events, cursor=cursor, truncated=truncated)
+                return EventBatch(
+                    events=events, cursor=read.cursor, truncated=truncated
+                )
+            if read.cursor == cursor:
+                raise RuntimeError(
+                    f"{type(self.log).__name__} reported more events for "
+                    f"{self.name!r} without advancing the cursor"
+                )
+            cursor = read.cursor
 
     async def _from_reader(
         self, poll: EventPoll, arguments: dict[str, Any]

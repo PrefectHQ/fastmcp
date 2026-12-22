@@ -28,6 +28,7 @@ from fastmcp.server.providers.proxy import (
     FastMCPProxy,
     ProxyClient,
     ProxyProvider,
+    ProxyResource,
     _ForwardingClientSession,
 )
 from fastmcp.tools.base import ToolResult
@@ -273,6 +274,38 @@ async def test_proxy_ping_surfaces_wrong_remote_path():
 
         # Optional metadata lookup is best-effort, so the client can connect. The
         # first real proxied operation reports the bad backend path instead.
+        async with Client(proxy, mode="legacy") as client:
+            with pytest.raises(MCPError, match="Not Found"):
+                await client.ping()
+
+
+async def test_proxy_ping_with_modern_backend():
+    """A legacy front pings a modern backend through an auto-mode proxy.
+
+    The backend negotiates 2026-07-28, which has no `ping`, so the proxy probes
+    it with `server/discover` and answers the front's `ping` with the empty
+    result the spec requires rather than surfacing "Method not found".
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(url, mode="auto")
+
+        async with Client(proxy, mode="legacy") as client:
+            assert await client.ping() is True
+
+
+async def test_proxy_ping_surfaces_wrong_remote_path_auto_mode():
+    """A wrong backend path still surfaces as an error in auto mode.
+
+    The modern-backend probe replaces `ping` with `server/discover`, so this
+    guards that the replacement path keeps reporting an unreachable backend.
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(
+            StreamableHttpTransport(url.removesuffix("/mcp")), mode="auto"
+        )
+
         async with Client(proxy, mode="legacy") as client:
             with pytest.raises(MCPError, match="Not Found"):
                 await client.ping()
@@ -1651,3 +1684,20 @@ async def test_proxy_forwards_mcp_param_header_to_modern_http_backend():
             result = await client.call_tool("route", {"tenant": "acme"})
 
     assert result.data == "routed:acme"
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ("file://code//docs/readme.txt", "file://code//docs/readme.txt"),
+        ("http://EXAMPLE.test//docs", "http://example.test//docs"),
+    ],
+)
+def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
+    listed: str, expected: str
+) -> None:
+    resource = ProxyResource.from_mcp_resource(
+        lambda: Client(FastMCP("Backend")),
+        mcp_types.Resource(name="doc", uri=listed),
+    )
+    assert str(resource.uri) == expected
