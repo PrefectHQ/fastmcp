@@ -22,7 +22,7 @@ from fastmcp.server.dependencies import CurrentDocket, CurrentFastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import ProxyTool
 from fastmcp.server.tasks import TaskConfig
-from fastmcp.tools.base import ToolResult
+from fastmcp.tools.base import Tool, ToolResult
 
 
 @pytest.fixture(autouse=True)
@@ -1150,6 +1150,27 @@ class TestMountsSharingAName:
         assert fixed[0].text == "first"
         assert item[0].text == "first:7"
         assert prompt.messages[0].content.text == "first"
+
+    async def test_one_custom_tool_on_two_mounts_runs_as_a_task(self):
+        class CustomTool(Tool):
+            async def run(self, arguments: dict) -> ToolResult:
+                return ToolResult(content="done")
+
+        shared = CustomTool(
+            name="shared",
+            parameters={"type": "object", "properties": {}},
+            task_config=TaskConfig(mode="optional"),
+        )
+        parent = FastMCP("parent")
+        for name in ("first", "second"):
+            child = FastMCP(name)
+            child.add_tool(shared)
+            parent.mount(child)
+
+        async with Client(parent) as client:
+            result = await (await client.call_tool("shared", {}, task=True))
+
+        assert result.content[0].text == "done"
 
     @pytest.mark.parametrize("disabled_on", ["parent", "child"])
     async def test_task_refuses_a_tool_the_worker_would_not_run(self, disabled_on: str):

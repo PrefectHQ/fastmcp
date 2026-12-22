@@ -58,11 +58,11 @@ def _require_registered_target(
 
     When several components shared a key at startup, the worker runs the one
     registered then. A call can resolve to another of them, for example because
-    the first is hidden from the caller. Only a plain function can be matched to
-    its registration; anything else that collided is refused.
+    the first is hidden from the caller. Only the registered component itself, or
+    one with the same function, is known to match; anything else is refused.
     """
     registered = colliding_components(docket).get(key)
-    if registered is None:
+    if registered is None or component is registered:
         return
     fn = getattr(component, "fn", None)
     if fn is not None and fn is getattr(registered, "fn", None):
