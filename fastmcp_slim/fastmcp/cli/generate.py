@@ -76,6 +76,18 @@ def _is_optional_string(schema: dict[str, Any]) -> bool:
     )
 
 
+def _tool_properties(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return a tool's property schemas, with boolean schemas as ``{}``.
+
+    JSON Schema allows ``true`` for an unconstrained property, which some
+    servers advertise for untyped arguments.
+    """
+    return {
+        name: prop if isinstance(prop, dict) else {}
+        for name, prop in schema.get("properties", {}).items()
+    }
+
+
 def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
     """Check if schema is an array of simple types.
 
@@ -337,7 +349,7 @@ def _resolve_tool_param_flags(
 def _tool_function_source(tool: mcp_types.Tool) -> str:
     """Generate the source for a single ``@call_tool_app.command`` function."""
     schema = tool.input_schema
-    properties: dict[str, Any] = schema.get("properties", {})
+    properties = _tool_properties(schema)
     required = set(schema.get("required", []))
     param_flags = _resolve_tool_param_flags(properties)
 
@@ -528,6 +540,8 @@ def generate_cli_script(
 
 
         def _type_label(schema):
+            if isinstance(schema, bool):
+                return "any"
             branches = schema.get("anyOf") or schema.get("oneOf")
             if (
                 "type" not in schema
@@ -835,7 +849,7 @@ def _inert_text_block(text: str) -> str:
 def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
     """Generate a SKILL.md section for a single tool."""
     schema = tool.input_schema
-    properties: dict[str, Any] = schema.get("properties", {})
+    properties = _tool_properties(schema)
     required = set(schema.get("required", []))
     param_flags = _resolve_tool_param_flags(properties)
 
