@@ -553,6 +553,55 @@ class TestTools:
             assert "extra" in greet_tool.input_schema["properties"]
 
 
+def _empty_backend() -> tuple[FastMCP, list[str]]:
+    backend = FastMCP("empty")
+    reads: list[str] = []
+
+    @backend.resource("data://rows")
+    def rows() -> ResourceResult:
+        reads.append("rows")
+        return ResourceResult([], meta={"count": 0})
+
+    @backend.resource("data://rows/{key}")
+    def row(key: str) -> ResourceResult:
+        reads.append(key)
+        return ResourceResult([], meta={"count": 0})
+
+    return backend, reads
+
+
+async def _assert_empty_read(client: Client, uri: str) -> None:
+    assert await client.read_resource(uri) == []
+    result = await client.read_resource_mcp(uri)
+    assert result.contents == []
+    assert user_meta(result.meta) == {"count": 0}
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+@pytest.mark.parametrize("uri", ["data://rows", "data://rows/42"])
+async def test_empty_resource_read(mode: str, uri: str) -> None:
+    backend, reads = _empty_backend()
+    for server in (backend, create_proxy(backend)):
+        reads.clear()
+        async with Client(server, mode=mode) as client:
+            if mode == "auto":
+                assert client.protocol_version in MODERN_PROTOCOL_VERSIONS
+            await _assert_empty_read(client, uri)
+        assert len(reads) == 2  # One backend read per request.
+
+
+async def test_empty_resource_read_multi_server() -> None:
+    a, reads_a = _empty_backend()
+    b, reads_b = _empty_backend()
+    async with run_server_async(a) as url_a, run_server_async(b) as url_b:
+        config = {"mcpServers": {"a": {"url": url_a}, "b": {"url": url_b}}}
+        async with Client(config) as client:
+            await _assert_empty_read(client, "data://a/rows")
+            await _assert_empty_read(client, "data://b/rows/42")
+    assert reads_a == ["rows", "rows"]
+    assert reads_b == ["42", "42"]
+
+
 class TestResources:
     async def test_get_resources(self, proxy_server):
         resources = await proxy_server.list_resources()
