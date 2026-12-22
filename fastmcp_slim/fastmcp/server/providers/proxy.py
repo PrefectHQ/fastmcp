@@ -1874,7 +1874,18 @@ class FastMCPProxy(FastMCP):
         ) -> mcp_types.EmptyResult:
             client = await self._get_client()
             async with _proxy_client_context(client):
-                await client.ping()
+                if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                    # SEP-2322 dropped `ping` from the modern protocol, so probe
+                    # a modern backend with `server/discover` instead. Await it
+                    # through session monitoring as `Client.ping` does, so a
+                    # backend HTTP failure surfaces here rather than hanging in
+                    # the session task. The front still gets the spec-mandated
+                    # empty `ping` result below.
+                    await client._await_with_session_monitoring(
+                        client.session.send_discover(client.protocol_version)
+                    )
+                else:
+                    await client.ping()
             return mcp_types.EmptyResult()
 
         self._mcp_server.add_request_handler(
