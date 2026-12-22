@@ -312,6 +312,77 @@ describe('Server — Middleware', () => {
       }
     })
 
+    it('reclaims expired lookups on a cache hit and keeps the newer batch', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      const cache = new CachingMiddleware(5)
+      mcp.use(cache)
+      let calls = 0
+      mcp.tool(
+        { name: 'lookup', description: 'Echo an ID', input: z.object({ id: z.number() }) },
+        ({ id }) => {
+          calls++
+          return String(id)
+        },
+      )
+
+      const { client, close } = await createTestClient(mcp)
+      const lookup = (id: number) => client.callTool({ name: 'lookup', arguments: { id } })
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+      try {
+        await lookup(1)
+        await lookup(2)
+        clock.mockReturnValue(2)
+        await lookup(3)
+        await lookup(4)
+        expect(cache['_cache'].size).toBe(4)
+
+        clock.mockReturnValue(5)
+        expect((await lookup(3)).content).toEqual([{ type: 'text', text: '3' }])
+        expect(cache['_cache'].size).toBe(2)
+        await lookup(4)
+        expect(calls).toBe(4)
+
+        expect((await lookup(1)).content).toEqual([{ type: 'text', text: '1' }])
+        expect(calls).toBe(5)
+      } finally {
+        clock.mockRestore()
+        await close()
+      }
+    })
+
+    it('expires overlapping misses in write order and gives the last result a full TTL', async () => {
+      const cache = new CachingMiddleware(5)
+      const lookup = (id: number, next: Next) => cache.onRequest({
+        method: 'tools/call',
+        request: { name: 'lookup', arguments: { id } },
+        mcpContext: { requestState: () => undefined } as McpContext,
+      }, next)
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+      try {
+        let finish!: (value: string) => void
+        const slow = lookup(1, () => new Promise<string>(resolve => { finish = resolve }))
+        await lookup(1, async () => 'first')
+        clock.mockReturnValue(1)
+        await lookup(2, async () => 'other')
+        clock.mockReturnValue(3)
+        finish('last')
+        await slow
+
+        clock.mockReturnValue(7)
+        expect(await lookup(1, async () => 'miss')).toBe('last')
+        expect(cache['_cache'].size).toBe(1)
+        clock.mockReturnValue(8)
+        expect(await lookup(1, async () => 'fresh')).toBe('fresh')
+
+        // Draining the cache must not prevent later writes from expiring.
+        clock.mockReturnValue(13)
+        await lookup(2, async () => 'new')
+        expect(cache['_cache'].size).toBe(1)
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
     it('caching middleware ignores the per-request progress token in its default key', async () => {
       // A client with a progress handler (the FastMCP Client always has one) stamps a
       // fresh `_meta.progressToken` on every request, so keying on the raw params

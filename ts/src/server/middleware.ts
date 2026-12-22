@@ -195,6 +195,8 @@ export type CacheKeyFn = (ctx: MiddlewareContext) => string
  *  {@link CacheKeyFn}). */
 export class CachingMiddleware implements Middleware {
   private readonly _cache = new Map<string, { value: unknown; expiresAt: number }>()
+  private readonly _writeOrder = this._cache.keys()
+  private _oldestKey?: string
 
   /**
    * Side-effectful control RPCs that must never be cached. The cache keys on method
@@ -221,6 +223,11 @@ export class CachingMiddleware implements Middleware {
     readonly ttl: number = 60_000,
     private readonly _keyFn?: CacheKeyFn,
   ) {}
+
+  private _delete(key: string): void {
+    if (key === this._oldestKey) this._oldestKey = undefined
+    this._cache.delete(key)
+  }
 
   /**
    * Auth partition for the default cache key. A cache entry written under one auth
@@ -275,10 +282,22 @@ export class CachingMiddleware implements Middleware {
     const key = this._keyFn
       ? this._keyFn(ctx as MiddlewareContext)
       : `${ctx.method}:${CachingMiddleware._authPartition(ctx)}:${JSON.stringify(CachingMiddleware._withoutProgressToken(ctx.request))}`
+
+    // A fixed TTL makes write order expiry order. Reuse the iterator to avoid
+    // rescanning deleted slots. Advancing it on an empty map would exhaust it.
+    const now = Date.now()
+    while (this._cache.size > 0) {
+      this._oldestKey ??= this._writeOrder.next().value!
+      if (this._cache.get(this._oldestKey)!.expiresAt > now) break
+      this._delete(this._oldestKey)
+    }
+
     const entry = this._cache.get(key)
-    if (entry && entry.expiresAt > Date.now()) return entry.value
+    if (entry && entry.expiresAt > now) return entry.value
     const result = await next()
     if (!isInputRequiredResultValue(result)) {
+      // Another miss may have filled this key while we awaited next(). Move it to the end.
+      this._delete(key)
       this._cache.set(key, { value: result, expiresAt: Date.now() + this.ttl })
     }
     return result
