@@ -20,9 +20,11 @@ pub const Finished = struct {
     branch: []const u8,
     passed: bool,
 
-    /// What one subscriber receives: every build, or one branch's.
-    pub fn forSubscription(event: Finished, args: struct { branch: ?[]const u8 = null }) ?Finished {
-        const branch = args.branch orelse return event;
+    /// What a subscriber asks for: every build, or one branch's.
+    pub const Filter = struct { branch: ?[]const u8 = null };
+
+    pub fn forSubscription(event: Finished, filter: Filter) ?Finished {
+        const branch = filter.branch orelse return event;
         return if (std.mem.eql(u8, branch, event.branch)) event else null;
     }
 };
@@ -35,18 +37,20 @@ pub const Ci = struct {
     /// How long clients wait between polls when nothing is new.
     poll_ms: u64 = 2_000,
 
+    pub const Run = struct { branch: []const u8, passed: bool };
+
     pub fn deinit(ci: *Ci) void {
         for (ci.finished.items) |build| ci.gpa.free(build.branch);
         ci.finished.deinit(ci.gpa);
     }
 
-    pub fn report(ci: *Ci, ctx: *Context, args: struct { branch: []const u8, passed: bool }) !u32 {
-        const branch = try ci.gpa.dupe(u8, args.branch);
+    pub fn report(ci: *Ci, ctx: *Context, run: Run) !u32 {
+        const branch = try ci.gpa.dupe(u8, run.branch);
         errdefer ci.gpa.free(branch);
         ci.lock.lockUncancelable(ctx.io);
         defer ci.lock.unlock(ctx.io);
         const build: u32 = @intCast(ci.finished.items.len + 1);
-        try ci.finished.append(ci.gpa, .{ .build = build, .branch = branch, .passed = args.passed });
+        try ci.finished.append(ci.gpa, .{ .build = build, .branch = branch, .passed = run.passed });
         return build;
     }
 
