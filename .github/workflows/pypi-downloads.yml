@@ -11,8 +11,7 @@ on:
       - "scripts/pypi_downloads.py"
       - "scripts/fastmcp_stats_export.py"
       - "tests/test_pypi_downloads.py"
-      - "status-site/downloads.js"
-      - "status-site/lifetime.js"
+      - "status-site/downloads-panel.js"
 permissions: {}
 concurrency:
   group: pypi-downloads-${{ github.event.pull_request.number || 'publisher' }}

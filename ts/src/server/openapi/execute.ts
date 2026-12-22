@@ -100,6 +100,14 @@ function isTimeoutError(error: unknown): boolean {
   )
 }
 
+/** Add the request's cookies to the client's, replacing only the same names. */
+function mergeCookies(configured: string, requested: string): string {
+  const nameOf = (pair: string) => pair.split('=', 1)[0].trim()
+  const names = new Set(requested.split(';').map(nameOf))
+  const kept = configured.split(';').filter((pair) => pair.trim() && !names.has(nameOf(pair)))
+  return [...kept.map((pair) => pair.trim()), requested].join('; ')
+}
+
 async function sendRequest(
   client: ResolvedClient,
   route: HTTPRoute,
@@ -118,7 +126,11 @@ async function sendRequest(
     const headers: Record<string, string> = {}
     for (const source of [client.headers, authHeaders, directed.headers]) {
       for (const [name, value] of Object.entries(source)) {
-        headers[name.toLowerCase()] = value
+        const key = name.toLowerCase()
+        headers[key] =
+          source === directed.headers && key === 'cookie' && headers.cookie
+            ? mergeCookies(headers.cookie, value)
+            : value
       }
     }
     url = directed.url
