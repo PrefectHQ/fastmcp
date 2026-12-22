@@ -1,5 +1,21 @@
 # @prefecthq/fastmcp-ts
 
+## 1.20.1
+
+### Patch Changes
+
+- 1086c69: `AnthropicSamplingAdapter` now keeps the tools and sends `tool_choice: { type: "none" }` when a sampling request asks for `toolChoice: { mode: "none" }`. It used to drop `tools`, so a follow-up after a tool loop, with tool_use and tool_result blocks in its messages, was rejected by Anthropic with a 400.
+- dd0b64e: `CachingMiddleware` now leaves `_meta.progressToken` out of its default cache key, so identical calls from a client with a progress handler (including the FastMCP `Client`) are served from the cache instead of always missing.
+- e9e0261: Fix URI fragment (#...) leaking into the last path parameter captured by resource template matching. The fragment is now stripped before regex matching, so only the path portion is captured. A percent-encoded '#' (%23) is preserved correctly as a literal character.
+- 3627c10: `MultiServerClient.connect()` now closes a server whose connection completes after another server's connection has already failed, instead of leaving it open after `close()`.
+- 512240d: `fromOpenAPI` tools now call the right URL for a path whose first segment contains a colon, such as `/{job}:cancel` or `/things:batchGet`. The segment was read as a URL scheme, so the request lost its base URL.
+- 063d3d4: OpenAPI tools send only the parameters an operation declares, check object query values against their schema, and keep configured cookies.
+- 6a4e589: Preserve the JSON type passed to `fastmcp call --input-json` when a tool parameter accepts both that type and a string. This also keeps numeric-looking strings such as `"007"` intact.
+- 660ae0b: Allow tools with an output schema to return `inputRequired(...)` without failing output validation before the client answers.
+- 7c29c99: Resource templates with a `{&...}` query continuation, such as `data://{id}{?x}{&y}`, now match. The `{&...}` block was read as a path parameter, so reads failed with "Unknown resource" and its value never reached the handler.
+- 660ae0b: Preserve structured content for tools with scalar and array output schemas so calls succeed after `listTools()`.
+- 8d3aa45: A tool's generated `inputSchema` now describes what the client sends. Zod fields with a `.default()` are no longer listed as required, and a `.transform()` no longer makes the whole schema fall back to `{ type: 'object' }`.
+
 ## 1.20.0
 
 ### Minor Changes
