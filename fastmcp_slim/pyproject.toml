@@ -6,7 +6,7 @@ authors = [{ name = "Jeremiah Lowin" }, { name = "Nate Nowack" }]
 dependencies = [
     "mcp-types>=2.0.0,<3.0.0",
     "platformdirs>=4.0.0",
-    "pydantic[email]>=2.12.0",
+    "pydantic>=2.12.0",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.1.0",
     "rich>=13.9.4",
@@ -73,6 +73,9 @@ azure = ["certifi>=2026.10.19", "azure-identity>=1.16.0", "PyJWT>=2.12.0"]
 client = [
     "fastmcp-slim[mcp]=={{ version }}",
     "beartype>=0.23.0rc2; python_version >= '3.15'",
+    # Validates `"format": "email"` in tool output and elicitation schemas.
+    "email-validator>=2.0.0",
+    "packaging>=24.0",
     "py-key-value-aio[filetree,memory]>=0.4.6,<0.6.0",
 ]
 code-mode = ["pydantic-monty>=1.1,<2"]
@@ -85,6 +88,10 @@ mcp = [
     # upstream calls, OpenAPI provider, version check, etc.) uses it too.
     "httpx2>=2.5.0",
     "mcp>=2.3.0,<3.0.0",
+    # truststore floor: transitive via httpx2/httpcore2, which verify TLS with the
+    # system trust store. Pin past GHSA-pmqj-r2x2-vx88 (concurrent handshakes could
+    # skip certificate verification on macOS and Windows), patched in 0.10.5.
+    "truststore>=0.10.5; sys_platform != 'emscripten'",
     # opentelemetry-api floor: extract_trace_context feeds client-supplied
     # _meta.traceparent to the W3C propagator. Pin past CVE-2026-126360
     # (ReDoS on crafted traceparent), which was patched in 1.45.2.

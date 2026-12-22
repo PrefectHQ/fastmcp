@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import gzip
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -185,8 +187,22 @@ async def test_subscribe_requires_an_authenticated_client(receiver):
 
 @pytest.mark.parametrize(
     "url, secret",
-    [("http://localhost/hooks", None), (HOOK, "whsec_c2hvcnQ=")],
-    ids=["not-https", "short-secret"],
+    [
+        ("http://localhost/hooks", None),
+        ("https://localhost:99999/hooks", None),
+        ("https://localhost:abc/hooks", None),
+        ("https://localhost:0/hooks", None),
+        ("https://[invalid/hooks", None),
+        (HOOK, "whsec_c2hvcnQ="),
+    ],
+    ids=[
+        "not-https",
+        "port-out-of-range",
+        "port-non-numeric",
+        "port-zero",
+        "malformed-ipv6",
+        "short-secret",
+    ],
 )
 async def test_subscribe_rejects_bad_targets(receiver, url, secret):
     server, _ = make_server(MockedDelivery(receiver))
@@ -197,6 +213,28 @@ async def test_subscribe_rejects_bad_targets(receiver, url, secret):
             )
     assert caught.value.error.code == INVALID_PARAMS
     assert receiver.messages == []
+
+
+async def test_subscribe_clamps_huge_ttl_without_overflow(receiver):
+    max_ttl = timedelta(minutes=30)
+    server, _ = make_server(MockedDelivery(receiver, max_ttl=max_ttl))
+    before = datetime.now(UTC)
+    async with connect(server) as client:
+        result = await subscribe_webhook(
+            client,
+            "alert.fired",
+            url=HOOK,
+            secret=receiver.secrets[0],
+            ttl_ms=10**20,
+        )
+    after = datetime.now(UTC)
+    assert result.refresh_before is not None
+    refresh_before = datetime.fromisoformat(result.refresh_before)
+    assert (
+        before + max_ttl - timedelta(seconds=2)
+        <= refresh_before
+        <= after + max_ttl + timedelta(seconds=2)
+    )
 
 
 async def test_private_addresses_are_refused_by_default(receiver):
@@ -396,16 +434,34 @@ async def test_two_replicas_send_each_event_once(receiver):
 async def test_concurrent_subscribes_both_stay_in_the_index(receiver):
     from key_value.aio.stores.memory import MemoryStore
 
-    class SlowIndexStore(MemoryStore):
+    reads = 0
+    later_reads = anyio.Event()
+
+    class HoldingIndexStore(MemoryStore):
+        """Hold the first read of the event index until two more have happened.
+
+        That is the losing order for an unlocked read-modify-write: the other
+        subscribe reads, writes and checks its entry while this read waits,
+        then this one writes back what it read, without the other's entry.
+        A process that serializes its own index updates never makes the two
+        later reads while the first is held, so the hold gives up instead.
+        """
+
         async def get(self, key, *, collection=None):
+            nonlocal reads
             value = await super().get(key, collection=collection)
-            if key.startswith("index-"):
-                await anyio.sleep(0.001)  # let the two subscribes interleave
+            if key == "index-alert.fired":
+                reads += 1
+                if reads == 1:
+                    with anyio.move_on_after(0.1):
+                        await later_reads.wait()
+                elif reads == 3:
+                    later_reads.set()
             return value
 
     server = FastMCP("alerts", auth=tokens())
     events = EventsExtension(
-        emit_buffer=1, webhooks=MockedDelivery(receiver, store=SlowIndexStore())
+        emit_buffer=1, webhooks=MockedDelivery(receiver, store=HoldingIndexStore())
     )
     server.add_extension(events)
     events.event("alert.fired")(AlertFired)
@@ -666,6 +722,69 @@ async def test_a_non_ascii_echo_fails_verification():
                 client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
             )
     assert caught.value.error.code == CALLBACK_ENDPOINT_ERROR
+
+
+@functools.cache
+def gzip_bomb() -> bytes:
+    return gzip.compress(b'{"challenge": "' + b" " * (16 * 1024 * 1024))
+
+
+class GzipBomb(Receiver):
+    """Answers with 16 MiB that gzip squeezes into about 16 KB."""
+
+    def __init__(self, *, deliveries_only: bool = False) -> None:
+        super().__init__()
+        self.deliveries_only = deliveries_only
+        self.sent = 0
+        bomb = gzip_bomb()
+        self.chunks = [bomb[i : i + 256] for i in range(0, len(bomb), 256)]
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        response = super().__call__(request)
+        if self.deliveries_only and "type" in self.messages[-1][1]:
+            return response
+
+        async def stream():
+            for chunk in self.chunks:
+                self.sent += 1
+                yield chunk
+
+        return httpx2.Response(
+            200, content=stream(), headers={"content-encoding": "gzip"}
+        )
+
+
+async def test_a_compressed_answer_is_read_only_up_to_the_cap():
+    receiver = GzipBomb()
+    receiver.secrets.append(new_webhook_secret())
+    server, _ = make_server(MockedDelivery(receiver))
+    async with connect(server) as client:
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+    assert caught.value.error.data == {"reason": "challenge_failed"}
+    assert receiver.sent < len(receiver.chunks) // 10
+
+
+async def test_a_large_answer_to_a_delivery_still_accepts_it():
+    receiver = GzipBomb(deliveries_only=True)
+    receiver.secrets.append(new_webhook_secret())
+    server, events = make_server(MockedDelivery(receiver))
+    async with connect(server) as client:
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await events.deliver_webhooks()
+        await events.deliver_webhooks()
+        refreshed = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    assert [e["eventId"] for e in receiver.events] == ["a"]
+    assert refreshed.delivery_status is not None
+    assert refreshed.delivery_status.last_error is None
+    assert receiver.sent < len(receiver.chunks) // 10
 
 
 async def test_server_with_a_sender_starts_and_stops():

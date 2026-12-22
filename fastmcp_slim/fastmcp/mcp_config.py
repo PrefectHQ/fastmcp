@@ -249,6 +249,10 @@ class RemoteMCPServer(BaseModel):
 
     # Transport configuration
     transport: Literal["http", "streamable-http", "sse"] | None = None
+    # Alternative transport field name, as Claude Code and VS Code write it.
+    # Any string is accepted so configs from other clients keep loading; a
+    # value FastMCP has no transport for is inferred from the URL instead.
+    type: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
 
     # Authentication
@@ -320,10 +324,12 @@ class RemoteMCPServer(BaseModel):
             StreamableHttpTransport,
         )
 
-        if self.transport is None:
-            transport = infer_transport_type_from_url(self.url)
-        else:
+        if self.transport is not None:
             transport = self.transport
+        elif self.type in ("http", "streamable-http", "sse"):
+            transport = self.type
+        else:
+            transport = infer_transport_type_from_url(self.url)
 
         if transport == "sse":
             return SSETransport(
@@ -402,7 +408,7 @@ class MCPConfig(BaseModel):
     def from_file(cls, file_path: Path) -> Self:
         """Load configuration from JSON file."""
         if file_path.exists() and (
-            content := file_path.read_text(encoding="utf-8").strip()
+            content := file_path.read_text(encoding="utf-8-sig").strip()
         ):
             return cls.model_validate_json(content)
 
@@ -434,7 +440,7 @@ def update_config_file(
     This is used for updating the mcpServer configurations of third-party tools so we do not
     worry about transforming server objects here. A missing or empty file is treated as a
     config with no servers, so it is created on write."""
-    if file_path.exists() and file_path.read_text(encoding="utf-8").strip():
+    if file_path.exists() and file_path.read_text(encoding="utf-8-sig").strip():
         config = MCPConfig.from_file(file_path)
     else:
         config = MCPConfig()

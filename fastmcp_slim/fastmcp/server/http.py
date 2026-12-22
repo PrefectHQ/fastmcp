@@ -41,6 +41,40 @@ HostOriginProtection = bool | Literal["auto"]
 HostOriginProtectionMode = Literal["auto", "strict"]
 
 
+def _current_principal() -> str | None:
+    # `sessions` imports this module through `dependencies`.
+    from fastmcp.server.sessions import current_principal
+
+    return current_principal()
+
+
+class _SessionOwners(dict[Any, Any]):
+    """The SDK's session-owner map, also bound to FastMCP's principal.
+
+    The SDK compares client, issuer, and subject, which can't tell two users of
+    one client apart when their tokens have no subject. `current_principal`
+    narrows those tokens to the token itself.
+    """
+
+    def __setitem__(self, session_id: Any, owner: Any) -> None:
+        super().__setitem__(session_id, (owner, _current_principal()))
+
+    def get(self, session_id: Any, default: Any = None) -> Any:
+        if session_id not in self:
+            return default
+        owner, principal = self[session_id]
+        # An empty mapping never equals a caller, authenticated or not.
+        return owner if principal == _current_principal() else {}
+
+
+class FastMCPSseServerTransport(SseServerTransport):
+    """SSE transport that binds each session to FastMCP's principal."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._session_owners = _SessionOwners()
+
+
 class FastMCPStreamableHTTPSessionManager(StreamableHTTPSessionManager):
     """Session manager that scopes resumability storage per transport session."""
 
@@ -70,6 +104,7 @@ class FastMCPStreamableHTTPSessionManager(StreamableHTTPSessionManager):
             retry_interval=retry_interval,
             **session_options,
         )
+        self._session_owners = _SessionOwners()
 
     @property
     def event_store(self) -> EventStore | None:
@@ -247,6 +282,7 @@ class HostOriginGuardMiddleware:
         self.mode = mode
         self.has_explicit_allowed_hosts = allowed_hosts is not None
         self.has_explicit_allowed_origins = allowed_origins is not None
+        self._warned_rejected_host = False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -260,6 +296,7 @@ class HostOriginGuardMiddleware:
             host,
             self._allowed_hosts_for_scope(scope),
         ):
+            self._log_rejected_host(host)
             response = Response("Misdirected Request", status_code=421)
             await response(scope, receive, send)
             return
@@ -284,6 +321,22 @@ class HostOriginGuardMiddleware:
             return
 
         await self.app(scope, receive, send)
+
+    def _log_rejected_host(self, host: str) -> None:
+        # A tunnel or reverse proxy that forwards its public Host header gets a
+        # bare 421, so tell the operator once how to allow it.
+        if self._warned_rejected_host:
+            logger.debug("Rejected request with Host header %r", host)
+            return
+        self._warned_rejected_host = True
+        logger.warning(
+            "Rejected a request with Host header %r (421 Misdirected Request). "
+            "If this server is reached through a tunnel or reverse proxy, add "
+            "that hostname with allowed_hosts (FASTMCP_HTTP_ALLOWED_HOSTS), or "
+            "set host_origin_protection=False to turn off the Host and Origin "
+            "guard.",
+            host,
+        )
 
     def _should_validate_host(self, scope: Scope) -> bool:
         if self.mode == "strict" or self.has_explicit_allowed_hosts:
@@ -524,7 +577,7 @@ def create_sse_app(
 
     # FastMCP owns DNS-rebinding protection via HostOriginGuardMiddleware, as
     # for streamable HTTP, so the SDK's own check stays disabled.
-    sse = SseServerTransport(
+    sse = FastMCPSseServerTransport(
         message_path,
         security_settings=TransportSecuritySettings(
             enable_dns_rebinding_protection=False

@@ -562,6 +562,74 @@ async def test_stale_client_context_does_not_disconnect_reconnected_session(
         await old_task
 
 
+async def test_long_lived_tasks_can_exit_contexts_entered_by_each_other(
+    fastmcp_server,
+):
+    """A context exited by another task leaves no hold that blocks a later exit."""
+    client = Client(fastmcp_server)
+
+    async def work(calls: asyncio.Queue) -> None:
+        while True:
+            call, done = await calls.get()
+            await call()
+            done.set()
+
+    async def run_in(calls: asyncio.Queue, call: Any) -> None:
+        done = asyncio.Event()
+        calls.put_nowait((call, done))
+        await done.wait()
+
+    async def exit_client() -> None:
+        await client.__aexit__(None, None, None)
+
+    a: asyncio.Queue = asyncio.Queue()
+    b: asyncio.Queue = asyncio.Queue()
+    workers = [asyncio.create_task(work(calls)) for calls in (a, b)]
+    try:
+        for entering, exiting in [(a, b), (b, a), (a, b)]:
+            await run_in(entering, client.__aenter__)
+            assert client.is_connected()
+            await run_in(exiting, exit_client)
+            assert not client.is_connected()
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+        await client.close()
+
+
+async def test_exit_during_close_keeps_other_stale_holds(fastmcp_server):
+    """An exit that lands while close() is stopping the session must not let
+    another old context release a session opened afterward."""
+    client = Client(fastmcp_server)
+    entered: asyncio.Queue = asyncio.Queue()
+    leave = [asyncio.Event(), asyncio.Event()]
+
+    async def hold(index: int) -> None:
+        async with client:
+            entered.put_nowait(index)
+            await leave[index].wait()
+
+    holders = [asyncio.create_task(hold(index)) for index in range(2)]
+    for _ in holders:
+        await entered.get()
+
+    closing = asyncio.create_task(client.close())
+    while client._session_state.nesting_counter:
+        await asyncio.sleep(0)
+    assert client._session_state.session_task is not None
+    leave[0].set()
+    await holders[0]
+    await closing
+
+    async with client:
+        leave[1].set()
+        await holders[1]
+        assert client.is_connected()
+        assert await client.list_tools()
+    assert not client.is_connected()
+
+
 async def test_client_context_entry_cancelled_starter_cleans_up(fastmcp_server):
     connect_started = anyio.Event()
     allow_connect = anyio.Event()

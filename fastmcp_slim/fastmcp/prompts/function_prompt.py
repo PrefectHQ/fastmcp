@@ -36,7 +36,11 @@ from fastmcp.utilities.components import apply_enabled_visibility
 from fastmcp.utilities.docstring_parsing import ParsedDocstring, parse_docstring
 from fastmcp.utilities.json_schema import compress_schema
 from fastmcp.utilities.logging import get_logger
-from fastmcp.utilities.types import get_cached_typeadapter, get_function_type_hints
+from fastmcp.utilities.types import (
+    ParameterJsonSchema,
+    get_cached_typeadapter,
+    get_function_type_hints,
+)
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -199,7 +203,7 @@ class FunctionPrompt(Prompt):
         # Wrap fn to handle dependency resolution internally
         wrapped_fn = without_injected_parameters(fn)
         type_adapter = get_cached_typeadapter(wrapped_fn)
-        parameters = type_adapter.json_schema()
+        parameters = type_adapter.json_schema(schema_generator=ParameterJsonSchema)
         parameters = compress_schema(parameters, prune_titles=True)
 
         # Inject parameter descriptions from the docstring into the schema.

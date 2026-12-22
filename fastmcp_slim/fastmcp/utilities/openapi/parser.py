@@ -37,8 +37,10 @@ from .models import (
 from .schemas import (
     _combine_schemas_and_map_params,
     _discriminator_target_name,
+    _is_json_media_type,
     _ref_component_name,
     _replace_ref_with_defs,
+    _with_implicit_discriminator_mappings,
 )
 
 logger = get_logger(__name__)
@@ -144,6 +146,9 @@ class OpenAPIParser(
         self.operation_cls = operation_cls
         self.path_item_cls = path_item_cls
         self.openapi_version = openapi_version
+        # Discriminators of component schemas whose implicit mapping was spelled
+        # out by parse(); applied to schemas inlined from a top-level $ref.
+        self._completed_discriminators: dict[str, dict[str, Any]] = {}
 
     def _convert_to_parameter_location(self, param_in: str) -> ParameterLocation:
         """Convert string parameter location to our ParameterLocation type."""
@@ -234,6 +239,21 @@ class OpenAPIParser(
             # Convert refs from OpenAPI format to JSON Schema format using recursive approach
 
             result = _replace_ref_with_defs(result)
+
+            # A top-level $ref is inlined, so the component's name is gone by
+            # the time its discriminator is flattened; carry over the mapping
+            # parse() spelled out for it. Only a ref to the whole component
+            # qualifies; one into it (`.../Pet/properties/x`) is a subschema.
+            if (
+                isinstance(schema_obj, self.reference_cls)
+                and isinstance(schema_obj.ref, str)
+                and schema_obj.ref.startswith("#/components/schemas/")
+                and schema_obj.ref.count("/") == 3
+            ):
+                name = _ref_component_name(schema_obj.ref)
+                completed = self._completed_discriminators.get(name or "")
+                if completed is not None and "discriminator" in result:
+                    result = {**result, "discriminator": completed}
             return result
         except ValueError as e:
             # Re-raise ValueError for external reference errors and other validation issues
@@ -433,7 +453,7 @@ class OpenAPIParser(
     def _get_primary_success_response(
         self, operation_responses: dict[str, Any]
     ) -> tuple[str, Any] | None:
-        """Get the primary success response for an MCP tool. We only need one success response."""
+        """Get the primary success response for MIME inference and schema ordering."""
         if not operation_responses:
             return None
 
@@ -453,45 +473,26 @@ class OpenAPIParser(
         # If no success codes found, return None (tool will have no output schema)
         return None
 
-    def _extract_bodiless_success_responses(
-        self, operation_responses: dict[str, Any], primary_status_code: str
-    ) -> dict[str, ResponseInfo]:
-        """Extract the success responses, besides the primary one, that declare no body.
-
-        Such a response (e.g. a 204 next to a 201) means the operation may answer
-        without a body, so the tool cannot promise structured output.
-        """
-        bodiless_responses: dict[str, ResponseInfo] = {}
-        for status_code, resp_or_ref in operation_responses.items():
-            if status_code == primary_status_code or not str(status_code).startswith(
-                "2"
-            ):
-                continue
-            try:
-                response = self._resolve_ref(resp_or_ref)
-            except ValueError as e:
-                logger.debug(f"Skipping unresolved response {status_code}: {e}")
-                continue
-            if isinstance(response, self.response_cls) and not response.content:
-                bodiless_responses[str(status_code)] = ResponseInfo(
-                    description=response.description
-                )
-        return bodiless_responses
-
     def _extract_responses(
-        self, operation_responses: dict[str, Any] | None
+        self,
+        operation_responses: dict[str, Any] | None,
+        *,
+        json_schemas_only: bool = False,
     ) -> dict[str, ResponseInfo]:
         """Extract and resolve response information.
 
-        Only includes the primary success response for MCP tools, plus any other
-        success response that has no body.
+        Keeps the primary response and every other success, without importing
+        error schemas into the tool's output schema. Other successes record
+        non-JSON media types without their schemas, which only need to show the
+        operation can answer without structured content.
         """
         extracted_responses: dict[str, ResponseInfo] = {}
 
         if not operation_responses:
             return extracted_responses
 
-        # For MCP tools, we only need the primary success response
+        # Keep the primary response first for MIME inference and the established
+        # single-response output schema, then collect other declared successes.
         primary_response = self._get_primary_success_response(operation_responses)
         if not primary_response:
             logger.debug("No success responses found, tool will have no output schema")
@@ -516,6 +517,9 @@ class OpenAPIParser(
             # Extract content schemas
             if hasattr(response, "content") and response.content:
                 for media_type_str, media_type_obj in response.content.items():
+                    if json_schemas_only and not _is_json_media_type(media_type_str):
+                        resp_info.content_schema.setdefault(media_type_str, {})
+                        continue
                     if (
                         media_type_obj
                         and hasattr(media_type_obj, "media_type_schema")
@@ -584,9 +588,13 @@ class OpenAPIParser(
                 exc_info=False,
             )
 
-        extracted_responses.update(
-            self._extract_bodiless_success_responses(operation_responses, status_code)
-        )
+        for other_status, other_response in operation_responses.items():
+            if other_status != status_code and str(other_status).startswith("2"):
+                extracted_responses.update(
+                    self._extract_responses(
+                        {other_status: other_response}, json_schemas_only=True
+                    )
+                )
         return extracted_responses
 
     def _extract_schema_dependencies(
@@ -776,6 +784,13 @@ class OpenAPIParser(
             for name, schema in schema_definitions.items():
                 if isinstance(schema, dict):
                     schema_definitions[name] = _replace_ref_with_defs(schema)
+            completed = _with_implicit_discriminator_mappings(schema_definitions)
+            self._completed_discriminators = {
+                name: schema["discriminator"]
+                for name, schema in completed.items()
+                if schema is not schema_definitions[name]
+            }
+            schema_definitions = completed
 
         # Process paths and operations
         for path_str, path_item_obj in self.openapi.paths.items():

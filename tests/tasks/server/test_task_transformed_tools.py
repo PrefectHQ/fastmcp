@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError, ValidationError
+from fastmcp.exceptions import ValidationError
 from fastmcp.server.transforms import ToolTransform
 from fastmcp.tools import Tool
 from fastmcp.tools.tool_transform import ArgTransform, ToolTransformConfig
@@ -42,7 +42,7 @@ async def test_transformed_submission_rejects_missing_required():
     """A call missing a required argument raises instead of creating a task."""
     mcp = _server()
     async with running_task_server(mcp):
-        with pytest.raises(ToolError):
+        with pytest.raises(ValidationError):
             await call_tool_without_optin(mcp, "add_v2", {"b": 2})
         with pytest.raises(ValidationError, match="missing required argument"):
             await submit_task(mcp, "add_v2", {"b": 2})
@@ -52,7 +52,7 @@ async def test_transformed_submission_rejects_unknown_argument():
     """An argument the transform does not expose raises instead of queueing."""
     mcp = _server()
     async with running_task_server(mcp):
-        with pytest.raises(ToolError):
+        with pytest.raises(ValidationError):
             await call_tool_without_optin(mcp, "add_v2", {"a": 1, "c": 3})
         with pytest.raises(ValidationError, match="unexpected argument"):
             await submit_task(mcp, "add_v2", {"a": 1, "c": 3})

@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -21,7 +21,7 @@ import { parseTemplate as expandTemplate } from 'url-template'
 import { randomUUID } from 'node:crypto'
 import type { Readable, Writable } from 'node:stream'
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { AuthorizationError } from './auth/types'
 import { writeVerifierError } from './auth/httpError'
 import type { TokenVerifier, AccessToken } from './auth/types'
@@ -41,7 +41,7 @@ import { runMiddlewareChain, LoggingMiddleware } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
-import { convertResult, toJsonSchema, validateInput, ToolResult } from './tool'
+import { AUTO_STRUCTURED_OUTPUT, convertResult, toJsonSchema, validateInput, ToolResult } from './tool'
 import { isInputRequiredResult } from './mrtr'
 import {
   attachResourceUiMeta,
@@ -83,6 +83,21 @@ export interface OAuthConfig {
 export interface FastMCPOptions {
   name: string
   version?: string
+  /**
+   * Human-readable display name for clients and directories, such as
+   * "Weather Service" for a server named `weather`. Clients fall back to
+   * `name` when unset.
+   */
+  title?: string
+  /** Short description of what the server helps an agent do. */
+  description?: string
+  /** Public website or documentation page for the server. */
+  websiteUrl?: string
+  /**
+   * Icons clients can show for the server. A vector icon, or a raster icon of
+   * at least 128px, renders well at every size.
+   */
+  icons?: Icon[]
   /**
    * Guidance for clients on how to use this server, such as which tools to
    * call first. Clients may add it to the model's context. Served on the
@@ -345,6 +360,16 @@ export interface ToolConfig {
   ui?: UiToolMeta
 }
 
+function hasOutputSchema(config: ToolConfig): boolean {
+  return config.output !== undefined || config.outputSchema !== undefined
+}
+
+function isResultEnvelope(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  return keys.length === 1 && keys[0] === 'result'
+}
+
 interface RegisteredTool {
   config: ToolConfig
   handler: (args: unknown) => unknown
@@ -476,9 +501,16 @@ async function runAuthCheck(check: AuthCheck, token: AccessToken | undefined): P
   }
 }
 
+/** How long close() lets already-ended HTTP responses flush before dropping them. */
+const HTTP_CLOSE_FLUSH_GRACE_MS = 2000
+
 export class FastMCP {
   readonly name: string
   readonly version: string
+  readonly title: string | undefined
+  readonly description: string | undefined
+  readonly websiteUrl: string | undefined
+  readonly icons: Icon[] | undefined
   readonly instructions: string | undefined
 
   private _auth: TokenVerifier | RequestVerifier | undefined
@@ -490,6 +522,7 @@ export class FastMCP {
   private _toolsPageSize: number
   private _resourcesPageSize: number
   private _tools = new Map<string, RegisteredTool>()
+  private _outputSchemas = new WeakMap<ToolConfig, Promise<Record<string, unknown>>>()
   private _skillsErrorStrategy: 'warn' | 'raise' = 'warn'
   private readonly _mountedSkillChildren = new Set<FastMCP>()
   private readonly _skillRegistry = new SkillRegistry((error) => {
@@ -522,6 +555,8 @@ export class FastMCP {
   private _originGuard: ((req: IncomingMessage, res: ServerResponse) => boolean) | null = null
   private _primaryState = new Map<string, unknown>()
   private _httpServer: HttpServer | null = null
+  private readonly _openResponses = new Set<ServerResponse>()
+  private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
   private _sessions = new Map<string, Session>()
@@ -554,6 +589,10 @@ export class FastMCP {
     this._skillsErrorStrategy = options.skillsErrorStrategy ?? 'warn'
     this.name = options.name
     this.version = options.version ?? '0.0.1'
+    this.title = options.title
+    this.description = options.description
+    this.websiteUrl = options.websiteUrl
+    this.icons = options.icons
     this.instructions = options.instructions
     this._logger = resolveLogger(options.logger, options.logLevel)
     this._auth = options.auth
@@ -588,6 +627,19 @@ export class FastMCP {
       if (r.config.uri.startsWith('ui://')) return true
     }
     return false
+  }
+
+  // Discovery and wire projection must agree on the same schema, including
+  // when a call arrives before tools/list or while conversion is in flight.
+  private async _toolOutputSchema(config: ToolConfig) {
+    if (config.outputSchema) return config.outputSchema
+    if (!config.output) return undefined
+    let schema = this._outputSchemas.get(config)
+    if (!schema) {
+      schema = toJsonSchema(config.output, `tool "${config.name}" output`, this._logger)
+      this._outputSchemas.set(config, schema)
+    }
+    return schema
   }
 
   /**
@@ -628,7 +680,14 @@ export class FastMCP {
       ...(this._skillRegistry.enabled ? { [SKILLS_EXTENSION_ID]: {} } : {}),
     }
     const server = new TracedServer(
-      { name: this.name, version: this.version },
+      {
+        name: this.name,
+        version: this.version,
+        title: this.title,
+        description: this.description,
+        websiteUrl: this.websiteUrl,
+        icons: this.icons,
+      },
       {
         capabilities: { tools: { listChanged: this._listChanged }, resources: { listChanged: this._listChanged, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: this._listChanged }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
         ...(this.instructions !== undefined ? { instructions: this.instructions } : {}),
@@ -795,13 +854,9 @@ export class FastMCP {
               const inputSchema =
                 t.inputSchema ??
                 (t.input
-                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger)
+                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger, 'input')
                   : { type: 'object' as const })
-              const outputSchema =
-                t.outputSchema ??
-                (t.output
-                  ? await toJsonSchema(t.output, `tool "${t.name}" output`, this._logger)
-                  : undefined)
+              const outputSchema = await this._toolOutputSchema(t)
               const uiMeta = clientIsUiCapable && t.ui
                 ? {
                     resourceUri: t.ui.resourceUri ?? `ui://${t.name}`,
@@ -893,7 +948,9 @@ export class FastMCP {
       const ctx = createContext(server, sdkCtx, token, sessionState, this._requestStateCodec, opts?.stateless, this._sensitiveHeaders, this._logger)
 
       try {
-        return await contextStore.run(ctx, () =>
+        const declaredOutput = hasOutputSchema(resolvedTool.config)
+        let automaticOutput = false
+        const result = await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
             const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
               ? await validateInput(resolvedTool.config.input, rawArgs, true)
@@ -916,16 +973,22 @@ export class FastMCP {
             }
 
             let resultValue = await executePromise
-            if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
-            const callResult = convertResult(resultValue, opts?.stateless, this._logger)
+            if (
+              resolvedTool.config.output &&
+              !resolvedTool.delegatesValidation &&
+              !isInputRequiredResult(resultValue)
+            ) {
+              resultValue = await validateInput(resolvedTool.config.output, resultValue)
+            }
+            const callResult = convertResult(resultValue, opts?.stateless, this._logger, declaredOutput)
+            automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
             // An output schema keeps structuredContent: the spec and the SDK client require it.
             const uiGateClosed =
               resolvedTool.config.ui !== undefined &&
               !shouldServeUi(ctx.clientCapabilities) &&
-              !resolvedTool.config.output &&
-              !resolvedTool.config.outputSchema
+              !declaredOutput
             if (uiGateClosed && callResult.structuredContent !== undefined) {
               const { structuredContent: _dropped, ...textResult } = callResult
               return textResult
@@ -933,6 +996,25 @@ export class FastMCP {
             return callResult
           }),
         )
+        // Project once at the wire boundary. Mounted tools and middleware caches
+        // keep the natural value, independent of the requesting client's era.
+        if (!declaredOutput || isInputRequiredResult(result) || result.isError || result.structuredContent === undefined) {
+          return result
+        }
+        // Automatic results always have text. Leave explicit content blocks alone
+        // when the SDK would otherwise append a text fallback.
+        if (!result.content?.some((block) => block.type === 'text')) return result
+        // An object under a union schema also needs the legacy { result } wrapper.
+        // Leave it alone only when its author already wrapped it, which the shape
+        // decides when neither this call nor the result records where it came from.
+        const authorWrapped =
+          !automaticOutput &&
+          !(AUTO_STRUCTURED_OUTPUT in result) &&
+          isResultEnvelope(result.structuredContent)
+        const schema = authorWrapped
+          ? undefined
+          : await this._toolOutputSchema(resolvedTool.config)
+        return server.projectCallToolResult(result, schema)
       } catch (err) {
         if (err instanceof ProtocolError) throw err
         return toolErrorResult(err)
@@ -1631,7 +1713,8 @@ export class FastMCP {
     if (tool.config.auth) await runAuthCheck(tool.config.auth, ctx.auth)
 
     try {
-      return await contextStore.run(ctx, () =>
+      let automaticOutput = false
+      const result = await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
           const args = tool.config.input && !tool.delegatesValidation
             ? await validateInput(tool.config.input, rawArgs, true)
@@ -1653,7 +1736,13 @@ export class FastMCP {
           }
 
           let resultValue = await executePromise
-          if (tool.config.output && !tool.delegatesValidation) resultValue = await validateInput(tool.config.output, resultValue)
+          if (
+            tool.config.output &&
+            !tool.delegatesValidation &&
+            !isInputRequiredResult(resultValue)
+          ) {
+            resultValue = await validateInput(tool.config.output, resultValue)
+          }
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
           // and the stateless-ness that matters is the top-level server actually
@@ -1661,9 +1750,13 @@ export class FastMCP {
           // InputRequiredResult straight through unwrapped, so it re-enters the
           // mounting parent's own top-level `convertResult(resultValue, opts?.stateless)`
           // call, which applies the guard with the correct flag.
-          return convertResult(resultValue, undefined, this._logger)
+          const callResult = convertResult(resultValue, undefined, this._logger, hasOutputSchema(tool.config))
+          automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
+          return callResult
         }),
       )
+      // Child middleware may have cloned the marker away; the parent still needs it.
+      return automaticOutput ? { ...result, [AUTO_STRUCTURED_OUTPUT]: true } : result
     } catch (err) {
       if (err instanceof ProtocolError) throw err
       return toolErrorResult(err)
@@ -2481,6 +2574,7 @@ export class FastMCP {
     )
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
     this._address = { host: bound.address, port: bound.port, path }
     const url = `http://${bound.address}:${bound.port}${path}`
     this._logger.startupBanner({ name: this.name, version: this.version, transport: 'http', url })
@@ -2597,6 +2691,7 @@ export class FastMCP {
     })
 
     this._httpServer = httpServer
+    this._trackResponses(httpServer)
 
     await new Promise<void>((resolve, reject) => {
       httpServer.once('error', reject)
@@ -2642,12 +2737,44 @@ export class FastMCP {
     this._unregisterProtectedResourceRoute()
     if (this._httpServer) {
       await new Promise<void>((resolve, reject) => {
-        this._httpServer!.close((err) => (err != null ? reject(err) : resolve()))
+        // A connection whose last response we already ended can stay open while
+        // the peer is not reading the final bytes (a proxy's idle GET event
+        // stream, for one), and server.close() would wait on it forever. Give
+        // those a grace period to flush, then drop them. Connections still
+        // serving a request are left to finish.
+        const flushGrace = setTimeout(() => {
+          const busy = new Set<unknown>()
+          for (const res of this._openResponses) {
+            if (!res.writableEnded) busy.add(res.socket)
+          }
+          for (const socket of this._openSockets) {
+            if (!busy.has(socket)) socket.destroy()
+          }
+        }, HTTP_CLOSE_FLUSH_GRACE_MS)
+        flushGrace.unref()
+        this._httpServer!.close((err) => {
+          clearTimeout(flushGrace)
+          if (err != null) reject(err)
+          else resolve()
+        })
       })
       this._httpServer = null
+      this._openResponses.clear()
+      this._openSockets.clear()
     }
     this._address = null
     await this._primaryServer.close()
+  }
+
+  private _trackResponses(httpServer: HttpServer): void {
+    httpServer.on('request', (_req: IncomingMessage, res: ServerResponse) => {
+      this._openResponses.add(res)
+      res.once('close', () => this._openResponses.delete(res))
+    })
+    httpServer.on('connection', (socket: Socket) => {
+      this._openSockets.add(socket)
+      socket.once('close', () => this._openSockets.delete(socket))
+    })
   }
 
   private _unregisterProtectedResourceRoute(): void {

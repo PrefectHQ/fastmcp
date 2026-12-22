@@ -232,7 +232,9 @@ def restore_dropped_attributes(
     the `attributes=` kwarg it was given for creation — a custom `Sampler`
     whose `SamplingResult.attributes` defaults to `None` silently discards
     every attribute FastMCP passed at creation time. Call this immediately
-    after span creation to recover from that case.
+    after span creation to recover from that case. opentelemetry-sdk 1.46.0
+    and later merge the sampler's attributes into the creation attributes,
+    so there this is always a no-op.
 
     The restore only fires when the span has *no* attributes at all AND the
     SDK hasn't evicted anything (`dropped_attributes == 0`):

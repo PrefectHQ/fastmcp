@@ -113,10 +113,8 @@ async def test_list_events_describes_delivery_and_schemas() -> None:
     assert event.name == "alert.fired"
     assert event.description == "An alert fired"
     assert event.delivery == ["poll", "push"]
-    assert event.input_schema is not None
     assert set(event.input_schema["properties"]) == {"severity"}
     assert event.input_schema["additionalProperties"] is False
-    assert event.payload_schema is not None
     assert set(event.payload_schema["properties"]) == {"key", "severity"}
 
 

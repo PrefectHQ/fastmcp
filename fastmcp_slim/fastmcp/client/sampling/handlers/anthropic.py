@@ -1,7 +1,7 @@
 """Anthropic sampling handler for FastMCP."""
 
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 from mcp_types import (
     AudioContent,
@@ -152,16 +152,19 @@ class AnthropicSamplingHandler:
         if params.tools:
             anthropic_tools = self._convert_tools_to_anthropic(params.tools)
 
-        # Convert tool_choice to Anthropic format
-        # Returns None if mode is "none", signaling tools should be omitted
+        # Convert tool_choice to Anthropic format. Tools are always sent
+        # when provided: dropping them while the history still holds
+        # tool_use/tool_result blocks makes Anthropic reject the request,
+        # so "none" is expressed as tool_choice {"type": "none"} instead.
+        # Conversely, tool_choice is only sent alongside tool definitions:
+        # Anthropic rejects a request that specifies tool_choice without
+        # tools, so a plain completion (tools omitted or empty) must not
+        # carry one.
         anthropic_tool_choice: ToolChoiceParam | None = None
-        if params.tool_choice:
-            converted = self._convert_tool_choice_to_anthropic(params.tool_choice)
-            if converted is None:
-                # tool_choice="none" means don't use tools
-                anthropic_tools = None
-            else:
-                anthropic_tool_choice = converted
+        if params.tool_choice and anthropic_tools is not None:
+            anthropic_tool_choice = self._convert_tool_choice_to_anthropic(
+                params.tool_choice
+            )
 
         # Build kwargs to avoid sentinel type compatibility issues across
         # anthropic SDK versions (NotGiven vs Omit)
@@ -404,21 +407,20 @@ class AnthropicSamplingHandler:
     @staticmethod
     def _convert_tool_choice_to_anthropic(
         tool_choice: ToolChoice,
-    ) -> ToolChoiceParam | None:
-        """Convert MCP tool_choice to Anthropic format.
-
-        Returns None for "none" mode, signaling that tools should be omitted
-        from the request entirely (Anthropic doesn't have an explicit "none" option).
-        """
+    ) -> ToolChoiceParam:
+        """Convert MCP tool_choice to Anthropic format."""
         # `mode` is optional in the MCP schema; an omitted mode means "auto".
         if tool_choice.mode in ("auto", None):
             return ToolChoiceAutoParam(type="auto")
         elif tool_choice.mode == "required":
             return ToolChoiceAnyParam(type="any")
         elif tool_choice.mode == "none":
-            # Anthropic doesn't have a "none" option - return None to signal
-            # that tools should be omitted from the request entirely
-            return None
+            # Plain dict, not ToolChoiceNoneParam: that type only exists in
+            # anthropic>=0.49.0, while the handler supports 0.48.0 through
+            # 1.x. A TypedDict is wire-identical to its dict at runtime, so
+            # this keeps "none" working on the 0.48.0 floor too; the cast
+            # covers SDKs whose ToolChoiceParam union has no "none" member.
+            return cast(ToolChoiceParam, {"type": "none"})
         else:
             raise ValueError(f"Unsupported tool_choice mode: {tool_choice.mode!r}")
 

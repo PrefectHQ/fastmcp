@@ -184,7 +184,9 @@ jobs:
       # environment, with FastMCP overlaid from the wheels under test.
       # The OpenTelemetry packages release in lockstep and pin each other exactly,
       # so fastmcp's opentelemetry-api floor drags the whole family along, as a
-      # real resolve would.
+      # real resolve would. The family is capped below 1.46 because logfire
+      # 6.2.0 imports `opentelemetry.sdk._logs._internal`, which 1.46 removed;
+      # drop the cap once a logfire release supports 1.46.
       - name: Resolve environment
         working-directory: pydantic-ai
         run: |
@@ -192,9 +194,9 @@ jobs:
           echo "UV_RUN=uv run --all-extras --no-extra mcp-tasks --all-packages \
             --exclude-newer-package authlib=false \
             --exclude-newer-package certifi=false \
-            --exclude-newer-package pydocket=2026-11-19T00:00:00Z \
+            --exclude-newer-package pydocket=2026-12-12T00:00:00Z \
             --exclude-newer-package uncalled-for=false \
-            $otel_with \
+            $otel_with --with opentelemetry-sdk<1.46 \
             --with fastmcp@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp-4*.whl) \
             --with fastmcp-slim@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl) \
             --with fastmcp-tasks@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_tasks-*.whl)" >> "$GITHUB_ENV"

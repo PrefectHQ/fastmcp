@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const workflows = ["run-tests.yml", "run-static.yml"];
+// ci.yml runs every language stack and the static checks as one workflow.
+const workflows = ["ci.yml"];
 const marker = "<!-- marvin-ci-analysis:";
 const bot = "marvin-context-protocol[bot]";
 
@@ -61,13 +62,12 @@ export async function prepare(github, context) {
       .sort((a, b) => b.id - a.id)[0];
     if (latest) runs.push(latest);
   }
-  // A completion event from the remaining sibling (even success) retries this
-  // check. Both workflows trigger on every PR, so require both to be visible.
+  // Every PR runs ci.yml; wait until its latest run at this revision is done.
   if (
     runs.length !== workflows.length ||
     runs.some((run) => run.status !== "completed")
   )
-    return { skip: "Waiting for both test and static workflows to finish." };
+    return { skip: "Waiting for the CI workflow to finish." };
   const failed = runs.filter((run) => run.conclusion === "failure");
   if (!failed.length)
     return { skip: "No failed workflows at the current revision." };

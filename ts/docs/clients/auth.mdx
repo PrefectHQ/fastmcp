@@ -53,6 +53,18 @@ const client = await Client.connect('https://mcp.example.com', {
 })
 ```
 
+If an administrator registered your client ahead of time, pass the credentials they gave you, along with the `issuer` of the authorization server that registered it. The MCP server chooses which authorization server the client talks to, so without `issuer` your secret goes wherever the server points. With it, the flow fails if the server names a different one.
+
+```typescript
+const client = await Client.connect('https://mcp.example.com', {
+  auth: new OAuth({
+    clientId: process.env.CLIENT_ID!,
+    clientSecret: process.env.CLIENT_SECRET!,
+    issuer: 'https://auth.example.com',
+  }),
+})
+```
+
 Prefer an external identity provider when you can. A FastMCP server's [built-in authorization server](/servers/auth/oauth) runs on a frozen, supported-interim code path, and Dynamic Client Registration is deprecated in revision 2026-07-28 — `clientMetadataUrl` is how a client sidesteps DCR against a server that still fronts one.
 
 ## Client credentials

@@ -6,6 +6,90 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.11" description="December 22, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.11: Mistaken Identity"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11"
+cta="Read the release notes"
+>
+This release ships security fixes for the client, background tasks, OAuth servers, resource templates and response caching. Upgrade `fastmcp-tasks` along with `fastmcp` if you run tools as tasks. FastMCP 3.x users should upgrade to 3.4.17.
+
+Thanks to our 30 contributors, including 21 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.17" description="December 22, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.17: Special Delivery"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.17"
+cta="Read the release notes"
+>
+This release ships security fixes for the client, OAuth servers, background tasks, resource templates and response caching. FastMCP's OAuth routes answer request bodies over 4 MiB with 413. The client refreshes a stored token only at the server that issued it, and starts a new login when it can't discover that server after a restart. `ResponseCachingMiddleware` looks a component up again before serving its cached result, so disabling or hiding it takes effect immediately.
+
+Thanks to our 7 contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.11a1" description="December 21, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.11a1: Event Horizon"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11a1"
+cta="Read the release notes"
+>
+Events can now span processes. `RemoteEventLog` points `emit()` and `events/poll` at one HTTP service, so a client resumes from its cursor whichever replica answers and across restarts. Set `FASTMCP_EVENTS_REMOTE_URL` to select it without changing server code; an explicit `log=` still wins. Events without subscription parameters now advertise an empty `inputSchema`, which the TypeScript client requires, and the Python client now rejects an `events/list` entry that omits `inputSchema` or `payloadSchema`, as the spec does.
+
+Thanks to our 5 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.10" description="December 15, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.10: Hang Ten"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.10"
+cta="Read the release notes"
+>
+This release ships security fixes, and two of them change behavior. OpenAPI tools now reject path parameter values that contain slashes, as they already rejected dot segments; APIs that need slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `from_openapi`, `from_fastapi` or `OpenAPIProvider`. Object arguments sent as separate query parameters or cookies can no longer carry keys their schema forbids, or undeclared keys that would override another parameter of the request, including one pinned on the HTTP client. Multi-round-trip `input_responses` and `request_state` are read only by their wire names, and the `fastmcp dev apps` host keeps the app frame on the app's page.
+
+Thanks to our 65 contributors, including 40 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.15" description="December 12, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.15: Token Resistance"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.15"
+cta="Read the release notes"
+>
+**A 3.x proxy that authenticates its callers no longer forwards the client's `Authorization` header to the backend server.** If your backend relied on receiving that token, give it its own credentials by setting `auth` or `headers` on the proxy's backend transport. Proxies without authentication still forward the header.
+
+Thanks to our 2 contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.9" description="December 11, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.9: The Whole Nine Yards"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.9"
+cta="Read the release notes"
+>
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+Thanks to our 32 contributors, including 18 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.14" description="December 11, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.14: Life of Pi"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.14"
+cta="Read the release notes"
+>
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+Thanks to our 5 contributors.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.8" description="December 9, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.8: You Shall Not Passthrough"

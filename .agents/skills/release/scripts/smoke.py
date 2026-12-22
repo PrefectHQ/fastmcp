@@ -919,6 +919,85 @@ async def auth_listed_version():
 
 record("PROBE", "#7139 AuthMiddleware hides highest version", auth_listed_version)
 
+
+def loopback_guard():
+    import httpx2 as httpx
+
+    def go(url):
+        r = httpx.post(
+            url,
+            json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+            headers={
+                "accept": "application/json, text/event-stream",
+                "host": "rebound.example:8000",
+                "origin": "http://rebound.example:8000",
+            },
+        )
+        return f"foreign Host on loopback run() -> {r.status_code}"
+
+    return with_http(go)
+
+
+record("PROBE", "#7193 loopback run() checks Host/Origin by default", loopback_guard)
+
+
+def openapi_object_param():
+    import httpx2 as httpx
+
+    from fastmcp import Client, FastMCP
+
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/items": {
+                "get": {
+                    "operationId": "list_items",
+                    "parameters": [
+                        {"name": "q", "in": "query", "schema": {"type": "string"}}
+                    ],
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+    sent = []
+
+    def upstream(request):
+        sent.append(request.url.query.decode())
+        return httpx.Response(200, json={})
+
+    async def go():
+        async with httpx.AsyncClient(
+            base_url="https://u.test", transport=httpx.MockTransport(upstream)
+        ) as http:
+            server = FastMCP.from_openapi(spec, client=http)
+            async with Client(server) as client:
+                r = await client.call_tool(
+                    "list_items", {"q": {"extra": "x"}}, raise_on_error=False
+                )
+        return f"object for string query param: error={r.is_error} sent={sent}"
+
+    return asyncio.run(go())
+
+
+record("PROBE", "#7259 object for a string OpenAPI parameter", openapi_object_param)
+
+
+def template_trailing_delimiter():
+    from fastmcp.resources.template import match_uri_template
+
+    return (
+        f"a.b. against {{name}}.{{ext}} -> "
+        f"{match_uri_template('file://a.b.', 'file://{name}.{ext}')}; "
+        f"my.file.txt -> {match_uri_template('file://my.file.txt', 'file://{name}.{ext}')}"
+    )
+
+
+record(
+    "PROBE", "#7255 template value ending in its delimiter", template_trailing_delimiter
+)
+
 print(f"fastmcp {FASTMCP_VERSION}")
 for kind, name, outcome in results:
     print(f"{kind:5} {name}: {outcome}")

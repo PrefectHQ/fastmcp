@@ -13,6 +13,8 @@ problem the floor shows.
 
 Only numbers, group names and timestamps are published: never the text of a
 next-step record or a review.
+
+The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
 
 import argparse
@@ -25,20 +27,30 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from triage_floor_feed import (  # noqa: E402
     GATE_LABEL,
+    ITEM_PLAN,
     NSID,
+    PLAN_FILE,
     REPO,
     REPO_KEY,
     gh,
     parse_time,
+    plan_edges,
     session,
     snapshot,
     xrpc,
     xrpc_get,
+)
+from triage_floor_jobs import (  # noqa: E402
+    FINISHED,
+    JOBS,
+    LIMIT,
+    jobs_record,
 )
 
 PREFECT_API = (
@@ -46,6 +58,8 @@ PREFECT_API = (
     "/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581"  # prefect-technologies/fastmcp-oss
 )
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+# each item run costs one more request for its steps
+ITEM_RUNS = 60
 TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
 REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
 REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
@@ -173,13 +187,14 @@ def issue_group(line: str, open_prs: set[int]) -> str:
         return "reproduced"
     if re.match(r"(Should|Will you|close\?)", line):
         return "decision"
-    if line.startswith(("review PR", "review the linked contribution")) or (
+    if line == "review the linked contribution":
+        # an issue with an open PR that closes it was grouped before this
+        return "fix-pr-closed"
+    if line.startswith("review PR") or (
         line.startswith("For issue #") and " PR #" in line
     ):
         refs = {int(m) for m in re.findall(r"#(\d+)", line)}
-        if refs & open_prs or line.startswith("review the linked contribution"):
-            return "has-pr"
-        return "fix-pr-closed"
+        return "has-pr" if refs & open_prs else "fix-pr-closed"
     return "other"
 
 
@@ -262,15 +277,16 @@ def pr_detail(number: int, author: str) -> dict:
     }
 
 
-def prefect(path: str, body: dict) -> list[dict]:
+def prefect(path: str, body: dict | None = None) -> Any:
+    """POST `body` to the Prefect API, or GET when there is none."""
     request = urllib.request.Request(
         f"{PREFECT_API}/{path}",
-        data=json.dumps(body).encode(),
+        data=None if body is None else json.dumps(body).encode(),
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {os.environ.get('PREFECT_API_KEY', '')}",
         },
-        method="POST",
+        method="GET" if body is None else "POST",
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -300,6 +316,31 @@ def next_steps() -> dict[int, dict]:
         if len(page) < 200:
             return out
         offset += 200
+
+
+def finished_runs(flow: str, limit: int) -> list[dict]:
+    """A flow's latest finished runs, newest first."""
+    return prefect(
+        "flow_runs/filter",
+        {
+            "flows": {"name": {"any_": [flow]}},
+            "flow_runs": {
+                "state": {"type": {"any_": list(FINISHED)}},
+                "start_time": {"is_null_": False},
+            },
+            "sort": "START_TIME_DESC",
+            "limit": limit,
+        },
+    )
+
+
+def read_jobs(shown: set[int], now: datetime) -> dict:
+    """The jobs record, from each job's runs and the item plan's."""
+    runs = {job: finished_runs(flow, LIMIT) for job, (flow, _) in JOBS.items()}
+    items = finished_runs(ITEM_PLAN, ITEM_RUNS)
+    edges = plan_edges(json.loads(Path(PLAN_FILE).read_text())["plan"])
+    plans = [prefect(f"flow_runs/{run['id']}/execution-plan") for run in items]
+    return jobs_record(runs, list(zip(items, plans, strict=True)), edges, shown, now)
 
 
 def maintainer_logins(open_items: list[dict]) -> set[str]:
@@ -427,10 +468,10 @@ def queue_record(
     }
 
 
-def put_queue(pds: str, did: str, token: str, record: dict, current: dict | None):
+def put_record(pds: str, did: str, token: str, record: dict, current: dict | None):
     body = {
         "repo": did,
-        "collection": f"{NSID}.queue",
+        "collection": record["$type"],
         "rkey": REPO_KEY,
         "record": record,
         "validate": False,
@@ -475,16 +516,20 @@ def main() -> int:
         else None
     )
     record = queue_record(open_items, groups, (current or {}).get("value"), now)
+    shown = {row["n"] for row in open_items}
     if args.dry_run:
-        print(json.dumps(record, indent=2))
+        print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0
     if not did or not token:
         raise RuntimeError("no atproto session")
-    put_queue(pds, did, token, record, current)
+    put_record(pds, did, token, record, current)
     print(
         "published queue: "
         + ", ".join(f"{g['id']} {len(g['items'])}" for g in record["groups"])
     )
+    # last, so a problem reading the runs never holds back the queue
+    put_record(pds, did, token, read_jobs(shown, now), None)
+    print("published jobs")
     return 0
 
 

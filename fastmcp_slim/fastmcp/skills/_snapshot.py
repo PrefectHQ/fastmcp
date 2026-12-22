@@ -57,7 +57,7 @@ def _validate_json(value: Any, ancestors: set[int]) -> None:
 
 def parse_frontmatter(content: bytes) -> SkillFrontmatter:
     text = content.decode("utf-8-sig")
-    match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.DOTALL)
+    match = re.match(r"\A---\r?\n(.*?\r?\n)---(?:\r?\n|\Z)", text, re.DOTALL)
     if match is None:
         raise ValueError("SKILL.md must begin with YAML frontmatter")
     try:

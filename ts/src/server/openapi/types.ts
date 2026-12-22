@@ -112,6 +112,8 @@ export type RouteMapFn = (route: HTTPRoute, mcpType: MCPType) => MCPType | null 
 export interface OpenAPIToolComponent {
   kind: 'tool'
   name: string
+  /** Display name forwarded in `tools/list`. Generation sets none; set it in `componentFn`. */
+  title?: string
   description: string
   inputSchema: JsonSchema
   outputSchema?: JsonSchema

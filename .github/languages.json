@@ -1,0 +1,36 @@
+{
+  "python": {
+    "name": "Python",
+    "paths": [
+      "^fastmcp_[a-z_]+/",
+      "^tests/",
+      "^examples/",
+      "^pyproject\\.toml$",
+      "^uv\\.lock$",
+      "^loq\\.toml$",
+      "^\\.pre-commit-config\\.yaml$",
+      "^\\.github/actions/(setup-uv|run-pytest)/",
+      "^\\.github/workflows/run-tests\\.yml$"
+    ],
+    "docs": [
+      "^(README|CONTRIBUTING|CODE_OF_CONDUCT)\\.md$",
+      "^docs/.*\\.(md|mdx)$",
+      "^docs/python-sdk-pages\\.json$"
+    ],
+    "tests": "^tests/(.+/)?test_[^/]+\\.py$",
+    "skill": ".agents/skills/python-tests/SKILL.md"
+  },
+  "ts": {
+    "name": "TypeScript",
+    "paths": [
+      "^ts/",
+      "^\\.changeset/",
+      "^package\\.json$",
+      "^package-lock\\.json$",
+      "^\\.github/workflows/ts-ci\\.yml$"
+    ],
+    "docs": [],
+    "tests": "^ts/tests/(.+/)?[^/]+\\.test\\.ts$",
+    "skill": ".agents/skills/ts-tests/SKILL.md"
+  }
+}

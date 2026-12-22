@@ -72,12 +72,19 @@ from starlette.routing import Route
 from typing_extensions import override
 
 from fastmcp import settings
+from fastmcp.experimental.auth.workload_grant import (
+    WAG_GRANT_PROFILE,
+    WorkloadGrant,
+    WorkloadGrantValidator,
+)
 from fastmcp.server.auth.auth import (
     OAuthProvider,
     PrivateKeyJWTClientAuthenticator,
     TokenHandler,
     TokenVerificationError,
     TokenVerifier,
+    body_limited_cors_endpoint,
+    body_limited_endpoint,
 )
 from fastmcp.server.auth.cimd import CIMDClientManager
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
@@ -184,6 +191,14 @@ class _ApplicationTypeRegistrationHandler:
 #: These tokens are self-contained (they carry the asserted subject directly) and
 #: are validated without the upstream token-swap that regular proxy tokens use.
 _ID_JAG_GRANT_MARKER = "id_jag"
+
+#: Marker claim identifying a FastMCP access token minted from a workload
+#: authorization grant. Self-contained like ID-JAG tokens.
+_WORKLOAD_GRANT_MARKER = "workload"
+
+#: Grant claims not copied onto the minted token: they describe the grant
+#: itself, and the minted token sets its own.
+_WORKLOAD_GRANT_RESERVED_CLAIMS = frozenset({"aud", "exp", "iat", "nbf", "jti"})
 
 
 def _assertion_granted_scopes(claims: dict[str, Any]) -> list[str]:
@@ -370,6 +385,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         enable_cimd: bool = True,
         # Identity assertion (SEP-990 ID-JAG) support
         identity_assertion: IdentityAssertion | None = None,
+        # Workload authorization grant (WAG) support
+        workload_grant: WorkloadGrant | None = None,
     ):
         """Initialize the OAuth proxy provider.
 
@@ -487,6 +504,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 carrying an ID-JAG issued by one of the configured trusted issuers, and
                 mints a short-lived access token (no refresh token) for the asserted
                 subject. When omitted, the grant is rejected as unsupported.
+            workload_grant: Experimental, may change without deprecation. Optional
+                workload authorization grant configuration (`fastmcp.experimental.auth`).
+                When provided, the token endpoint accepts the RFC 7523 jwt-bearer grant
+                carrying a workload authorization grant (`typ` `oauth-wag+jwt`) from one
+                of the configured trusted issuers, without client authentication, and
+                mints a short-lived access token (no refresh token) for the agent it
+                names. Can be combined with `identity_assertion`; the grant's `typ`
+                decides which applies.
         """
 
         default_scopes = valid_scopes or token_verifier.required_scopes
@@ -794,10 +819,20 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 config=identity_assertion,
                 audience=str(self.issuer_url),
             )
-        # ID-JAG access tokens are self-contained (no upstream token or JTI
-        # mapping to delete), so revocation tracks their jtis here until the
-        # token would expire anyway. Per-process, like ID-JAG replay tracking.
-        self._revoked_id_jag_jtis: dict[str, float] = {}
+        # ID-JAG and workload grant access tokens are self-contained (no
+        # upstream token or JTI mapping to delete), so revocation tracks their
+        # jtis here until the token would expire anyway. Per-process, like
+        # assertion replay tracking.
+        self._revoked_self_contained_jtis: dict[str, float] = {}
+
+        # Workload authorization grants: same audience rule as ID-JAG.
+        self._workload_grant: WorkloadGrant | None = workload_grant
+        self._workload_grant_validator: WorkloadGrantValidator | None = None
+        if workload_grant is not None:
+            self._workload_grant_validator = WorkloadGrantValidator(
+                config=workload_grant,
+                audience=str(self.issuer_url),
+            )
 
         # Advisory locks for transparent upstream token refresh, keyed by
         # upstream_token_id. Prevents concurrent async tasks from racing to
@@ -1370,12 +1405,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Look up client code data
         code_model = await self._code_store.get(key=authorization_code)
         if not code_model:
-            logger.debug("Authorization code not found: %s", authorization_code)
+            logger.debug("Authorization code not found")
             return None
 
         # Check if code expired
         if time.time() > code_model.expires_at:
-            logger.debug("Authorization code expired: %s", authorization_code)
+            logger.debug("Authorization code expired")
             _ = await self._code_store.delete(key=authorization_code)
             return None
 
@@ -1440,10 +1475,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Look up stored code data
         code_model = await self._code_store.get(key=authorization_code.code)
         if not code_model:
-            logger.error(
-                "Authorization code not found in client codes: %s",
-                authorization_code.code,
-            )
+            logger.error("Authorization code not found in client codes")
             raise TokenError("invalid_grant", "Authorization code not found")
 
         # Get stored upstream tokens
@@ -1774,6 +1806,139 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         await self._renew_client_registration(client)
 
         # SEP-990: no refresh token — the IdP controls session lifetime.
+        return OAuthToken(
+            access_token=access_token,
+            token_type="Bearer",
+            expires_in=expires_in,
+            scope=" ".join(granted_scopes),
+        )
+
+    # -------------------------------------------------------------------------
+    # Workload Authorization Grant Flow
+    # -------------------------------------------------------------------------
+
+    async def exchange_workload_grant(
+        self,
+        assertion: str,
+        *,
+        scopes: list[str] | None = None,
+        resource: str | None = None,
+    ) -> OAuthToken:
+        """Exchange a workload authorization grant for a short-lived access token.
+
+        The grant is the credential: no client authentication or registration is
+        involved. Validates it against the configured trusted issuers (signature,
+        `iss`, `aud`, lifetime, `typ`, `sub`, and `jti` replay), applies the
+        configured policy and scope limits, then mints a self-contained FastMCP
+        access token for the agent. No refresh token is issued — the agent
+        presents a fresh grant instead.
+
+        Raises:
+            TokenError: `invalid_grant` if the grant or the workload is refused,
+                `invalid_scope` if a requested scope is not allowed,
+                `invalid_target` if `resource` names another server, or
+                `unsupported_grant_type` if workload grants are not configured.
+        """
+        if self._workload_grant is None or self._workload_grant_validator is None:
+            raise TokenError(
+                "unsupported_grant_type",
+                "The JWT bearer grant is not supported by this authorization server",
+            )
+
+        if resource and self._resource_url:
+            server_url = str(self._resource_url)
+            if server_url_has_query(server_url):
+                resource_matches = resource.rstrip("/") == server_url.rstrip("/")
+            else:
+                resource_matches = normalize_resource_url(
+                    resource
+                ) == normalize_resource_url(server_url)
+            if not resource_matches:
+                logger.warning(
+                    "Workload grant resource mismatch: requested %s but server is %s",
+                    resource,
+                    self._resource_url,
+                )
+                raise TokenError(
+                    "invalid_target", "Resource does not match this server"
+                )
+
+        try:
+            claims = await self._workload_grant_validator.validate(assertion)
+        except IdentityAssertionError as e:
+            # Detail stays in the server log. The draft asks the description to
+            # say who must act: here, the platform that signed the grant.
+            logger.info("Workload grant rejected: %s", e)
+            raise TokenError(
+                "invalid_grant",
+                "Invalid workload authorization grant; the issuing platform must "
+                "send a valid grant",
+            ) from e
+
+        if not await self._workload_grant.allows(claims):
+            logger.info(
+                "Workload grant refused by policy: issuer=%s subject=%s",
+                claims.get("iss"),
+                claims.get("sub"),
+            )
+            raise TokenError(
+                "invalid_grant",
+                "This workload is not permitted; an administrator of this server "
+                "must allow it",
+            )
+
+        # Allowed scopes: the configured cap (by default, the scopes this
+        # server offers clients), narrowed by what the platform asserted. The
+        # request may pick from them but never add to them.
+        cap = self._workload_grant.scopes
+        if cap is None:
+            cap = self._default_scope_str.split() or None
+        asserted = _assertion_granted_scopes(claims)
+        if cap is None:
+            allowed = asserted
+        elif asserted:
+            allowed = [s for s in asserted if s in cap]
+        else:
+            allowed = list(cap)
+        if scopes:
+            refused = sorted(set(scopes) - set(allowed))
+            if refused:
+                raise TokenError(
+                    "invalid_scope",
+                    f"Scopes not allowed for this workload: {' '.join(refused)}",
+                )
+            granted_scopes = [s for s in allowed if s in scopes]
+        else:
+            granted_scopes = list(allowed)
+
+        subject = str(claims["sub"])
+        expires_in = self._workload_grant.access_token_expiry_seconds
+        access_jti = secrets.token_urlsafe(32)
+        grant_claims = {
+            k: v for k, v in claims.items() if k not in _WORKLOAD_GRANT_RESERVED_CLAIMS
+        }
+
+        access_token = self.jwt_issuer.issue_access_token(
+            client_id=subject,
+            scopes=granted_scopes,
+            jti=access_jti,
+            expires_in=expires_in,
+            subject=subject,
+            extra_claims={
+                "fastmcp_grant": _WORKLOAD_GRANT_MARKER,
+                "assertion_iss": str(claims["iss"]),
+                "workload": grant_claims,
+            },
+        )
+
+        logger.debug(
+            "Issued workload access token for subject=%s issuer=%s jti=%s",
+            subject,
+            claims["iss"],
+            access_jti[:8],
+        )
+
+        # The draft forbids refresh tokens for this grant.
         return OAuthToken(
             access_token=access_token,
             token_type="Bearer",
@@ -2434,24 +2599,41 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             # is carried in the token itself, and there is no upstream token to
             # swap for. Return directly from the verified claims, unless the
             # token was revoked (tracked by jti until natural expiry).
-            if payload.get("fastmcp_grant") == _ID_JAG_GRANT_MARKER:
-                if self._identity_assertion is None:
+            # Workload grant tokens are self-contained the same way.
+            grant_marker = payload.get("fastmcp_grant")
+            if grant_marker in (_ID_JAG_GRANT_MARKER, _WORKLOAD_GRANT_MARKER):
+                configured = (
+                    self._identity_assertion
+                    if grant_marker == _ID_JAG_GRANT_MARKER
+                    else self._workload_grant
+                )
+                if configured is None:
                     logger.warning(
-                        "Rejected ID-JAG token: identity assertion is not configured (jti=%s)",
+                        "Rejected %s token: that grant is not configured (jti=%s)",
+                        grant_marker,
                         jti[:16],
                     )
                     return None
-                if jti in self._revoked_id_jag_jtis:
-                    logger.info("Rejected revoked ID-JAG access token jti=%s", jti[:16])
+                if jti in self._revoked_self_contained_jtis:
+                    logger.info(
+                        "Rejected revoked %s access token jti=%s",
+                        grant_marker,
+                        jti[:16],
+                    )
                     return None
                 scope = payload.get("scope", "")
+                # `sub` is unique only per asserting IdP, and the principal is
+                # derived from `iss`, so report that IdP rather than ourselves.
+                claims = dict(payload)
+                if payload.get("assertion_iss"):
+                    claims["iss"] = str(payload["assertion_iss"])
                 return AccessToken(
                     token=token,
                     client_id=str(payload.get("client_id", "")),
                     scopes=scope.split() if scope else [],
                     expires_at=int(payload["exp"]) if payload.get("exp") else None,
                     subject=str(payload["sub"]) if payload.get("sub") else None,
-                    claims=payload,
+                    claims=claims,
                 )
 
             # 2. Look up upstream token via JTI mapping
@@ -2659,26 +2841,32 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             await self._refresh_token_store.delete(key=_hash_token(token.token))
             return
 
-        # ID-JAG access tokens are self-contained and never known upstream, so
-        # upstream revocation cannot invalidate them. Track the jti locally so
-        # load_access_token() rejects the token for its remaining lifetime.
+        # ID-JAG and workload grant access tokens are self-contained and never
+        # known upstream, so upstream revocation cannot invalidate them. Track
+        # the jti locally so load_access_token() rejects the token for its
+        # remaining lifetime.
         try:
             payload = self.jwt_issuer.verify_token(token.token)
         except (JoseError, ValueError, KeyError):
             # Not a (valid) FastMCP-issued JWT — nothing to track locally.
             payload = None
-        if payload is not None and payload.get("fastmcp_grant") == _ID_JAG_GRANT_MARKER:
+        if payload is not None and payload.get("fastmcp_grant") in (
+            _ID_JAG_GRANT_MARKER,
+            _WORKLOAD_GRANT_MARKER,
+        ):
             now = time.time()
-            self._revoked_id_jag_jtis = {
-                jti: exp for jti, exp in self._revoked_id_jag_jtis.items() if exp > now
+            self._revoked_self_contained_jtis = {
+                jti: exp
+                for jti, exp in self._revoked_self_contained_jtis.items()
+                if exp > now
             }
             exp = payload.get("exp")
             jti = payload.get("jti")
             if isinstance(jti, str) and jti:
-                self._revoked_id_jag_jtis[jti] = (
+                self._revoked_self_contained_jtis[jti] = (
                     float(exp) if isinstance(exp, (int, float)) else now + 3600
                 )
-                logger.debug("Revoked ID-JAG access token jti=%s", jti[:16])
+                logger.debug("Revoked self-contained access token jti=%s", jti[:16])
             return
 
         # Every FastMCP access token of a grant maps to the grant's one
@@ -2815,20 +3003,24 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/authorize",
-                        endpoint=authorize_handler.handle,
+                        endpoint=body_limited_endpoint(authorize_handler.handle),
                         methods=["GET", "POST"],
                     )
                 )
             elif (
-                (self._cimd_manager is not None or self._identity_assertion is not None)
+                (
+                    self._cimd_manager is not None
+                    or self._identity_assertion is not None
+                    or self._workload_grant is not None
+                )
                 and isinstance(route, Route)
                 and route.path == "/token"
                 and route.methods is not None
                 and "POST" in route.methods
             ):
                 # Replace the token endpoint so it can (a) authenticate CIMD
-                # private_key_jwt clients and (b) accept the SEP-990 jwt-bearer
-                # grant when identity assertion is enabled.
+                # private_key_jwt clients and (b) accept the jwt-bearer grant
+                # when identity assertion or workload grants are enabled.
                 token_endpoint_url = self.token_endpoint_url
                 if self._cimd_manager is not None:
                     authenticator: ClientAuthenticator = (
@@ -2844,11 +3036,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     provider=self,
                     client_authenticator=authenticator,
                     identity_assertion_enabled=self._identity_assertion is not None,
+                    workload_grant_enabled=self._workload_grant is not None,
                 )
                 custom_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             token_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],
@@ -2895,7 +3088,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/register",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             registration_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],
@@ -2940,6 +3133,15 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     metadata.client_id_metadata_document_supported = True
                     auth_methods.append("private_key_jwt")
                 metadata.token_endpoint_auth_methods_supported = auth_methods
+                if self._workload_grant is not None:
+                    grant_types = list(metadata.grant_types_supported or [])
+                    if JWT_BEARER_GRANT_TYPE not in grant_types:
+                        grant_types.append(JWT_BEARER_GRANT_TYPE)
+                    metadata.grant_types_supported = grant_types
+                    metadata.authorization_grant_profiles_supported = [
+                        *(metadata.authorization_grant_profiles_supported or []),
+                        WAG_GRANT_PROFILE,
+                    ]
                 handler = MetadataHandler(metadata)
                 methods = route.methods or ["GET", "OPTIONS"]
 
@@ -2969,7 +3171,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Handle both GET (show page) and POST (submit) at /consent
         custom_routes.append(
             Route(
-                path="/consent", endpoint=self._handle_consent, methods=["GET", "POST"]
+                path="/consent",
+                endpoint=body_limited_endpoint(self._handle_consent),
+                methods=["GET", "POST"],
             )
         )
 

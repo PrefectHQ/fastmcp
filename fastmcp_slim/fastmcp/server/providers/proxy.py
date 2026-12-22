@@ -12,12 +12,13 @@ import inspect
 import json
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 import anyio
 import httpx2
@@ -47,7 +48,7 @@ from fastmcp.client.sampling import create_sampling_callback
 from fastmcp.client.telemetry import client_span
 from fastmcp.client.transports import ClientTransportT
 from fastmcp.client.transports.base import TransportOptions
-from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.exceptions import ResourceError, ResourceSecurityError, ToolError
 from fastmcp.mcp_config import MCPConfig
 from fastmcp.prompts import Message, Prompt, PromptResult
 from fastmcp.prompts.base import InputRequiredPromptResult, PromptArgument
@@ -57,7 +58,7 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.resources.template import forward_uri
+from fastmcp.resources.template import forward_uri, template_param_key
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import (
     FastMCPRequestContext,
@@ -80,7 +81,11 @@ from fastmcp.utilities.components import FastMCPComponent, get_fastmcp_metadata
 from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.tasks import TaskConfig
-from fastmcp.utilities.versions import VersionSpec, version_sort_key
+from fastmcp.utilities.versions import (
+    VersionSpec,
+    parse_version_key,
+    version_sort_key,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -187,22 +192,37 @@ _CONNECTION_META_KEYS = frozenset(
 )
 
 
-def _forwardable_request_meta(ctx: Context | None) -> dict[str, Any] | None:
+def _forwardable_request_meta(
+    ctx: Context | None, *, version: str | None = None
+) -> dict[str, Any] | None:
     """Frontend request metadata that may cross onto the backend connection.
 
     This is the proxy's one sanctioned read of the inbound request's `_meta`:
     progress tokens, tracing, task, and application metadata pass through,
     while connection-owned keys (`_CONNECTION_META_KEYS`) are dropped because
     they describe the frontend connection, not the backend one.
+
+    ``version`` pins the request to the component version the proxy resolved.
+    An in-process call (``server.call_tool(..., version=VersionSpec(...))``)
+    selects the local proxy component but carries no request `_meta`, so
+    without this the backend would fall back to its own highest version. An
+    explicit caller version always wins: resolution used that same value.
     """
     request_context = ctx.request_context if ctx is not None else None
-    if request_context is None or not request_context.meta:
-        return None
-    forwarded = {
-        key: value
-        for key, value in request_context.meta.items()
-        if key not in _CONNECTION_META_KEYS
-    }
+    forwarded: dict[str, Any] = {}
+    if request_context is not None and request_context.meta:
+        forwarded = {
+            key: value
+            for key, value in request_context.meta.items()
+            if key not in _CONNECTION_META_KEYS
+        }
+    if version is not None:
+        fastmcp_meta = forwarded.get("fastmcp")
+        if not isinstance(fastmcp_meta, dict) or "version" not in fastmcp_meta:
+            forwarded["fastmcp"] = {
+                **(fastmcp_meta if isinstance(fastmcp_meta, dict) else {}),
+                "version": version,
+            }
     return forwarded or None
 
 
@@ -241,6 +261,16 @@ def _session_request_meta(
     )
 
 
+def _advertised_versions(component: FastMCPComponent) -> set[str]:
+    """Versions the backend advertised for a collapsed component."""
+    meta = component.meta or {}
+    fastmcp_meta = meta.get("fastmcp") if isinstance(meta, dict) else None
+    versions = fastmcp_meta.get("versions") if isinstance(fastmcp_meta, dict) else None
+    if not isinstance(versions, list):
+        return set()
+    return {v for v in versions if isinstance(v, str)}
+
+
 def _front_is_handshake(ctx: Context | None) -> bool:
     """Whether the front connection negotiated a handshake-era protocol."""
     rc = ctx.request_context if ctx is not None else None
@@ -273,8 +303,14 @@ async def _relay_modern_call(
     return result
 
 
+def _has_dot_segment(uri: str) -> bool:
+    """Whether the URI's path has a `.` or `..` segment that normalization removes."""
+    path = uri.partition("#")[0].partition("?")[0]
+    return any(unquote(segment) in {".", ".."} for segment in path.split("/"))
+
+
 async def _relay_read_resource(
-    client: Client, uri: str, ctx: Context | None
+    client: Client, uri: str, ctx: Context | None, *, version: str | None = None
 ) -> mcp_types.ReadResourceResult | mcp_types.InputRequiredResult:
     """Read a backend resource, surfacing a guard ask rather than driving it.
 
@@ -284,7 +320,7 @@ async def _relay_read_resource(
     request's continuation state travels down so the backend guard sees the
     client's answers on its own `ctx.input_responses`.
     """
-    meta = _forwardable_request_meta(ctx)
+    meta = _forwardable_request_meta(ctx, version=version)
     if client.protocol_version not in MODERN_PROTOCOL_VERSIONS:
         return await client.read_resource_mcp(uri, meta=meta)
 
@@ -453,6 +489,7 @@ class ProxyTool(Tool):
             output_schema=mcp_tool.output_schema,
             icons=mcp_tool.icons,
             meta=mcp_tool.meta,
+            version=get_fastmcp_metadata(mcp_tool.meta).get("version"),
             tags=get_fastmcp_metadata(mcp_tool.meta).get("tags", []),
             execution=mcp_tool.execution,
         )
@@ -479,7 +516,7 @@ class ProxyTool(Tool):
                 # context, progress token, etc.) to the backend. Task
                 # submission is a first-class params field rather than context
                 # state, so there is no separate task-metadata injection here.
-                meta = _forwardable_request_meta(ctx)
+                meta = _forwardable_request_meta(ctx, version=self.version)
 
                 if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
                     # Modern backend: call the session directly (not
@@ -622,7 +659,7 @@ class ProxyResource(Resource):
     ) -> ProxyResource:
         """Factory method to create a ProxyResource from a raw MCP resource schema."""
 
-        return cls(
+        resource = cls(
             client_factory=client_factory,
             identity=identity,
             uri=mcp_resource.uri,
@@ -633,9 +670,17 @@ class ProxyResource(Resource):
             icons=mcp_resource.icons,
             annotations=mcp_resource.annotations,
             meta=mcp_resource.meta,
+            version=get_fastmcp_metadata(mcp_resource.meta).get("version"),
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
+        # Same rewrite as FastMCPProviderResource.wrap(); the backend only knows
+        # the URI it listed.
+        listed = urlsplit(mcp_resource.uri)
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
+            resource._backend_uri = mcp_resource.uri
+            resource = resource.model_copy(update={"uri": mcp_resource.uri})
+        return resource
 
     async def read(self) -> ResourceResult:
         """Read the resource content from the remote server."""
@@ -654,7 +699,9 @@ class ProxyResource(Resource):
             ctx = get_context()
             async with client:
                 _stash_proxy_request_context(client, ctx)
-                result = await _relay_read_resource(client, backend_uri, ctx)
+                result = await _relay_read_resource(
+                    client, backend_uri, ctx, version=self.version
+                )
             if isinstance(result, mcp_types.InputRequiredResult):
                 return InputRequiredResourceResult(result)
             if not result.contents:
@@ -752,9 +799,33 @@ class ProxyTemplate(ResourceTemplate):
             annotations=mcp_template.annotations,
             parameters={},  # Remote templates don't have local parameters
             meta=mcp_template.meta,
+            version=get_fastmcp_metadata(mcp_template.meta).get("version"),
             tags=get_fastmcp_metadata(mcp_template.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
+
+    def security_values(self, uri: str, params: dict[str, Any]) -> Mapping[str, object]:
+        """Screen every value the backend may read from the forwarded query.
+
+        The query is forwarded as sent, and the proxy doesn't know which
+        parameters the backend splits on commas, so each piece is screened too.
+        """
+        forwarded: dict[str, list[object]] = {}
+        query = uri.partition("#")[0].partition("?")[2]
+        for pair in query.split("&"):
+            raw_name, _, raw_value = pair.partition("=")
+            name = unquote_plus(raw_name)
+            # `match_uri_template` keys query parameters by the hyphen rule only,
+            # and path parameters by `template_param_key`.
+            for key in {name.replace("-", "_"), template_param_key(name)}:
+                if key not in params:
+                    continue
+                if key not in forwarded:
+                    value = params[key]
+                    forwarded[key] = [*value] if isinstance(value, list) else [value]
+                forwarded[key].append(unquote_plus(raw_value))
+                forwarded[key].extend(map(unquote_plus, raw_value.split(",")))
+        return {**params, **forwarded}
 
     async def create_resource(
         self,
@@ -767,11 +838,18 @@ class ProxyTemplate(ResourceTemplate):
         # uri_template may differ; the query is forwarded exactly as sent.
         backend_template = self._backend_uri_template or self.uri_template
         parameterized_uri = forward_uri(backend_template, params, uri)
+        if _has_dot_segment(parameterized_uri):
+            # URI normalization on the way to the backend resolves `.` and `..`
+            # segments, so the backend would serve a different resource than
+            # the one this proxy matched and authorized.
+            raise ResourceSecurityError(f"Unknown resource: {uri!r}")
         client = await self._get_client()
         ctx = context or get_context()
         async with client:
             _stash_proxy_request_context(client, ctx)
-            result = await _relay_read_resource(client, parameterized_uri, ctx)
+            result = await _relay_read_resource(
+                client, parameterized_uri, ctx, version=self.version
+            )
 
         if isinstance(result, mcp_types.InputRequiredResult):
             # The backend template asked for input. `InputRequiredResourceResult`
@@ -788,6 +866,7 @@ class ProxyTemplate(ResourceTemplate):
                 mime_type=self.mime_type or "text/plain",
                 icons=self.icons,
                 meta=self.meta,
+                version=self.version,
                 tags=get_fastmcp_metadata(self.meta).get("tags", []),
                 _cached_content=InputRequiredResourceResult(result),
             )
@@ -836,6 +915,7 @@ class ProxyTemplate(ResourceTemplate):
             ].mime_type,  # Use first item's mimeType for backward compatibility
             icons=self.icons,
             meta=self.meta,
+            version=self.version,
             tags=get_fastmcp_metadata(self.meta).get("tags", []),
             _cached_content=cached_content,
         )
@@ -910,6 +990,7 @@ class ProxyPrompt(Prompt):
             arguments=arguments,
             icons=mcp_prompt.icons,
             meta=mcp_prompt.meta,
+            version=get_fastmcp_metadata(mcp_prompt.meta).get("version"),
             tags=get_fastmcp_metadata(mcp_prompt.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
@@ -928,7 +1009,7 @@ class ProxyPrompt(Prompt):
             ctx = get_context()
             async with client:
                 _stash_proxy_request_context(client, ctx)
-                meta = _forwardable_request_meta(ctx)
+                meta = _forwardable_request_meta(ctx, version=self.version)
                 if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
                     # See `_relay_modern_call` for how a backend guard's ask
                     # reaches the front.
@@ -1134,6 +1215,33 @@ class ProxyProvider(Provider):
             self._tools_cache = _CacheEntry(tools, time.monotonic())
         return tools
 
+    def _resolve_advertised(
+        self, candidates: Sequence[FastMCPComponent], version: VersionSpec
+    ) -> FastMCPComponent | None:
+        """Return a routing copy at an older advertised version.
+
+        A backend collapses each identifier to its highest version and lists
+        the remaining versions in meta.fastmcp.versions. Those older versions
+        have no local component, so synthesize one for this request only. The
+        inbound version metadata is forwarded and the backend serves the
+        requested version; the copy is never listed, so its schema is not
+        advertised.
+        """
+        # Only an explicit version request may materialize an advertised
+        # version. A range from a transform such as VersionFilter must keep
+        # hiding versions the proxy did not list; synthesizing there would
+        # route through an identity whose schema the proxy cannot know.
+        if version.eq is None or not candidates:
+            return None
+        advertised = {v for c in candidates for v in _advertised_versions(c)}
+        applicable = [v for v in advertised if version.matches(v)]
+        if not applicable:
+            return None
+        requested = max(applicable, key=lambda v: (parse_version_key(v), v))
+        return max(candidates, key=version_sort_key).model_copy(
+            update={"version": requested}
+        )
+
     async def _get_tool(
         self, name: str, version: VersionSpec | None = None
     ) -> Tool | None:
@@ -1146,7 +1254,12 @@ class ProxyProvider(Provider):
         if version:
             matching = [t for t in matching if version.matches(t.version)]
         if not matching:
-            return None
+            if version is None:
+                return None
+            resolved = self._resolve_advertised(
+                [t for t in tools if t.name == name], version
+            )
+            return cast("Tool", resolved) if resolved is not None else None
         return max(matching, key=version_sort_key)
 
     async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
@@ -1223,7 +1336,12 @@ class ProxyProvider(Provider):
         if version:
             matching = [r for r in matching if version.matches(r.version)]
         if not matching:
-            return None
+            if version is None:
+                return None
+            resolved = self._resolve_advertised(
+                [r for r in resources if str(r.uri) == uri], version
+            )
+            return cast("Resource", resolved) if resolved is not None else None
         return max(matching, key=version_sort_key)
 
     # -------------------------------------------------------------------------
@@ -1267,7 +1385,12 @@ class ProxyProvider(Provider):
         if version:
             matching = [t for t in matching if version.matches(t.version)]
         if not matching:
-            return None
+            if version is None:
+                return None
+            resolved = self._resolve_advertised(
+                [t for t in templates if t.matches(uri) is not None], version
+            )
+            return cast("ResourceTemplate", resolved) if resolved is not None else None
         return max(matching, key=version_sort_key)
 
     # -------------------------------------------------------------------------
@@ -1311,7 +1434,12 @@ class ProxyProvider(Provider):
         if version:
             matching = [p for p in matching if version.matches(p.version)]
         if not matching:
-            return None
+            if version is None:
+                return None
+            resolved = self._resolve_advertised(
+                [p for p in prompts if p.name == name], version
+            )
+            return cast("Prompt", resolved) if resolved is not None else None
         return max(matching, key=version_sort_key)
 
     # -------------------------------------------------------------------------
@@ -1740,7 +1868,18 @@ class FastMCPProxy(FastMCP):
         ) -> mcp_types.EmptyResult:
             client = await self._get_client()
             async with client:
-                await client.ping()
+                if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                    # SEP-2322 dropped `ping` from the modern protocol, so probe
+                    # a modern backend with `server/discover` instead. Await it
+                    # through session monitoring as `Client.ping` does, so a
+                    # backend HTTP failure surfaces here rather than hanging in
+                    # the session task. The front still gets the spec-mandated
+                    # empty `ping` result below.
+                    await client._await_with_session_monitoring(
+                        client.session.send_discover(client.protocol_version)
+                    )
+                else:
+                    await client.ping()
             return mcp_types.EmptyResult()
 
         self._mcp_server.add_request_handler(

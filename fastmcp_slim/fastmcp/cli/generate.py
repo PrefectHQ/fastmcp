@@ -17,7 +17,12 @@ import pydantic_core
 from mcp import MCPError
 from rich.console import Console
 
-from fastmcp.cli.client import _build_client, _split_file_object, resolve_server_spec
+from fastmcp.cli.client import (
+    _build_client,
+    _fastmcp_executable,
+    _split_file_object,
+    resolve_server_spec,
+)
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
@@ -36,8 +41,11 @@ console = Console()
 _SIMPLE_TYPES = {"string", "integer", "number", "boolean", "null"}
 
 
-def _is_simple_type(schema: dict[str, Any]) -> bool:
+def _is_simple_type(schema: Any) -> bool:
     """Check if a schema represents a simple (non-complex) type."""
+    if not isinstance(schema, dict):
+        # JSON Schema allows a boolean schema (`true` / `false`).
+        return False
     schema_type = schema.get("type")
     if isinstance(schema_type, list):
         # Union of types - simple only if all are simple
@@ -68,6 +76,18 @@ def _is_optional_string(schema: dict[str, Any]) -> bool:
     )
 
 
+def _tool_properties(schema: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return a tool's property schemas, with boolean schemas as ``{}``.
+
+    JSON Schema allows ``true`` for an unconstrained property, which some
+    servers advertise for untyped arguments.
+    """
+    return {
+        name: prop if isinstance(prop, dict) else {}
+        for name, prop in schema.get("properties", {}).items()
+    }
+
+
 def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
     """Check if schema is an array of simple types.
 
@@ -77,7 +97,7 @@ def _is_simple_array(schema: dict[str, Any]) -> tuple[bool, str | None]:
         return False, None
 
     items = schema.get("items", {})
-    if not _is_simple_type(items):
+    if not isinstance(items, dict) or not _is_simple_type(items):
         return False, None
 
     # Map JSON Schema type to Python type
@@ -166,6 +186,25 @@ def _serialize_auth(auth: httpx2.Auth) -> str:
     )
 
 
+def _portable_transport(
+    server_spec: str, resolved: str | dict[str, Any] | ClientTransport
+) -> str | dict[str, Any] | ClientTransport:
+    """Return the transport to write into a generated CLI.
+
+    A Python-file spec spawns the fastmcp beside this interpreter. The generated
+    script outlives this environment, so it looks fastmcp up on PATH instead.
+    Commands from server configs are written exactly as configured.
+    """
+    python_file = server_spec.endswith(".py") or _split_file_object(server_spec)
+    if (
+        python_file
+        and isinstance(resolved, StdioTransport)
+        and resolved.command == _fastmcp_executable()
+    ):
+        return StdioTransport(command="fastmcp", args=resolved.args)
+    return resolved
+
+
 def serialize_transport(
     resolved: str | dict[str, Any] | ClientTransport,
 ) -> tuple[str, set[str]]:
@@ -224,6 +263,10 @@ def serialize_transport(
 def _to_python_identifier(name: str) -> str:
     """Sanitize a string into a valid Python identifier."""
     safe = re.sub(r"[^a-zA-Z0-9_]", "_", name)
+    # Underscores alone become an empty option name in cyclopts. Use the
+    # documented flag fallback for the Python parameter as well.
+    if safe and not safe.strip("_"):
+        safe = "arg"
     if safe and safe[0].isdigit():
         safe = f"_{safe}"
     safe = safe or "_unnamed"
@@ -306,7 +349,7 @@ def _resolve_tool_param_flags(
 def _tool_function_source(tool: mcp_types.Tool) -> str:
     """Generate the source for a single ``@call_tool_app.command`` function."""
     schema = tool.input_schema
-    properties: dict[str, Any] = schema.get("properties", {})
+    properties = _tool_properties(schema)
     required = set(schema.get("required", []))
     param_flags = _resolve_tool_param_flags(properties)
 
@@ -463,6 +506,7 @@ def generate_cli_script(
     lines.append("import cyclopts")
     lines.append("import mcp_types")
     lines.append("from rich.console import Console")
+    lines.append("from rich.markup import escape")
     lines.append("")
     lines.append("from fastmcp import Client")
     lines.extend(sorted(extra_imports))
@@ -496,6 +540,8 @@ def generate_cli_script(
 
 
         def _type_label(schema):
+            if isinstance(schema, bool):
+                return "any"
             branches = schema.get("anyOf") or schema.get("oneOf")
             if (
                 "type" not in schema
@@ -509,13 +555,23 @@ def generate_cli_script(
             return schema_type if isinstance(schema_type, str) else "any"
 
 
+        def _safe(value) -> str:
+            \"\"\"Escape Rich markup and encode control characters in server text.\"\"\"
+            return "".join(
+                ch
+                if ch in {"\\n", "\\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
+                else f"\\\\x{ord(ch):02x}"
+                for ch in escape(str(value))
+            )
+
+
         def _print_tool_result(result):
             if result.is_error:
                 for block in result.content:
                     if isinstance(block, mcp_types.TextContent):
-                        console.print(f"[bold red]Error:[/bold red] {block.text}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block.text)}")
                     else:
-                        console.print(f"[bold red]Error:[/bold red] {block}")
+                        console.print(f"[bold red]Error:[/bold red] {_safe(block)}")
                 sys.exit(1)
 
             if result.structured_content is not None:
@@ -524,13 +580,15 @@ def generate_cli_script(
 
             for block in result.content:
                 if isinstance(block, mcp_types.TextContent):
-                    console.print(block.text)
+                    console.print(_safe(block.text))
                 elif isinstance(block, mcp_types.ImageContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
                 elif isinstance(block, mcp_types.AudioContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
+                else:
+                    console.print(str(block), markup=False)
 
 
         async def _call_tool(tool_name: str, arguments: dict) -> None:
@@ -579,9 +637,9 @@ def generate_cli_script(
                         else:
                             sig_parts.append(f"{pname}: {ptype} = ...")
                     sig = f"{tool.name}({', '.join(sig_parts)})"
-                    console.print(f"  [cyan]{sig}[/cyan]")
+                    console.print(f"  [cyan]{_safe(sig)}[/cyan]")
                     if tool.description:
-                        console.print(f"    {tool.description}")
+                        console.print(f"    {_safe(tool.description)}")
                     console.print()
 
 
@@ -594,11 +652,11 @@ def generate_cli_script(
                     console.print("[dim]No resources found.[/dim]")
                     return
                 for r in resources:
-                    console.print(f"  [cyan]{r.uri}[/cyan]")
+                    console.print(f"  [cyan]{_safe(r.uri)}[/cyan]")
                     desc_parts = [r.name or "", r.description or ""]
                     desc = " — ".join(p for p in desc_parts if p)
                     if desc:
-                        console.print(f"    {desc}")
+                        console.print(f"    {_safe(desc)}")
                 console.print()
 
 
@@ -609,7 +667,7 @@ def generate_cli_script(
                 contents = await client.read_resource(uri)
                 for block in contents:
                     if isinstance(block, mcp_types.TextResourceContents):
-                        console.print(block.text)
+                        console.print(_safe(block.text))
                     elif isinstance(block, mcp_types.BlobResourceContents):
                         size = len(block.blob) * 3 // 4
                         console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
@@ -628,9 +686,9 @@ def generate_cli_script(
                     if p.arguments:
                         parts = [a.name for a in p.arguments]
                         args_str = f"({', '.join(parts)})"
-                    console.print(f"  [cyan]{p.name}{args_str}[/cyan]")
+                    console.print(f"  [cyan]{_safe(p.name + args_str)}[/cyan]")
                     if p.description:
-                        console.print(f"    {p.description}")
+                        console.print(f"    {_safe(p.description)}")
                 console.print()
 
 
@@ -643,7 +701,7 @@ def generate_cli_script(
             parsed: dict[str, str] = {}
             for arg in arguments:
                 if "=" not in arg:
-                    console.print(f"[bold red]Error:[/bold red] Invalid argument {arg!r} — expected key=value")
+                    console.print(f"[bold red]Error:[/bold red] Invalid argument {_safe(repr(arg))} — expected key=value")
                     sys.exit(1)
                 key, value = arg.split("=", 1)
                 parsed[key] = value
@@ -651,14 +709,14 @@ def generate_cli_script(
             async with Client(CLIENT_SPEC) as client:
                 result = await client.get_prompt(name, parsed or None)
                 for msg in result.messages:
-                    console.print(f"[bold]{msg.role}:[/bold]")
+                    console.print(f"[bold]{_safe(msg.role)}:[/bold]")
                     if isinstance(msg.content, mcp_types.TextContent):
-                        console.print(f"  {msg.content.text}")
+                        console.print(f"  {_safe(msg.content.text)}")
                     elif isinstance(msg.content, mcp_types.ImageContent):
                         size = len(msg.content.data) * 3 // 4
                         console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
                     else:
-                        console.print(f"  {msg.content}")
+                        console.print(f"  {_safe(msg.content)}")
                     console.print()""")
     )
     lines.append("")
@@ -791,7 +849,7 @@ def _inert_text_block(text: str) -> str:
 def _tool_skill_section(tool: mcp_types.Tool, cli_filename: str) -> str:
     """Generate a SKILL.md section for a single tool."""
     schema = tool.input_schema
-    properties: dict[str, Any] = schema.get("properties", {})
+    properties = _tool_properties(schema)
     required = set(schema.get("required", []))
     param_flags = _resolve_tool_param_flags(properties)
 
@@ -970,7 +1028,9 @@ async def generate_cli_command(
     resolved = resolve_server_spec(server_spec)
     # Serialize before _build_client, which may replace the transport's auth.
     try:
-        transport_code, extra_imports = serialize_transport(resolved)
+        transport_code, extra_imports = serialize_transport(
+            _portable_transport(server_spec, resolved)
+        )
     except ValueError as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")
         sys.exit(1)

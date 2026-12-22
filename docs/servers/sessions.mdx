@@ -82,6 +82,8 @@ Every session is keyed by two things, in this order: the authenticated user, the
 
 On an authenticated request the user comes from the validated token, which the caller cannot forge. Two different users can pass the very same session id and never reach each other's data, because each id is namespaced under its user's identity. This makes a session id safe to expose — it travels through the agent's context and your logs, and on its own it grants nothing. Guessing another user's id leads nowhere: it was created under *their* namespace, so in the guesser's namespace it simply does not exist and the call is rejected.
 
+The user is the token's subject (the `sub` claim). Some providers issue tokens without one, for example an introspection endpoint that omits `sub`. A subjectless token does not say which user it belongs to, so FastMCP keys its state to that access token instead: no two tokens share state, but the state does not carry over when the client gets a new token. To keep state across tokens, have your token verifier set `subject` from the claim your provider uses for user identity.
+
 Without authentication there is no user to key on, and the guarantee changes.
 
 **An unauthenticated session is a bearer handle: whoever holds the id can read and write it.** Ids from `create_session` are unguessable, which keeps a caller from stumbling onto another session, but that is guess-resistance, not isolation — a leaked id is a leaked session. Treat unauthenticated sessions as single-tenant: sound for a personal server with one trusted client, never a boundary between tenants. Multi-tenant isolation requires authentication.
