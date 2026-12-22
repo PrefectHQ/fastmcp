@@ -107,6 +107,10 @@ export async function toJsonSchema(
   schema: StandardSchemaV1,
   context?: string,
   logger?: ResolvedLogger,
+  // Which side of the schema to describe. A tool's `input` is what the client
+  // sends, so fields with a `.default()` are optional and a `.transform()` is
+  // described by its input type; `output` describes the parsed value.
+  io: 'input' | 'output' = 'output',
 ): Promise<Record<string, unknown>> {
   // Strategy 1: schema-native .toJsonSchema() method (ArkType and any library following this convention)
   const maybeNative = schema as { toJsonSchema?: () => unknown }
@@ -125,9 +129,20 @@ export async function toJsonSchema(
   // Strategy 2: Zod v4 z.toJSONSchema()
   try {
     const { z } = await import('zod')
-    return (z as unknown as { toJSONSchema: (s: unknown) => Record<string, unknown> }).toJSONSchema(
-      schema,
-    )
+    const zodToJsonSchema = (z as unknown as {
+      toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown>
+    }).toJSONSchema
+    const result = zodToJsonSchema(schema, { io })
+    // A tool's inputSchema must have an object root, or clients reject the whole
+    // tools/list page. The input side of a schema such as `z.unknown().pipe(z.object(...))`
+    // has none, so describe the output side there. When that has none either, or cannot
+    // be converted, the `{ type: 'object' }` fallback below applies.
+    if (io === 'input' && result.type !== 'object') {
+      const output = zodToJsonSchema(schema, { io: 'output' })
+      if (output.type !== 'object') throw new Error('Tool input schema has no object root')
+      return output
+    }
+    return result
   } catch (err) {
     logger?.debug('toJsonSchema strategy failed', { component: 'tool', strategy: 'zod-v4', error: err })
     // fall through
