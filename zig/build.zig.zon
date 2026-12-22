@@ -1,7 +1,7 @@
 .{
     .name = .fastmcp,
-    .version = "0.0.1",
-    .fingerprint = 0xb257c6a1029e209e,
+    .version = "0.1.0-alpha.1",
+    .fingerprint = 0x29576fb9a98f8e75,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zschema = .{
@@ -9,8 +9,8 @@
             .hash = "zschema-0.0.2-KbL0fLLMDADg7czSY5Kgb4F-xF1n4dNO992Ym_J_euqt",
         },
         .mcp = .{
-            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/cc489e41f81dc0de14f3a0b1e6265e85c129202f.tar.gz",
-            .hash = "mcp-0.0.1-skQ_hMrlEAAAg0lLyb_Kqz8VbleIgWwk-iLcB-uG5eTr",
+            .url = "https://tangled.org/zzstoatzz.io/mcp/archive/v0.1.0-alpha.1.tar.gz",
+            .hash = "mcp-0.1.0-alpha.1-skQ_hEryEAC_7zn_LxuF_tOdn5lSl_2wZvt7pEdSaPSp",
         },
         .hegel = .{
             .url = "https://tangled.org/zzstoatzz.io/hegel-zig/archive/68403020be7d52166d1e1d206514a73f4bec24ec.tar.gz",
