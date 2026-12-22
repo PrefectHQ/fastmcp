@@ -243,6 +243,11 @@ _background_task_session_id: ContextVar[str | None] = ContextVar(
     "fastmcp_background_task_session_id", default=None
 )
 
+#: The storage key behind that session id, when it differs (``Context._session_key``).
+_background_task_session_key: ContextVar[str | None] = ContextVar(
+    "fastmcp_background_task_session_key", default=None
+)
+
 
 class _ClientToolCall:
     """One ``tools/call`` a client sent, until its first dispatch claims it."""

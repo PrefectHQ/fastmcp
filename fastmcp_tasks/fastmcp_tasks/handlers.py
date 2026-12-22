@@ -289,85 +289,105 @@ async def tasks_get(server: FastMCP, task_id: str) -> GetTaskResult:
         raise _task_not_found(task_id)
 
     task_scope = get_task_scope()
-    (
-        execution,
-        base_task_key,
-        leg_number,
-        created_at,
-        poll_interval_ms,
-    ) = await _lookup_task(docket, task_scope, task_id)
-    await execution.sync()
+    while True:
+        (
+            execution,
+            base_task_key,
+            leg_number,
+            created_at,
+            poll_interval_ms,
+        ) = await _lookup_task(docket, task_scope, task_id)
+        await execution.sync()
 
-    created_at_iso = _normalize_iso_timestamp(created_at)
-    now_iso = datetime.now(UTC).isoformat()
-    ttl_ms = _ttl_ms(docket)
+        created_at_iso = _normalize_iso_timestamp(created_at)
+        now_iso = datetime.now(UTC).isoformat()
+        ttl_ms = _ttl_ms(docket)
 
-    def build(
-        status: Literal[
-            "working", "input_required", "completed", "failed", "cancelled"
-        ],
-        **payload: Any,
-    ) -> GetTaskResult:
-        return GetTaskResult(
-            task_id=task_id,
-            status=status,
-            created_at=created_at_iso,
-            last_updated_at=now_iso,
-            ttl_ms=ttl_ms,
-            poll_interval_ms=poll_interval_ms,
-            **payload,
-        )
+        def build(
+            status: Literal[
+                "working", "input_required", "completed", "failed", "cancelled"
+            ],
+            **payload: Any,
+        ) -> GetTaskResult:
+            return GetTaskResult(
+                task_id=task_id,
+                status=status,
+                created_at=created_at_iso,
+                last_updated_at=now_iso,
+                ttl_ms=ttl_ms,
+                poll_interval_ms=poll_interval_ms,
+                **payload,
+            )
 
-    # A logical cancellation wins over the underlying execution state: a task
-    # parked on input has a COMPLETED execution, so without this the branches
-    # below would report input_required (or completed) for a cancelled task.
-    if await is_cancelled(docket, task_scope, task_id):
-        return build("cancelled")
+        # A logical cancellation wins over the underlying execution state: a
+        # task parked on input has a COMPLETED execution, so without this the
+        # branches below would report input_required (or completed) for a
+        # cancelled task.
+        if await is_cancelled(docket, task_scope, task_id):
+            return build("cancelled")
 
-    if execution.state == ExecutionState.COMPLETED:
-        # A guard leg ends its Docket execution and records outstanding input
-        # requests to Redis: a completed leg with outstanding requests is the
-        # task waiting for tasks/update (input_required), not a finished task.
-        outstanding = await read_outstanding_inputs(
-            docket, task_scope, task_id, leg_number
-        )
-        if outstanding:
-            return build("input_required", input_requests=outstanding)
-        raw_value = await execution.get_result(timeout=timedelta(seconds=0))
-        tool = await _resolve_tool(server, base_task_key)
-        chain = await _delegation_chain(tool)
-        return build("completed", result=_inline_result(chain, raw_value))
+        if execution.state == ExecutionState.COMPLETED:
+            # A guard leg ends its Docket execution and records outstanding input
+            # requests to Redis: a completed leg with outstanding requests is the
+            # task waiting for tasks/update (input_required), not a finished task.
+            outstanding = await read_outstanding_inputs(
+                docket, task_scope, task_id, leg_number
+            )
+            if outstanding:
+                return build("input_required", input_requests=outstanding)
 
-    if execution.state == ExecutionState.FAILED:
-        message = "Task failed"
-        error: dict[str, Any] = {
-            "code": mcp_types.INTERNAL_ERROR,
-            "message": message,
-        }
-        try:
-            await execution.get_result(timeout=timedelta(seconds=0))
-        # On a FAILED execution, get_result re-raises the exception the task
-        # itself raised — an arbitrary user-defined type, so no narrower catch
-        # exists. Its message becomes the task's error payload; an MCPError
-        # already *is* a JSON-RPC error, so its code and data are preserved
-        # rather than flattened to an internal error.
-        except MCPError as protocol_error:
-            message = protocol_error.error.message
-            error = {"code": protocol_error.error.code, "message": message}
-            if protocol_error.error.data is not None:
-                error["data"] = protocol_error.error.data
-        except Exception as unexpected:
-            message = str(unexpected)
-            error = {"code": mcp_types.INTERNAL_ERROR, "message": message}
-        return build("failed", status_message=message, error=error)
+            # An update advances current_leg before clearing the answered leg's
+            # outstanding requests, and a cancel marks cancellation before
+            # clearing them. Either can race the lookup above, making a
+            # superseded parked leg look like a finished task carrying its
+            # end-of-guard None result. Confirm the snapshot is still current
+            # before inlining the result.
+            if await is_cancelled(docket, task_scope, task_id):
+                return build("cancelled")
+            current_leg_key, current_leg_number = await load_current_leg(
+                docket, task_scope, task_id
+            )
+            if (
+                current_leg_number != leg_number
+                or (current_leg_key or base_task_key) != execution.key
+            ):
+                continue
 
-    if execution.state == ExecutionState.CANCELLED:
-        return build("cancelled")
+            raw_value = await execution.get_result(timeout=timedelta(seconds=0))
+            tool = await _resolve_tool(server, base_task_key)
+            chain = await _delegation_chain(tool)
+            return build("completed", result=_inline_result(chain, raw_value))
 
-    status_message = None
-    if execution.progress and execution.progress.message:
-        status_message = execution.progress.message
-    return build("working", status_message=status_message)
+        if execution.state == ExecutionState.FAILED:
+            message = "Task failed"
+            error: dict[str, Any] = {
+                "code": mcp_types.INTERNAL_ERROR,
+                "message": message,
+            }
+            try:
+                await execution.get_result(timeout=timedelta(seconds=0))
+            # On a FAILED execution, get_result re-raises the exception the task
+            # itself raised — an arbitrary user-defined type, so no narrower catch
+            # exists. Its message becomes the task's error payload; an MCPError
+            # already *is* a JSON-RPC error, so its code and data are preserved
+            # rather than flattened to an internal error.
+            except MCPError as protocol_error:
+                message = protocol_error.error.message
+                error = {"code": protocol_error.error.code, "message": message}
+                if protocol_error.error.data is not None:
+                    error["data"] = protocol_error.error.data
+            except Exception as unexpected:
+                message = str(unexpected)
+                error = {"code": mcp_types.INTERNAL_ERROR, "message": message}
+            return build("failed", status_message=message, error=error)
+
+        if execution.state == ExecutionState.CANCELLED:
+            return build("cancelled")
+
+        status_message = None
+        if execution.progress and execution.progress.message:
+            status_message = execution.progress.message
+        return build("working", status_message=status_message)
 
 
 async def tasks_update(

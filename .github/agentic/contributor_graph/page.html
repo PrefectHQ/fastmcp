@@ -7,13 +7,13 @@
 <style>
 :root {
   --paper: #f6f2e9; --ink: #1f1d1a; --muted: #6b655c; --line: #d8d0c2; --panel: #fffdf8;
-  --vouch: #2f6f4f; --temp: #c27c1a; --denounce: #b23a32; --lapsed: #9a948a;
+  --vouch: #2f6f4f; --temp: #c27c1a; --skeptical: #7a5c99; --denounce: #b23a32; --lapsed: #9a948a;
   --maint: #2d4a7a; --triage: #6b5aa6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #16150f; --ink: #ece6da; --muted: #a39b8d; --line: #3a362e; --panel: #201e18;
-    --vouch: #6fbf8f; --temp: #e3a548; --denounce: #e3766c; --lapsed: #7d776d;
+    --vouch: #6fbf8f; --temp: #e3a548; --skeptical: #b99be0; --denounce: #e3766c; --lapsed: #7d776d;
     --maint: #8eaee6; --triage: #b3a3ec;
   }
 }
@@ -99,8 +99,9 @@ ul.held button { font: inherit; background: none; border: 0; padding: 0; color: 
   <span><i class="sw sq" style="background:var(--triage)"></i>triage</span>
   <span><i class="sw" style="background:var(--vouch)"></i>vouched for</span>
   <span><i class="sw" style="background:var(--temp)"></i>vouched for a while</span>
-  <span><i class="sw" style="background:var(--denounce)"></i>denounced</span>
-  <span><i class="sw" style="background:var(--lapsed)"></i>vouch ran out</span>
+  <span><i class="sw" style="background:var(--skeptical)"></i>skeptical of</span>
+  <span><i class="sw" style="background:var(--denounce)"></i>denounced (ignored)</span>
+  <span><i class="sw" style="background:var(--lapsed)"></i>ran out</span>
 </div>
 <button class="fab" id="add" hidden>Vouch for someone</button>
 <div class="center" id="gate" hidden><div class="card" id="gatecard"></div></div>
@@ -125,6 +126,7 @@ function list(names) {
 }
 function color(p) {
   if (p.standing === "denounced") return css("--denounce");
+  if (p.standing === "skeptical") return css("--skeptical");
   if (p.standing === "vouched") return p.until ? css("--temp") : css("--vouch");
   return css("--lapsed");
 }
@@ -151,11 +153,12 @@ function stats() {
   const rows = [
     [n((p) => p.standing === "vouched" && !p.until), "vouched for"],
     [n((p) => p.standing === "vouched" && p.until), "for a while"],
+    [n((p) => p.standing === "skeptical"), "skeptical of"],
     [n((p) => p.standing === "denounced"), "denounced"],
     [n((p) => p.edges.some((e) => e.by === "triage" && e.state === "hold") && p.standing === "unknown"), "held by triage"],
   ];
   $("stats").innerHTML = rows.map(([v, l], i) =>
-    i === 3 ? `<div class="stat"><b>${v}</b><button class="linkish" onclick="location.hash='#/held'">${l}</button></div>`
+    i === 4 ? `<div class="stat"><b>${v}</b><button class="linkish" onclick="location.hash='#/held'">${l}</button></div>`
             : `<div class="stat"><b>${v}</b><span class="label">${l}</span></div>`).join("");
 }
 
@@ -175,7 +178,7 @@ function draw() {
   }
   for (const p of people) {
     for (const e of p.edges) {
-      if (!["vouch", "denounce", "lapsed"].includes(e.state)) continue;
+      if (!["vouch", "skeptical", "denounce", "lapsed"].includes(e.state)) continue;
       const key = e.by.toLowerCase();
       // A maintainer who is also in the graph is drawn as one node.
       let hub = hubs.get(key) || byLogin.get(key);
@@ -188,8 +191,8 @@ function draw() {
   }
   const g = svg.append("g");
   const link = g.append("g").selectAll("line").data(links).join("line")
-    .attr("stroke", (l) => l.state === "denounce" ? css("--denounce") : l.state === "lapsed" ? css("--lapsed") : l.temp ? css("--temp") : css("--line"))
-    .attr("stroke-width", (l) => l.state === "denounce" ? 2.5 : 1.5)
+    .attr("stroke", (l) => l.state === "denounce" ? css("--denounce") : l.state === "skeptical" ? css("--skeptical") : l.state === "lapsed" ? css("--lapsed") : l.temp ? css("--temp") : css("--line"))
+    .attr("stroke-width", (l) => l.state === "denounce" || l.state === "skeptical" ? 2.5 : 1.5)
     .attr("stroke-dasharray", (l) => l.state === "lapsed" ? "4 4" : l.temp ? "7 4" : null);
   const node = g.append("g").selectAll("g").data(nodes).join("g").style("cursor", "pointer")
     .on("click", (ev, d) => { if (d.person) location.hash = "#/id/" + d.person.id; else if (d.hubName !== "triage") location.hash = "#/p/" + encodeURIComponent(d.hubName); });
@@ -250,12 +253,18 @@ function sentence(p) {
   if (!p) return "Nobody has vouched for them yet.";
   const vs = p.edges.filter((e) => e.state === "vouch");
   const ds = p.edges.filter((e) => e.state === "denounce");
-  if (ds.length) return `${list(ds.map((e) => esc(e.by)))} denounced ${esc(p.login)}. The gate and triage treat them as untrusted, whatever else anyone says.`;
+  const ss = p.edges.filter((e) => e.state === "skeptical");
+  if (p.standing === "denounced") return `${list(ds.map((e) => esc(e.by)))} denounced ${esc(p.login)}. The gate closes their PRs and triage closes their issues without a word; reopening one yourself overrides that.`;
+  if (p.standing === "skeptical") {
+    const why = (e) => `${esc(e.by)} is skeptical of ${esc(p.login)}${e.reason ? ` (${esc(e.reason)})` : ""}${e.expiresAt ? ` until ${when(e.expiresAt)}` : ""}`;
+    const said = list(ss.map(why));
+    return `${said}. Triage won't assign them on its own or exempt them from anything, and reviews their PRs at the heavy tier.`;
+  }
   if (vs.length) {
     const why = (e) => e.by === "triage" ? `triage vouches for ${esc(p.login)} (${esc(e.reason)})`
       : `${esc(e.by)} vouches for ${esc(p.login)}${e.expiresAt ? ` until ${when(e.expiresAt)}` : ""}`;
     const said = vs.length === 1 ? why(vs[0]) : `${list(vs.map((e) => esc(e.by)))} vouch for ${esc(p.login)}`;
-    return `${said}. The issue-link gate lets their PRs through${p.until ? ` until ${when(p.until)}` : ""}.`;
+    return `${said}. The issue-link gate lets their PRs through and triage may assign them${p.until ? ` until ${when(p.until)}` : ""}.`;
   }
   const lapsedE = p.edges.find((e) => e.state === "lapsed");
   if (lapsedE) return `${esc(lapsedE.by)}'s vouch for ${esc(p.login)} ran out on ${when(lapsedE.expiresAt)}. Nobody vouches for them right now.`;
@@ -265,7 +274,7 @@ function sentence(p) {
 }
 
 function edgeRow(e) {
-  const what = { vouch: "vouched", denounce: "denounced", lapsed: "vouched (ran out)", retract: "took back their vouch", hold: "held off" }[e.state] || e.state;
+  const what = { vouch: "vouched", skeptical: "was skeptical", denounce: "denounced", lapsed: "ran out", retract: "took it back", hold: "held off" }[e.state] || e.state;
   const ev = (e.evidence || []).slice(-6).map((n) => `<a href="https://github.com/PrefectHQ/fastmcp/issues/${n}">#${n}</a>`).join(" ");
   return `<div class="edge"><span class="who">${esc(e.by)}</span> ${what} on ${when(e.createdAt)}${e.expiresAt ? `, until ${when(e.expiresAt)}` : ""}.
     ${e.reason ? `<div class="muted">${esc(e.reason)}</div>` : ""}${ev ? `<div>${ev}</div>` : ""}</div>`;
@@ -313,6 +322,7 @@ function personPanel(login, p) {
   const mine = p && p.edges.find((e) => e.by.toLowerCase() === me.toLowerCase());
   const myVouch = mine && mine.state === "vouch";
   const myDenounce = mine && mine.state === "denounce";
+  const mySkeptical = mine && mine.state === "skeptical";
   const closed = `https://github.com/PrefectHQ/fastmcp/pulls?q=${encodeURIComponent(`is:pr author:${name} label:missing-issue-link`)}`;
   $("panel").innerHTML = `
     <button class="close" onclick="history.back()">Back</button>
@@ -328,9 +338,18 @@ function personPanel(login, p) {
     : myDenounce ? `
       <div class="err" id="err"></div>
       <button class="go plain" id="do-retract">Take back my denounce</button>`
+    : mySkeptical ? `
+      <p>You're skeptical of ${esc(name)}${mine.expiresAt ? ` until ${when(mine.expiresAt)}` : ""}.</p>
+      <div class="err" id="err"></div>
+      <button class="go plain" id="do-retract">Take it back</button>
+      <details><summary>Vouch for ${esc(name)} instead</summary>${vouchForm(name, true)}</details>`
     : `<div class="label" style="margin-top:8px">Vouch for ${esc(name)}</div>${vouchForm(name, true)}`}
+    ${myDenounce || mySkeptical ? "" : `<details><summary>Be skeptical of ${esc(name)}</summary>
+      <p class="muted">Their work still goes through, but triage won't assign them on its own, gives their PRs the heavy review, and flags them in the digest. A maintainer's word outweighs triage's.</p>
+      <input type="text" id="why-s" maxlength="256" placeholder="why">
+      <button class="go" id="do-skeptical">Be skeptical</button></details>`}
     ${myDenounce ? "" : `<details><summary>Denounce ${esc(name)}</summary>
-      <p class="muted">A denounce outweighs every vouch. Triage never denounces anyone; only maintainers do.</p>
+      <p class="muted">Ignore them: the gate closes their PRs and triage closes their issues without a comment. A denounce outweighs every vouch. Triage never denounces anyone; only maintainers do.</p>
       <input type="text" id="why-d" maxlength="256" placeholder="why">
       <button class="go warn" id="do-denounce">Denounce</button></details>`}
     ${p ? `<div style="margin-top:18px" class="label">History</div>${p.edges.map(edgeRow).join("")}` : ""}`;
@@ -338,6 +357,7 @@ function personPanel(login, p) {
   if ($("do-vouch")) wireVouch(() => name, id);
   if ($("do-retract")) $("do-retract").onclick = () => act({ login: name, id, kind: "retract" });
   if ($("do-denounce")) $("do-denounce").onclick = () => act({ login: name, id, kind: "denounce", reason: $("why-d").value });
+  if ($("do-skeptical")) $("do-skeptical").onclick = () => act({ login: name, id, kind: "skeptical", reason: $("why-s").value });
 }
 
 function addPanel() {

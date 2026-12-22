@@ -4,8 +4,9 @@ import importlib.util
 import json
 from typing import Any, cast
 
+import mcp_types
 import pytest
-from mcp_types import ImageContent, TextContent
+from mcp_types import ElicitRequest, ImageContent, InputRequiredResult, TextContent
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -1226,6 +1227,58 @@ async def test_code_mode_is_error_result_raises_in_sandbox() -> None:
     assert caught is not None
     assert "call_tool('flaky') failed" in caught
     assert "backend exploded" in caught
+
+
+@requires_monty
+async def test_code_mode_input_required_result_raises_in_sandbox() -> None:
+    """A backend tool's input_required ask must not become an empty success.
+
+    Regression (issue #7246): a guard tool returning an InputRequiredResult
+    works when called directly, but through CodeMode the sandbox checked
+    only `is_error` and then unwrapped the result. An
+    InputRequiredToolResult has is_error=False and empty content by
+    contract, so the script saw a successful empty string and the client
+    was never asked.
+    """
+    mcp = FastMCP("CodeMode InputRequired")
+
+    @mcp.tool
+    def guarded() -> str | InputRequiredResult:
+        return InputRequiredResult(
+            result_type="input_required",
+            input_requests={
+                "confirm": ElicitRequest(
+                    method="elicitation/create",
+                    params=mcp_types.ElicitRequestFormParams(
+                        message="Are you sure?",
+                        requested_schema={
+                            "type": "object",
+                            "properties": {"confirm": {"type": "boolean"}},
+                            "required": ["confirm"],
+                        },
+                    ),
+                )
+            },
+            request_state=None,
+        )
+
+    mcp.add_transform(CodeMode(sandbox_provider=MontySandboxProvider()))
+
+    code = (
+        "caught = None\n"
+        "value = 'unset'\n"
+        "try:\n"
+        "    value = await call_tool('guarded', {})\n"
+        "except Exception as exc:\n"
+        "    caught = str(exc)\n"
+        "return {'caught': caught, 'value': value}"
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    unwrapped = _unwrap_result(result)
+    assert unwrapped["value"] == "unset"
+    assert unwrapped["caught"] is not None
+    assert "call_tool('guarded') failed" in unwrapped["caught"]
+    assert "input_required" in unwrapped["caught"]
 
 
 @requires_monty

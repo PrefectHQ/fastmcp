@@ -12,12 +12,13 @@ import inspect
 import json
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 import anyio
 import httpx2
@@ -47,7 +48,7 @@ from fastmcp.client.sampling import create_sampling_callback
 from fastmcp.client.telemetry import client_span
 from fastmcp.client.transports import ClientTransportT
 from fastmcp.client.transports.base import TransportOptions
-from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.exceptions import ResourceError, ResourceSecurityError, ToolError
 from fastmcp.mcp_config import MCPConfig
 from fastmcp.prompts import Message, Prompt, PromptResult
 from fastmcp.prompts.base import InputRequiredPromptResult, PromptArgument
@@ -57,7 +58,7 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.resources.template import forward_uri
+from fastmcp.resources.template import forward_uri, template_param_key
 from fastmcp.server.context import Context
 from fastmcp.server.dependencies import (
     FastMCPRequestContext,
@@ -300,6 +301,12 @@ async def _relay_modern_call(
     if isinstance(result, mcp_types.InputRequiredResult) and _front_is_handshake(ctx):
         return await client._drive_input_required(result, call)
     return result
+
+
+def _has_dot_segment(uri: str) -> bool:
+    """Whether the URI's path has a `.` or `..` segment that normalization removes."""
+    path = uri.partition("#")[0].partition("?")[0]
+    return any(unquote(segment) in {".", ".."} for segment in path.split("/"))
 
 
 async def _relay_read_resource(
@@ -652,7 +659,7 @@ class ProxyResource(Resource):
     ) -> ProxyResource:
         """Factory method to create a ProxyResource from a raw MCP resource schema."""
 
-        return cls(
+        resource = cls(
             client_factory=client_factory,
             identity=identity,
             uri=mcp_resource.uri,
@@ -667,6 +674,13 @@ class ProxyResource(Resource):
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
+        # Same rewrite as FastMCPProviderResource.wrap(); the backend only knows
+        # the URI it listed.
+        listed = urlsplit(mcp_resource.uri)
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
+            resource._backend_uri = mcp_resource.uri
+            resource = resource.model_copy(update={"uri": mcp_resource.uri})
+        return resource
 
     async def read(self) -> ResourceResult:
         """Read the resource content from the remote server."""
@@ -790,6 +804,29 @@ class ProxyTemplate(ResourceTemplate):
             task_config=TaskConfig(mode="forbidden"),
         )
 
+    def security_values(self, uri: str, params: dict[str, Any]) -> Mapping[str, object]:
+        """Screen every value the backend may read from the forwarded query.
+
+        The query is forwarded as sent, and the proxy doesn't know which
+        parameters the backend splits on commas, so each piece is screened too.
+        """
+        forwarded: dict[str, list[object]] = {}
+        query = uri.partition("#")[0].partition("?")[2]
+        for pair in query.split("&"):
+            raw_name, _, raw_value = pair.partition("=")
+            name = unquote_plus(raw_name)
+            # `match_uri_template` keys query parameters by the hyphen rule only,
+            # and path parameters by `template_param_key`.
+            for key in {name.replace("-", "_"), template_param_key(name)}:
+                if key not in params:
+                    continue
+                if key not in forwarded:
+                    value = params[key]
+                    forwarded[key] = [*value] if isinstance(value, list) else [value]
+                forwarded[key].append(unquote_plus(raw_value))
+                forwarded[key].extend(map(unquote_plus, raw_value.split(",")))
+        return {**params, **forwarded}
+
     async def create_resource(
         self,
         uri: str,
@@ -801,6 +838,11 @@ class ProxyTemplate(ResourceTemplate):
         # uri_template may differ; the query is forwarded exactly as sent.
         backend_template = self._backend_uri_template or self.uri_template
         parameterized_uri = forward_uri(backend_template, params, uri)
+        if _has_dot_segment(parameterized_uri):
+            # URI normalization on the way to the backend resolves `.` and `..`
+            # segments, so the backend would serve a different resource than
+            # the one this proxy matched and authorized.
+            raise ResourceSecurityError(f"Unknown resource: {uri!r}")
         client = await self._get_client()
         ctx = context or get_context()
         async with client:
@@ -1826,7 +1868,18 @@ class FastMCPProxy(FastMCP):
         ) -> mcp_types.EmptyResult:
             client = await self._get_client()
             async with client:
-                await client.ping()
+                if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
+                    # SEP-2322 dropped `ping` from the modern protocol, so probe
+                    # a modern backend with `server/discover` instead. Await it
+                    # through session monitoring as `Client.ping` does, so a
+                    # backend HTTP failure surfaces here rather than hanging in
+                    # the session task. The front still gets the spec-mandated
+                    # empty `ping` result below.
+                    await client._await_with_session_monitoring(
+                        client.session.send_discover(client.protocol_version)
+                    )
+                else:
+                    await client.ping()
             return mcp_types.EmptyResult()
 
         self._mcp_server.add_request_handler(

@@ -107,7 +107,8 @@ async def test_one_source_feeds_several_event_types_for_every_subscriber():
 
 async def test_a_source_restarts_from_the_position_it_saved():
     server = FastMCP("network")
-    events = EventsExtension()
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
     server.add_extension(events)
     events.event("commit")(Commit)
     started_from: list[str | None] = []
@@ -124,7 +125,7 @@ async def test_a_source_restarts_from_the_position_it_saved():
 
     async with client(server):
         await wait_for(lambda: len(started_from) == 2)
-        assert await events._log.source_position("flaky") == "11"
+        assert await log.source_position("flaky") == "11"
     assert started_from == [None, "10"]
 
 
@@ -195,10 +196,10 @@ def test_a_source_must_be_an_async_function():
 
 async def test_a_log_that_fails_to_give_a_position_is_retried():
     server = FastMCP("network")
-    events = EventsExtension()
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
     server.add_extension(events)
     events.event("commit")(Commit)
-    log = events._log
     real = log.source_position
     calls = 0
 
@@ -393,10 +394,7 @@ async def test_a_slow_lease_answer_does_not_let_two_replicas_run_a_source(
 
     async with anyio.create_task_group() as tg:
         for replica in ("a", "b"):
-            extension = EventsExtension(log=log)
-            tg.start_soon(
-                source_module.supervise, extension, "firehose", firehose(replica)
-            )
+            tg.start_soon(source_module.supervise, log, "firehose", firehose(replica))
         await anyio.sleep(source_module._LEASE_S * 4)
         tg.cancel_scope.cancel()
     assert not overlapped

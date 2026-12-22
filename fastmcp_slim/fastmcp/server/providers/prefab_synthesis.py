@@ -255,13 +255,34 @@ async def _effective_prefab_tools(server: FastMCP) -> list[Tool]:
     return result
 
 
+async def _is_authorized(tool: Tool) -> bool:
+    """Whether the caller may see the tool a renderer resource is derived from."""
+    from fastmcp.exceptions import AuthorizationError
+    from fastmcp.server.auth import AuthContext, run_auth_checks
+    from fastmcp.server.server import _get_auth_context
+
+    skip_auth, token = _get_auth_context()
+    if skip_auth or tool.auth is None:
+        return True
+    try:
+        return await run_auth_checks(
+            tool.auth, AuthContext(token=token, component=tool)
+        )
+    except AuthorizationError:
+        return False
+
+
 async def synthesize_prefab_resources(server: FastMCP) -> list[Resource]:
     """Return one lazy resource per effective renderer configuration."""
     resources: list[Resource] = []
     seen: set[str] = set()
     for tool in await _effective_prefab_tools(server):
         resource = _build_resource_for_tool(tool)
-        if resource is not None and resource.key not in seen:
+        if (
+            resource is not None
+            and resource.key not in seen
+            and await _is_authorized(tool)
+        ):
             seen.add(resource.key)
             resources.append(resource)
     return resources
@@ -282,10 +303,12 @@ async def synthesize_prefab_resource_by_uri(
     for tool in tools:
         resource = _build_resource_for_tool(tool)
         if resource is not None:
-            if digest is not None and _get_tool_hash(tool) == digest:
-                return resource.model_copy(update={"uri": uri})
-            if str(resource.uri) == uri:
-                return resource
+            by_tool = digest is not None and _get_tool_hash(tool) == digest
+            if not by_tool and str(resource.uri) != uri:
+                continue
+            if not await _is_authorized(tool):
+                continue
+            return resource.model_copy(update={"uri": uri}) if by_tool else resource
     return None
 
 

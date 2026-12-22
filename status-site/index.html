@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FastMCP's public status: open issues and pull requests over time, lifetime downloads, PyPI downloads with releases, daily activity, PRs waiting on review and property-based test coverage."
+      content="FastMCP's public status: open issues and pull requests over time, lifetime downloads, PyPI downloads with releases, daily activity, PRs waiting on review, property-based test coverage and how each FastMCP SDK conforms."
     />
     <title>FastMCP / status</title>
     <link rel="stylesheet" href="style.css" />
@@ -13,6 +13,7 @@
     <script src="lifetime.js" defer></script>
     <script src="downloads.js" defer></script>
     <script src="pbt.js" defer></script>
+    <script src="conformance.js" defer></script>
     <script src="anchors.js" defer></script>
   </head>
   <body>
@@ -157,6 +158,38 @@
         </details>
       </section>
 
+      <section id="sdk-conformance" aria-labelledby="conformance-title">
+        <div class="panel-head">
+          <h2 id="conformance-heading">
+            <span id="conformance-title">sdk conformance</span
+            ><a class="anchor" href="#sdk-conformance" aria-label="Link to this section">#</a>
+          </h2>
+        </div>
+        <p id="conformance-freshness" class="status-line" role="status"></p>
+        <p id="conformance-notice" class="notice" hidden></p>
+        <div id="conformance-summary" class="cf-summary"></div>
+        <div id="conformance-grid" class="cf-grid-host"></div>
+        <div id="conformance-legend" class="legend"></div>
+        <div id="conformance-detail" class="cf-detail" aria-live="polite"></div>
+        <details>
+          <summary>every scenario by name</summary>
+          <div id="conformance-names" class="cf-table"></div>
+        </details>
+        <details>
+          <summary>which client works with which server</summary>
+          <div id="conformance-pairs"></div>
+        </details>
+        <details>
+          <summary>machine-readable results</summary>
+          <p class="status-line">
+            <a id="conformance-data-inline" href="conformance.json">conformance.json</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/blob/main/conformance/RESULTS.md">RESULTS.md</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/tree/main/conformance">how it runs</a>
+            · <span id="conformance-coverage"></span>
+          </p>
+        </details>
+      </section>
+
       <section id="method" class="method" aria-labelledby="method-title">
         <details>
           <summary id="method-title">about the data</summary>
@@ -168,6 +201,7 @@
             <li>Lifetime downloads add fastmcp from PyPI and @prefecthq/fastmcp-ts from npm. fastmcp-slim and the other fastmcp packages are left out, because installing fastmcp downloads them too.</li>
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
+            <li>Conformance runs one small fixture server and client in every SDK in this repository, checks every client against every server, and grades what each saw against the same scenarios. Python is the reference. "spec" scenarios are required by the MCP specification; "fastmcp" ones are FastMCP's own behavior.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
         </details>
@@ -179,6 +213,7 @@
         ><a id="downloads-data" href="downloads.json">downloads.json</a
         ><a id="triage-data" href="triage.json">triage.json</a
         ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
+        ><a id="conformance-data" href="conformance.json">conformance.json</a
         ><button id="export">counts as CSV</button
         ><a href="operations.html">automation health</a
         ><a href="https://github.com/PrefectHQ/fastmcp/tree/main/status-site"

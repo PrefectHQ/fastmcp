@@ -6,6 +6,42 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.11" description="December 22, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.11: Mistaken Identity"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11"
+cta="Read the release notes"
+>
+This release ships security fixes for the client, background tasks, OAuth servers, resource templates and response caching. Upgrade `fastmcp-tasks` along with `fastmcp` if you run tools as tasks. FastMCP 3.x users should upgrade to 3.4.17.
+
+Thanks to our 30 contributors, including 21 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.17" description="December 22, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.17: Special Delivery"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.17"
+cta="Read the release notes"
+>
+This release ships security fixes for the client, OAuth servers, background tasks, resource templates and response caching. FastMCP's OAuth routes answer request bodies over 4 MiB with 413. The client refreshes a stored token only at the server that issued it, and starts a new login when it can't discover that server after a restart. `ResponseCachingMiddleware` looks a component up again before serving its cached result, so disabling or hiding it takes effect immediately.
+
+Thanks to our 7 contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 4.2.11a1" description="December 21, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.11a1: Event Horizon"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11a1"
+cta="Read the release notes"
+>
+Events can now span processes. `RemoteEventLog` points `emit()` and `events/poll` at one HTTP service, so a client resumes from its cursor whichever replica answers and across restarts. Set `FASTMCP_EVENTS_REMOTE_URL` to select it without changing server code; an explicit `log=` still wins. Events without subscription parameters now advertise an empty `inputSchema`, which the TypeScript client requires, and the Python client now rejects an `events/list` entry that omits `inputSchema` or `payloadSchema`, as the spec does.
+
+Thanks to our 5 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.10" description="December 15, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.10: Hang Ten"

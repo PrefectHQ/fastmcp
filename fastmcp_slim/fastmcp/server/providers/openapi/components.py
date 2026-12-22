@@ -38,7 +38,10 @@ from fastmcp.utilities.openapi.director import (
     _missing_path_arguments,
     _prepare_parameter_map,
 )
-from fastmcp.utilities.openapi.schemas import _json_body_accepts_extra_properties
+from fastmcp.utilities.openapi.schemas import (
+    _is_json_media_type,
+    _json_body_accepts_extra_properties,
+)
 from fastmcp.utilities.tasks import TaskConfig
 
 if TYPE_CHECKING:
@@ -358,11 +361,12 @@ class OpenAPITool(Tool):
             # Not JSON: JSONDecodeError, or UnicodeDecodeError for binary bodies.
             pass
         else:
-            structured_output, wrapped = self._structure_json(result)
-            return ToolResult(
-                structured_content=structured_output,
-                meta={"fastmcp": {"wrap_result": True}} if wrapped else None,
-            )
+            if not self._is_text_scalar(response, result):
+                structured_output, wrapped = self._structure_json(result)
+                return ToolResult(
+                    structured_content=structured_output,
+                    meta={"fastmcp": {"wrap_result": True}} if wrapped else None,
+                )
 
         media_type = _response_media_type(response)
         text = _decode_text_body(response, media_type)
@@ -378,6 +382,20 @@ class OpenAPITool(Tool):
             content=[_binary_content(response, data, mime_type)],
             structured_content={"result": data} if wrap_result else None,
         )
+
+    def _is_text_scalar(self, response: httpx2.Response, result: Any) -> bool:
+        """Whether a body that parsed as JSON is really text that looks like it.
+
+        A text body such as `1.10`, `true` or `null` is also a JSON scalar, and
+        parsing it changes what the API sent. It stays text when the server
+        labels it as text and the operation declares no JSON document. Objects
+        and arrays are still parsed, so a JSON body served as `text/plain`
+        keeps its structured content.
+        """
+        if isinstance(result, dict | list) or self.output_schema is not None:
+            return False
+        media_type = _response_media_type(response)
+        return _is_text_media_type(media_type) and not _is_json_media_type(media_type)
 
     def _structure_json(self, result: Any) -> tuple[dict[str, Any], bool]:
         """Return structured content and whether the client must unwrap it."""
@@ -420,13 +438,21 @@ def _response_media_type(response: httpx2.Response) -> str:
     return response.headers.get("content-type", "").split(";")[0].strip().lower()
 
 
-def _decode_text_body(response: httpx2.Response, media_type: str) -> str | None:
-    """Return the body as text when it is text, or None when it is binary."""
-    if (
+def _is_text_media_type(media_type: str) -> bool:
+    """Whether a media type names text content."""
+    return (
         media_type.startswith("text/")
         or media_type in _TEXT_MEDIA_TYPES
         or media_type.endswith(("+xml", "+yaml"))
-    ):
+    )
+
+
+def _decode_text_body(response: httpx2.Response, media_type: str) -> str | None:
+    """Return the body as text when it is text, or None when it is binary."""
+    if not response.content:
+        # An empty body (e.g. 204 labelled application/json) has no bytes to keep.
+        return ""
+    if _is_text_media_type(media_type):
         try:
             return response.content.decode(response.encoding or "utf-8")
         except (UnicodeDecodeError, LookupError):
