@@ -143,7 +143,7 @@ def out_of_scope(pull: dict, config: FixBatchConfig) -> str | None:
     if pull["number"] in config.parked:
         return f"parked: {config.parked[pull['number']]}"
     if security_related(pull):
-        return "security work, handled privately"
+        return "looks like security work, which never goes in a batch"
     if why := hold_reason(pull):
         return why
     if found := labels_of(pull) & NOT_FIXES:
