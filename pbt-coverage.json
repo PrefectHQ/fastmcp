@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-22T04:45:09+00:00",
- "source_commit": "576c48a9307eacd1ea6de3fb2125271a721db6b0",
+ "generated_at": "2026-12-22T04:53:21+00:00",
+ "source_commit": "203890cb557de97359f234a9dd2382159c48022d",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -19,7 +19,7 @@
    "tests/pbt/test_uri_template.py",
    "tests/pbt/test_webhook_signing.py"
   ],
-  "tests_reaching_fastmcp": 36
+  "tests_reaching_fastmcp": 37
  },
  "modules": [
   {
@@ -1875,21 +1875,22 @@
    "module": "fastmcp.resources.template",
    "path": "fastmcp_slim/fastmcp/resources/template.py",
    "public": true,
-   "statements": 402,
-   "hit": 325,
-   "functions": 40,
-   "functions_hit": 32,
+   "statements": 632,
+   "hit": 539,
+   "functions": 55,
+   "functions_hit": 46,
    "symbols": [
     {
      "name": "ResourceTemplate",
      "kind": "class",
-     "statements": 30,
+     "statements": 31,
      "hit": 19
     }
    ],
-   "tests": 3,
+   "tests": 4,
    "test_ids": [
     "tests/pbt/test_resource_read.py::test_read_roundtrip",
+    "tests/pbt/test_uri_template.py::test_linear_matcher_agrees_with_regex",
     "tests/pbt/test_uri_template.py::test_reexpand",
     "tests/pbt/test_uri_template.py::test_roundtrip"
    ]
@@ -2621,7 +2622,7 @@
    "path": "fastmcp_slim/fastmcp/server/auth/redirect_validation.py",
    "public": false,
    "statements": 165,
-   "hit": 129,
+   "hit": 127,
    "functions": 16,
    "functions_hit": 15,
    "symbols": [],
@@ -3729,9 +3730,9 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 659,
+   "statements": 677,
    "hit": 273,
-   "functions": 100,
+   "functions": 102,
    "functions_hit": 47,
    "symbols": [
     {
@@ -4213,7 +4214,7 @@
    "functions": 4,
    "functions_hit": 2,
    "symbols": [],
-   "tests": 36,
+   "tests": 37,
    "test_ids": [
     "tests/pbt/test_auth_url_guards.py::test_a_match_lands_on_the_patterns_host",
     "tests/pbt/test_auth_url_guards.py::test_an_exact_pattern_matches_only_itself",
@@ -4868,7 +4869,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 783,
-   "hit": 466,
+   "hit": 470,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
@@ -5267,7 +5268,7 @@
      "hit": 0
     }
    ],
-   "tests": 36,
+   "tests": 37,
    "test_ids": [
     "tests/pbt/test_auth_url_guards.py::test_a_match_lands_on_the_patterns_host",
     "tests/pbt/test_auth_url_guards.py::test_an_exact_pattern_matches_only_itself",
