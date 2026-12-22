@@ -91,7 +91,7 @@ const Blame = struct {
     masked: bool,
 };
 
-/// The same call, asking for `version` in the server `here`.
+/// For fastmcp itself: the same call, asking for `version` in the server `here`.
 pub fn enter(ctx: *const Context, here: *const providers.Here, version: ?Version) Context {
     var inner = ctx.*;
     inner.version = version;
@@ -99,6 +99,7 @@ pub fn enter(ctx: *const Context, here: *const providers.Here, version: ?Version
     return inner;
 }
 
+/// For fastmcp itself: the same call, with `At.census` set.
 pub fn takingStock(ctx: *const Context) Context {
     var inner = ctx.*;
     inner.at.census = true;
@@ -355,7 +356,7 @@ fn answersOf(arena: Allocator, state: []const u8) ?json.ObjectMap {
     return if (carried == .object) carried.object else null;
 }
 
-/// The `input_required` result for what `elicit` asked, carrying every
+/// For fastmcp itself: the `input_required` result for what `elicit` asked, carrying every
 /// answer so far.
 pub fn inputRequired(ctx: *Context) !?schema.InputRequiredResult {
     const pending = ctx.call.trouble.pending orelse return null;

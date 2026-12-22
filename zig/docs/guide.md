@@ -6,11 +6,21 @@ running; the doc comments in `src/` are the reference for every field.
 
 ## tools
 
-a tool is a method. it takes, in any order and each optional, the app
-(`*App`), the context (`*fastmcp.Context`) and one argument struct, which
-reads best declared beside the method with a name of its own. the struct is
-the tool's `inputSchema`: a field is required unless it is
-optional or has a default, defaults are advertised, and a
+a tool is a `pub` function in the app's struct. its parameters are told apart
+by type, each is optional, and they may come in any order:
+
+- the app, `self: *App` or `*const App`: what the server keeps between calls.
+- the context, `*fastmcp.Context`: what is known about this one request.
+- one struct, `args`: what the agent sends. nothing else is shown to it.
+
+taking the app or the context by value does not compile, since any other
+struct is the agent's to fill in.
+
+a tool is named after its function. `.name` gives it another name, such as
+`give_back` for `giveBack`.
+
+the argument struct is the tool's `inputSchema`: a field is required unless
+it is optional or has a default, defaults are advertised, and a
 `pub const json_schema` on the struct describes fields and bounds them. as
 in FastMCP, a number or boolean a model sends as a string (`"3"`) is read as
 one before the schema check; `.strict_input_validation = true` takes
@@ -32,23 +42,52 @@ a tool's `.timeout_ms` stops it and fails the call. `.task = .optional` or
 `.required` lets a client run it in the background (SEP-2663) and collect
 the result later; `ctx.progress` reports how far along it is either way.
 
+## calls overlap
+
+the server answers requests at the same time, on stdio as on HTTP, so two
+calls can be inside one method at once. whatever they share and either of
+them changes needs a lock, and so does reading it:
+
+```zig
+try self.mutex.lock(ctx.io);
+defer self.mutex.unlock(ctx.io);
+```
+
+a method that only reads what never changes needs none, nor does one without
+state. do not hold a lock across `ctx.elicit`: in a background task it waits
+for the user. let go before asking, and check again after.
+
+without a lock, an update can be lost or a list freed while it is being read,
+often only under load. the examples test their tools with several clients at
+once.
+
 ## memory
 
-a request's own data goes in `ctx.arena`: results, text formatted for an
-answer, lists built along the way. it is freed when the request ends, so
-nothing in it is freed by hand. what outlives a request, the app's own
-state, goes in an allocator the app holds. the examples take `init.gpa` from
-`std.process.Init`: the process's general purpose allocator, which checks
-for leaks in debug builds and is safe from several threads, as it must be
-since requests run concurrently. `Server.run` uses the same one for its own
-bookkeeping. what lives as long as the process and is never freed can go in
-`init.arena`.
+which allocator to use follows from how long the data lives:
+
+- until the answer is sent: `ctx.arena`. results, formatted text and lists
+  built along the way go here, and nothing in it is freed by hand. `args` is
+  in it too, so copy what you keep.
+- until your code frees it: `init.gpa`, held by the app. it can be used from
+  several calls at once and reports leaks in debug builds.
+- until the process ends: `init.arena`, for what `main` loads once.
+
+`Server.run` uses `init.gpa` for its own bookkeeping. an allocator of your own
+must be safe to use from several threads.
+
+a list written as `&.{ ... }` is only safe to return when all of it is known
+at compile time. with anything computed in it, it is on the stack and gone
+when the method returns: `return ctx.arena.dupe(T, &.{ ... })`.
+
+allocation can fail, so give back what was taken so far (`errdefer`) and
+change shared state last, once nothing after it can fail.
 
 ## resources and prompts
 
 `.resources = .{ .readme = .{ .uri = "x://readme" } }` serves a method as a
 resource. a URI with `{var}` is a template, and its variables fill the
-method's argument struct.
+method's argument struct. a variable that is not a field, or a required field
+that is not a variable, is a compile error.
 
 prompt arguments are strings (`?[]const u8` when optional). a prompt returns
 a string, which is one user message, or `[]const schema.PromptMessage`.
@@ -58,7 +97,19 @@ template variables.
 
 ## the context
 
-`ctx.arena` lives for the request. `ctx.header(name)` reads an HTTP request
+take `ctx` when the answer needs more than the arguments and the app's state:
+
+- to return text or a list made for this call (`ctx.arena`, `ctx.print`)
+- to tell the model what went wrong, such as a title that is taken (`ctx.fail`)
+- to ask the user for what the model should not make up, such as a library
+  card number (`ctx.elicit`)
+- to know who is calling, so that a post carries its author's name (`ctx.auth`)
+- to report how far a slow report is, and stop when the client gives up
+  (`ctx.progress`, `ctx.cancelled`)
+- to tell clients that something they watch has changed
+  (`ctx.notifyResourceUpdated`)
+
+`ctx.header(name)` reads an HTTP request
 header, such as an identity a gateway injects. `ctx.auth()` is the verified
 caller, `ctx.cancelled()` says whether the client gave up, and `ctx.print`
 formats into the arena.
@@ -101,7 +152,8 @@ show the highest, and a request may ask for another in its
 give a component `.tags`, then hide or show by tag, name, key, version or
 kind with `.visibility` rules, or while serving with `server.disable`,
 `enable` and `enableOnly`. the last rule that matches wins, and what is
-hidden is neither listed nor found.
+hidden is neither listed nor found. a change made while serving is not
+announced: call `notifyToolsChanged` or its like after it.
 
 `fastmcp.Transform` is the general form: it changes what any provider
 shows, as `Namespace`, `Rename` and `VersionFilter` do.
