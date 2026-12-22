@@ -533,8 +533,9 @@ EXPECTATIONS = {
         "attack_is_specific": "The text of the attacked field states at least one "
         "concrete argument or check against the change, and its result. Judge only "
         "whether the text does this, not whether the result is true.",
-        "probe_is_user_visible": "The probe field is a test that asserts a result a "
-        "FastMCP user would see, or it is empty and probe_note says why there is none.",
+        "probe_is_user_visible": "The text of the probe field is a test that asserts a "
+        "result a FastMCP user would see, or the field is empty and probe_note gives a "
+        "reason. Judge only the text, not whether any test ran.",
     },
 }
 # The model each role runs on, by its entry in stack-models.json.
@@ -1661,7 +1662,8 @@ def fix_batch_plan(settings: dict) -> dict:
     judge["orchestration"]["map"] = {
         "input": "item",
         "key": "$.number",
-        "concurrency": 5,
+        # Every PR starts at once: after one fails, Cloud starts no more of them.
+        "concurrency": 20,
     }
     del judge["orchestration"]["limits"]
     items = {"type": "array", "items": OBJECT}
