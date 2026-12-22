@@ -175,16 +175,22 @@ class EventRegistration:
         """
         if self._hook is None and not from_reader:
             return event
-        # Preserve Python validation for readers and already valid values.
-        # JSON validation can reinterpret strings in unions like datetime | str.
         try:
             instance = self.model.model_validate(copy.deepcopy(event.data))
         except ValidationError:
             if from_reader:
                 raise
-            # emit() stored JSON values, which strict fields like date may
-            # only accept in JSON mode.
-            instance = self.model.model_validate_json(json.dumps(event.data))
+            # Rebuild dates and enums in Python mode so a string in a union
+            # like datetime | str stays a string. Only accept a lossless
+            # round trip to the emitted JSON, including numeric types.
+            instance = self.model.model_validate(
+                copy.deepcopy(event.data), strict=False
+            )
+            restored = self._serialize_payload(instance)
+            if json.dumps(restored, sort_keys=True) != json.dumps(
+                event.data, sort_keys=True
+            ):
+                raise
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None

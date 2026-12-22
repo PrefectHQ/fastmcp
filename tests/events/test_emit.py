@@ -110,27 +110,35 @@ async def test_poll_returns_emitted_events_that_match_the_subscription():
     assert not api.truncated and not api.has_more
 
 
-async def test_replay_preserves_strings_that_also_parse_as_timestamps():
+@pytest.mark.parametrize("day", [None, date(2026, 12, 14)])
+async def test_replay_preserves_strings_that_also_parse_as_timestamps(day: date | None):
     server = FastMCP("records")
     events = EventsExtension()
     server.add_extension(events)
 
     @events.event("record")
     class Record(BaseModel):
+        model_config = ConfigDict(strict=True)
+        day: date | None
         value: datetime | str
 
-        def for_subscription(self) -> Record:
-            return self
+        def for_subscription(self) -> Record | None:
+            return self if isinstance(self.value, str) else None
 
     async with client(server) as c:
         start = await poll_events_mcp(c, "record")
-        await events.emit(Record(value="1234567890"))
+        await events.emit(Record(day=day, value="1234567890"))
         result = await poll_events_mcp(c, "record", cursor=start.cursor)
 
-    assert [event.data for event in result.events] == [{"value": "1234567890"}]
+    assert [event.data for event in result.events] == [
+        {"day": day.isoformat() if day else None, "value": "1234567890"}
+    ]
 
 
-async def test_strict_replay_restores_dates_and_enums_without_coercing_integers():
+@pytest.mark.parametrize("invalid_count", ["1", True])
+async def test_strict_replay_restores_dates_and_enums_without_coercing_integers(
+    invalid_count: str | bool,
+):
     server = FastMCP("alerts")
     log = InMemoryEventLog()
     events = EventsExtension(log=log)
@@ -158,7 +166,7 @@ async def test_strict_replay_restores_dates_and_enums_without_coercing_integers(
         assert type(result.events[0].data["count"]) is int
         assert seen == [(day, Severity.HIGH)]
 
-        await log.append("alert", Event(data={**expected, "count": "1"}))
+        await log.append("alert", Event(data={**expected, "count": invalid_count}))
         with pytest.raises(MCPError) as caught:
             await poll_events_mcp(c, "alert", cursor=result.cursor)
         assert caught.value.error.code == INVALID_PARAMS
