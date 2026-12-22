@@ -54,8 +54,12 @@ class Pds:
                 if c == collection
             ]
             rows.sort(key=lambda r: r["uri"], reverse=True)
+            if cursor := request.url.params.get("cursor"):
+                rows = [r for r in rows if r["uri"].rsplit("/", 1)[-1] < cursor]
             limit = int(request.url.params.get("limit", 50))
-            return httpx.Response(200, json={"records": rows[:limit]})
+            page = rows[:limit]
+            more = {"cursor": page[-1]["uri"].rsplit("/", 1)[-1]} if page else {}
+            return httpx.Response(200, json={"records": page, **more})
         if method == "com.atproto.repo.putRecord":
             if self.expire_next:
                 self.expire_next -= 1
@@ -209,6 +213,19 @@ def test_a_lapsed_lease_expires_and_fences_out_the_old_holder():
     late = board.progress("pr:42", "slow", old, "pushing")
     assert late["ok"] is False
     assert board.current("pr:42").holder == holder_of("fast")
+
+
+def test_claims_reads_past_the_first_page():
+    pds, clock = Pds(), Clock()
+    board = make_board(pds, clock=clock)
+    board.claim("issue:7", "old", "claude")
+    clock.now += LEASE + timedelta(minutes=1)
+    for number in range(1000, 1250):
+        fence = board.claim(f"pr:{number}", "w", "claude")["fence"]
+        board.release(f"pr:{number}", "w", fence, "abandoned")
+    board.claim("deploy:memory-server", "w", "claude")
+    assert [claim.target for claim in board.claims()] == ["deploy:memory-server"]
+    assert board.current("issue:7").state == "expired"
 
 
 def test_identical_claims_cannot_both_win(monkeypatch):
