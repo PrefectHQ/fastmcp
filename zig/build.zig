@@ -67,6 +67,17 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&wrong.step);
     }
 
+    // The programs in the README compile.
+    for (readmePrograms(b)) |program| {
+        const exe = b.addExecutable(.{ .name = "readme", .root_module = b.createModule(.{
+            .root_source_file = program,
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "fastmcp", .module = mod }},
+        }) });
+        test_step.dependOn(&exe.step);
+    }
+
     // Property campaigns. Neither consumers nor a plain `zig build` fetch hegel.
     if (!(b.option(bool, "hegel", "build the property tests") orelse false)) return;
     // Most of a run is the engine, so it is built optimized. The library
@@ -88,6 +99,25 @@ pub fn build(b: *std.Build) void {
     b.step("pbt", "run the property tests").dependOn(&run_pbt.step);
     b.step("install-pbt", "build the property tests").dependOn(&b.addInstallArtifact(pbt, .{ .dest_sub_path = "pbt" }).step);
     b.step("install-campaign", "build the pinned campaign runner").dependOn(&b.addInstallArtifact(hegel.artifact("hegel-campaign"), .{}).step);
+}
+
+/// Every zig block of the README that has a `main`.
+fn readmePrograms(b: *std.Build) []const std.Build.LazyPath {
+    b.dependOnFileContents(b.path("README.md"));
+    const io = b.graph.io;
+    var root = b.root.openDir(io, ".", .{}) catch |err| std.debug.panic("{t}", .{err});
+    defer root.close(io);
+    const readme = root.readFileAlloc(io, "README.md", b.allocator, .unlimited) catch |err| std.debug.panic("README.md: {t}", .{err});
+    const files = b.addWriteFiles();
+    var programs: std.ArrayList(std.Build.LazyPath) = .empty;
+    var blocks = std.mem.splitSequence(u8, readme, "```zig\n");
+    _ = blocks.next();
+    while (blocks.next()) |block| {
+        const source = block[0 .. std.mem.indexOf(u8, block, "```") orelse block.len];
+        if (std.mem.indexOf(u8, source, "pub fn main(") == null) continue;
+        programs.append(b.allocator, files.add(b.fmt("readme-{d}.zig", .{programs.items.len + 1}), source)) catch @panic("OOM");
+    }
+    return programs.items;
 }
 
 /// Zig runs only the tests of files that the test root names, so a file left
