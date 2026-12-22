@@ -70,6 +70,7 @@ pub const ErrorHandling = errors.ErrorHandling;
 pub const Retry = errors.Retry;
 pub const RateLimit = limits.RateLimit;
 pub const SlidingWindow = limits.SlidingWindow;
+pub const perToken = limits.perToken;
 pub const ResponseLimit = limits.ResponseLimit;
 pub const ResponseCache = cache.ResponseCache;
 pub const Authorize = authorize.Authorize;

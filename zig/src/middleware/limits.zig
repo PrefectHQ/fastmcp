@@ -13,9 +13,15 @@ const Sink = @import("log.zig").Sink;
 
 const rate_limited: mcp.jsonrpc.ErrorCode = @fromBackingInt(@intCast(-32000));
 
-/// Names the client a request counts against. The result must outlive the
-/// request.
+/// Names the client a request counts against. The name is copied.
 pub const ClientOf = *const fn (ctx: *Context) []const u8;
+
+/// A `ClientOf` that counts each bearer token's client apart, and requests
+/// without a token together.
+pub fn perToken(ctx: *Context) []const u8 {
+    const token = ctx.auth() orelse return "anonymous";
+    return token.client_id orelse "anonymous";
+}
 
 /// One `State` per client, dropped once it has been idle so long that a new
 /// one would be the same.
