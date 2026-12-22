@@ -83,6 +83,9 @@ const payload_options: zschema.Options = .{ .required = .all, .closed = false, .
 ///   components come first, then these in order; of one name, the highest
 ///   version answers. A mounted server's tools may run as background tasks,
 ///   but its events and extension methods stay its own.
+///
+/// Requests are answered at the same time: the app's methods may run
+/// alongside each other and themselves.
 pub fn Server(comptime App: type, comptime spec: anytype) type {
     const declared = Declared(App, spec);
     const settings = declared.settings;

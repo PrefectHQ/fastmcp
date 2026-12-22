@@ -3,21 +3,23 @@
 //! struct; their schemas come from the parameter and return types.
 //!
 //! ```zig
-//! const Notes = struct {
-//!     pub fn add(_: *Notes, args: struct { a: i64, b: i64 }) i64 {
-//!         return args.a + args.b;
+//! const Calculator = struct {
+//!     const Pair = struct { a: i64, b: i64 };
+//!
+//!     pub fn add(args: Pair) i64 {
+//!         return args.a +| args.b;
 //!     }
 //! };
 //!
-//! const Server = fastmcp.Server(Notes, .{
-//!     .name = "notes",
+//! const Server = fastmcp.Server(Calculator, .{
+//!     .name = "calculator",
 //!     .version = "0.1.0",
 //!     .tools = .{ .add = .{ .description = "Add two integers." } },
 //! });
 //!
 //! pub fn main(init: std.process.Init) !void {
-//!     var notes: Notes = .{};
-//!     try Server.run(&notes, init, .{});
+//!     var calculator: Calculator = .{};
+//!     try Server.run(&calculator, init, .{});
 //! }
 //! ```
 //!
@@ -25,7 +27,11 @@
 //! of the app. A method takes, in any order and each optional, the app
 //! (`*App`), the request context (`*fastmcp.Context`) and one argument
 //! struct, whose fields are the tool's (or template's, or prompt's)
-//! arguments. See `Server` for what each may return.
+//! arguments: all that a client is shown or can set. See `Server` for what
+//! each may return.
+//!
+//! Requests are answered at the same time, so methods that share state which
+//! changes take a lock around it.
 
 /// The slim layer underneath, for anything fastmcp does not wrap.
 pub const mcp = @import("mcp");
