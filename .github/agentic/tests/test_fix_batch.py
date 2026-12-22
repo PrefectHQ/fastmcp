@@ -21,7 +21,7 @@ from flows.fix_batch import (
     reusable,
     settle,
     sort_verdicts,
-    todays,
+    unposted,
     why_not,
 )
 
@@ -338,6 +338,10 @@ def test_a_batch_that_fails_together_is_not_offered():
     )
     assert "Don't merge" in report(batch, [], {**POOL, "stripped": []}, composed)
     assert "not ready" in message(batch, [], composed, "https://example.com")
+    assert records[0]["fails_together"]
+    composed["ok"] = True
+    records, _ = settle([], {**POOL, "kept": records, "stripped": []}, {}, composed)
+    assert not records[0]["fails_together"]
 
 
 def test_a_main_run_that_never_finished_shows_nothing_either_way():
@@ -400,9 +404,9 @@ def test_a_noticeable_fix_is_listed_apart_from_the_rest():
     assert "bad input is refused" in noticed
 
 
-def test_only_this_mornings_batch_opens_the_digest():
-    morning = datetime(2026, 12, 22, 14, tzinfo=UTC)
-    record = {"at": "2026-12-22T13:20:00+00:00", "text": "batch"}
-    assert todays(record, morning) == record
-    assert todays(record, morning + timedelta(days=1)) is None
-    assert todays(None, morning) is None
+def test_a_batch_is_posted_once_however_late_it_finished():
+    record = {"at": "2026-12-22T14:20:00+00:00", "text": "Fix batch: 2 ready"}
+    assert unposted(record, [{"text": "the morning digest"}]) == record
+    assert unposted(record, [{"text": "Fix batch: 2 ready\n\nAnd review #3."}]) is None
+    assert unposted({**record, "text": ""}, []) is None
+    assert unposted(None, []) is None

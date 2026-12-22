@@ -704,8 +704,9 @@ say less, or nothing.
 context.mode is "morning" (the daily digest) or "check" (a periodic look for anything
 that can't wait until morning). context.queue holds the open issues labeled
 needs:triage that no open PR fixes, each with its title, labels, age and the next step
-triage recorded. context.batch, when it is there, is the day's fix batch. Its text goes
-at the top of your message exactly as it is, so don't repeat or summarize it.
+triage recorded. context.batch, when it is there, is a fix batch he hasn't seen
+yet. Code posts its text above yours exactly as it is, in either mode, so don't repeat or
+summarize it, and don't post just because it is there.
 context.asks holds what the backlog pass wants a yes or no on: a pull request to merge, a
 close, or a question with its recommended answer. Nothing else asks him these. Take the
 two or three that matter most, never one in context.recent, and write each as one short

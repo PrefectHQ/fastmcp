@@ -332,14 +332,19 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
     open_items = read.pages(
         f"repos/{REPOSITORY}/issues?state=open&sort=created&direction=asc"
     )
-    batch, asks = None, []
+    recent = artifacts(POSTED_KEY, 8)
+    latest = artifacts(fix_batch.LATEST_KEY, 1)
+    batch = fix_batch.unposted(latest[0] if latest else None, recent)
+    asks = []
     if morning:
-        latest = artifacts(fix_batch.LATEST_KEY, 1)
-        batch = fix_batch.todays(latest[0] if latest else None, now)
         raw = Variable.get(CONFIG_VARIABLE, default={})
         parked = fix_batch.settings_in(raw if isinstance(raw, dict) else {}).parked
-        judged = set(fix_batch.latest_items())
-        asks = backlog.asks(backlog.latest_records(), open_items, judged | set(parked))
+        judged = {
+            number: record["at"]
+            for number, record in fix_batch.latest_items().items()
+            if not record.get("broke")
+        }
+        asks = backlog.asks(backlog.latest_records(), open_items, judged, set(parked))
     return {
         "context": {
             "mode": mode,
@@ -352,7 +357,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
             if morning
             else [],
             "runs": intake_runs(now - timedelta(hours=24)),
-            "recent": artifacts(POSTED_KEY, 8),
+            "recent": recent,
             "audit": audit.gather_context(hours) if morning else None,
         }
     }

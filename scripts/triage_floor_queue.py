@@ -92,6 +92,11 @@ GROUPS = {
         "fixes that need changes first",
         "tell the author what to change, or take it over",
     ),
+    "batch-apart": (
+        "maintainer",
+        "fixes that pass alone and fail together",
+        "read which check failed in the batch before merging any",
+    ),
     "batch-unproven": (
         "maintainer",
         "fixes whose bug our own test couldn't show",
@@ -288,9 +293,11 @@ def pr_group(
     if fix and detail and fix.get("head_sha") == detail.get("head"):
         # A run that broke says nothing about the PR; the next batch judges it again.
         if not fix.get("broke") and fix.get("status") in BATCH_GROUPS:
-            group = (
-                "batch-changes" if fix.get("conflicts") else BATCH_GROUPS[fix["status"]]
-            )
+            group = BATCH_GROUPS[fix["status"]]
+            if fix.get("conflicts"):
+                group = "batch-changes"
+            elif fix.get("fails_together"):
+                group = "batch-apart"
             return group, fix.get("at")
     if found := verdict_group(verdict):
         return found

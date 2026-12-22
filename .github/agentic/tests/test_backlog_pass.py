@@ -781,5 +781,10 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
     items = [issue(n) for n in (1, 2, 3, 4, 5, 7)]
     items.append(issue(6, pull_request={}, body="Fixes #7"))
     # 5 is on hold, 7 follows its PR and 8 is closed.
-    found = asks(records, items, {5})
+    found = asks(records, items, {}, {5})
     assert [(a["number"], a["kind"]) for a in found] == [(1, "issue"), (6, "pr")]
+    # The batch's own judgment wins until the pass decides again, which it does only
+    # once the PR changed.
+    at = records[6]["at"]
+    assert [a["number"] for a in asks(records, items, {6: at}, {5})] == [1]
+    assert len(asks(records, items, {6: "2020-01-01T00:00:00+00:00"}, {5})) == 2

@@ -694,10 +694,16 @@ ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
 
 
 def asks(
-    records: dict[int, dict], open_items: list[dict], decided: set[int]
+    records: dict[int, dict],
+    open_items: list[dict],
+    judged: dict[int, str],
+    parked: set[int],
 ) -> list[dict]:
-    """What the pass wants a yes or no on, oldest verdict first. `decided` is what the
-    fix batch judged or the maintainer put on hold."""
+    """What the pass wants a yes or no on, oldest verdict first.
+
+    `judged` is when the fix batch last judged each PR. The pass skips a fix the batch
+    can take, so a verdict of its own after that means the PR has changed since.
+    """
     following = followed(open_items)
     found = []
     for item in open_items:
@@ -708,7 +714,8 @@ def asks(
             or r.get("verdict") not in ASKED
             or not r.get("upheld")
             or r.get("done")
-            or number in decided | following
+            or number in parked | following
+            or r["at"] <= judged.get(number, "")
             or security_related(item)
         ):
             continue

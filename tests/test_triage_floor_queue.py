@@ -238,6 +238,7 @@ def test_the_fix_batch_decides_the_group_of_the_commit_it_judged():
     assert group(status="needs_decision") == "batch-question"
     assert group(status="not_worth_it") == "batch-unwanted"
     assert group(conflicts=True) == "batch-changes"
+    assert group(fails_together=True) == "batch-apart"
     # A new commit, or a run that broke, says nothing about the PR as it is.
     assert group(head_sha="b" * 40) == "pr-clean"
     assert group(status="unproven", broke=True) == "pr-clean"

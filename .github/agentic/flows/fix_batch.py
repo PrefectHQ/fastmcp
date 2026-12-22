@@ -16,7 +16,6 @@ import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -681,12 +680,16 @@ def settle(
                 broke=bool(shown.get("broke")),
             )
         )
-    # A conflict is with today's main or today's other fixes, so it is noted, not judged:
-    # the next batch tries the merge again.
+    # Both are about today's main and today's other fixes, not the fix itself, so they
+    # are noted, not judged: the next batch tries again.
+    failed = [] if composed["ok"] else composed["merged"]
     for record in [*records, *sorted_["kept"]]:
-        clash = record["number"] in composed["conflicts"]
-        if clash != bool(record.get("conflicts")):
-            record["conflicts"] = clash
+        notes = {
+            "conflicts": record["number"] in composed["conflicts"],
+            "fails_together": record["number"] in failed,
+        }
+        if any(bool(record.get(note)) != now for note, now in notes.items()):
+            record |= notes
             if record not in records:
                 records.append(record)
     everything = {r["number"]: r for r in [*sorted_["kept"], *records]}
@@ -817,13 +820,13 @@ def latest_items() -> dict[int, dict]:
                 return found
 
 
-def todays(record: dict | None, now: datetime) -> dict | None:
-    """The latest batch, if this morning's run wrote it."""
-    if record is None:
+def unposted(record: dict | None, posts: list[dict]) -> dict | None:
+    """The latest batch, unless a recent post already carried it. One that finishes after
+    the morning post goes out with the next check."""
+    if record is None or not record["text"]:
         return None
-    chicago = ZoneInfo("America/Chicago")
-    written = datetime.fromisoformat(record["at"]).astimezone(chicago)
-    return record if written.date() == now.astimezone(chicago).date() else None
+    said = any(record["text"] in (post.get("text") or "") for post in posts)
+    return None if said else record
 
 
 def deliver(work: list, sorted: dict, composed: dict, proofs: dict) -> dict:
