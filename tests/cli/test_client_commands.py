@@ -407,11 +407,13 @@ class TestParseToolArguments:
         with pytest.raises(SystemExit):
             parse_tool_arguments((), "[1,2,3]", self.SCHEMA)
 
-    def test_single_json_object_as_positional(self):
+    @pytest.mark.parametrize("prefix", ["", " ", "\t", "\r\n", " \n\t"])
+    def test_single_json_object_as_positional(self, prefix: str) -> None:
         result = parse_tool_arguments(
-            ('{"query": "hello", "limit": 5}',), None, self.SCHEMA
+            (prefix + '{"query": "  hello  ", "limit": 5}',), None, self.SCHEMA
         )
-        assert result == {"query": "hello", "limit": 5}
+        assert result == {"query": "  hello  ", "limit": 5}
+        assert type(result["limit"]) is int
 
     def test_json_positional_ignored_when_input_json_set(self):
         """When --input-json is already provided, a JSON positional arg is not special."""
@@ -1310,6 +1312,25 @@ class TestCallCommandParsing:
     """`fastmcp call` driven through the real argument parser."""
 
     STDIO_COMMAND = "npx -y @mcp/server"
+
+    @pytest.mark.parametrize(
+        "server_arguments",
+        [["http://localhost:9/mcp"], ["--command", STDIO_COMMAND]],
+    )
+    async def test_positional_json_whitespace(
+        self, server_arguments: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        name = "  World  "
+        await _run_call(
+            *server_arguments,
+            "greet",
+            " \r\n" + json.dumps({"name": name}),
+            "--json",
+        )
+
+        result = json.loads(capsys.readouterr().out)
+        assert result["is_error"] is False
+        assert result["structured_content"] == {"result": f"Hello, {name}!"}
 
     @pytest.mark.parametrize(
         "argv",

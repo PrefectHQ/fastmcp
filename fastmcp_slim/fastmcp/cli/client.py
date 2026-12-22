@@ -620,7 +620,11 @@ def parse_tool_arguments(
     """
 
     # A single positional arg that looks like JSON → treat as input-json
-    if len(raw_args) == 1 and raw_args[0].startswith("{") and input_json is None:
+    if (
+        len(raw_args) == 1
+        and raw_args[0].lstrip().startswith("{")
+        and input_json is None
+    ):
         input_json = raw_args[0]
         raw_args = ()
 
@@ -1273,7 +1277,7 @@ async def call_command(
         # argument in `target`. A `target` that is not key=value (or a JSON
         # object) means a server spec was passed as well; leave that to
         # resolve_server_spec to reject.
-        if not target or "=" in target or target.startswith("{"):
+        if not target or "=" in target or target.lstrip().startswith("{"):
             arguments = (target, *arguments) if target else arguments
             server_spec, target = None, server_spec
 
