@@ -6,7 +6,7 @@ import functools
 import inspect
 import logging
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from types import UnionType
 from typing import Annotated, Any, ClassVar, Union, get_args, get_origin
 from urllib.parse import parse_qs, quote, unquote, unquote_plus
@@ -232,6 +232,11 @@ def template_param_key(name: str) -> str:
 MAX_SHARED_SEGMENT_LENGTH = 256
 
 
+#: Longest URI matched against a template that needs `_match_contended`, which
+#: costs microseconds per character on the event loop. A longer one is not a match.
+MAX_CONTENDED_URI_LENGTH = 64 * 1024
+
+
 @functools.lru_cache(maxsize=4096)
 def _has_shared_segment(template: str) -> bool:
     """Whether any path segment of `template` holds two or more variables."""
@@ -239,6 +244,352 @@ def _has_shared_segment(template: str) -> bool:
     return any(
         len(re.findall(r"\{[^}]+\}", segment)) >= 2 for segment in path.split("/")
     )
+
+
+# One step of a template's path pattern, in the order it matches. Its first
+# item names its kind: `lit` (literal text), `var` (a value, with its group,
+# excluded characters and minimum length), `ref` (a repeat that must equal its
+# group, with the same fields) or `cont` (a `{&...}` continuation and its keys).
+_Node = tuple[Any, ...]
+
+
+def _continuation_keys(spec: str) -> tuple[tuple[str, bool], ...]:
+    """The key alternatives `_continuation_pattern(spec)` accepts, in order.
+
+    Each is `(text, case_insensitive)`.
+    """
+    keys: list[tuple[str, bool]] = []
+    seen: set[str] = set()
+    for raw in spec.split(","):
+        name = raw.strip().removesuffix("*")
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        keys.append((name, False))
+        encoded = quote(name, safe="")
+        if encoded != name:
+            keys.append((encoded, True))
+    return tuple(keys)
+
+
+def _literal_alternatives(text: str) -> list[tuple[tuple[str, bool], ...]]:
+    """`_literal_pattern(text)` as a sequence of alternatives per position.
+
+    Each alternative is `(text, case_insensitive)`; runs that match only as
+    written are merged into one.
+    """
+    atoms: list[tuple[tuple[str, bool], ...]] = []
+    exact = ""
+
+    def flush() -> None:
+        nonlocal exact
+        if exact:
+            atoms.append(((exact, False),))
+            exact = ""
+
+    last = 0
+    for match in [*_PCT_TRIPLET.finditer(text), None]:
+        run = text[last : match.start() if match else len(text)]
+        for ch in run:
+            encoded = quote(ch, safe=_RESERVED)
+            if encoded == ch:
+                exact += ch
+            else:
+                flush()
+                atoms.append(((ch, False), (encoded, True)))
+        if match is None:
+            break
+        flush()
+        atoms.append(((match.group(), True),))
+        last = match.end()
+    flush()
+    return atoms
+
+
+@functools.lru_cache(maxsize=4096)
+def _contended_program(template: str) -> tuple[_Node, ...] | None:
+    """A program for `_match_contended`, or None when the regex is safe to run.
+
+    Python's regex engine backtracks: when a variable can end in many places
+    and something after it is still to match, a failing match retries every
+    split, polynomially in the URI's length with the degree growing with each
+    such variable. A variable is pinned when the literal right after it holds a
+    character the variable cannot contain, as `{a}/{b}` holds `/`: it then ends
+    at the first such character, in one place. The regex is safe when every
+    variable but the last is pinned, or when the one unpinned variable is next
+    to last and the last cannot hold a character of the literal between them,
+    as in `{name}.{ext}`: each try of the last variable then stops at the next
+    such character, so the tries add up to one pass over the URI. A template
+    with any other layout, like `{a*}/{b*}` or `?{a}:{b}`, is matched by
+    `_match_contended`, which never retries a split.
+    """
+
+    def holds_excluded(literal: str, excluded: str) -> bool:
+        return any(
+            ch in excluded and quote(ch, safe=_RESERVED) == ch
+            for ch in _PCT_TRIPLET.sub("", literal)
+        )
+
+    tokens = _build_path_pattern(template)[2]
+    variables = [i for i, t in enumerate(tokens) if t[0] != "lit"]
+    contended = False
+    for i in variables[:-1]:
+        token = tokens[i]
+        if token[0] == "ref":
+            continue
+        if token[0] == "cont":
+            contended = True
+            break
+        following = ""
+        for t in tokens[i + 1 :]:
+            if t[0] != "lit":
+                break
+            following += t[1]
+        if holds_excluded(following, token[2]):
+            continue
+        last = tokens[variables[-1]]
+        if i == variables[-2] and last[0] == "var":
+            if holds_excluded(following, last[2]):
+                continue
+        contended = True
+        break
+    return _program(tokens) if contended else None
+
+
+def _program(tokens: tuple[_Node, ...]) -> tuple[_Node, ...]:
+    """`tokens` with each literal split into the alternatives it matches."""
+    program: list[_Node] = []
+    for token in tokens:
+        if token[0] == "lit":
+            program.extend(("lit", alts) for alts in _literal_alternatives(token[1]))
+        else:
+            program.append(token)
+    return tuple(program)
+
+
+class _PathMatch:
+    """Values a template's path pattern captured from a URI."""
+
+    __slots__ = ("_groups", "continuations")
+
+    def __init__(self, groups: dict[str, str], continuations: list[str]) -> None:
+        self._groups = groups
+        self.continuations = continuations
+
+    def groupdict(self) -> dict[str, str]:
+        return self._groups
+
+
+def _match_path(template: str, regex: re.Pattern[str], text: str) -> _PathMatch | None:
+    """Match `text` against `template`'s path pattern, as `regex.match` would.
+
+    Templates whose pattern could backtrack super-linearly are matched by
+    `_match_contended` instead, which finds the same match in linear time.
+    """
+    program = _contended_program(template)
+    if program is not None:
+        if len(text) > MAX_CONTENDED_URI_LENGTH:
+            return None
+        return _match_contended(program, text)
+    match = regex.match(text)
+    if match is None:
+        return None
+    continuations = (
+        _extract_continuation_captures(regex, match)
+        if regex.groups > len(regex.groupindex)
+        else []
+    )
+    return _PathMatch(match.groupdict(), continuations)
+
+
+def _alternative_at(text: str, pos: int, alt: tuple[str, bool]) -> bool:
+    literal, case_insensitive = alt
+    if case_insensitive:
+        return text[pos : pos + len(literal)].lower() == literal.lower()
+    return text.startswith(literal, pos)
+
+
+def _match_contended(program: tuple[_Node, ...], text: str) -> _PathMatch | None:
+    """Match `text` the way `re.match` matches the program's regex, in linear time.
+
+    The regex engine returns the first match in its priority order: greedy
+    variables longest first, alternatives left to right. That is also what a
+    walk finds that takes, at each step, the first choice from which the rest
+    of the pattern can still match. Whether it can is computed up front for
+    every step and position, from the end of the URI backwards, so the walk
+    never has to retry.
+
+    A repeat of a variable (`("ref", ...)`) must equal the first occurrence,
+    which the up-front pass cannot know; there it only checks the value's
+    characters and the walk retries when the repeat differs. Those retries are
+    capped in proportion to the URI's length, past which the URI does not match.
+    """
+    n = len(text)
+    m = len(program)
+    feasible: list[bytearray] = [bytearray()] * (m + 1)
+    # `$` also matches before a trailing newline.
+    end = bytearray(n + 1)
+    end[n] = 1
+    if text.endswith("\n"):
+        end[n - 1] = 1
+    feasible[m] = end
+    runs: dict[str, list[int]] = {}
+    latest: dict[int, list[int]] = {}
+
+    def run_ends(excluded: str) -> list[int]:
+        """For each position, where a run of characters outside `excluded` stops."""
+        ends = runs.get(excluded)
+        if ends is None:
+            ends = [n] * (n + 1)
+            stop = n
+            for pos in range(n - 1, -1, -1):
+                if text[pos] in excluded:
+                    stop = pos
+                ends[pos] = stop
+            runs[excluded] = ends
+        return ends
+
+    def latest_in(row: bytearray) -> list[int]:
+        """For each position, the last one at or before it set in `row`, or -1."""
+        best = [-1] * (n + 1)
+        last = -1
+        for pos in range(n + 1):
+            if row[pos]:
+                last = pos
+            best[pos] = last
+        return best
+
+    for j in range(m - 1, -1, -1):
+        node = program[j]
+        after = feasible[j + 1]
+        here = bytearray(n + 1)
+        kind = node[0]
+        if kind == "lit":
+            for alt in node[1]:
+                literal, case_insensitive = alt
+                size = len(literal)
+                probe = "%" if case_insensitive else literal
+                pos = text.find(probe)
+                while pos != -1:
+                    if (
+                        pos + size <= n
+                        and after[pos + size]
+                        and _alternative_at(text, pos, alt)
+                    ):
+                        here[pos] = 1
+                    pos = text.find(probe, pos + 1)
+        elif kind in ("var", "ref"):
+            _, _, excluded, min_length = node
+            ends = run_ends(excluded)
+            best = latest[j] = latest_in(after)
+            for pos in range(n + 1):
+                if best[ends[pos]] >= pos + min_length:
+                    here[pos] = 1
+        else:
+            ends = run_ends("&#")
+            # Earliest position at or after each where the continuation can
+            # resume.
+            earliest = [n + 1] * (n + 2)
+            for pos in range(n, -1, -1):
+                ok = bool(after[pos])
+                if not ok and text.startswith("&", pos):
+                    for key in node[1]:
+                        if _alternative_at(text, pos + 1, key) and text.startswith(
+                            "=", pos + 1 + len(key[0])
+                        ):
+                            start = pos + 2 + len(key[0])
+                            if earliest[start] <= ends[start]:
+                                ok = True
+                                break
+                if ok:
+                    here[pos] = 1
+                    earliest[pos] = pos
+                else:
+                    earliest[pos] = earliest[pos + 1]
+            latest[j] = latest_in(here)
+        feasible[j] = here
+
+    if not feasible[0][0]:
+        return None
+    if not program:
+        return _PathMatch({}, [])
+
+    # Entries: ("v", group, start, end), ("c", start, end) for a continuation,
+    # ("s", step, start) where a continuation began.
+    captured: list[tuple[Any, ...]] = []
+    budget = 64 + 4 * m + n
+
+    def choices(j: int, pos: int):
+        node = program[j]
+        kind = node[0]
+        after = feasible[j + 1]
+        if kind == "lit":
+            for alt in node[1]:
+                size = len(alt[0])
+                if (
+                    pos + size <= n
+                    and after[pos + size]
+                    and _alternative_at(text, pos, alt)
+                ):
+                    yield j + 1, pos + size, None
+        elif kind == "var":
+            best = latest[j]
+            stop = best[run_ends(node[2])[pos]]
+            while stop >= pos + node[3]:
+                yield j + 1, stop, ("v", node[1], pos, stop)
+                stop = best[stop - 1] if stop else -1
+        elif kind == "ref":
+            nonlocal budget
+            value = next(
+                text[e[2] : e[3]]
+                for e in reversed(captured)
+                if e[0] == "v" and e[1] == node[1]
+            )
+            budget -= len(value) // 4096
+            stop = pos + len(value)
+            if stop <= n and after[stop] and text.startswith(value, pos):
+                yield j + 1, stop, None
+        else:
+            best = latest[j]
+            if text.startswith("&", pos):
+                ends = run_ends("&#")
+                for key in node[1]:
+                    if _alternative_at(text, pos + 1, key) and text.startswith(
+                        "=", pos + 1 + len(key[0])
+                    ):
+                        start = pos + 2 + len(key[0])
+                        stop = best[ends[start]]
+                        while stop >= start:
+                            yield j, stop, None
+                            stop = best[stop - 1]
+            if after[pos]:
+                began = next(e[2] for e in reversed(captured) if e[:2] == ("s", j))
+                yield j + 1, pos, ("c", began, pos)
+
+    if program[0][0] == "cont":
+        captured.append(("s", 0, 0))
+    stack = [(choices(0, 0), len(captured), 0)]
+    while stack:
+        options, mark, j = stack[-1]
+        del captured[mark:]
+        choice = next(options, None)
+        if choice is None:
+            stack.pop()
+            continue
+        budget -= 1
+        if budget < 0:
+            return None
+        nj, npos, entry = choice
+        if entry is not None:
+            captured.append(entry)
+        if nj == m:
+            groups = {e[1]: text[e[2] : e[3]] for e in captured if e[0] == "v"}
+            continuations = [text[e[1] : e[2]] for e in captured if e[0] == "c"]
+            return _PathMatch(groups, continuations)
+        if nj != j and program[nj][0] == "cont":
+            captured.append(("s", nj, npos))
+        stack.append((choices(nj, npos), len(captured), nj))
+    return None
 
 
 @functools.lru_cache(maxsize=4096)
@@ -279,7 +630,7 @@ def _repeated_groups(template: str) -> dict[str, str]:
 @functools.lru_cache(maxsize=4096)
 def _build_path_pattern(
     template: str,
-) -> tuple[re.Pattern[str] | None, dict[str, str]]:
+) -> tuple[re.Pattern[str] | None, dict[str, str], tuple[_Node, ...]]:
     has_literal_query = _has_literal_query(template)
     # Remove RFC 6570 query expressions for non-literal templates; for templates
     # with a literal `?`, keep `{&...}` continuations in their declared position
@@ -305,6 +656,9 @@ def _build_path_pattern(
         if part.startswith("{") and part[1] not in "?&"
     }
     repeated: dict[str, str] = {}
+    # Group -> (excluded characters, minimum length) of its value.
+    classes: dict[str, tuple[str, int]] = {}
+    tokens: list[_Node] = []
     for part in parts:
         if part.startswith("{") and part.endswith("}"):
             if part[1] in "?&":
@@ -312,6 +666,7 @@ def _build_path_pattern(
                     cont_pattern = _continuation_pattern(part[2:-1])
                     if cont_pattern is not None:
                         pattern += cont_pattern
+                        tokens.append(("cont", _continuation_keys(part[2:-1])))
                 continue
             name = part[1:-1].removesuffix("*")
             wildcard = part.endswith("*}")
@@ -332,10 +687,15 @@ def _build_path_pattern(
             if first == (name, wildcard):
                 # A repeat under the same modifier: a backreference.
                 pattern += f"(?P={group})"
+                tokens.append(("ref", group, *classes[group]))
             elif in_query:
                 pattern += f"(?P<{capture}>[^&#]*)"
+                classes.setdefault(capture, ("&#", 0))
+                tokens.append(("var", capture, "&#", 0))
             elif wildcard:
                 pattern += f"(?P<{capture}>.+)"
+                classes.setdefault(capture, ("\n", 1))
+                tokens.append(("var", capture, "\n", 1))
             else:
                 # A value never holds the delimiter between it and the previous
                 # variable: a greedy match leaves it to the variable on the
@@ -346,10 +706,14 @@ def _build_path_pattern(
                     delimiter = ""
                 excluded = "/" + delimiter
                 pattern += f"(?P<{capture}>[^{re.escape(excluded)}]+)"
+                classes.setdefault(capture, (excluded, 1))
+                tokens.append(("var", capture, excluded, 1))
             preceding = ""
             after_variable = True
         else:
             pattern += _literal_pattern(part)
+            if part:
+                tokens.append(("lit", part))
             if "#" in part:
                 in_query = "?" in part.partition("#")[2]
             elif "?" in part:
@@ -357,9 +721,10 @@ def _build_path_pattern(
             preceding = part if after_variable else ""
             after_variable = False
     try:
-        return re.compile(f"^{pattern}$"), repeated
+        regex = re.compile(f"^{pattern}$")
     except re.error:
-        return None, {}
+        return None, {}, ()
+    return regex, repeated, tuple(tokens)
 
 
 def match_uri_template(
@@ -406,7 +771,7 @@ def match_uri_template(
         for segment in uri_path.split("?", 1)[0].split("/")
     ):
         return None
-    match = regex.match(uri_path)
+    match = _match_path(uri_template, regex, uri_path)
     if not match:
         return None
 
@@ -415,11 +780,7 @@ def match_uri_template(
         if params.pop(extra) != params[group]:
             return None
     if has_literal_query:
-        continuation_parts = [
-            part.lstrip("&")
-            for part in _extract_continuation_captures(regex, match)
-            if part
-        ]
+        continuation_parts = [part.lstrip("&") for part in match.continuations if part]
         query_string = "&".join(continuation_parts)
 
     # Extract query parameters if present in URI and template
@@ -558,11 +919,12 @@ def _forward_literal_query_uri(
 
     captures: list[str] = []
     if incoming_q_sep:
-        tail_regex = build_regex(f"?{template_tail}")
+        tail_template = f"?{template_tail}"
+        tail_regex = build_regex(tail_template)
         if tail_regex is not None:
-            tail_match = tail_regex.match(f"?{incoming_tail}")
+            tail_match = _match_path(tail_template, tail_regex, f"?{incoming_tail}")
             if tail_match is not None:
-                captures = _extract_continuation_captures(tail_regex, tail_match)
+                captures = tail_match.continuations
 
     capture_iter = iter(captures)
     forwarded_path = expand_uri_template(
@@ -637,6 +999,10 @@ class ResourceTemplate(FastMCPComponent):
         ),
         exclude=True,
     )
+
+    def security_values(self, uri: str, params: dict[str, Any]) -> Mapping[str, object]:
+        """The parameter values `ResourceSecurity` screens for a read of `uri`."""
+        return params
 
     def resolve_security(
         self, server_default: ResourceSecurity | None
