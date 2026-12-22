@@ -757,18 +757,23 @@ def _hash_cache_key(value: str) -> str:
 
 
 def _get_auth_partition_key() -> str:
-    """Return a stable, hashed identifier for the current access token.
+    """Return a stable, hashed identifier for the current access token and
+    what it grants.
 
     Cache entries are partitioned by access token so that responses filtered
     by per-component authorization (e.g. `auth=require_scopes(...)`) are not
-    leaked across users with different permissions. Unauthenticated callers
-    (including STDIO) share a single anonymous partition.
+    leaked across users with different permissions. The token's client, scopes
+    and claims are part of the key too: a verifier that re-checks the token on
+    every request, such as introspection, can return fewer scopes for the same
+    token string, and a response cached under the old ones must not be served.
+    Unauthenticated callers (including STDIO) share a single anonymous partition.
     """
 
     token = get_access_token()
     if token is None:
         return ANONYMOUS_AUTH_KEY
-    return _hash_cache_key(token.token)
+    grant = [token.token, token.client_id, sorted(token.scopes), token.claims]
+    return _hash_cache_key(json.dumps(grant, sort_keys=True, default=str))
 
 
 def _get_component_version_cache_key(msg: mcp_types.RequestParams) -> str:
