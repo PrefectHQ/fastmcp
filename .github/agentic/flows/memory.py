@@ -1129,7 +1129,7 @@ class Index:
             limit=1000,
             include_attributes=["text", "kind", "state"],
         )
-        rows = [row.to_dict() for row in response.rows or []]
+        rows: list[dict[str, Any]] = [row.to_dict() for row in response.rows or []]
         if not rows:
             return None
         rows.sort(key=lambda row: int(row["id"].split(":")[1]))
