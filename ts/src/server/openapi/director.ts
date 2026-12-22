@@ -47,7 +47,8 @@ function resolveRef(
     const ref = schema.$ref
     if (seen.has(ref)) return [false, seen]
     seen = new Set([...seen, ref])
-    schema = definitions[ref.split('/').pop() as string] ?? false
+    // A ref that isn't in the definitions says nothing about the value.
+    schema = definitions[ref.split('/').pop() as string] ?? true
   }
   return [schema, seen]
 }
@@ -120,9 +121,9 @@ function allowsUndeclaredProperty(
   )
 }
 
-/** Some backends ignore case, and some read `a[b]` as part of `a`. */
+/** Some backends ignore case, and some read `a[b]` or `[a]` as part of `a`. */
 function baseName(name: string): string {
-  return name.split('[', 1)[0].toLowerCase()
+  return (name.split(/[[\]]/).find(Boolean) ?? '').toLowerCase()
 }
 
 /**
@@ -266,15 +267,25 @@ function serializeQueryParams(
   )
 
   const serialized: Record<string, unknown> = {}
+  const assign = (name: string, value: unknown) => {
+    if (Object.hasOwn(serialized, name)) {
+      throw new Error(`Query parameter '${name}' is set by more than one argument`)
+    }
+    serialized[name] = value
+  }
   for (const [key, value] of Object.entries(queryParams)) {
     const paramInfo = paramLookup.get(key)
     if (paramInfo !== undefined) {
       const style = paramInfo.style ?? 'form'
       // OpenAPI defaults explode to true for the form style only; space- and
-      // pipe-delimited values default to false, joining with their delimiter
+      // pipe-delimited arrays default to false, joining with their delimiter
       // instead of repeating the key (Python parity).
       const explode =
-        paramInfo.explode ?? !(style === 'spaceDelimited' || style === 'pipeDelimited')
+        paramInfo.explode ??
+        !(
+          Array.isArray(value) &&
+          (style === 'spaceDelimited' || style === 'pipeDelimited')
+        )
       if (isPlainObject(value)) {
         if (Object.keys(value).length === 0) continue
         if (explode) {
@@ -284,7 +295,7 @@ function serializeQueryParams(
               style === 'deepObject'
                 ? `${key}[${queryScalarToStr(propKey)}]`
                 : queryScalarToStr(propKey)
-            serialized[propertyName] = queryScalarToStr(propValue)
+            assign(propertyName, queryScalarToStr(propValue))
           }
         } else {
           const delimiter = STYLE_DELIMITERS[style] ?? ','
@@ -293,18 +304,18 @@ function serializeQueryParams(
           for (const [propKey, propValue] of Object.entries(value)) {
             parts.push(queryScalarToStr(propKey), queryScalarToStr(propValue))
           }
-          serialized[key] = parts.join(delimiter)
+          assign(key, parts.join(delimiter))
         }
         continue
       }
       if (!explode && Array.isArray(value)) {
         if (value.length === 0) continue
         const delimiter = STYLE_DELIMITERS[style] ?? ','
-        serialized[key] = value.map(queryScalarToStr).join(delimiter)
+        assign(key, value.map(queryScalarToStr).join(delimiter))
         continue
       }
     }
-    serialized[key] = value
+    assign(key, value)
   }
   return serialized
 }

@@ -33,7 +33,13 @@ const spec = {
               additionalProperties: false,
             },
           },
-          { name: 'piped', in: 'query', style: 'pipeDelimited', schema: { type: 'object' } },
+          {
+            name: 'shared',
+            in: 'query',
+            schema: { type: 'object', properties: { region: { type: 'string' } } },
+          },
+          { name: 'filter[region]', in: 'query', schema: { type: 'string' } },
+          { name: 'filter', in: 'query', style: 'deepObject', schema: { type: 'object' } },
         ],
         ...ok,
       },
@@ -97,6 +103,13 @@ describe('OpenAPI requests only carry what the caller may set', () => {
     ['an object for a string parameter', { region: 'eu', label: { region: 'us' } }, /does not accept one/],
     ['a key that sets a sibling parameter', { region: 'eu', options: { region: 'us' } }, /another query parameter/],
     ['a key that sets a sibling in another case', { options: { Region: 'us' } }, /another query parameter/],
+    ['a bracketed key that names a sibling', { options: { '[region]': 'us' } }, /another query parameter/],
+    ['a declared key that is also its own argument', { region: 'eu', shared: { region: 'us' } }, /more than one argument/],
+    [
+      'a deepObject key that is also its own argument',
+      { 'filter[region]': 'eu', filter: { region: 'us' } },
+      /more than one argument/,
+    ],
     ['a key a closed schema does not name', { closed: { extra: '1' } }, /Unknown property 'extra'/],
   ])('refuses %s', async (_label, args, message) => {
     const { result, requests } = await call('listOrders', args)
@@ -110,12 +123,9 @@ describe('OpenAPI requests only carry what the caller may set', () => {
     expect(requests[0].url).toBe('https://orders.example.com/orders?region=eu&sort=asc&page=2')
   })
 
-  it('joins a pipe-delimited object into its own parameter', async () => {
-    const { requests } = await call('listOrders', { region: 'eu', piped: { region: 'us' } })
-    expect([...new URL(requests[0].url).searchParams]).toEqual([
-      ['region', 'eu'],
-      ['piped', 'region|us'],
-    ])
+  it('sends a declared key when nothing else sets it', async () => {
+    const { requests } = await call('listOrders', { shared: { region: 'us' } })
+    expect(requests[0].url).toBe('https://orders.example.com/orders?region=us')
   })
 
   it('keeps configured cookies and sends a cookie value as one cookie', async () => {
