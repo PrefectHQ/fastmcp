@@ -15,6 +15,7 @@ import pytest
 import uvicorn
 
 CONFORMANCE_DIR = Path(__file__).parent
+CONFORMANCE_VERSION = "0.1.16"
 EXPECTED_FAILURES = CONFORMANCE_DIR / "expected-failures.yml"
 HOST = "127.0.0.1"
 MCP_PATH = "/mcp"
@@ -72,7 +73,7 @@ def test_mcp_conformance(conformance_server):
     cmd = [
         "npx",
         "--yes",
-        "@modelcontextprotocol/conformance@latest",
+        f"@modelcontextprotocol/conformance@{CONFORMANCE_VERSION}",
         "server",
         "--url",
         conformance_server,

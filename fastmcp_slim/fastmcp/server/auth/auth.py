@@ -43,6 +43,7 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import Request
 from starlette.routing import Route
 
+from fastmcp.server.auth.body_limit import limit_request_bodies
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
@@ -805,7 +806,7 @@ class OAuthProvider(
         # Add base routes
         oauth_routes.extend(super().get_routes(mcp_path))
 
-        return oauth_routes
+        return limit_request_bodies(oauth_routes)
 
     def get_well_known_routes(
         self,
