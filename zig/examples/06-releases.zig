@@ -34,7 +34,7 @@ pub const Releases = struct {
 pub const Server = fastmcp.Server(Releases, .{
     .name = "releases",
     .version = "0.1.0",
-    .tools = .{ .merged = .{ .annotations = .{ .readOnlyHint = true } } },
+    .tools = .{ .merged = .{ .description = "Pull requests merged after a tag, oldest first.", .annotations = .{ .readOnlyHint = true } } },
     .skills = &.{
         Skill.fromFiles("release-notes", .{
             .@"SKILL.md" = @embedFile("skills/release-notes/SKILL.md"),
