@@ -187,14 +187,15 @@ pub fn notifyResourceUpdated(ctx: *Context, uri: []const u8) Allocator.Error!voi
 }
 
 /// Tells listening clients that the resource list changed, like python
-/// FastMCP's `notify_resources_changed`. Those listening to a server
+/// FastMCP's `notify_resources_changed`: for lists that depend on something of
+/// your own, such as a `Provider`'s. What `Server.enable`, `Server.disable`
+/// and a `Registry` change is announced without it. Those listening to a server
 /// this one is mounted on are told too.
 pub fn notifyResourcesChanged(ctx: *Context) Allocator.Error!void {
     return ctx.publish(.resources_list_changed);
 }
 
-/// `notifyResourcesChanged` for the tool list, such as after
-/// `Server.disable`.
+/// `notifyResourcesChanged` for the tool list.
 pub fn notifyToolsChanged(ctx: *Context) Allocator.Error!void {
     return ctx.publish(.tools_list_changed);
 }

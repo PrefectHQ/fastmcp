@@ -204,6 +204,17 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return sum;
         }
 
+        /// Adds rules while serving, and announces every list they may change.
+        pub fn show(h: *Self, io: Io, rules: []const transforms.Visibility.Rule) Allocator.Error!void {
+            try h.visibility.add(io, rules);
+            for ([_]Kind{ .tool, .resource, .prompt }) |kind| {
+                for (rules) |rule| {
+                    if (rule.of.mayPick(kind) or kind == .resource and rule.of.mayPick(.template)) break;
+                } else continue;
+                h.news.announce(io, kind);
+            }
+        }
+
         pub fn addTransform(h: *Self, transform: Transform) Allocator.Error!void {
             try h.changes.append(h.arena.allocator(), transform);
             _ = h.news.changes.fetchAdd(1, .release);

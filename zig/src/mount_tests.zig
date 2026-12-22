@@ -516,8 +516,7 @@ test "a list change is announced to whoever listens to the server or one it is m
                 return "item";
             }
             pub fn hide(s: *Stock, ctx: *Context) ![]const u8 {
-                try s.server.disable(ctx.io, .{ .names = &.{"item"} });
-                try ctx.notifyToolsChanged();
+                try s.server.disable(ctx.io, .{ .names = &.{"item"}, .kinds = &.{.tool} });
                 return "hidden";
             }
         };
@@ -557,6 +556,87 @@ test "a list change is announced to whoever listens to the server or one it is m
     // The server it was mounted on is gone, and nothing is sent there.
     try stock.server.notifyPromptsChanged(io);
     try testing.expect((try here.next(a, wait)).? == .prompts_list_changed);
+}
+
+test "a registry announces what is added to it and removed, wherever it is mounted" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    const wait: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } };
+    const Source = struct {
+        pub fn late() []const u8 {
+            return "late";
+        }
+        const Server = fastmcp.Server(@This(), .{ .name = "source", .version = "0", .tools = .{ .late = .{} }, .prompts = .{ .late = .{} } });
+    };
+    var source_app: Source = .{};
+    var source: Source.Server = undefined;
+    try source.init(io, testing.allocator, &source_app);
+    defer source.deinit();
+
+    // It outlives the servers it is on, and has its own memory.
+    var own: std.heap.DebugAllocator(.{}) = .init;
+    defer testing.expectEqual(.ok, own.deinit()) catch unreachable;
+    const Host = struct { added: fastmcp.Registry };
+    var app: Host = .{ .added = .init(own.allocator(), .ignore) };
+    defer app.added.deinit();
+    var h: Harness(fastmcp.Server(Host, .{ .name = "host", .version = "0", .mount = .{ .added = .{ .namespace = "n" } } })) = undefined;
+    try h.start(io, testing.allocator, &app);
+    defer h.stop();
+    const sub = (try h.client.listen(a, .{ .tools_list_changed = true, .prompts_list_changed = true })).subscription;
+    defer sub.close();
+
+    try app.added.add(io, .tool, source.component(.tool, "late"));
+    try testing.expect((try sub.next(a, wait)).? == .tools_list_changed);
+    try testing.expectEqualStrings("late", try h.callText(a, "n_late", .{}));
+    try app.added.add(io, .prompt, source.component(.prompt, "late"));
+    try testing.expect((try sub.next(a, wait)).? == .prompts_list_changed);
+    // Neither of these changes anything, so the next thing heard is the prompt.
+    try app.added.add(io, .tool, source.component(.tool, "late"));
+    try testing.expect(!app.added.remove(io, .tool, "other", null));
+    try testing.expect(app.added.remove(io, .prompt, "late", null));
+    try testing.expect((try sub.next(a, wait)).? == .prompts_list_changed);
+    try testing.expect(app.added.remove(io, .tool, "late", null));
+    try testing.expect((try sub.next(a, wait)).? == .tools_list_changed);
+}
+
+test "showing and hiding announce the lists they may change" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = testing.io;
+    const wait: std.Io.Timeout = .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } };
+    const App = struct {
+        pub fn item() []const u8 {
+            return "item";
+        }
+        const Server = fastmcp.Server(@This(), .{ .name = "app", .version = "0", .tools = .{ .item = .{} }, .resources = .{ .item = .{ .uri = "x://item" } }, .prompts = .{ .item = .{} } });
+    };
+    var app: App = .{};
+    var h: Harness(App.Server) = undefined;
+    try h.start(io, testing.allocator, &app);
+    defer h.stop();
+    const tools = (try h.client.listen(a, .{ .tools_list_changed = true })).subscription;
+    defer tools.close();
+    const all = (try h.client.listen(a, .{ .tools_list_changed = true, .prompts_list_changed = true, .resources_list_changed = true })).subscription;
+    defer all.close();
+
+    try h.server.disable(io, .{ .kinds = &.{.prompt} });
+    try testing.expect((try all.next(a, wait)).? == .prompts_list_changed);
+    try h.server.disable(io, .{ .keys = &.{.{ .kind = .template, .id = "x://{y}" }} });
+    try testing.expect((try all.next(a, wait)).? == .resources_list_changed);
+    try h.server.enableOnly(io, .{ .kinds = &.{.tool} });
+    // Everything else is hidden by it, so every list is announced.
+    var heard: std.EnumSet(enum { tools, resources, prompts }) = .empty;
+    for (0..3) |_| heard.insert(switch ((try all.next(a, wait)).?) {
+        .tools_list_changed => .tools,
+        .resources_list_changed => .resources,
+        .prompts_list_changed => .prompts,
+        else => return error.TestUnexpectedResult,
+    });
+    try testing.expect(heard.eql(.full));
+    try testing.expect((try tools.next(a, wait)).? == .tools_list_changed);
 }
 
 test "a server and one it mounts at run time may have different allocators" {

@@ -123,11 +123,16 @@ state, so a tool asks one thing after another as straight-line code.
 
 ## change notifications
 
-`subscriptions/listen` is served unless `.subscriptions = false`.
-`ctx.notifyResourceUpdated(uri)` reaches the clients subscribed to `uri`, and
-`notifyToolsChanged`, `notifyResourcesChanged` and `notifyPromptsChanged`
-reach those watching a list, on this server and on any it is mounted on. the
-server has the same four for use outside a request.
+`subscriptions/listen` is served unless `.subscriptions = false`. clients
+watching a list are told when `server.enable`, `disable` or `enableOnly`, or
+adding to and removing from a `Registry`, may have changed it, on this server
+and on any it is mounted on.
+
+what only your code knows, it announces: `ctx.notifyResourceUpdated(uri)`
+reaches the clients subscribed to `uri`, and `notifyToolsChanged`,
+`notifyResourcesChanged` and `notifyPromptsChanged` are for a list of your
+own making, such as a `Provider`'s. the server has the same four for use
+outside a request.
 
 ## servers made of servers
 
@@ -152,8 +157,7 @@ show the highest, and a request may ask for another in its
 give a component `.tags`, then hide or show by tag, name, key, version or
 kind with `.visibility` rules, or while serving with `server.disable`,
 `enable` and `enableOnly`. the last rule that matches wins, and what is
-hidden is neither listed nor found. a change made while serving is not
-announced: call `notifyToolsChanged` or its like after it.
+hidden is neither listed nor found.
 
 `fastmcp.Transform` is the general form: it changes what any provider
 shows, as `Namespace`, `Rename` and `VersionFilter` do.

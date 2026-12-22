@@ -27,11 +27,11 @@ pub const Settings = struct {
     cache_ttl_ms: u64 = 0,
     cache_scope: schema.CacheScope = .private,
     /// Serve `subscriptions/listen` and advertise `listChanged` and
-    /// `resources.subscribe`. Changes are announced with
+    /// `resources.subscribe`. What `Server.enable`, `Server.disable` and a
+    /// `Registry` change is announced by itself. The rest is announced with
     /// `Context.notifyResourceUpdated`, `notifyToolsChanged`,
     /// `notifyResourcesChanged` and `notifyPromptsChanged`, or the server's
-    /// methods of the same names from outside a request. Nothing announces
-    /// them by itself, `Server.enable` and `Server.disable` included.
+    /// methods of the same names from outside a request.
     subscriptions: bool = true,
     /// When `false`, a tool argument a model sent as a string is read as the
     /// number or boolean the schema asks for, in the spellings pydantic takes

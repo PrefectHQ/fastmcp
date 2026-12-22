@@ -187,6 +187,16 @@ pub const Selector = struct {
         return !s.all and s.names == null and s.keys == null and s.tags == null and s.version == null and s.kinds == null;
     }
 
+    /// Whether there could be a component of `kind` that it matches.
+    pub fn mayPick(s: Selector, kind: Kind) bool {
+        if (s.all) return true;
+        if (s.picksNothing()) return false;
+        if (s.kinds) |kinds| if (std.mem.indexOfScalar(Kind, kinds, kind) == null) return false;
+        const keys = s.keys orelse return true;
+        for (keys) |key| if (key.kind == kind) return true;
+        return false;
+    }
+
     pub fn matches(s: Selector, comptime kind: Kind, c: *const Component(kind)) bool {
         if (s.all) return true;
         if (s.picksNothing()) return false;
