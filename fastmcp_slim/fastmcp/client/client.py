@@ -1279,6 +1279,7 @@ class Client(
         # while it unwinds (as when a caller runs each tool call in its own
         # task). A hold that is never released keeps the client connected for
         # good, so a nested exit finishes here without awaiting at all.
+        released = self._session_state.nesting_counter > 0
         self._session_state.nesting_counter = max(
             0, self._session_state.nesting_counter - 1
         )
@@ -1288,15 +1289,19 @@ class Client(
         held = self._session_state.session_task
         if held is None:
             return
-        # Every context on this session has now exited. A hold still recorded
-        # for it was released by an exit in another task; left in place, it
-        # would make its task's next exit look like it belongs to this session.
-        for task in list(self._context_session_tasks):
-            holds = [s for s in self._context_session_tasks[task] if s is not held]
-            if holds:
-                self._context_session_tasks[task] = holds
-            else:
-                del self._context_session_tasks[task]
+        if released:
+            # Every context on this session has now exited. A hold still recorded
+            # for it was released by an exit in another task; left in place, it
+            # would make its task's next exit look like it belongs to this session.
+            # A counter that was already zero means close() is still tearing the
+            # session down: contexts it cut off have yet to exit and need their
+            # holds to recognize that they are stale.
+            for task in list(self._context_session_tasks):
+                holds = [s for s in self._context_session_tasks[task] if s is not held]
+                if holds:
+                    self._context_session_tasks[task] = holds
+                else:
+                    del self._context_session_tasks[task]
         # Stop the session in its own task. The exiting context never waits on
         # the session lock itself, since another task can hold it through a
         # reconnect that is slow or never finishes: a cancelled exit returns at

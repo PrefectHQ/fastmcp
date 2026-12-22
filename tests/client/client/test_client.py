@@ -598,6 +598,38 @@ async def test_long_lived_tasks_can_exit_contexts_entered_by_each_other(
         await client.close()
 
 
+async def test_exit_during_close_keeps_other_stale_holds(fastmcp_server):
+    """An exit that lands while close() is stopping the session must not let
+    another old context release a session opened afterward."""
+    client = Client(fastmcp_server)
+    entered: asyncio.Queue = asyncio.Queue()
+    leave = [asyncio.Event(), asyncio.Event()]
+
+    async def hold(index: int) -> None:
+        async with client:
+            entered.put_nowait(index)
+            await leave[index].wait()
+
+    holders = [asyncio.create_task(hold(index)) for index in range(2)]
+    for _ in holders:
+        await entered.get()
+
+    closing = asyncio.create_task(client.close())
+    while client._session_state.nesting_counter:
+        await asyncio.sleep(0)
+    assert client._session_state.session_task is not None
+    leave[0].set()
+    await holders[0]
+    await closing
+
+    async with client:
+        leave[1].set()
+        await holders[1]
+        assert client.is_connected()
+        assert await client.list_tools()
+    assert not client.is_connected()
+
+
 async def test_client_context_entry_cancelled_starter_cleans_up(fastmcp_server):
     connect_started = anyio.Event()
     allow_connect = anyio.Event()
