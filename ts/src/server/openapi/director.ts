@@ -8,8 +8,9 @@
  * FIRST declared content type.
  */
 
-import type { HTTPRoute, ParameterInfo } from './types'
+import type { HTTPRoute, JsonSchema, ParameterInfo, ParameterMapping } from './types'
 import { isPlainObject, truthy, warn } from './internal'
+import { combineSchemasAndMapParams } from './schemas'
 import type { ResolvedLogger } from '../logger'
 
 /** A fully built HTTP request, ready to hand to fetch. */
@@ -35,6 +36,136 @@ const STYLE_DELIMITERS: Record<string, string> = {
   form: ',',
   spaceDelimited: ' ',
   pipeDelimited: '|',
+}
+
+function resolveRef(
+  schema: unknown,
+  definitions: Record<string, JsonSchema>,
+  seen: ReadonlySet<string>,
+): [unknown, ReadonlySet<string>] {
+  while (isPlainObject(schema) && typeof schema.$ref === 'string') {
+    const ref = schema.$ref
+    if (seen.has(ref)) return [false, seen]
+    seen = new Set([...seen, ref])
+    schema = definitions[ref.split('/').pop() as string] ?? false
+  }
+  return [schema, seen]
+}
+
+const COMPOSITIONS = ['allOf', 'anyOf', 'oneOf'] as const
+
+/** Whether every `allOf` member, and some `anyOf`/`oneOf` member, passes. */
+function compositionsPass(schema: JsonSchema, passes: (member: unknown) => boolean): boolean {
+  return COMPOSITIONS.every((keyword) => {
+    const members = schema[keyword]
+    if (!Array.isArray(members) || members.length === 0) return true
+    return keyword === 'allOf' ? members.every(passes) : members.some(passes)
+  })
+}
+
+/** Whether a schema accepts an object value. A schema with no type does. */
+function admitsObject(
+  schema: unknown,
+  definitions: Record<string, JsonSchema>,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
+  const [resolved, active] = resolveRef(schema, definitions, seen)
+  if (!isPlainObject(resolved)) return resolved === true
+  const { type } = resolved
+  if (type !== undefined && type !== 'object' && !(Array.isArray(type) && type.includes('object'))) {
+    return false
+  }
+  return compositionsPass(resolved, (member) => admitsObject(member, definitions, active))
+}
+
+function declaredProperties(
+  schema: unknown,
+  definitions: Record<string, JsonSchema>,
+  seen: ReadonlySet<string> = new Set(),
+): Set<string> {
+  const [resolved, active] = resolveRef(schema, definitions, seen)
+  if (!isPlainObject(resolved)) return new Set()
+  const names = new Set(Object.keys(isPlainObject(resolved.properties) ? resolved.properties : {}))
+  for (const keyword of COMPOSITIONS) {
+    const members = resolved[keyword]
+    if (!Array.isArray(members)) continue
+    for (const member of members) {
+      for (const name of declaredProperties(member, definitions, active)) names.add(name)
+    }
+  }
+  return names
+}
+
+function allowsUndeclaredProperty(
+  schema: unknown,
+  key: string,
+  definitions: Record<string, JsonSchema>,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
+  const [resolved, active] = resolveRef(schema, definitions, seen)
+  if (!isPlainObject(resolved)) return true
+  if (resolved.additionalProperties === false) {
+    const patterns = isPlainObject(resolved.patternProperties) ? resolved.patternProperties : {}
+    const matches = Object.keys(patterns).some((pattern) => {
+      try {
+        return new RegExp(pattern, 'u').test(key)
+      } catch {
+        return true
+      }
+    })
+    if (!matches) return false
+  }
+  return compositionsPass(resolved, (member) =>
+    allowsUndeclaredProperty(member, key, definitions, active),
+  )
+}
+
+/** Some backends ignore case, and some read `a[b]` as part of `a`. */
+function baseName(name: string): string {
+  return name.split('[', 1)[0].toLowerCase()
+}
+
+/**
+ * Reject object keys that would set a query parameter the caller doesn't own.
+ * An exploded object sends each key as a parameter of its own.
+ */
+function checkExplodedNames(route: HTTPRoute, param: ParameterInfo, value: object): void {
+  const names = declaredProperties(param.schema, route.requestSchemas)
+  const taken = new Set(
+    route.parameters
+      .filter((other) => other.location === 'query' && other.name !== param.name)
+      .map((other) => baseName(other.name)),
+  )
+  for (const key of Object.keys(value)) {
+    if (names.has(key)) continue
+    if (!allowsUndeclaredProperty(param.schema, key, route.requestSchemas)) {
+      throw new Error(`Unknown property '${key}' in query parameter '${param.name}'`)
+    }
+    if (taken.has(baseName(key))) {
+      throw new Error(
+        `Property '${key}' in query parameter '${param.name}' would set another query parameter of the request`,
+      )
+    }
+  }
+}
+
+/**
+ * The route's parameter map. Routes from the parser carry one. A route built by
+ * hand may omit it, so build the map the parser would have, on a copy because
+ * building it edits the body schema. An empty map on a route with no
+ * parameters and no body is already complete.
+ */
+function parameterMapOf(route: HTTPRoute): Record<string, ParameterMapping> {
+  if (Object.keys(route.parameterMap).length > 0) return route.parameterMap
+  if (route.parameters.length === 0 && !route.requestBody) return {}
+  const [, parameterMap] = combineSchemasAndMapParams({
+    ...route,
+    ...(route.requestBody ? { requestBody: structuredClone(route.requestBody) } : {}),
+  })
+  for (const { name, location } of route.parameters) {
+    parameterMap[`${name}__${location}`] ??= { location, openapiName: name }
+  }
+  return parameterMap
 }
 
 interface UnflattenedArguments {
@@ -65,44 +196,28 @@ function unflattenArguments(
     body: bodyProps,
   }
 
-  if (Object.keys(route.parameterMap).length > 0) {
-    for (const [argName, value] of Object.entries(flatArgs)) {
-      if (value === undefined) continue // optional parameter omitted
+  const parameterMap = parameterMapOf(route)
+  const schemas = new Map(route.parameters.map((p) => [`${p.location}:${p.name}`, p.schema]))
+  for (const [argName, value] of Object.entries(flatArgs)) {
+    if (value === undefined) continue // optional parameter omitted
 
-      const mapping = route.parameterMap[argName]
-      if (mapping === undefined) {
-        warn(`Argument '${argName}' not found in parameter map for ${route.operationId ?? route.path}`, logger)
-        continue
-      }
-      const sendsNull = mapping.location === 'body' && mapping.sendsNull
-      if (value === null && !sendsNull) continue
-      buckets[mapping.location][mapping.openapiName] = value
+    if (!Object.hasOwn(parameterMap, argName)) {
+      warn(`Argument '${argName}' not found in parameter map for ${route.operationId ?? route.path}`, logger)
+      continue
     }
-  } else {
-    // Fallback when pre-calculation failed: suffix parsing, then declared
-    // parameter locations, else body.
-    const paramLocations = new Map(route.parameters.map((p) => [p.name, p.location]))
-
-    for (const [argName, value] of Object.entries(flatArgs)) {
-      if (value === null || value === undefined) continue
-
-      const suffixIdx = argName.lastIndexOf('__')
-      if (suffixIdx !== -1) {
-        const baseName = argName.slice(0, suffixIdx)
-        const location = argName.slice(suffixIdx + 2)
-        if (location in buckets && location !== 'body') {
-          buckets[location][baseName] = value
-          continue
-        }
-      }
-
-      const location = paramLocations.get(argName)
-      if (location !== undefined) {
-        buckets[location][argName] = value
-      } else {
-        bodyProps[argName] = value
-      }
+    const mapping = parameterMap[argName]
+    const sendsNull = mapping.location === 'body' && mapping.sendsNull
+    if (value === null && !sendsNull) continue
+    if (
+      mapping.location !== 'body' &&
+      isPlainObject(value) &&
+      !admitsObject(schemas.get(`${mapping.location}:${mapping.openapiName}`) ?? {}, route.requestSchemas)
+    ) {
+      throw new Error(
+        `Argument '${argName}' is an object, but ${mapping.location} parameter '${mapping.openapiName}' does not accept one`,
+      )
     }
+    buckets[mapping.location][mapping.openapiName] = value
   }
 
   // Body construction: an object-typed OR object-like (has at least one
@@ -156,17 +271,14 @@ function serializeQueryParams(
     if (paramInfo !== undefined) {
       const style = paramInfo.style ?? 'form'
       // OpenAPI defaults explode to true for the form style only; space- and
-      // pipe-delimited arrays default to false, joining with their delimiter
+      // pipe-delimited values default to false, joining with their delimiter
       // instead of repeating the key (Python parity).
       const explode =
-        paramInfo.explode ??
-        !(
-          Array.isArray(value) &&
-          (style === 'spaceDelimited' || style === 'pipeDelimited')
-        )
+        paramInfo.explode ?? !(style === 'spaceDelimited' || style === 'pipeDelimited')
       if (isPlainObject(value)) {
         if (Object.keys(value).length === 0) continue
         if (explode) {
+          if (style !== 'deepObject') checkExplodedNames(route, paramInfo, value)
           for (const [propKey, propValue] of Object.entries(value)) {
             const propertyName =
               style === 'deepObject'
@@ -195,6 +307,19 @@ function serializeQueryParams(
     serialized[key] = value
   }
   return serialized
+}
+
+/**
+ * Percent-encode everything outside RFC 6265 cookie-octets, and `%` itself, so
+ * a value stays one cookie.
+ */
+function encodeCookie(value: string): string {
+  return value.replace(/[^!#$&'()*+\-./0-9:<=>?@A-Z[\]^_`a-z{|}~]/gu, encodeURIComponent)
+}
+
+function cookieValue(value: unknown): string {
+  const items = isPlainObject(value) ? Object.entries(value).flat() : Array.isArray(value) ? value : [value]
+  return items.map((item) => encodeCookie(queryScalarToStr(item))).join(',')
 }
 
 const MAX_PATH_DECODINGS = 32
@@ -327,7 +452,7 @@ export function buildRequest(
     headers[key] = queryScalarToStr(value)
   }
   const cookiePairs = Object.entries(cookieParams).map(
-    ([key, value]) => `${key}=${queryScalarToStr(value)}`,
+    ([key, value]) => `${key}=${cookieValue(value)}`,
   )
   if (cookiePairs.length > 0) {
     headers.cookie = cookiePairs.join('; ')
