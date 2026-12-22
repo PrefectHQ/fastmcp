@@ -9,10 +9,11 @@ import uuid
 from contextlib import suppress
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakKeyDictionary
 
 import mcp.types
 from mcp.shared.exceptions import McpError
-from mcp.types import INTERNAL_ERROR, ErrorData
+from mcp.types import INTERNAL_ERROR, INVALID_REQUEST, ErrorData
 
 from fastmcp.server.dependencies import (
     _current_docket,
@@ -29,15 +30,52 @@ from fastmcp.server.tasks.keys import build_task_key, task_redis_prefix
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
+    from docket import Docket
+
     from fastmcp.prompts.base import Prompt
     from fastmcp.resources.base import Resource
     from fastmcp.resources.template import ResourceTemplate
     from fastmcp.tools.base import Tool
+    from fastmcp.utilities.components import FastMCPComponent
 
 logger = get_logger(__name__)
 
 # Redis mapping TTL buffer: Add 15 minutes to Docket's execution_ttl
 TASK_MAPPING_TTL_BUFFER_SECONDS = 15 * 60
+
+_colliding: WeakKeyDictionary[Docket, dict[str, FastMCPComponent]] = WeakKeyDictionary()
+
+
+def colliding_components(docket: Docket) -> dict[str, FastMCPComponent]:
+    """The component registered for each key that several components shared."""
+    return _colliding.setdefault(docket, {})
+
+
+def _require_registered_target(
+    docket: Docket, key: str, component: FastMCPComponent
+) -> None:
+    """Refuse a task whose worker would run a different component than the call resolved.
+
+    When several components shared a key at startup, the worker runs the one
+    registered then. A call can resolve to another of them, for example because
+    the first is hidden from the caller. Only a plain function can be matched to
+    its registration; anything else that collided is refused.
+    """
+    registered = colliding_components(docket).get(key)
+    if registered is None:
+        return
+    fn = getattr(component, "fn", None)
+    if fn is not None and fn is getattr(registered, "fn", None):
+        return
+    raise McpError(
+        ErrorData(
+            code=INVALID_REQUEST,
+            message=(
+                f"{key!r} can't run as a background task: more than one "
+                "component is defined under that name."
+            ),
+        )
+    )
 
 
 async def submit_to_docket(
@@ -101,6 +139,8 @@ async def submit_to_docket(
                 message="Background tasks require a running FastMCP server context",
             )
         )
+
+    _require_registered_target(docket, key, component)
 
     # Register the current server so background workers resolve
     # CurrentFastMCP() / ctx.fastmcp to the correct (child) server
