@@ -23,11 +23,11 @@ pub const Releases = struct {
     pub const Since = struct { since: []const u8 };
 
     /// Every pull request merged after the tag `since`, oldest first.
-    pub fn merged(releases: *const Releases, ctx: *Context, tag: Since) ![]const Merge {
-        const start = for (releases.history, 0..) |merge, i| {
-            if (std.mem.eql(u8, merge.after, tag.since)) break i;
-        } else return ctx.fail("no tag named {s}", .{tag.since});
-        return releases.history[start..];
+    pub fn merged(self: *const Releases, ctx: *Context, args: Since) ![]const Merge {
+        const start = for (self.history, 0..) |merge, i| {
+            if (std.mem.eql(u8, merge.after, args.since)) break i;
+        } else return ctx.fail("no tag named {s}", .{args.since});
+        return self.history[start..];
     }
 };
 

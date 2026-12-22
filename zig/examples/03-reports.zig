@@ -40,15 +40,15 @@ pub const Reports = struct {
         largest_customer: ?[]const u8,
     };
 
-    pub fn month(reports: *Reports, ctx: *Context, asked: Month) !Summary {
+    pub fn month(self: *Reports, ctx: *Context, args: Month) !Summary {
         var by_customer: std.StringArrayHashMapUnmanaged(i64) = .empty;
         var entries: usize = 0;
         var total: i64 = 0;
         const days = 31;
         for (1..days + 1) |d| {
-            try ctx.io.sleep(reports.day_delay, .awake);
-            const day = try ctx.print("{s}-{d:0>2}", .{ asked.month, d });
-            for (reports.ledger) |entry| {
+            try ctx.io.sleep(self.day_delay, .awake);
+            const day = try ctx.print("{s}-{d:0>2}", .{ args.month, d });
+            for (self.ledger) |entry| {
                 if (!std.mem.eql(u8, entry.day, day)) continue;
                 entries += 1;
                 total += entry.cents;
@@ -66,7 +66,7 @@ pub const Reports = struct {
                 most = cents;
             }
         }
-        return .{ .month = asked.month, .entries = entries, .total_cents = total, .largest_customer = largest };
+        return .{ .month = args.month, .entries = entries, .total_cents = total, .largest_customer = largest };
     }
 };
 
