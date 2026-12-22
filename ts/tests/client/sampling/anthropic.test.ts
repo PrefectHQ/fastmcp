@@ -247,6 +247,40 @@ describe('AnthropicSamplingAdapter', () => {
       })
     })
 
+    it('keeps text blocks alongside tool calls, in order', async () => {
+      const mock = makeMockClient(makeAnthropicMessage({
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'a' } },
+          { type: 'tool_use', id: 'tu2', name: 'search', input: { q: 'b' } },
+        ] as Anthropic.ContentBlock[],
+        stop_reason: 'tool_use',
+      }))
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toEqual({
+        role: 'assistant',
+        model: 'claude-test',
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'a' } },
+          { type: 'tool_use', id: 'tu2', name: 'search', input: { q: 'b' } },
+        ],
+      })
+    })
+
+    it('joins every text block of a reply without tool calls', async () => {
+      const mock = makeMockClient(makeAnthropicMessage({
+        content: [{ type: 'text', text: 'one ' }, { type: 'text', text: 'two' }] as Anthropic.ContentBlock[],
+      }))
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result.content).toEqual({ type: 'text', text: 'one two' })
+    })
+
     it('maps max_tokens → maxTokens stop reason', async () => {
       const mock = makeMockClient(makeAnthropicMessage({ stop_reason: 'max_tokens' }))
       const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
