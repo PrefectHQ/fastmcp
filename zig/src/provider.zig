@@ -84,7 +84,9 @@ pub const News = struct {
         }) catch |err| log.warn("a list of {s}s changed, but not everyone listening was told: {s}", .{ @tagName(kind), @errorName(err) });
     }
 
+    /// What this is mounted on borrows it, so that goes first.
     pub fn deinit(n: *News) void {
+        std.debug.assert(n.above.items.len == 0);
         n.above.deinit(n.gpa);
     }
 

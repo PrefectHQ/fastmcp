@@ -140,6 +140,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             errdefer inline for (@typeInfo(Children).@"struct".field_types, 0..) |Child, i| {
                 if (Child != void and i < started) h.children[i].deinit();
             };
+            errdefer h.unfollow();
             inline for (mount_names, @typeInfo(Children).@"struct".field_types, 0..) |name, Child, i| {
                 const given = @field(mount_spec, name);
                 const field = if (@typeInfo(@FieldType(App, name)) == .pointer) @field(app, name) else &@field(app, name);
@@ -158,11 +159,15 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
         }
 
         pub fn deinit(h: *Self) void {
-            for (h.sources.items) |source| if (source.news()) |news| news.unfollow(h.io, &h.news);
+            h.unfollow();
             inline for (@typeInfo(Children).@"struct".field_types, 0..) |Child, i| {
                 if (Child != void) h.children[i].deinit();
             }
             h.deinitSelf();
+        }
+
+        fn unfollow(h: *Self) void {
+            for (h.sources.items) |source| if (source.news()) |news| news.unfollow(h.io, &h.news);
         }
 
         fn deinitSelf(h: *Self) void {

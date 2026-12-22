@@ -143,6 +143,8 @@ fn composed(_: void, case: *TestCase) anyerror!void {
     const cached = try case.boolean();
     var parent_app: Parent = .{ .cache = .init(gpa, if (cached) .{} else .{ .list_tools_ms = 0, .call_tool_ms = 0 }) };
     defer parent_app.cache.deinit();
+    var registry: fastmcp.Registry = .init(gpa, .replace);
+    defer registry.deinit();
     var h: fastmcp.testing.Harness(Parent.Server) = undefined;
     try h.start(io, gpa, &parent_app);
     defer h.stop();
@@ -164,8 +166,6 @@ fn composed(_: void, case: *TestCase) anyerror!void {
             try rows.append(arena, here);
         };
     }
-    var registry: fastmcp.Registry = .init(gpa, .replace);
-    defer registry.deinit();
     try h.server.addProvider(.of(&registry), .{});
     var added: std.ArrayList(Row) = .empty;
     for (0..try case.int(usize, 0, 5)) |step| {
