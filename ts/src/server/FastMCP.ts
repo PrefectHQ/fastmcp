@@ -364,6 +364,12 @@ function hasOutputSchema(config: ToolConfig): boolean {
   return config.output !== undefined || config.outputSchema !== undefined
 }
 
+function isResultEnvelope(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  return keys.length === 1 && keys[0] === 'result'
+}
+
 interface RegisteredTool {
   config: ToolConfig
   handler: (args: unknown) => unknown
@@ -996,11 +1002,15 @@ export class FastMCP {
         // Automatic results always have text. Leave explicit content blocks alone
         // when the SDK would otherwise append a text fallback.
         if (!result.content?.some((block) => block.type === 'text')) return result
-        // Scalars, arrays and null project by value even after a middleware clone.
-        // An automatic object can also need wrapping under a union schema.
-        const schema = AUTO_STRUCTURED_OUTPUT in result
-          ? await this._toolOutputSchema(resolvedTool.config)
-          : undefined
+        // An object under a union schema also needs the legacy { result } wrapper.
+        // Middleware can clone away the automatic marker, so an unmarked object is
+        // left alone only when its author already wrapped it.
+        const authorWrapped =
+          !(AUTO_STRUCTURED_OUTPUT in result) &&
+          isResultEnvelope(result.structuredContent)
+        const schema = authorWrapped
+          ? undefined
+          : await this._toolOutputSchema(resolvedTool.config)
         return server.projectCallToolResult(result, schema)
       } catch (err) {
         if (err instanceof ProtocolError) throw err

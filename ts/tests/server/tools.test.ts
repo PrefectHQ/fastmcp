@@ -529,6 +529,35 @@ describeEachEra('Server — Tools', (combo) => {
       }
     })
 
+    it('projects a nullable object after middleware clones the result', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      mcp.use({
+        async onCallTool(_ctx, next) {
+          return structuredClone(await next())
+        },
+      })
+      const value = { n: 7 }
+      const output = z.object({ n: z.number() }).nullable()
+      const wire = combo.era === 'legacy' ? { result: value } : value
+      mcp.tool({ name: 'auto', description: 'Automatic', output }, () => value)
+      mcp.tool(
+        { name: 'custom', description: 'Explicit', outputSchema: z.toJSONSchema(output) },
+        () => new ToolResult({ content: [{ type: 'text', text: 'custom' }], structuredContent: wire }),
+      )
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        await client.listTools()
+        for (const name of ['auto', 'custom']) {
+          const result = await client.callTool({ name })
+          expect(result.isError).toBeFalsy()
+          expect(result.structuredContent).toEqual(wire)
+        }
+      } finally {
+        await close()
+      }
+    })
+
     it('projects an object from a nullable schema but leaves an explicit ToolResult intact', async () => {
       const mcp = new FastMCP({ name: 'test' })
       const value = { n: 7 }
