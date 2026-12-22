@@ -949,6 +949,7 @@ export class FastMCP {
 
       try {
         const declaredOutput = hasOutputSchema(resolvedTool.config)
+        let automaticOutput = false
         const result = await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
             const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
@@ -980,6 +981,7 @@ export class FastMCP {
               resultValue = await validateInput(resolvedTool.config.output, resultValue)
             }
             const callResult = convertResult(resultValue, opts?.stateless, this._logger, declaredOutput)
+            automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
             // An output schema keeps structuredContent: the spec and the SDK client require it.
@@ -1003,9 +1005,10 @@ export class FastMCP {
         // when the SDK would otherwise append a text fallback.
         if (!result.content?.some((block) => block.type === 'text')) return result
         // An object under a union schema also needs the legacy { result } wrapper.
-        // Middleware can clone away the automatic marker, so an unmarked object is
-        // left alone only when its author already wrapped it.
+        // Leave it alone only when its author already wrapped it, which the shape
+        // decides when neither this call nor the result records where it came from.
         const authorWrapped =
+          !automaticOutput &&
           !(AUTO_STRUCTURED_OUTPUT in result) &&
           isResultEnvelope(result.structuredContent)
         const schema = authorWrapped
@@ -1710,7 +1713,8 @@ export class FastMCP {
     if (tool.config.auth) await runAuthCheck(tool.config.auth, ctx.auth)
 
     try {
-      return await contextStore.run(ctx, () =>
+      let automaticOutput = false
+      const result = await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
           const args = tool.config.input && !tool.delegatesValidation
             ? await validateInput(tool.config.input, rawArgs, true)
@@ -1746,9 +1750,13 @@ export class FastMCP {
           // InputRequiredResult straight through unwrapped, so it re-enters the
           // mounting parent's own top-level `convertResult(resultValue, opts?.stateless)`
           // call, which applies the guard with the correct flag.
-          return convertResult(resultValue, undefined, this._logger, hasOutputSchema(tool.config))
+          const callResult = convertResult(resultValue, undefined, this._logger, hasOutputSchema(tool.config))
+          automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
+          return callResult
         }),
       )
+      // Child middleware may have cloned the marker away; the parent still needs it.
+      return automaticOutput ? { ...result, [AUTO_STRUCTURED_OUTPUT]: true } : result
     } catch (err) {
       if (err instanceof ProtocolError) throw err
       return toolErrorResult(err)

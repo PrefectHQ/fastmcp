@@ -529,29 +529,45 @@ describeEachEra('Server — Tools', (combo) => {
       }
     })
 
-    it('projects a nullable object after middleware clones the result', async () => {
+    it('projects nullable objects after parent or child middleware clones the result', async () => {
       const mcp = new FastMCP({ name: 'test' })
-      mcp.use({
-        async onCallTool(_ctx, next) {
-          return structuredClone(await next())
-        },
-      })
-      const value = { n: 7 }
-      const output = z.object({ n: z.number() }).nullable()
-      const wire = combo.era === 'legacy' ? { result: value } : value
-      mcp.tool({ name: 'auto', description: 'Automatic', output }, () => value)
-      mcp.tool(
-        { name: 'custom', description: 'Explicit', outputSchema: z.toJSONSchema(output) },
-        () => new ToolResult({ content: [{ type: 'text', text: 'custom' }], structuredContent: wire }),
-      )
+      const child = new FastMCP({ name: 'child' })
+      for (const server of [mcp, child]) {
+        server.use({
+          async onCallTool(_ctx, next) {
+            return structuredClone(await next())
+          },
+        })
+      }
+      const wire = (value: object) => (combo.era === 'legacy' ? { result: value } : value)
+      const point = { n: 7 }
+      const pointOutput = z.object({ n: z.number() }).nullable()
+      // A domain field named `result` looks like the legacy wrapper but is not one.
+      const named = { result: 7 }
+      const namedOutput = z.object({ result: z.number() }).nullable()
+      for (const server of [mcp, child]) {
+        server.tool({ name: 'point', description: 'Point', output: pointOutput }, () => point)
+        server.tool({ name: 'named', description: 'Named', output: namedOutput }, () => named)
+        server.tool(
+          { name: 'custom', description: 'Explicit', outputSchema: z.toJSONSchema(pointOutput) },
+          () =>
+            new ToolResult({
+              content: [{ type: 'text', text: 'custom' }],
+              structuredContent: wire(point),
+            }),
+        )
+      }
+      mcp.mount(child, 'child')
 
       const { client, close } = await setup(combo, mcp)
       try {
         await client.listTools()
-        for (const name of ['auto', 'custom']) {
-          const result = await client.callTool({ name })
-          expect(result.isError).toBeFalsy()
-          expect(result.structuredContent).toEqual(wire)
+        for (const prefix of ['', 'child_']) {
+          for (const [name, value] of [['point', point], ['named', named], ['custom', point]] as const) {
+            const result = await client.callTool({ name: `${prefix}${name}` })
+            expect(result.isError).toBeFalsy()
+            expect(result.structuredContent).toEqual(wire(value))
+          }
         }
       } finally {
         await close()
