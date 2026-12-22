@@ -47,7 +47,7 @@ pub const Ci = struct {
     pub fn report(self: *Ci, ctx: *Context, args: Report) !u32 {
         const branch = try self.gpa.dupe(u8, args.branch);
         errdefer self.gpa.free(branch);
-        self.lock.lockUncancelable(ctx.io);
+        try self.lock.lock(ctx.io);
         defer self.lock.unlock(ctx.io);
         const build: u32 = @intCast(self.finished.items.len + 1);
         try self.finished.append(self.gpa, .{ .build = build, .branch = branch, .passed = args.passed });
@@ -55,7 +55,7 @@ pub const Ci = struct {
     }
 
     pub fn readFinished(self: *Ci, ctx: *Context, poll: fastmcp.EventPoll(Finished)) !fastmcp.EventBatch(Finished) {
-        self.lock.lockUncancelable(ctx.io);
+        try self.lock.lock(ctx.io);
         defer self.lock.unlock(ctx.io);
         const end = self.finished.items.len;
         const from = if (poll.cursor) |cursor|
@@ -95,6 +95,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 const testing = std.testing;
+const overlapping = @import("overlap.zig");
 const json = std.json;
 
 test "a subscriber to one branch hears of its builds, from where it left off" {
@@ -132,4 +133,22 @@ test "a subscriber to one branch hears of its builds, from where it left off" {
     var resumed: fastmcp.events.Subscription = try .init(testing.allocator, "ci.build_finished", .{ .arguments = main_only, .cursor = kept, .min_poll_ms = 0 });
     defer resumed.deinit();
     try testing.expectEqualStrings("build-4", (try events.next(a, &resumed)).batch.events[0].get("eventId").?.string);
+}
+
+test "runners reporting at once each get a build number of their own" {
+    var pausing: overlapping.Pausing = .{ .io = testing.io, .child = testing.allocator };
+    var ci: Ci = .{ .gpa = pausing.allocator() };
+    defer ci.deinit();
+    var h: fastmcp.testing.Harness(Server) = undefined;
+    try h.start(testing.io, testing.allocator, &ci);
+    defer h.stop();
+
+    const each = 100;
+    try overlapping.overlap(testing.io, &h, struct {
+        fn call(harness: *fastmcp.testing.Harness(Server), arena: std.mem.Allocator, _: usize) !void {
+            for (0..each) |_| _ = try harness.callText(arena, "report", .{ .branch = "main", .passed = true });
+        }
+    }.call);
+    try testing.expectEqual(each * overlapping.callers, ci.finished.items.len);
+    for (ci.finished.items, 1..) |build, number| try testing.expectEqual(number, build.build);
 }
