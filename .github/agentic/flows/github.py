@@ -83,7 +83,8 @@ def rate_limit_wait(error: urllib.error.HTTPError) -> float | None:
     reset = headers.get("x-ratelimit-reset")
     if remaining == "0" and reset is not None and reset.isdigit():
         return min(max(float(reset) - time.time(), 1.0), RATE_LIMIT_WAIT_CAP)
-    return 0.0
+    # GitHub: with no timing header, wait at least a minute before retrying.
+    return RATE_LIMIT_WAIT_CAP
 
 
 class GitHub:

@@ -63,7 +63,12 @@ def test_a_read_still_fails_when_the_outage_lasts(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("code", "headers", "body", "waited"),
     [
-        (403, {}, b'{"message": "You have exceeded a secondary rate limit."}', 2.0),
+        (
+            403,
+            {},
+            b'{"message": "You have exceeded a secondary rate limit."}',
+            github.RATE_LIMIT_WAIT_CAP,
+        ),
         (403, {"retry-after": "30"}, b"", 30.0),
         (429, {"retry-after": "600"}, b"", github.RATE_LIMIT_WAIT_CAP),
     ],
@@ -88,6 +93,28 @@ def test_a_read_waits_out_a_rate_limit(monkeypatch, code, headers, body, waited)
     monkeypatch.setattr(github.time, "sleep", slept.append)
     assert GitHub("token").request("repos/PrefectHQ/fastmcp/issues") == []
     assert slept == [waited]
+
+
+def test_a_secondary_limit_lasting_a_minute_is_waited_out(monkeypatch):
+    clock = {"now": 0.0}
+
+    def urlopen(request, timeout):
+        if clock["now"] < 60:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                403,
+                "",
+                {},  # type: ignore[arg-type]
+                io.BytesIO(b'{"message": "secondary rate limit"}'),
+            )
+        return Response(b"[]")
+
+    def sleep(seconds):
+        clock["now"] += seconds
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github.time, "sleep", sleep)
+    assert GitHub("token").request("repos/PrefectHQ/fastmcp/issues") == []
 
 
 def test_a_forbidden_read_that_is_not_a_rate_limit_still_raises(monkeypatch):
