@@ -22,87 +22,58 @@ exe.root_module.addImport("fastmcp", fastmcp.module("fastmcp"));
 
 ## use
 
-a tool is a function. the struct it takes is what the agent sends, and what
-it returns is the answer.
+a server that tells an agent which version of a project is current, since a
+model only knows the ones from before it was trained:
 
 ```zig
 const std = @import("std");
 const fastmcp = @import("fastmcp");
 
-const Words = struct {
-    const Text = struct { text: []const u8 };
+const GitHub = struct {
+    http: std.http.Client,
 
-    pub fn count(args: Text) usize {
-        var words = std.mem.tokenizeAny(u8, args.text, " \t\r\n");
-        var total: usize = 0;
-        while (words.next()) |_| total += 1;
-        return total;
+    const Project = struct { owner: []const u8, repo: []const u8 };
+    const Release = struct { tag_name: []const u8, published_at: []const u8, body: ?[]const u8 };
+
+    pub fn latestRelease(self: *GitHub, ctx: *fastmcp.Context, args: Project) !Release {
+        const url = try ctx.print("https://api.github.com/repos/{s}/{s}/releases/latest", .{ args.owner, args.repo });
+        var body: std.Io.Writer.Allocating = .init(ctx.arena);
+        const response = try self.http.fetch(.{ .location = .{ .url = url }, .response_writer = &body.writer });
+        switch (response.status) {
+            .ok => {},
+            .not_found => return ctx.fail("{s}/{s} has no releases on GitHub", .{ args.owner, args.repo }),
+            else => |status| return ctx.fail("GitHub answered {d}", .{@backingInt(status)}),
+        }
+        return std.json.parseFromSliceLeaky(Release, ctx.arena, body.written(), .{ .ignore_unknown_fields = true });
     }
 };
 
-const Server = fastmcp.Server(Words, .{
-    .name = "words",
+const Server = fastmcp.Server(GitHub, .{
+    .name = "github",
     .version = "0.1.0",
-    .tools = .{ .count = .{ .description = "Count the words in a text." } },
+    .tools = .{
+        .latestRelease = .{ .description = "The newest release of a GitHub repository, with its notes." },
+    },
 });
 
 pub fn main(init: std.process.Init) !void {
-    var words: Words = .{};
-    try Server.run(&words, init, .{});
+    var github: GitHub = .{ .http = .{ .allocator = init.gpa, .io = init.io } };
+    defer github.http.deinit();
+    try Server.run(&github, init, .{});
 }
 ```
+
+`latestRelease` is the tool. the agent sends `args` and gets the `Release`
+back. the server passes the other two: `self` is the struct from `main`,
+shared by every call, and `ctx` belongs to this one call.
+
+what a call makes goes in `ctx.arena`, which is freed once the answer is sent.
+what outlives it, like the client's open connections, uses `init.gpa`. calls
+run at the same time: `std.http.Client` allows that, and
+[state of your own needs a lock](docs/guide.md#calls-overlap).
 
 the program serves streamable HTTP at `/mcp` on port 8000 (or `$PORT`), and
 stdio with `--stdio`.
-
-a server that remembers things keeps them in the struct's fields. its methods
-reach them through `self`, which the server passes. the agent still sends
-only `args`.
-
-```zig
-const std = @import("std");
-const fastmcp = @import("fastmcp");
-
-const Notebook = struct {
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    mutex: std.Io.Mutex = .init,
-    notes: std.ArrayList([]const u8) = .empty,
-
-    const Note = struct { text: []const u8 };
-
-    pub fn remember(self: *Notebook, args: Note) !usize {
-        try self.mutex.lock(self.io);
-        defer self.mutex.unlock(self.io);
-
-        try self.notes.ensureUnusedCapacity(self.gpa, 1);
-        self.notes.appendAssumeCapacity(try self.gpa.dupe(u8, args.text));
-        return self.notes.items.len;
-    }
-
-    fn deinit(self: *Notebook) void {
-        for (self.notes.items) |text| self.gpa.free(text);
-        self.notes.deinit(self.gpa);
-    }
-};
-
-const Server = fastmcp.Server(Notebook, .{
-    .name = "notebook",
-    .version = "0.1.0",
-    .tools = .{ .remember = .{ .description = "Keep a note." } },
-});
-
-pub fn main(init: std.process.Init) !void {
-    var notebook: Notebook = .{ .io = init.io, .gpa = init.gpa };
-    defer notebook.deinit();
-    try Server.run(&notebook, init, .{});
-}
-```
-
-calls run at the same time, so what they share needs the mutex. the text is
-copied because `args` is freed when the call ends, and the notes stay until
-the process does. `init.gpa` suits that: it is safe to use from several calls
-at once, and reports leaks in debug builds.
 
 [examples](examples) holds servers that each use more of the library than
 the one before, from a notebook up to sign-in, skills and events.
