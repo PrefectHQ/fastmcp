@@ -17,8 +17,33 @@
   ];
   const RANGES = [["30d", 30], ["90d", 90], ["1y", 365], ["all", Infinity]];
 
-  ReleaseSite.register("downloads", async (host, ctx, opts) => {
-    const [stats, dl] = await Promise.all([getJSON(opts.stats), getJSON(opts.downloads)]);
+  ReleaseSite.register("downloads", (host, ctx, opts) => {
+    const params = new URLSearchParams(location.hash.split("?")[1] || "");
+    // kept across reloads, so new data never resets what the reader picked
+    const picked = {
+      view: (VIEWS.find((v) => v.id === params.get("view")) || VIEWS[0]).id,
+      range: 90,
+      prereleases: false,
+    };
+    let drawn;
+    const load = async () => {
+      try {
+        const data = await Promise.all([getJSON(opts.stats), getJSON(opts.downloads)]);
+        const version = JSON.stringify(data);
+        if (version === drawn) return;
+        draw(host, picked, ...data);
+        drawn = version;
+      } catch (err) {
+        // keep the last good chart up when a reload fails
+        if (!drawn) host.replaceChildren(el("p", { class: "notice" }, `downloads: ${err.message}`));
+      }
+    };
+    setInterval(load, 3600000);
+    document.getElementById("refresh")?.addEventListener("click", load);
+    return load();
+  });
+
+  function draw(host, picked, stats, dl) {
     const ts = new Map(stats.daily.map((d) => [d.day, d.typescript || 0]));
     const days = dl.daily.map((d) => ({
       day: d.day,
@@ -34,13 +59,9 @@
       day: r.published_at.slice(0, 10),
       name: r.version.startsWith(tsTag) ? `ts ${r.version.slice(tsTag.length)}` : r.version,
     }));
-    let prereleases = false;
+    let { view, range, prereleases } = picked;
     const releasesIn = (rows) =>
       releases.filter((r) => (prereleases || !r.prerelease) && r.day >= rows[0].day && r.day <= rows[rows.length - 1].day);
-
-    const params = new URLSearchParams(location.hash.split("?")[1] || "");
-    let view = (VIEWS.find((v) => v.id === params.get("view")) || VIEWS[0]).id;
-    let range = 90;
 
     const { section, head } = panelShell("downloads", "downloads", `pypi + npm · through ${day(stats.through)} UTC`);
     const ranges = el("div", { class: "ranges", role: "group", "aria-label": "Time range" });
@@ -88,9 +109,10 @@
     const listTitle = el("summary");
     const list = el("div");
     section.append(tabs, chart, legendSlot, readout, totals, el("details", {}, listTitle, list));
-    host.append(section);
+    host.replaceChildren(section);
 
     function paint() {
+      Object.assign(picked, { view, range, prereleases });
       for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.view === view ? "true" : "false");
       for (const b of ranges.children) b.setAttribute("aria-pressed", String(+b.dataset.n === range || (b.dataset.n === "Infinity" && range === Infinity)));
       pre.setAttribute("aria-pressed", String(prereleases));
@@ -220,7 +242,7 @@
     }
 
     paint();
-  });
+  }
 
   // stats.json may start earlier than downloads.json; count the gap once
   function preHistory(stats, days) {

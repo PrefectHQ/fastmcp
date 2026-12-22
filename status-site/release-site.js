@@ -379,18 +379,19 @@
   // ---------- boot ----------
 
   // fill named slots on an existing page: { config, slots: { panelType: elementId } }
+  // each panel loads and fails on its own; one marked `records: false` never
+  // waits for the release records
   async function mount(cfg, slots) {
-    const model = await loadModel(cfg);
-    const ctx = { cfg, model };
-    for (const p of cfg.panels) {
+    const model = loadModel(cfg);
+    await Promise.all(cfg.panels.map(async (p) => {
       const slot = document.getElementById(slots[p.type]);
-      if (!slot || !panels.has(p.type)) continue;
+      if (!slot || !panels.has(p.type)) return;
       try {
-        await panels.get(p.type)(slot, ctx, p);
+        await panels.get(p.type)(slot, { cfg, model: p.records === false ? null : await model }, p);
       } catch (err) {
         slot.append(el("p", { class: "notice" }, `${p.type}: ${err.message}`));
       }
-    }
+    }));
   }
 
   window.ReleaseSite = {

@@ -11,7 +11,7 @@ addEventListener("DOMContentLoaded", () => {
       projects: ["fastmcp", "fastmcp-ts", "fastmcp-slim", "fastmcp-tasks", "fastmcp-remote", "fastmcp-events"],
       panels: [
         { type: "latest" },
-        { type: "downloads", stats: RAW + "stats.json", downloads: RAW + "downloads.json" },
+        { type: "downloads", records: false, stats: RAW + "stats.json", downloads: RAW + "downloads.json" },
         { type: "releases" },
       ],
     },
