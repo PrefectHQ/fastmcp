@@ -877,6 +877,24 @@ class TestAuthAwareCaching:
 
         assert calls == ["tool", "resource", "template", "prompt"]
 
+    async def test_cache_is_not_served_for_a_hidden_resource_a_template_matches(self):
+        mcp_server = FastMCP("test")
+        mcp_server.add_middleware(ResponseCachingMiddleware())
+
+        @mcp_server.resource("data://items/special")
+        def special() -> str:
+            return "special"
+
+        @mcp_server.resource("data://items/{item}")
+        def item(item: str) -> str:
+            return item
+
+        await mcp_server.read_resource("data://items/special")
+        mcp_server.disable(names={"data://items/special"})
+
+        with pytest.raises(NotFoundError):
+            await mcp_server.read_resource("data://items/special")
+
     async def test_hashed_app_tool_name_is_served_from_cache_until_disabled(self):
         """App backend tools are addressed by a hashed name no listing shows."""
         app = FastMCPApp("contacts")

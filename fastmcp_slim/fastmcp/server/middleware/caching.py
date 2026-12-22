@@ -591,7 +591,11 @@ async def _tool_is_served(
 async def _resource_is_served(
     context: MiddlewareContext[mcp.types.ReadResourceRequestParams],
 ) -> bool:
-    """Whether the server still lets this caller read the cached resource."""
+    """Whether the server still lets this caller read the cached resource.
+
+    A read consults templates only when no resource exists at the URI, so a
+    hidden resource isn't served through a template that also matches it.
+    """
     from fastmcp.server.middleware.authorization import _requested_version
 
     if context.fastmcp_context is None:
@@ -599,8 +603,9 @@ async def _resource_is_served(
     server = context.fastmcp_context.fastmcp
     version = _requested_version(context.message.meta)
     uri = str(context.message.uri)
-    if await server.get_resource(uri, version=version) is not None:
-        return True
+    resource, exists = await server._lookup_resource(uri, version=version)
+    if exists:
+        return resource is not None
     return await server.get_resource_template(uri, version=version) is not None
 
 
