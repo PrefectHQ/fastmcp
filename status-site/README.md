@@ -1,6 +1,12 @@
 # Public backlog dashboard
 
-Published at <https://prefecthq.github.io/fastmcp/> from the `status` branch.
+The status page lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted
+on [wisp](https://wisp.place) under the prefect.io atproto account. The older
+copy at <https://prefecthq.github.io/fastmcp/> still works and is published from
+the `status` branch. Both read the same data from that branch, so their numbers
+match. A merge to main updates only the older copy; the wisp page is deployed
+separately. The SDK conformance panel is on the older copy only for now.
+
 The landing page reads `backlog.json`; automation health remains at
 `operations.html` and reads `status.json`. Both use raw GitHub data in production
 so the data can refresh independently of the Pages deployment.
