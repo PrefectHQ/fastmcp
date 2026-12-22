@@ -28,6 +28,7 @@ from fastmcp.server.providers.proxy import (
     FastMCPProxy,
     ProxyClient,
     ProxyProvider,
+    ProxyResource,
     _ForwardingClientSession,
 )
 from fastmcp.tools.base import ToolResult
@@ -1683,3 +1684,20 @@ async def test_proxy_forwards_mcp_param_header_to_modern_http_backend():
             result = await client.call_tool("route", {"tenant": "acme"})
 
     assert result.data == "routed:acme"
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ("file://code//docs/readme.txt", "file://code//docs/readme.txt"),
+        ("http://EXAMPLE.test//docs", "http://example.test//docs"),
+    ],
+)
+def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
+    listed: str, expected: str
+) -> None:
+    resource = ProxyResource.from_mcp_resource(
+        lambda: Client(FastMCP("Backend")),
+        mcp_types.Resource(name="doc", uri=listed),
+    )
+    assert str(resource.uri) == expected

@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
+from urllib.parse import urlsplit
 
 import anyio
 import httpx2
@@ -681,7 +682,7 @@ class ProxyResource(Resource):
     ) -> ProxyResource:
         """Factory method to create a ProxyResource from a raw MCP resource schema."""
 
-        return cls(
+        resource = cls(
             client_factory=client_factory,
             identity=identity,
             uri=mcp_resource.uri,
@@ -696,6 +697,13 @@ class ProxyResource(Resource):
             tags=get_fastmcp_metadata(mcp_resource.meta).get("tags", []),
             task_config=TaskConfig(mode="forbidden"),
         )
+        # Same rewrite as FastMCPProviderResource.wrap(); the backend only knows
+        # the URI it listed.
+        listed = urlsplit(mcp_resource.uri)
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
+            resource._backend_uri = mcp_resource.uri
+            resource = resource.model_copy(update={"uri": mcp_resource.uri})
+        return resource
 
     async def read(self) -> ResourceResult:
         """Read the resource content from the remote server."""
