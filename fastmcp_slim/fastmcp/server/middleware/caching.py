@@ -1,6 +1,7 @@
 """A middleware for response caching."""
 
 import hashlib
+import json
 from collections.abc import Sequence
 from logging import Logger
 from typing import Any, TypedDict
@@ -435,7 +436,9 @@ class ResponseCachingMiddleware(Middleware):
             msg=context.message, auth_key=_get_auth_partition_key()
         )
 
-        if cached_value := await self._call_tool_cache.get(key=cache_key):
+        if (
+            cached_value := await self._call_tool_cache.get(key=cache_key)
+        ) and await _tool_is_served(context):
             return cached_value.unwrap()
 
         tool_result: ToolResult = await call_next(context)
@@ -467,7 +470,9 @@ class ResponseCachingMiddleware(Middleware):
         )
         cached_value: CachableResourceResult | None
 
-        if cached_value := await self._read_resource_cache.get(key=cache_key):
+        if (
+            cached_value := await self._read_resource_cache.get(key=cache_key)
+        ) and await _resource_is_served(context):
             return cached_value.unwrap()
 
         value: ResourceResult = await call_next(context)
@@ -496,7 +501,9 @@ class ResponseCachingMiddleware(Middleware):
             msg=context.message, auth_key=_get_auth_partition_key()
         )
 
-        if cached_value := await self._get_prompt_cache.get(key=cache_key):
+        if (
+            cached_value := await self._get_prompt_cache.get(key=cache_key)
+        ) and await _prompt_is_served(context):
             return cached_value.unwrap()
 
         value: PromptResult = await call_next(context)
@@ -554,19 +561,85 @@ def _hash_cache_key(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+async def _tool_is_served(
+    context: MiddlewareContext[mcp.types.CallToolRequestParams],
+) -> bool:
+    """Whether the server still lets this caller call the tool a cached result is for.
+
+    A cached result outlives the component it came from: the tool can be
+    disabled, hidden, or lose its `auth` after it was cached. Look it up again
+    the way a call would; a miss sends the request down the chain, which
+    refuses it as it would without the cache.
+    """
+    from fastmcp.server.middleware.authorization import _requested_version
+    from fastmcp.server.providers.addressing import parse_hashed_backend_name
+
+    if context.fastmcp_context is None:
+        return False
+    server = context.fastmcp_context.fastmcp
+    version = _requested_version(context.message.meta)
+    name = context.message.name
+    if await server.get_tool(name, version=version) is not None:
+        return True
+    hashed = parse_hashed_backend_name(name)
+    if hashed is None:
+        return False
+    digest, local_name = hashed
+    return await server.get_tool_by_hash(digest, local_name) is not None
+
+
+async def _resource_is_served(
+    context: MiddlewareContext[mcp.types.ReadResourceRequestParams],
+) -> bool:
+    """Whether the server still lets this caller read the cached resource.
+
+    A read consults templates only when no resource exists at the URI, so a
+    hidden resource isn't served through a template that also matches it.
+    """
+    from fastmcp.server.middleware.authorization import _requested_version
+
+    if context.fastmcp_context is None:
+        return False
+    server = context.fastmcp_context.fastmcp
+    version = _requested_version(context.message.meta)
+    uri = str(context.message.uri)
+    resource, exists = await server._lookup_resource(uri, version=version)
+    if exists:
+        return resource is not None
+    return await server.get_resource_template(uri, version=version) is not None
+
+
+async def _prompt_is_served(
+    context: MiddlewareContext[mcp.types.GetPromptRequestParams],
+) -> bool:
+    """Whether the server still lets this caller get the cached prompt."""
+    from fastmcp.server.middleware.authorization import _requested_version
+
+    if context.fastmcp_context is None:
+        return False
+    server = context.fastmcp_context.fastmcp
+    version = _requested_version(context.message.meta)
+    return await server.get_prompt(context.message.name, version=version) is not None
+
+
 def _get_auth_partition_key() -> str:
-    """Return a stable, hashed identifier for the current access token.
+    """Return a stable, hashed identifier for the current access token and
+    what it grants.
 
     Cache entries are partitioned by access token so that responses filtered
     by per-component authorization (e.g. `auth=require_scopes(...)`) are not
-    leaked across users with different permissions. Unauthenticated callers
-    (including STDIO) share a single anonymous partition.
+    leaked across users with different permissions. The token's client, scopes
+    and claims are part of the key too: a verifier that re-checks the token on
+    every request, such as introspection, can return fewer scopes for the same
+    token string, and a response cached under the old ones must not be served.
+    Unauthenticated callers (including STDIO) share a single anonymous partition.
     """
 
     token = get_access_token()
     if token is None:
         return ANONYMOUS_AUTH_KEY
-    return _hash_cache_key(token.token)
+    grant = [token.token, token.client_id, sorted(token.scopes), token.claims]
+    return _hash_cache_key(json.dumps(grant, sort_keys=True, default=str))
 
 
 def _make_call_tool_cache_key(
