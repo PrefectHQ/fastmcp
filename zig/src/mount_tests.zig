@@ -620,12 +620,6 @@ const Sums = struct {
     } });
 };
 
-/// `text` without the bounds of an `i64`, which python's `int` does not have.
-fn withoutRange(arena: Allocator, text: []const u8) ![]const u8 {
-    const upper = try std.mem.replaceOwned(u8, arena, text, "\"maximum\":9223372036854775807,", "");
-    return std.mem.replaceOwned(u8, arena, upper, "\"minimum\":-9223372036854775808,", "");
-}
-
 test "tool changes answer as python FastMCP's ToolTransform" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -658,7 +652,7 @@ test "tool changes answer as python FastMCP's ToolTransform" {
         var line: std.Io.Writer.Allocating = .init(a);
         var jw: json.Stringify = .{ .writer = &line.writer, .options = .{} };
         try sorted(&jw, .{ .object = kept });
-        try w.print("{s}\n", .{try withoutRange(a, line.written())});
+        try w.print("{s}\n", .{line.written()});
     }
     for ([_]struct { []const u8, []const u8, ?[]const u8 }{
         .{ "sum", "{\"left\": 1}", null },        .{ "sum", "{\"left\": 1, \"b\": 2}", null }, .{ "sum", "{\"left\": \"3\"}", null },
@@ -722,7 +716,7 @@ test "a changed tool may run code around the call, with arguments of its own" {
     try sorted(&jw, tool.get("inputSchema").?);
     try testing.expectEqualStrings(
         \\{"$defs":{"C":{"maximum":3,"type":"integer"}},"additionalProperties":false,"properties":{"b":{"type":"integer"},"c":{"$ref":"#/$defs/C","default":0},"left":{"description":"first","minimum":0,"type":"integer"},"times":{"default":2,"type":"integer"}},"required":["left","b"],"type":"object"}
-    , try withoutRange(a, input.written()));
+    , input.written());
     try testing.expectEqualStrings("2x 1029 0", try h.callText(a, "add", .{ .left = 1, .b = 2 }));
     try testing.expectEqualStrings("5x 1029 0", try h.callText(a, "add", .{ .left = 1, .b = 2, .times = 5 }));
     const missing = (try h.call(a, "add", .{ .times = 5 })).result;

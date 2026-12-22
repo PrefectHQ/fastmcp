@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zschema = .{
-            .url = "https://tangled.org/zzstoatzz.io/zschema/archive/v0.0.2.tar.gz",
-            .hash = "zschema-0.0.2-KbL0fLLMDADg7czSY5Kgb4F-xF1n4dNO992Ym_J_euqt",
+            .url = "https://tangled.org/zzstoatzz.io/zschema/archive/93d3f046efb4a52f938bf20e5fa4d982138d7dd5.tar.gz",
+            .hash = "zschema-0.0.2-KbL0fIPRDABkowllKpeTg9a65iq04gZhAn0fPmhR-DBq",
         },
         .mcp = .{
             .url = "https://tangled.org/zzstoatzz.io/mcp/archive/v0.1.0-alpha.1.tar.gz",
