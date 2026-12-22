@@ -523,6 +523,55 @@ class TestFormatToolSignature:
         )
         assert format_tool_signature(tool) == "my_tool(value: str | int)"
 
+    def test_oneof_type(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": [{"type": "string"}, {"type": "integer"}]}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: str | int)"
+
+    def test_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+            lives: int = 9
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+            good: bool = True
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")]
+            name: str
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict, name: str)"
+
+    def test_optional_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")] | None = None
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = ...)"
+
+    def test_empty_oneof_falls_back_to_any(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": []}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: any)"
+
 
 # ---------------------------------------------------------------------------
 # resolve_server_spec

@@ -692,8 +692,9 @@ def _json_schema_type_to_str(
     if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
         return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
 
-    if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s, defs) for s in schema["anyOf"]]
+    branches = _union_branches(schema)
+    if branches:
+        parts = [_json_schema_type_to_str(s, defs) for s in branches]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
