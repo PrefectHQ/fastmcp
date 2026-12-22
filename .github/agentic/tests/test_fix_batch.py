@@ -10,6 +10,7 @@ from flows.fix_batch import (
     check_together,
     ci_problem,
     collect,
+    credit,
     finished_items,
     item_record,
     message,
@@ -20,6 +21,8 @@ from flows.fix_batch import (
     reusable,
     settle,
     sort_verdicts,
+    unposted,
+    why_not,
 )
 
 HEAD = "a" * 40
@@ -79,6 +82,7 @@ def verdict(**changes) -> dict:
         "who": "a server with a renamed tool",
         "contract": "docs/servers/tools.mdx",
         "behavior_change": "none",
+        "noticeable": False,
         "attacked": "tried an unset name; it still works",
         "why": "it is a real bug",
         "question": "",
@@ -334,3 +338,75 @@ def test_a_batch_that_fails_together_is_not_offered():
     )
     assert "Don't merge" in report(batch, [], {**POOL, "stripped": []}, composed)
     assert "not ready" in message(batch, [], composed, "https://example.com")
+    assert records[0]["fails_together"]
+    composed["ok"] = True
+    records, _ = settle([], {**POOL, "kept": records, "stripped": []}, {}, composed)
+    assert not records[0]["fails_together"]
+
+
+def test_a_main_run_that_never_finished_shows_nothing_either_way():
+    hung = outcome(
+        probe_base={"status": "test_timeout"},
+        comparison={"fixed_tests": [], "regressed_tests": []},
+    )
+    ok, why = proof(hung, True)
+    assert not ok and "test run on main ended as test timeout" in why
+
+
+def test_a_conflict_is_noted_on_the_record_and_cleared_when_it_merges_again():
+    kept = {**item_record(CANDIDATE, "ready", "proved"), "verdict": verdict()}
+    pool = {**POOL, "kept": [kept], "stripped": []}
+    clash = {"merged": [], "conflicts": [1], "checks": [], "ok": True}
+    records, batch = settle([], pool, {}, clash)
+    assert batch == [] and records[0]["conflicts"] and records[0]["status"] == "ready"
+    fine = {"merged": [1], "conflicts": [], "checks": [], "ok": True}
+    records, batch = settle([], pool, {}, fine)
+    assert [r["number"] for r in batch] == [1] and not records[0]["conflicts"]
+    # Nothing changed, so there is nothing to write.
+    assert settle([], pool, {}, fine)[0] == []
+
+
+def test_why_not_waits_for_github_to_work_out_whether_it_merges(monkeypatch):
+    monkeypatch.setattr(fix_batch.time, "sleep", lambda _: None)
+    answers = iter([pull(mergeable=None), pull(mergeable=False)])
+
+    def read(path):
+        return {"check_runs": GREEN} if "check-runs" in path else next(answers)
+
+    def pages(path):
+        return LIBRARY if path.endswith("files") else [review("no_findings")]
+
+    assert why_not(read, pages, 1, FixBatchConfig(), BOT) == "conflicts with main"
+
+
+def test_the_reporter_is_credited_unless_they_wrote_the_fix_or_maintain_it():
+    def issue(login: str, association: str = "NONE") -> dict:
+        user = {"login": login, "type": "User"}
+        return {"user": user, "author_association": association}
+
+    issues = {
+        "2": issue("reporter"),
+        "3": issue("someone"),
+        "4": issue("nate", "MEMBER"),
+    }
+    fix = pull(body="Fixes #2, fixes #3, fixes #4. Related to #5.")
+    assert credit(lambda path: issues[path.rsplit("/", 1)[1]], fix) == ["reporter"]
+
+
+def test_a_noticeable_fix_is_listed_apart_from_the_rest():
+    plain = {**CANDIDATE, "verdict": verdict(noticeable=False)}
+    seen = {"noticeable": True, "behavior_change": "bad input is refused"}
+    composed = {"merged": [1, 2], "conflicts": [], "checks": [], "ok": True}
+    batch = [plain, {**CANDIDATE, "number": 2, "verdict": verdict(**seen)}]
+    text = message(batch, [], composed, "https://example.com")
+    ready, noticed = text.split("*In the batch, but someone could notice*")
+    assert "#1>" in ready and "#2>" not in ready
+    assert "bad input is refused" in noticed
+
+
+def test_a_batch_is_posted_once_however_late_it_finished():
+    record = {"at": "2026-12-22T14:20:00+00:00", "text": "Fix batch: 2 ready"}
+    assert unposted(record, [{"text": "the morning digest"}]) == record
+    assert unposted(record, [{"text": "Fix batch: 2 ready\n\nAnd review #3."}]) is None
+    assert unposted({**record, "text": ""}, []) is None
+    assert unposted(None, []) is None

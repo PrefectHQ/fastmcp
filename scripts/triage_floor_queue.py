@@ -5,14 +5,17 @@ next and what they need to do, and each item carries how long it has been in
 that group. The floor shows the groups as they are, so it can point at the
 items that are stuck instead of at an average.
 
-An issue's group comes from its triage next-step record (the Prefect artifact
-`fastmcp-triage-next-<n>`); a PR's group comes from its author, labels and the
-triage reviewer's latest review. An open issue with no record and no
-`needs:triage` label lands in "no next step recorded", which is itself a
-problem the floor shows.
+Triage writes three kinds of record, and an item's group comes from the one that
+decides it. A fix PR's comes from the fix batch, when the batch judged its latest
+commit. Other PRs go by their author, labels and the triage reviewer's latest review. An
+issue goes by its triage next-step record (`fastmcp-triage-next-<n>`). Between those, a
+question or a close the backlog pass settled on wins, because it is what a maintainer
+has to answer first. What the maintainer put on hold waits on nobody. An open issue with
+no record and no `needs:triage` label lands in "no next step recorded", which is itself
+a problem the floor shows.
 
 Only numbers, group names and timestamps are published: never the text of a
-next-step record or a review.
+record or a review.
 
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
@@ -69,6 +72,41 @@ OWNERS = ("maintainer", "triage", "contributor", "follows")
 
 # id: (owner, what the group holds, what has to happen)
 GROUPS = {
+    "batch-ready": (
+        "maintainer",
+        "fixes proven and ready to merge together",
+        "say yes to the batch, or hold one back",
+    ),
+    "batch-question": (
+        "maintainer",
+        "fixes that need a decision before they can merge",
+        "answer the question in the batch",
+    ),
+    "batch-unwanted": (
+        "maintainer",
+        "fixes the batch advises against",
+        "close the PR, or say it's wanted",
+    ),
+    "batch-changes": (
+        "maintainer",
+        "fixes that need changes first",
+        "tell the author what to change, or take it over",
+    ),
+    "batch-apart": (
+        "maintainer",
+        "fixes that pass alone and fail together",
+        "read which check failed in the batch before merging any",
+    ),
+    "batch-unproven": (
+        "maintainer",
+        "fixes whose bug our own test couldn't show",
+        "read why in the batch, then merge or close",
+    ),
+    "close": (
+        "maintainer",
+        "issues and PRs triage would close",
+        "say yes to closing it, or keep it",
+    ),
     "gate-assign": (
         "maintainer",
         "contributor fixes closed by the issue-link gate",
@@ -77,7 +115,7 @@ GROUPS = {
     "decision": (
         "maintainer",
         "questions only a maintainer can answer",
-        "answer the question on the issue",
+        "answer yes or no",
     ),
     "reproduced": (
         "maintainer",
@@ -160,6 +198,11 @@ GROUPS = {
         "PRs missing an issue link",
         "the author links an issue",
     ),
+    "on-hold": (
+        "follows",
+        "issues and PRs a maintainer put on hold",
+        "nothing until the hold is lifted",
+    ),
     "has-pr": (
         "follows",
         "issues with an open fix PR",
@@ -212,12 +255,52 @@ def triage_review(reviews: list[dict], head: str) -> str | None:
     return None
 
 
-def pr_group(row: dict, detail: dict | None) -> tuple[str, str | None]:
-    """The group for an open PR, and when its current wait began if known."""
+# The fix batch's verdict on a PR, by the status in its item record.
+BATCH_GROUPS = {
+    "ready": "batch-ready",
+    "needs_decision": "batch-question",
+    "user_error": "batch-unwanted",
+    "not_worth_it": "batch-unwanted",
+    "needs_work": "batch-changes",
+    "unproven": "batch-unproven",
+}
+# The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
+VERDICT_GROUPS = {"DECIDE": "decision", "CLOSE": "close", "DEFER": "on-hold"}
+
+
+def verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
+    """The group an upheld backlog verdict puts an item in, if it decides one."""
+    if not verdict or not verdict.get("upheld") or verdict.get("done"):
+        return None
+    group = VERDICT_GROUPS.get(verdict.get("verdict") or "")
+    return (group, verdict.get("at")) if group else None
+
+
+def pr_group(
+    row: dict,
+    detail: dict | None,
+    fix: dict | None = None,
+    verdict: dict | None = None,
+) -> tuple[str, str | None]:
+    """The group for an open PR, and when its current wait began if known.
+
+    `fix` is the fix batch's record of it and `verdict` the backlog pass's.
+    """
     if GATE_LABEL in row["labels"]:
         return "gated", None
     if row["bot"]:
         return "bot-prs", None
+    if fix and detail and fix.get("head_sha") == detail.get("head"):
+        # A run that broke says nothing about the PR; the next batch judges it again.
+        if not fix.get("broke") and fix.get("status") in BATCH_GROUPS:
+            group = BATCH_GROUPS[fix["status"]]
+            if fix.get("conflicts"):
+                group = "batch-changes"
+            elif fix.get("fails_together"):
+                group = "batch-apart"
+            return group, fix.get("at")
+    if found := verdict_group(verdict):
+        return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
     if row["draft"]:
@@ -270,6 +353,7 @@ def pr_detail(number: int, author: str) -> dict:
         + [pushed]
     )
     return {
+        "head": head,
         "review": triage_review(reviews, head),
         "reviewed": reviewed,
         "pushed": pushed,
@@ -295,15 +379,15 @@ def prefect(path: str, body: dict | None = None) -> Any:
         raise RuntimeError(f"Prefect {path} failed with HTTP {exc.code}") from None
 
 
-def next_steps() -> dict[int, dict]:
-    """Every issue's latest next-step record: {number: {line, at}}."""
+def records(kind: str) -> dict[int, dict]:
+    """The latest record of one type for every item: {number: data}."""
     out: dict[int, dict] = {}
     offset = 0
     while True:
         page = prefect(
             "artifacts/latest/filter",
             {
-                "artifacts": {"type": {"any_": ["fastmcp-triage-next"]}},
+                "artifacts": {"type": {"any_": [kind]}},
                 "limit": 200,
                 "offset": offset,
             },
@@ -311,11 +395,17 @@ def next_steps() -> dict[int, dict]:
         for artifact in page:
             number = artifact["key"].rsplit("-", 1)[-1]
             data = artifact.get("data")
-            if number.isdigit() and isinstance(data, dict) and data.get("line"):
-                out[int(number)] = {"line": data["line"], "at": data.get("at")}
+            if number.isdigit() and isinstance(data, dict):
+                out[int(number)] = data
         if len(page) < 200:
             return out
         offset += 200
+
+
+def on_hold() -> set[int]:
+    """The PRs the maintainer put on hold (`fastmcp_triage_config.fix_batch.parked`)."""
+    value = prefect("variables/name/fastmcp_triage_config")["value"]
+    return {int(n) for n in (value.get("fix_batch") or {}).get("parked") or {}}
 
 
 def finished_runs(flow: str, limit: int) -> list[dict]:
@@ -367,6 +457,9 @@ def classify(
     steps: dict[int, dict],
     details: dict[int, dict],
     maintainers: set[str] = frozenset(),
+    fixes: dict[int, dict] | None = None,
+    verdicts: dict[int, dict] | None = None,
+    held: set[int] = frozenset(),
 ) -> dict[int, tuple[str, str | None]]:
     """{number: (group, wait start or None)} for every open item.
 
@@ -374,8 +467,10 @@ def classify(
     which can be days old: an issue with an open PR that closes it follows
     that PR, and an issue assigned to someone other than a maintainer waits
     on them, whatever the record last said. `maintainers` holds the logins
-    that can write to the repo (see `maintainer_logins`).
+    that can write to the repo (see `maintainer_logins`), `fixes` the fix batch's
+    records, `verdicts` the backlog pass's and `held` the PRs on hold.
     """
+    fixes, verdicts = fixes or {}, verdicts or {}
     open_prs = {row["n"] for row in open_items if row["pr"]}
     linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
     maintainers = set(maintainers) | {
@@ -384,15 +479,19 @@ def classify(
     out: dict[int, tuple[str, str | None]] = {}
     for row in open_items:
         n = row["n"]
-        if row["pr"]:
-            out[n] = pr_group(row, details.get(n))
+        if n in held:
+            out[n] = ("on-hold", None)
+        elif row["pr"]:
+            out[n] = pr_group(row, details.get(n), fixes.get(n), verdicts.get(n))
         elif row["bot"]:
             out[n] = ("bot-issues", None)
         elif n in linked:
             out[n] = ("has-pr", None)
         elif set(row.get("asg", ())) - maintainers:
             out[n] = ("assigned", None)
-        elif n in steps:
+        elif found := verdict_group(verdicts.get(n)):
+            out[n] = found
+        elif (steps.get(n) or {}).get("line"):
             out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))
         elif "needs:triage" in row["labels"]:
             out[n] = ("not-assessed", None)
@@ -490,17 +589,27 @@ def main() -> int:
     now = datetime.now(UTC)
     snap = snapshot(now)
     open_items = [row for row in snap["open"] if "security" not in row["labels"]]
-    steps = next_steps()
+    steps = records("fastmcp-triage-next")
+    fixes = records("fastmcp-fix-batch-item")
+    verdicts = records("fastmcp-triage-disposition")
     details = {
         row["n"]: pr_detail(row["n"], row["a"])
         for row in open_items
         if row["pr"]
         and not row["bot"]
         and not row["draft"]
-        and row["as"] not in MAINTAINERS
+        and (row["as"] not in MAINTAINERS or row["n"] in fixes)
         and GATE_LABEL not in row["labels"]
     }
-    groups = classify(open_items, steps, details, maintainer_logins(open_items))
+    groups = classify(
+        open_items,
+        steps,
+        details,
+        maintainer_logins(open_items),
+        fixes,
+        verdicts,
+        on_hold(),
+    )
     pds = os.environ.get("ATPROTO_PDS", "")
     did = args.did
     token = None

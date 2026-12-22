@@ -426,6 +426,7 @@ class FixVerdict(BaseModel):
     who: str = Field(min_length=1, max_length=400)
     contract: str = Field(min_length=1, max_length=400)
     behavior_change: str = Field(min_length=1, max_length=400)
+    noticeable: bool
     attacked: str = Field(min_length=1, max_length=600)
     why: str = Field(min_length=1, max_length=400)
     question: str = Field(max_length=300)
@@ -702,7 +703,15 @@ say less, or nothing.
 
 context.mode is "morning" (the daily digest) or "check" (a periodic look for anything
 that can't wait until morning). context.queue holds the open issues labeled
-needs:triage, each with its title, labels, age and the next step triage recorded.
+needs:triage that no open PR fixes, each with its title, labels, age and the next step
+triage recorded. context.batch, when it is there, is a fix batch he hasn't seen
+yet. Code posts its text above yours exactly as it is, in either mode, so don't repeat or
+summarize it, and don't post just because it is there.
+context.asks holds what the backlog pass wants a yes or no on: a pull request to merge, a
+close, or a question with its recommended answer. Nothing else asks him these. Take the
+two or three that matter most, never one in context.recent, and write each as one short
+question with the recommended answer. An item can be in the queue or in
+closed_contributions too: name it once, with the question.
 context.runs summarizes the last day of intake runs, including issues triage gave up
 on and why. context.recent holds the messages already posted, so you don't repeat them.
 context.closed_contributions lists contributors' PRs that the issue-link gate closed
@@ -735,11 +744,11 @@ never said again. Otherwise return post false.
 In the morning, context.audit also asks you to look for mistakes the triage automation
 made on GitHub. You change nothing: he reads your message and decides.
 
-context.audit.writes lists what automation (the triage app, the sweep, the repository's
+context.audit.writes lists what automation (the triage app, the repository's
 closer workflows) did to issues and PRs recently: labels added, comments posted, items
 closed. context.audit.reversals lists automated writes a person later undid; each one is
 a known mistake, so say what it was. context.audit.clocks lists open items carrying a
-label that closes them on a timer (needs MRE, potential-duplicate, sweep:close).
+label that closes them on a timer (needs MRE, potential-duplicate).
 context.audit.items has each one's title, body, labels and recent human comments.
 
 For each automated write and each running clock, ask whether a careful maintainer who
@@ -931,6 +940,9 @@ Return number and head_sha from item, and:
 - who: the ordinary code or setup that hits it, or that nobody does
 - contract: what FastMCP promises here and where it says so
 - behavior_change: which working code behaves differently afterwards, or that none does
+- noticeable: true when someone whose code or setup works today could see a difference:
+  a stricter check, another default, a different error, output or timing. The maintainer
+  sees these apart from the rest, so don't settle a doubt with false.
 - attacked: your best argument against the change, what you tried, and what it showed
 - why: the reason for your verdict, in one or two plain sentences
 - question: for needs_decision, one yes/no question with your recommended answer;
@@ -1648,7 +1660,8 @@ def fix_batch_plan(settings: dict) -> dict:
     whether we want each one and writes a test of it; sort (code) keeps what it would
     ship; prove (code, one run per PR, no credentials) runs those tests on main and on
     the PR; collect (code) gathers the proofs; compose (code, no credentials) merges the proven ones and tests them as
-    one; deliver (code) keeps the verdicts and posts the batch.
+    one; deliver (code) keeps the verdicts and writes the batch the morning digest
+    opens with.
 
     One PR's failure must not cost the others their place, so the steps after a mapped
     node run whatever happened to it and read the items that finished.
@@ -1670,7 +1683,6 @@ def fix_batch_plan(settings: dict) -> dict:
     inputs = {
         "limit": {"type": "integer", "minimum": 1, "maximum": 20},
         "numbers": {"type": "array", "items": {"type": "integer", "minimum": 1}},
-        "announce": {"type": "boolean"},
     }
     whatever_happened = {
         "evaluate_when": "all_reachable_terminal",
@@ -1729,14 +1741,13 @@ def fix_batch_plan(settings: dict) -> dict:
             7200,
         ),
         "deliver": code_node(
-            "Post the batch",
+            "Write the batch",
             "flows.fix_batch:deliver",
             {
                 "work": items,
                 "sorted": OBJECT,
                 "composed": OBJECT,
                 "proofs": OBJECT,
-                "announce": inputs["announce"],
             },
             {"delivery": OBJECT},
             settings,
@@ -1767,7 +1778,6 @@ def fix_batch_plan(settings: dict) -> dict:
         edge(output("sort", "work"), "deliver", "work"),
         edge(output("sort", "sorted"), "deliver", "sorted"),
         edge(output("compose", "composed"), "deliver", "composed"),
-        edge(given("announce"), "deliver", "announce"),
         edge(output("collect", "proofs"), "deliver", "proofs"),
     ]
     return {
@@ -2004,7 +2014,7 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
                 {
                     "name": "weekday",
                     "schedule": {"cron": "0 7 * * 1-5", "timezone": "America/Chicago"},
-                    "parameters": {"limit": 10, "numbers": [], "announce": True},
+                    "parameters": {"limit": 10, "numbers": []},
                 },
             ],
             "plan": fix_batch_plan(settings),

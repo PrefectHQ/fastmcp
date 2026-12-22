@@ -226,7 +226,6 @@ def test_deploy_registers_and_repins_both_automations(stack):
     # stats flow never touches triage state.
     assert set(names) == drained | {
         "fastmcp-stats",
-        "cloud-triage-sweep",
         "cloud-triage-memory-sync",
         "cloud-triage-follow-through",
         "cloud-pr-review",
