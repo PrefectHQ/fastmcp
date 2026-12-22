@@ -17,7 +17,7 @@ const Context = fastmcp.Context;
 pub const Library = struct {
     books: []Book,
     /// Held to read or change how many copies are out.
-    lock: std.Io.Mutex = .init,
+    mutex: std.Io.Mutex = .init,
 
     pub const Book = struct {
         title: []const u8,
@@ -39,7 +39,7 @@ pub const Library = struct {
             .accept => |answer| answer.number,
             .decline, .cancel => return "nothing was borrowed",
         };
-        if (card.len != 8) return ctx.fail("a library card number has 8 digits, not {d}", .{card.len});
+        if (card.len != 8 or std.mem.indexOfNone(u8, card, "0123456789") != null) return ctx.fail("a library card number is 8 digits, not {s}", .{card});
 
         if (!try self.take(ctx, lent)) return ctx.fail("the last copy of {s} was just lent out", .{lent.title});
         try ctx.notifyResourceUpdated(try bookUri(ctx, lent.title));
@@ -74,15 +74,15 @@ pub const Library = struct {
     };
 
     fn available(self: *Library, ctx: *Context, of: *const Book) !u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         return of.copies - of.out;
     }
 
     /// Whether there was a copy left to take.
     fn take(self: *Library, ctx: *Context, of: *Book) !bool {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         if (of.out == of.copies) return false;
         of.out += 1;
         return true;
@@ -90,8 +90,8 @@ pub const Library = struct {
 
     /// Whether there was a copy out to put back.
     fn putBack(self: *Library, ctx: *Context, of: *Book) !bool {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         if (of.out == 0) return false;
         of.out -= 1;
         return true;

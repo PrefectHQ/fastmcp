@@ -22,7 +22,7 @@ const Check = fastmcp.Check;
 pub const Standup = struct {
     gpa: std.mem.Allocator,
     /// Held to read or change `updates`.
-    lock: std.Io.Mutex = .init,
+    mutex: std.Io.Mutex = .init,
     updates: std.ArrayList(Update) = .empty,
     timing: fastmcp.middleware.Timing = .{},
     limits: fastmcp.middleware.RateLimit,
@@ -50,15 +50,15 @@ pub const Standup = struct {
         errdefer self.gpa.free(owned);
         const reply = try ctx.print("posted for {s}", .{author});
 
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         try self.updates.append(self.gpa, .{ .author = owned, .text = text });
         return reply;
     }
 
     pub fn today(self: *Standup, ctx: *Context) ![]const u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         if (self.updates.items.len == 0) return "nobody has posted yet";
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
@@ -67,8 +67,8 @@ pub const Standup = struct {
     }
 
     pub fn clear(self: *Standup, ctx: *Context) !void {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         self.freeUpdates();
         self.updates.clearRetainingCapacity();
@@ -82,8 +82,8 @@ pub const Standup = struct {
     }
 
     pub fn health(self: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
-        try self.lock.lock(request.io);
-        defer self.lock.unlock(request.io);
+        try self.mutex.lock(request.io);
+        defer self.mutex.unlock(request.io);
 
         return .fromJson(request.arena, .{ .status = "ok", .updates = self.updates.items.len });
     }

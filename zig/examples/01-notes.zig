@@ -17,7 +17,7 @@ const Context = fastmcp.Context;
 
 pub const Notebook = struct {
     gpa: std.mem.Allocator,
-    lock: std.Io.Mutex = .init,
+    mutex: std.Io.Mutex = .init,
     notes: std.ArrayList(Note) = .empty,
 
     pub const Note = struct { title: []const u8, body: []const u8 };
@@ -45,8 +45,8 @@ pub const Notebook = struct {
 
     /// Returns how many notes there are now.
     pub fn add(self: *Notebook, ctx: *Context, args: Draft) !usize {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         if (self.find(args.title) != null) return ctx.fail("there is already a note called {s}", .{args.title});
         const title = try self.gpa.dupe(u8, args.title);
@@ -58,8 +58,8 @@ pub const Notebook = struct {
     }
 
     pub fn search(self: *Notebook, ctx: *Context, args: Query) ![]const []const u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         var found: std.ArrayList([]const u8) = .empty;
         for (self.notes.items) |kept| {
@@ -69,8 +69,8 @@ pub const Notebook = struct {
     }
 
     pub fn titles(self: *Notebook, ctx: *Context) ![]const []const u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         const out = try ctx.arena.alloc([]const u8, self.notes.items.len);
         for (out, self.notes.items) |*title, kept| title.* = kept.title;
@@ -78,16 +78,16 @@ pub const Notebook = struct {
     }
 
     pub fn note(self: *Notebook, ctx: *Context, args: ByTitle) ![]const u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         const found = self.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
         return found.body;
     }
 
     pub fn review(self: *Notebook, ctx: *Context, args: ByTitle) ![]const u8 {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
 
         const found = self.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
         return ctx.print("Read my note \"{s}\" and tell me what is unclear or missing.\n\n{s}", .{ found.title, found.body });
