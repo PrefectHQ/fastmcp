@@ -79,7 +79,9 @@ fn ServerWith(comptime strict: bool) type {
     });
 }
 
-const Number = struct { text: []const u8, int: ?i256 = null };
+/// Wide enough for 1e400, which is a whole number too.
+const Whole = i1536;
+const Number = struct { text: []const u8, int: ?Whole = null };
 
 const numbers = [_]Number{
     .{ .text = "0", .int = 0 },
@@ -100,10 +102,10 @@ const numbers = [_]Number{
     .{ .text = "18446744073709551615", .int = std.math.maxInt(u64) },
     .{ .text = "18446744073709551616.0", .int = std.math.maxInt(u64) + 1 },
     .{ .text = "1e30", .int = 1_000_000_000_000_000_000_000_000_000_000 },
-    .{ .text = "1e400" },
+    .{ .text = "1e400", .int = std.math.pow(Whole, 10, 400) },
 };
 
-fn intOf(text: []const u8) ?i256 {
+fn intOf(text: []const u8) ?Whole {
     for (numbers) |n| if (std.mem.eql(u8, n.text, text)) return n.int;
     unreachable;
 }
@@ -223,27 +225,36 @@ fn draw(comptime T: type, case: *TestCase, arena: Allocator) anyerror!json.Value
     }
 }
 
-/// Whether the documented schema of `T` admits `v`.
-fn admits(comptime T: type, v: json.Value) bool {
+/// What refuses an integer outside its type: always the tool, but the
+/// schema only when the bound is one that a JSON reader using doubles holds.
+const By = enum { schema, tool };
+
+fn bounded(comptime by: By, comptime bound: comptime_int) bool {
+    return by == .tool or @abs(bound) < 1 << 53;
+}
+
+/// Whether `v` passes for a `T`, by its documented schema or the tool.
+fn admits(comptime by: By, comptime T: type, v: json.Value) bool {
     if (T == []const u8) return v == .string;
     return switch (@typeInfo(T)) {
         .bool => v == .bool,
         .int => v == .number_string and if (intOf(v.number_string)) |i|
-            i >= std.math.minInt(T) and i <= std.math.maxInt(T)
+            (!bounded(by, std.math.minInt(T)) or i >= std.math.minInt(T)) and
+                (!bounded(by, std.math.maxInt(T)) or i <= std.math.maxInt(T))
         else
             false,
         .float => v == .number_string,
         .@"enum" => v == .string and (std.mem.eql(u8, v.string, "red") or std.mem.eql(u8, v.string, "green")),
-        .optional => |o| v == .null or admits(o.child, v),
-        .array => |a| v == .array and v.array.items.len == a.len and allAdmitted(a.child, v.array.items),
-        .pointer => |p| v == .array and allAdmitted(p.child, v.array.items),
+        .optional => |o| v == .null or admits(by, o.child, v),
+        .array => |a| v == .array and v.array.items.len == a.len and allAdmitted(by, a.child, v.array.items),
+        .pointer => |p| v == .array and allAdmitted(by, p.child, v.array.items),
         .@"struct" => |s| blk: {
             if (v != .object) break :blk false;
             var known: usize = 0;
             inline for (s.field_names, s.field_types, s.field_attrs) |name, F, attrs| {
                 if (v.object.get(name)) |member| {
                     known += 1;
-                    if (!admits(F, member)) break :blk false;
+                    if (!admits(by, F, member)) break :blk false;
                 } else if (@typeInfo(F) != .optional and attrs.default_value_ptr == null) break :blk false;
             }
             break :blk known == v.object.count();
@@ -252,8 +263,8 @@ fn admits(comptime T: type, v: json.Value) bool {
     };
 }
 
-fn allAdmitted(comptime T: type, list: []const json.Value) bool {
-    for (list) |item| if (!admits(T, item)) return false;
+fn allAdmitted(comptime by: By, comptime T: type, list: []const json.Value) bool {
+    for (list) |item| if (!admits(by, T, item)) return false;
     return true;
 }
 
@@ -267,7 +278,7 @@ fn same(comptime T: type, sent: json.Value, got: json.Value) bool {
             const want = intOf(sent.number_string).?;
             return switch (got) {
                 .integer => |i| i == want,
-                .number_string => |s| (std.fmt.parseInt(i256, s, 10) catch return false) == want,
+                .number_string => |s| (std.fmt.parseInt(Whole, s, 10) catch return false) == want,
                 else => false,
             };
         },
@@ -323,10 +334,10 @@ fn checkTool(comptime strict: bool, comptime T: type, comptime name: []const u8,
     const sent = try draw(T, case, arena);
     if (sent != .object) return error.Reject;
     case.note("{s}({s})", .{ name, try json.Stringify.valueAlloc(arena, sent, .{}) });
-    if (admits(T, sent) != try published(name, h, arena, sent)) return case.fail("the published schema disagrees with the documented one");
+    if (admits(.schema, T, sent) != try published(name, h, arena, sent)) return case.fail("the published schema disagrees with the documented one");
     const means = if (strict) sent else try read(T, arena, sent);
-    const admitted = admits(T, means);
-    if (!strict and admitted and !admits(T, sent)) case.event("arguments only a lenient server takes");
+    const admitted = admits(.tool, T, means);
+    if (!strict and admitted and !admits(.tool, T, sent)) case.event("arguments only a lenient server takes");
     tool_tally.step(if (admitted) .admitted else .refused);
     const before = app.calls;
     const response = h.client.callTool(arena, name, sent) catch |err| {
@@ -497,7 +508,7 @@ fn admitsForm(v: json.Value) bool {
     const s = @typeInfo(Form).@"struct";
     inline for (s.field_names, s.field_types, s.field_attrs) |name, F, attrs| {
         if (v.object.get(name)) |member| {
-            if (!admits(F, member)) return false;
+            if (!admits(.tool, F, member)) return false;
         } else if (@typeInfo(F) != .optional and attrs.default_value_ptr == null) return false;
     }
     return true;
