@@ -412,6 +412,25 @@ class TestScanClaudeCode:
         servers = _scan_claude_code(tmp_path)
         assert servers == []
 
+    def test_non_utf8_user_config_keeps_shared_servers(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        config_path = tmp_path / ".claude.json"
+        config_path.write_text(
+            '{"mcpServers": {"café": {"command": "python"}}}', encoding="cp1252"
+        )
+        project_dir = tmp_path / "proj"
+        _write_config(project_dir / ".mcp.json", _REMOTE_CONFIG)
+
+        servers = _scan_claude_code(project_dir)
+
+        assert f"Invalid UTF-8 in {config_path}" in caplog.text
+        assert [s.name for s in servers] == list(_REMOTE_CONFIG["mcpServers"])
+
     def test_no_matching_project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
         config_path = tmp_path / ".claude.json"
@@ -791,6 +810,17 @@ class TestScanGoose:
         monkeypatch.setattr("fastmcp.cli.discovery.sys.platform", "linux")
         servers = _scan_goose()
         assert servers == []
+
+    def test_non_utf8_config(
+        self, goose_config_path: Path, caplog: pytest.LogCaptureFixture
+    ):
+        goose_config_path.write_text(
+            "extensions:\n  café:\n    type: stdio\n    cmd: python\n",
+            encoding="cp1252",
+        )
+
+        assert _scan_goose() == []
+        assert f"Invalid UTF-8 in {goose_config_path}" in caplog.text
 
 
 # ---------------------------------------------------------------------------
