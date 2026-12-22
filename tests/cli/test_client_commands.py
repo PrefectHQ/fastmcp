@@ -1,5 +1,6 @@
 """Tests for fastmcp list and fastmcp call CLI commands."""
 
+import io
 import json
 import warnings
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel, Field
+from rich.console import Console
 
 from fastmcp import FastMCP
 from fastmcp.cli import client as client_module
@@ -1199,6 +1201,58 @@ class TestListCommandCLI:
         await list_command("fake://server", prompts=True)
         captured = capsys.readouterr()
         assert "ask" in captured.out
+
+    async def test_list_schemas_preserve_brackets_and_closing_tags(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        class FindResult(BaseModel):
+            slug: str = Field(pattern="^[a-z]+$", description="Output tag [/b] literal")
+
+        server = FastMCP("SchemaBracketServer")
+
+        @server.tool
+        def find(
+            slug: Annotated[
+                str, Field(pattern="^[a-z]+$", description="Input tag [/b] literal")
+            ],
+        ) -> FindResult:
+            return FindResult(slug=slug)
+
+        output = io.StringIO()
+        monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server", input_schema=True, output_schema=True)
+
+        lines = output.getvalue().splitlines()
+        input_line = next(line for line in lines if "Input:" in line)
+        output_line = next(line for line in lines if "Output:" in line)
+        assert '"pattern": "^[a-z]+$"' in input_line
+        assert '"description": "Input tag [/b] literal"' in input_line
+        assert '"pattern": "^[a-z]+$"' in output_line
+        assert '"description": "Output tag [/b] literal"' in output_line
+
+    async def test_list_skills_unavailable_preserves_brackets(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        server = FastMCP("SkillsErrorServer")
+        client = Client(server)
+        output = io.StringIO()
+        monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=client),
+            patch.object(
+                client,
+                "list_skills",
+                side_effect=RuntimeError("Skills [beta] unavailable [/b]"),
+            ),
+        ):
+            await list_command("fake://server", skills=True)
+
+        assert "Skills [beta] unavailable [/b]" in output.getvalue()
 
 
 class TestCallCommandCLI:

@@ -749,7 +749,9 @@ def _print_schema(label: str, schema: dict[str, Any]) -> None:
     properties = schema.get("properties", {})
     if not properties:
         return
-    console.print(f"    [dim]{label}: {json.dumps(schema)}[/dim]")
+    console.print(
+        f"    [dim]{label}: {_sanitize_untrusted_text(json.dumps(schema))}[/dim]"
+    )
 
 
 def _sanitize_untrusted_text(value: str) -> str:
@@ -1176,7 +1178,9 @@ async def list_command(
                 console.print(f"[bold]Skills ({len(skill_entries)})[/bold]")
                 console.print()
                 if skills_unavailable:
-                    console.print(f"  [dim]{skills_unavailable}[/dim]")
+                    console.print(
+                        f"  [dim]{_sanitize_untrusted_text(skills_unavailable)}[/dim]"
+                    )
                 elif not skill_entries:
                     console.print("  [dim]No skills found.[/dim]")
                 for entry in skill_entries:
@@ -1379,9 +1383,9 @@ async def discover_command(
 
     for (source_name, config_path), group in by_config.items():
         console.print()
-        console.print(f"[bold]Source:[/bold]  {source_name}")
+        console.print(f"[bold]Source:[/bold]  {_sanitize_untrusted_text(source_name)}")
         console.print(
-            f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
+            f"[bold]Config:[/bold]  [dim]{_sanitize_untrusted_text(str(config_path))}[/dim]"
         )
         console.print()
 
@@ -1397,7 +1401,10 @@ async def discover_command(
         table.add_column("Transport", style="dim")
 
         for s in group:
-            table.add_row(s.name, s.transport_summary)
+            table.add_row(
+                _sanitize_untrusted_text(s.name),
+                _sanitize_untrusted_text(s.transport_summary),
+            )
 
         console.print(table)
         console.print()
