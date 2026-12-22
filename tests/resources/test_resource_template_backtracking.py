@@ -114,3 +114,15 @@ def test_long_uri_still_matches_layout_matched_without_retrying():
         "a": long,
         "b": "b",
     }
+
+
+async def test_repeated_wildcard_tries_every_split_of_an_ordinary_uri():
+    mcp = FastMCP("repeated-wildcard")
+
+    @mcp.resource("x://{a*}/{b*}/{a*}")
+    def read(a: str, b: str) -> str:
+        return f"{a} {b}"
+
+    middle = "/".join(["a"] * 80)
+    result = await mcp.read_resource(f"x://z/{middle}/z")
+    assert result.contents[0].content == f"z {middle}"

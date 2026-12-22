@@ -237,6 +237,11 @@ MAX_SHARED_SEGMENT_LENGTH = 256
 MAX_CONTENDED_URI_LENGTH = 64 * 1024
 
 
+#: Steps `_match_contended` may always take, however short the URI: about 10 ms.
+#: Enough to try every way of splitting 200 characters between two variables.
+MIN_CONTENDED_STEPS = 20_000
+
+
 @functools.lru_cache(maxsize=4096)
 def _has_shared_segment(template: str) -> bool:
     """Whether any path segment of `template` holds two or more variables."""
@@ -422,7 +427,8 @@ def _match_contended(program: tuple[_Node, ...], text: str) -> _PathMatch | None
     A repeat of a variable (`("ref", ...)`) must equal the first occurrence,
     which the up-front pass cannot know; there it only checks the value's
     characters and the walk retries when the repeat differs. Those retries are
-    capped in proportion to the URI's length, past which the URI does not match.
+    capped, past which the URI does not match. `MIN_CONTENDED_STEPS` lets a URI
+    of ordinary length try every split.
     """
     n = len(text)
     m = len(program)
@@ -517,7 +523,7 @@ def _match_contended(program: tuple[_Node, ...], text: str) -> _PathMatch | None
     # Entries: ("v", group, start, end), ("c", start, end) for a continuation,
     # ("s", step, start) where a continuation began.
     captured: list[tuple[Any, ...]] = []
-    budget = 64 + 4 * m + n
+    budget = max(MIN_CONTENDED_STEPS, 64 + 4 * m + n)
 
     def choices(j: int, pos: int):
         node = program[j]
