@@ -148,6 +148,30 @@ A catalog no larger than `3 * shortlist` skips the wide pass.
 
 `fit_threshold` comes from TypeSafe's skill-suggestion cookbook; the other defaults were chosen for this transform and none were tuned on your catalog. Log what `search_tools` returns for real queries before relying on the threshold. Tool descriptions are model input: a description written to argue for its own selection can move the ranking, so treat catalogs from third-party servers accordingly.
 
+`JevSearchTransform` can also run on any other server that implements the System One API by passing a configured `AsyncTypeSafeClient` through `client=`. Set that client's `base_url` to your server, and its credentials and optional headers are used for every ranking request:
+
+```python
+import os
+
+from typesafe_sdk import AsyncTypeSafeClient
+from fastmcp import FastMCP
+from fastmcp.experimental.transforms.jev_search import JevSearchTransform
+
+mcp = FastMCP(
+    "My Server",
+    transforms=[
+        JevSearchTransform(
+            client=AsyncTypeSafeClient(
+                api_key=os.environ["SYSTEM_ONE_API_KEY"],
+                base_url="https://system-one.example.com",
+                model="your-model-id",
+                headers={"X-Client": "fastmcp"},
+            )
+        )
+    ],
+)
+```
+
 ### Which to Choose
 
 Use **regex** when your LLM is good at constructing targeted patterns and you want deterministic, predictable results. Regex is also simpler to debug — you can see exactly what pattern was sent.
