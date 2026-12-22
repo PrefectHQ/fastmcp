@@ -21,6 +21,8 @@ const Check = fastmcp.Check;
 
 pub const Standup = struct {
     gpa: std.mem.Allocator,
+    /// Held to read or change `updates`.
+    lock: std.Io.Mutex = .init,
     updates: std.ArrayList(Update) = .empty,
     timing: fastmcp.middleware.Timing = .{},
     limits: fastmcp.middleware.RateLimit,
@@ -33,38 +35,56 @@ pub const Standup = struct {
     }
 
     pub fn deinit(self: *Standup) void {
-        self.clear();
+        self.freeUpdates();
         self.updates.deinit(self.gpa);
         self.limits.deinit();
     }
 
     /// The author is whoever the token says, never what the caller claims.
     pub fn post(self: *Standup, ctx: *Context, args: Post) ![]const u8 {
-        const author = ctx.auth().?.client_id orelse return ctx.fail("this token names no one", .{});
+        const caller = ctx.auth() orelse return ctx.fail("sign in to post", .{});
+        const author = caller.client_id orelse return ctx.fail("this token names no one", .{});
         const text = try self.gpa.dupe(u8, args.text);
         errdefer self.gpa.free(text);
         const owned = try self.gpa.dupe(u8, author);
         errdefer self.gpa.free(owned);
+        const reply = try ctx.print("posted for {s}", .{author});
+
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
         try self.updates.append(self.gpa, .{ .author = owned, .text = text });
-        return ctx.print("posted for {s}", .{author});
+        return reply;
     }
 
     pub fn today(self: *Standup, ctx: *Context) ![]const u8 {
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
+
         if (self.updates.items.len == 0) return "nobody has posted yet";
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
         for (self.updates.items) |update| try out.writer.print("{s}: {s}\n", .{ update.author, update.text });
         return out.written();
     }
 
-    pub fn clear(self: *Standup) void {
+    pub fn clear(self: *Standup, ctx: *Context) !void {
+        try self.lock.lock(ctx.io);
+        defer self.lock.unlock(ctx.io);
+
+        self.freeUpdates();
+        self.updates.clearRetainingCapacity();
+    }
+
+    fn freeUpdates(self: *Standup) void {
         for (self.updates.items) |update| {
             self.gpa.free(update.author);
             self.gpa.free(update.text);
         }
-        self.updates.clearRetainingCapacity();
     }
 
     pub fn health(self: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        try self.lock.lock(request.io);
+        defer self.lock.unlock(request.io);
+
         return .fromJson(request.arena, .{ .status = "ok", .updates = self.updates.items.len });
     }
 };
@@ -98,6 +118,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 const testing = std.testing;
+const overlapping = @import("overlap.zig");
 
 test "what a token may do is what its scopes say, and each token is limited apart" {
     var standup: Standup = .init(testing.allocator);
@@ -128,4 +149,38 @@ test "what a token may do is what its scopes say, and each token is limited apar
     try testing.expectEqualStrings("Rate limit exceeded for client: guest", slowed);
     _ = try h.call(a, "ada-token", "clear", .{});
     try testing.expectEqual(0, standup.updates.items.len);
+}
+
+test "a team posting at once loses no update" {
+    var pausing: overlapping.Pausing = .{ .io = testing.io, .child = testing.allocator };
+    var standup: Standup = .init(pausing.allocator());
+    defer standup.deinit();
+    standup.limits.max_requests_per_second = 10_000;
+    var h: fastmcp.testing.Http(Server) = undefined;
+    try h.start(testing.io, testing.allocator, &standup, team.verifier());
+    defer h.stop();
+
+    // Every call is a connection of its own, and a machine has only so many.
+    const each = 10;
+    try overlapping.overlap(testing.io, &h, struct {
+        fn call(http: *fastmcp.testing.Http(Server), arena: std.mem.Allocator, _: usize) !void {
+            for (0..each) |_| {
+                _ = try http.callText(arena, "ada-token", "post", .{ .text = "still reviewing" });
+                _ = try http.callText(arena, "grace-token", "today", .{});
+            }
+        }
+    }.call);
+    try testing.expectEqual(each * overlapping.callers, standup.updates.items.len);
+}
+
+test "someone who did not sign in, as on stdio, is told to" {
+    var standup: Standup = .init(testing.allocator);
+    defer standup.deinit();
+    var h: fastmcp.testing.Harness(Server) = undefined;
+    try h.start(testing.io, testing.allocator, &standup);
+    defer h.stop();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    try testing.expectError(error.ToolError, h.callText(arena.allocator(), "post", .{ .text = "hello" }));
 }
