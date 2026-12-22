@@ -1483,6 +1483,88 @@ class TestDisabledComponentsAreNotServedFromCache:
                 await client.read_resource("data://config")
 
 
+class TestMountedTwinIsNotServedFromCache:
+    """A disabled parent component must not be served from cache when a
+    namespace-less mounted server answers the same key with its own component."""
+
+    def _servers(self) -> FastMCP:
+        parent = FastMCP("MountedTwinParent")
+        child = FastMCP("MountedTwinChild")
+        parent.add_middleware(ResponseCachingMiddleware(cache_storage=MemoryStore()))
+
+        @parent.tool(name="t", tags={"p"})
+        def parent_tool() -> str:
+            return "parent tool"
+
+        @child.tool(name="t")
+        def child_tool() -> str:
+            return "child tool"
+
+        @parent.resource("data://config", tags={"p"})
+        def parent_resource() -> str:
+            return "parent resource"
+
+        @child.resource("data://config")
+        def child_resource() -> str:
+            return "child resource"
+
+        @parent.prompt(name="greet", tags={"p"})
+        def parent_prompt() -> str:
+            return "parent prompt"
+
+        @child.prompt(name="greet")
+        def child_prompt() -> str:
+            return "child prompt"
+
+        parent.mount(child)
+        return parent
+
+    async def test_tool(self):
+        parent = self._servers()
+        async with Client(parent) as client:
+            first = await client.call_tool("t", {})
+            assert first.content == [TextContent(type="text", text="parent tool")]
+            parent.disable(tags={"p"})
+            second = await client.call_tool("t", {})
+            assert second.content == [TextContent(type="text", text="child tool")]
+            parent.enable(tags={"p"})
+            third = await client.call_tool("t", {})
+            assert third.content == [TextContent(type="text", text="parent tool")]
+
+    async def test_resource(self):
+        parent = self._servers()
+        async with Client(parent) as client:
+            first = await client.read_resource("data://config")
+            assert isinstance(first[0], TextResourceContents)
+            assert first[0].text == "parent resource"
+            parent.disable(tags={"p"})
+            second = await client.read_resource("data://config")
+            assert isinstance(second[0], TextResourceContents)
+            assert second[0].text == "child resource"
+            parent.enable(tags={"p"})
+            third = await client.read_resource("data://config")
+            assert isinstance(third[0], TextResourceContents)
+            assert third[0].text == "parent resource"
+
+    async def test_prompt(self):
+        parent = self._servers()
+        async with Client(parent) as client:
+            first = await client.get_prompt("greet")
+            assert first.messages[0].content == TextContent(
+                type="text", text="parent prompt"
+            )
+            parent.disable(tags={"p"})
+            second = await client.get_prompt("greet")
+            assert second.messages[0].content == TextContent(
+                type="text", text="child prompt"
+            )
+            parent.enable(tags={"p"})
+            third = await client.get_prompt("greet")
+            assert third.messages[0].content == TextContent(
+                type="text", text="parent prompt"
+            )
+
+
 class TestCachedResultsFollowTheResolvedVersion:
     """A versionless request cached from one version must not be replayed once
     another version answers that request."""

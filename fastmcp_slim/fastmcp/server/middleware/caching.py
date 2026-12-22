@@ -74,9 +74,31 @@ def _is_continuation_leg(context: MiddlewareContext[Any]) -> bool:
 # served only if the same lookup the core path makes, with the same visibility,
 # session transforms and component auth, still resolves to that key. A disabled
 # component, or another version taking over a versionless request, falls
-# through to `call_next`. Without a server there is nothing to resolve, so the
-# entry is served as before.
+# through to `call_next`. A mounted server's component can carry the same `key`
+# as the one it shadows, so the mounted server is part of the producer identity
+# too. Without a server there is nothing to resolve, so the entry is served as
+# before.
 _NO_SERVER_PRODUCER = "__no_server__"
+
+
+def _mounted_server(component: Any) -> Any | None:
+    """Return the mounted server a delegate component forwards to, if any."""
+    while component is not None:
+        server = getattr(component, "_server", None)
+        if server is not None:
+            return server
+        component = getattr(component, "parent_tool", None)
+    return None
+
+
+def _producer_identity(component: Any) -> str | None:
+    """Identity of the component that answered a lookup, or None if it did not."""
+    if component is None:
+        return None
+    server = _mounted_server(component)
+    if server is None:
+        return component.key
+    return f"{component.key}@{id(server)}"
 
 
 async def _tool_producer(
@@ -92,7 +114,7 @@ async def _tool_producer(
     if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
-    return tool.key if tool is not None else None
+    return _producer_identity(tool)
 
 
 async def _resource_producer(
@@ -106,13 +128,13 @@ async def _resource_producer(
     version = _requested_version(context.message.meta)
     resource, exists = await server._lookup_resource(uri, version=version)
     if resource is not None:
-        return resource.key
+        return _producer_identity(resource)
     # A hidden concrete resource shadows templates for its URI, as in
     # `FastMCP.read_resource`.
     if exists:
         return None
     template = await server.get_resource_template(uri, version=version)
-    return template.key if template is not None else None
+    return _producer_identity(template)
 
 
 async def _prompt_producer(
@@ -123,7 +145,7 @@ async def _prompt_producer(
         return _NO_SERVER_PRODUCER
     version = _requested_version(context.message.meta)
     prompt = await fastmcp_ctx.fastmcp.get_prompt(context.message.name, version)
-    return prompt.key if prompt is not None else None
+    return _producer_identity(prompt)
 
 
 def _same_producer(cached: str | None, current: str | None) -> bool:
