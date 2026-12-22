@@ -75,6 +75,9 @@ run at the same time: `std.http.Client` allows that, and
 the program serves streamable HTTP at `/mcp` on port 8000 (or `$PORT`), and
 stdio with `--stdio`.
 
+clients have to speak MCP 2026-07-28. the python clients do by default, and
+the typescript one with `versionNegotiation: { mode: 'auto' }`.
+
 [examples](examples) holds servers that each use more of the library than
 the one before, from a notebook up to sign-in, skills and events.
 
