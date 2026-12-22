@@ -2114,7 +2114,7 @@ class FastMCP(
                 # enforcement lives here rather than in any decorator.
                 security = template.resolve_security(self._resource_security)
                 if security is not None:
-                    failed = security.validate(params)
+                    failed = security.validate(template.security_values(uri, params))
                     if failed is not None:
                         logger.debug(
                             "Rejected resource %r: parameter %r failed "
