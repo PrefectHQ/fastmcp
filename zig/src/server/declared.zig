@@ -10,6 +10,7 @@ const method_mod = @import("../method.zig");
 const middleware = @import("../middleware.zig");
 const options_mod = @import("../options.zig");
 const result = @import("../result.zig");
+const routes = @import("../routes.zig");
 const Skill = @import("../skill.zig").Skill;
 const coerce = options_mod.coerce;
 const Settings = options_mod.Settings;
@@ -183,6 +184,11 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
             for (tool_names) |name| _ = method_mod.Signature(App, name);
             for (prompt_names) |name| _ = method_mod.Signature(App, name);
             if (settings.completion) |name| _ = method_mod.Signature(App, name);
+            for (route_names) |name| {
+                method_mod.checkRoute(App, name);
+                routes.checkPath(coerce(routes.RouteOptions, @field(route_spec, name)).path);
+            }
+            for (resource_names) |name| method_mod.checkUri(App, name, coerce(ResourceOptions, @field(resources, name)).uri);
             if (settings.load_skills) |name| method_mod.checkLoader(App, name);
         }
     };

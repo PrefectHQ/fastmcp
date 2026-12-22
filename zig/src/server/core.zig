@@ -405,7 +405,6 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             pub fn addRoutes(m: *const Mounted, arena: Allocator, out: *std.ArrayList(routes.Route)) Allocator.Error!void {
                 inline for (route_names) |method| {
                     const options = comptime coerce(RouteOptions, @field(route_spec, method));
-                    comptime routes.checkPath(options.path);
                     try out.append(arena, .{ .options = options, .ptr = m.core, .runFn = RouteMethod(method).run });
                 }
                 for (m.core.sources.items) |source| try source.addRoutes(arena, out);
@@ -913,14 +912,13 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 fn run(ptr: *anyopaque, request: *HttpRequest) anyerror!HttpResponse {
                     const core: *Self = @ptrCast(@alignCast(ptr));
-                    if (!@hasDecl(App, method)) @compileError(@typeName(App) ++ " has no pub method " ++ method ++ " for .routes");
                     const f = @field(App, method);
                     var call: std.meta.ArgsTuple(@TypeOf(f)) = undefined;
                     inline for (@typeInfo(@TypeOf(f)).@"fn".param_types, 0..) |P, i| {
                         call[i] = switch (P.?) {
                             *App, *const App => core.app,
                             *HttpRequest => request,
-                            else => @compileError("route " ++ method ++ " takes the app and a *fastmcp.HttpRequest, not " ++ @typeName(P.?)),
+                            else => comptime unreachable,
                         };
                     }
                     return @call(.auto, f, call);

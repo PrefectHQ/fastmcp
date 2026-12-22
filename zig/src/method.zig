@@ -1,12 +1,15 @@
 //! What the app's methods take and return.
 
+const std = @import("std");
 const Context = @import("Context.zig");
+const HttpRequest = @import("routes.zig").HttpRequest;
 const Catalog = @import("catalog.zig").Catalog;
 
 /// What a method of `App` takes and returns.
 pub fn Signature(comptime App: type, comptime method: []const u8) type {
     if (!@hasDecl(App, method)) @compileError(@typeName(App) ++ " has no pub method " ++ method);
     const F = @TypeOf(@field(App, method));
+    if (@typeInfo(F) != .@"fn") @compileError(@typeName(App) ++ "." ++ method ++ " is not a method");
     const info = @typeInfo(F).@"fn";
     var args_type: type = struct {};
     var seen_args = false;
@@ -61,4 +64,45 @@ pub fn checkLoader(comptime App: type, comptime name: []const u8) void {
         if (P != W) break false;
     } else true;
     if (!ok) @compileError(".load_skills " ++ name ++ " must be fn (*App, *fastmcp.Context, *fastmcp.skills.Catalog) !void");
+}
+
+/// Refuses a `.routes` method that could not be called.
+pub fn checkRoute(comptime App: type, comptime name: []const u8) void {
+    if (!@hasDecl(App, name)) @compileError(@typeName(App) ++ " has no pub method " ++ name ++ " for .routes");
+    const F = @TypeOf(@field(App, name));
+    if (@typeInfo(F) != .@"fn") @compileError(@typeName(App) ++ "." ++ name ++ " is not a method");
+    for (@typeInfo(F).@"fn".param_types) |P| {
+        const T = P orelse @compileError("route " ++ name ++ ": generic parameters are not supported");
+        if (T != *App and T != *const App and T != *HttpRequest)
+            @compileError("route " ++ name ++ " takes the app and a *fastmcp.HttpRequest, not " ++ @typeName(T));
+    }
+}
+
+/// Refuses a resource whose URI cannot fill the method's arguments: each
+/// variable is a field, and each field without a default is a variable.
+pub fn checkUri(comptime App: type, comptime method: []const u8, comptime uri: []const u8) void {
+    const info = @typeInfo(Signature(App, method).Args).@"struct";
+    var variables: []const []const u8 = &.{};
+    var rest = uri;
+    while (std.mem.indexOfScalar(u8, rest, '{')) |open| {
+        const close = std.mem.indexOfScalarPos(u8, rest, open, '}') orelse @compileError("resource " ++ method ++ ": " ++ uri ++ " has a { without a }");
+        var names = std.mem.splitScalar(u8, std.mem.trimStart(u8, rest[open + 1 .. close], "+#./;?&"), ',');
+        while (names.next()) |name| {
+            if (std.mem.indexOfAny(u8, name, "*:") != null)
+                @compileError("resource " ++ method ++ ": {" ++ name ++ "} has a modifier, which a URI cannot be matched against");
+            variables = variables ++ &[_][]const u8{name};
+        }
+        rest = rest[close + 1 ..];
+    }
+    for (variables) |variable| {
+        for (info.field_names) |field| {
+            if (std.mem.eql(u8, field, variable)) break;
+        } else @compileError("resource " ++ method ++ ": {" ++ variable ++ "} in " ++ uri ++ " is not a field of its arguments");
+    }
+    for (info.field_names, info.field_types, info.field_attrs) |field, F, attrs| {
+        if (attrs.default_value_ptr != null or @typeInfo(F) == .optional) continue;
+        for (variables) |variable| {
+            if (std.mem.eql(u8, field, variable)) break;
+        } else @compileError("resource " ++ method ++ ": nothing in " ++ uri ++ " gives its argument " ++ field);
+    }
 }

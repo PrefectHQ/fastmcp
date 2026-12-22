@@ -144,4 +144,8 @@ const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "unknown_transform_method", .says = "Hide.changeResources is not a method of a fastmcp.Transform" },
     .{ .file = "state_by_value", .says = "state_by_value.Notebook is taken by value: take *const state_by_value.Notebook, or a caller of the method would supply it" },
     .{ .file = "context_by_value", .says = "the context is taken by value: take *fastmcp.Context" },
+    .{ .file = "unknown_route_method", .says = "App has no pub method helth for .routes" },
+    .{ .file = "uri_variable_without_field", .says = "{title} in library://book/{title} is not a field of its arguments" },
+    .{ .file = "argument_without_uri_variable", .says = "nothing in library://book gives its argument title" },
+    .{ .file = "tools_as_a_list", .says = ".tools is keyed by name, .{ .<name> = .{ ... } }" },
 };

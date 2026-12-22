@@ -93,7 +93,14 @@ pub const Keyed = enum { tools, resources, prompts, skills, extensions, routes, 
 
 /// `given`'s option of that name, or `.{}`.
 pub fn keyed(comptime given: anytype, comptime option: Keyed) if (@hasField(@TypeOf(given), @tagName(option))) @FieldType(@TypeOf(given), @tagName(option)) else @TypeOf(.{}) {
-    return if (@hasField(@TypeOf(given), @tagName(option))) @field(given, @tagName(option)) else .{};
+    if (!@hasField(@TypeOf(given), @tagName(option))) return .{};
+    const value = @field(given, @tagName(option));
+    if (option != .skills and option != .middleware) {
+        const info = @typeInfo(@TypeOf(value));
+        if (info != .@"struct" or (info.@"struct".is_tuple and info.@"struct".field_names.len > 0))
+            @compileError("." ++ @tagName(option) ++ " is keyed by name, .{ .<name> = .{ ... } }");
+    }
+    return value;
 }
 
 /// An anonymous literal as a `T`, its nested ones included.
