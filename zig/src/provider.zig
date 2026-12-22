@@ -26,6 +26,8 @@ pub const Here = struct {
 /// Where a server announces that a list changed: to its own listeners and to
 /// those of every server it is mounted on.
 pub const News = struct {
+    /// Holds `above`.
+    gpa: Allocator,
     /// Null when the server has no listeners of its own.
     hub: ?*mcp.hub.Hub = null,
     mutex: std.Io.Mutex = .init,
@@ -71,6 +73,10 @@ pub const News = struct {
         for (n.above.items) |above| try above.publish(io, change);
     }
 
+    pub fn deinit(n: *News) void {
+        n.above.deinit(n.gpa);
+    }
+
     /// Whether `n` is `other` or mounted somewhere inside it.
     pub fn within(n: *News, io: std.Io, other: *const News) bool {
         if (n == other) return true;
@@ -81,10 +87,10 @@ pub const News = struct {
     }
 
     /// Also tells `above` from now on.
-    pub fn follow(n: *News, io: std.Io, gpa: Allocator, above: *News) Allocator.Error!void {
+    pub fn follow(n: *News, io: std.Io, above: *News) Allocator.Error!void {
         n.mutex.lockUncancelable(io);
         defer n.mutex.unlock(io);
-        if (std.mem.indexOfScalar(*News, n.above.items, above) == null) try n.above.append(gpa, above);
+        if (std.mem.indexOfScalar(*News, n.above.items, above) == null) try n.above.append(n.gpa, above);
     }
 
     pub fn unfollow(n: *News, io: std.Io, above: *News) void {

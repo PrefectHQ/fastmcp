@@ -92,7 +92,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
         /// Holds what is below.
         arena: std.heap.ArenaAllocator,
         io: Io,
-        news: providers.News = .{},
+        news: providers.News,
         here: providers.Here,
         shown: Shown,
         authorizers: [authorizer_names.len]*const middleware.Authorize,
@@ -117,6 +117,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
                 }) else {},
                 .arena = .init(gpa),
                 .io = io,
+                .news = .{ .gpa = gpa },
                 .here = .{ .news = &h.news, .shown = .of(&h.shown), .authorizers = &h.authorizers },
                 .shown = .{ .core = h },
                 .authorizers = undefined,
@@ -164,7 +165,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
 
         fn deinitSelf(h: *Self) void {
             h.visibility.deinit();
-            h.news.above.deinit(h.arena.child_allocator);
+            h.news.deinit();
             h.arena.deinit();
             if (has_skills) h.skills.deinit();
         }
@@ -190,7 +191,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             const layered = try a.create(providers.Layered);
             layered.* = .{ .inner = source, .transforms = layers.items };
             try h.sources.ensureUnusedCapacity(a, 1);
-            if (inner) |news| try news.follow(h.io, h.arena.child_allocator, &h.news);
+            if (inner) |news| try news.follow(h.io, &h.news);
             h.sources.appendAssumeCapacity(if (layers.items.len == 0) source else .of(layered));
             _ = h.news.changes.fetchAdd(1, .release);
         }

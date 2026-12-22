@@ -559,6 +559,22 @@ test "a list change is announced to whoever listens to the server or one it is m
     try testing.expect((try here.next(a, wait)).? == .prompts_list_changed);
 }
 
+test "a server and one it mounts at run time may have different allocators" {
+    const App = struct {
+        const Server = fastmcp.Server(@This(), .{ .name = "app", .version = "0" });
+    };
+    var own: std.heap.DebugAllocator(.{}) = .init;
+    defer testing.expectEqual(.ok, own.deinit()) catch unreachable;
+    var app: App = .{};
+    var kid: App.Server = undefined;
+    try kid.init(testing.io, own.allocator(), &app);
+    defer kid.deinit();
+    var parent: App.Server = undefined;
+    try parent.init(testing.io, testing.allocator, &app);
+    defer parent.deinit();
+    try parent.mount(&kid, .{});
+}
+
 test "transforms: a version range, then a namespace over the whole server" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
