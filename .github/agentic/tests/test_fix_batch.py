@@ -7,8 +7,11 @@ from flows.fix_batch import (
     POLICY,
     FixBatchConfig,
     changes_requested,
+    check_together,
     ci_problem,
-    judged_items,
+    collect,
+    finished_items,
+    item_record,
     message,
     not_ready,
     out_of_scope,
@@ -198,9 +201,56 @@ def test_one_rejected_review_does_not_cost_the_others(monkeypatch):
         ],
     }
     monkeypatch.setattr(fix_batch, "own_run", lambda: run)
-    monkeypatch.setattr("flows.runtime.api", lambda method, path: {"path": path})
-    assert list(judged_items(None, [CANDIDATE])) == [1]
-    assert judged_items(None, []) == {}
+    monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
+    assert list(finished_items(None, [CANDIDATE], "judge", "result")) == [1]
+    assert finished_items(None, [], "judge", "result") == {}
+
+
+def test_one_crashed_test_run_does_not_cost_the_others(monkeypatch):
+    items = [
+        {"key": "1", "status": "completed", "activation_id": "x"},
+        {"key": "2", "status": "crashed", "activation_id": "y"},
+    ]
+    run = {
+        "snapshot": {"flow_run_id": "run"},
+        "nodes": [{"node": "prove", "items": items}],
+    }
+    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
+    monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
+    proofs = collect([CANDIDATE, {**CANDIDATE, "number": 2}])["proofs"]
+    assert proofs["1"]["ok"] and not proofs["2"]["ok"]
+    assert proofs["2"]["broke"]
+
+
+def test_a_broken_run_is_tried_again_the_next_day():
+    now = datetime.now(UTC)
+    record = item_record(CANDIDATE, "unproven", "no bug shown")
+    assert reusable(record, CANDIDATE["head_sha"], now)
+    assert not reusable({**record, "broke": True}, CANDIDATE["head_sha"], now)
+
+
+def test_a_batch_with_typescript_fixes_runs_typescript_checks(monkeypatch, tmp_path):
+    commands = []
+
+    def execute(command, directory, *_args, **_kwargs):
+        commands.append((" ".join(command), directory))
+        return {"returncode": 0, "timed_out": False, "output_tail": "ok"}
+
+    monkeypatch.setattr("flows.verification.execute", execute)
+    (tmp_path / "node_modules").mkdir()
+    checks = check_together(
+        tmp_path, ["tests/server/test_a.py", "ts/tests/server/a.test.ts"], {}, {}
+    )
+    assert [c["name"] for c in checks if c["name"].startswith("TypeScript")] == [
+        "TypeScript setup",
+        "TypeScript types",
+        "TypeScript tests",
+    ]
+    ran = "npx --no-install vitest run --maxWorkers=2 tests/server"
+    assert commands[-1] == (ran, tmp_path / "ts")
+    commands.clear()
+    check_together(tmp_path, ["tests/server/test_a.py"], {}, {})
+    assert not any(directory == tmp_path / "ts" for _, directory in commands)
 
 
 def outcome(**changes) -> dict:

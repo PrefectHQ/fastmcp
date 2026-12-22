@@ -233,10 +233,10 @@
                 "text": "The who field names a specific piece of code or setup that hits the problem, or says plainly that nobody hits it in supported use. A general phrase such as 'users of this feature' does not meet this."
               },
               "contract_is_sourced": {
-                "text": "The contract field names where the promise comes from (a docs page, a docstring, a protocol section, or an earlier merged change), or says that no promise was found."
+                "text": "The text of the contract field cites a source by name, such as a docs page, a docstring, a protocol section or an earlier change, or states that no promise was found. Judge only whether the text does this, not whether the source is right."
               },
               "attack_is_specific": {
-                "text": "The attacked field names at least one specific attempt to show that the change is wrong or unwanted, and what that attempt showed."
+                "text": "The text of the attacked field states at least one concrete argument or check against the change, and its result. Judge only whether the text does this, not whether the result is true."
               },
               "probe_is_user_visible": {
                 "text": "The probe field is a test that asserts a result a FastMCP user would see, or it is empty and probe_note says why there is none."
@@ -389,10 +389,10 @@
           }
         }
       },
-      "compose": {
+      "collect": {
         "kind": "CodeNode",
-        "label": "Test them together",
-        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.fix_batch.compose from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    composed: dict\n\n\ndef main(work: list, sorted: dict, proven: dict | None = None) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.fix_batch\")\n    return module.compose(work=work, sorted=sorted, proven=proven)\n",
+        "label": "Gather the proofs",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.fix_batch.collect from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    proofs: dict\n\n\ndef main(work: list, proven: dict | None = None) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.fix_batch\")\n    return module.collect(work=work, proven=proven)\n",
         "inputs": {
           "work": {
             "schema": {
@@ -400,11 +400,6 @@
               "items": {
                 "type": "object"
               }
-            }
-          },
-          "sorted": {
-            "schema": {
-              "type": "object"
             }
           },
           "proven": {
@@ -418,75 +413,7 @@
           }
         },
         "outputs": {
-          "composed": {
-            "schema": {
-              "type": "object"
-            }
-          }
-        },
-        "runtime": {
-          "env": {},
-          "timeout_seconds": 5400
-        },
-        "orchestration": {
-          "output_selection": "exactly_one",
-          "evaluate_when": "all_reachable_terminal",
-          "on_failure": {
-            "retry": {
-              "max_attempts": 1
-            }
-          },
-          "limits": {
-            "max_activations": 1,
-            "max_concurrent": 1
-          },
-          "on_upstream": {
-            "failed": "allow",
-            "crashed": "allow",
-            "timed_out": "allow"
-          }
-        }
-      },
-      "deliver": {
-        "kind": "CodeNode",
-        "label": "Post the batch",
-        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.fix_batch.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(work: list, sorted: dict, composed: dict, announce: bool, proven: dict | None = None) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.fix_batch\")\n    return module.deliver(work=work, sorted=sorted, composed=composed, announce=announce, proven=proven)\n",
-        "inputs": {
-          "work": {
-            "schema": {
-              "type": "array",
-              "items": {
-                "type": "object"
-              }
-            }
-          },
-          "sorted": {
-            "schema": {
-              "type": "object"
-            }
-          },
-          "composed": {
-            "schema": {
-              "type": "object"
-            }
-          },
-          "announce": {
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          "proven": {
-            "schema": {
-              "type": "object"
-            },
-            "expects": {
-              "cardinality": "zero_or_one",
-              "shape": "value"
-            }
-          }
-        },
-        "outputs": {
-          "delivery": {
+          "proofs": {
             "schema": {
               "type": "object"
             }
@@ -519,6 +446,121 @@
             "failed": "allow",
             "crashed": "allow",
             "timed_out": "allow"
+          }
+        }
+      },
+      "compose": {
+        "kind": "CodeNode",
+        "label": "Test them together",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.fix_batch.compose from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    composed: dict\n\n\ndef main(work: list, sorted: dict, proofs: dict) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.fix_batch\")\n    return module.compose(work=work, sorted=sorted, proofs=proofs)\n",
+        "inputs": {
+          "work": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "sorted": {
+            "schema": {
+              "type": "object"
+            }
+          },
+          "proofs": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "outputs": {
+          "composed": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {},
+          "timeout_seconds": 7200
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
+          }
+        }
+      },
+      "deliver": {
+        "kind": "CodeNode",
+        "label": "Post the batch",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\"]\n# ///\n\"\"\"Runs flows.fix_batch.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(work: list, sorted: dict, composed: dict, proofs: dict, announce: bool) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.fix_batch\")\n    return module.deliver(work=work, sorted=sorted, composed=composed, proofs=proofs, announce=announce)\n",
+        "inputs": {
+          "work": {
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          },
+          "sorted": {
+            "schema": {
+              "type": "object"
+            }
+          },
+          "composed": {
+            "schema": {
+              "type": "object"
+            }
+          },
+          "proofs": {
+            "schema": {
+              "type": "object"
+            }
+          },
+          "announce": {
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        },
+        "outputs": {
+          "delivery": {
+            "schema": {
+              "type": "object"
+            }
+          }
+        },
+        "runtime": {
+          "env": {
+            "PREFECT_API_URL": "__PREFECT_API_URL__",
+            "PREFECT_API_KEY": {
+              "$ref": {
+                "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
+              }
+            }
+          },
+          "timeout_seconds": 300
+        },
+        "orchestration": {
+          "output_selection": "exactly_one",
+          "evaluate_when": "all_required_inputs_produced",
+          "on_failure": {
+            "retry": {
+              "max_attempts": 1
+            }
+          },
+          "limits": {
+            "max_activations": 1,
+            "max_concurrent": 1
           }
         }
       }
@@ -643,15 +685,39 @@
         }
       },
       {
-        "id": "compose.proven",
+        "id": "collect.work",
+        "from": {
+          "type": "node_output",
+          "node": "sort",
+          "output": "work"
+        },
+        "to": {
+          "node": "collect",
+          "input": "work"
+        }
+      },
+      {
+        "id": "collect.proven",
         "from": {
           "type": "node_output",
           "node": "prove",
           "output": "proven"
         },
         "to": {
-          "node": "compose",
+          "node": "collect",
           "input": "proven"
+        }
+      },
+      {
+        "id": "compose.proofs",
+        "from": {
+          "type": "node_output",
+          "node": "collect",
+          "output": "proofs"
+        },
+        "to": {
+          "node": "compose",
+          "input": "proofs"
         }
       },
       {
@@ -702,15 +768,15 @@
         }
       },
       {
-        "id": "deliver.proven",
+        "id": "deliver.proofs",
         "from": {
           "type": "node_output",
-          "node": "prove",
-          "output": "proven"
+          "node": "collect",
+          "output": "proofs"
         },
         "to": {
           "node": "deliver",
-          "input": "proven"
+          "input": "proofs"
         }
       }
     ],

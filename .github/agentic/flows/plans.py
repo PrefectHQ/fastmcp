@@ -526,11 +526,13 @@ EXPECTATIONS = {
         "who_is_concrete": "The who field names a specific piece of code or setup that "
         "hits the problem, or says plainly that nobody hits it in supported use. A "
         "general phrase such as 'users of this feature' does not meet this.",
-        "contract_is_sourced": "The contract field names where the promise comes from (a "
-        "docs page, a docstring, a protocol section, or an earlier merged change), or "
-        "says that no promise was found.",
-        "attack_is_specific": "The attacked field names at least one specific attempt to "
-        "show that the change is wrong or unwanted, and what that attempt showed.",
+        "contract_is_sourced": "The text of the contract field cites a source by name, "
+        "such as a docs page, a docstring, a protocol section or an earlier change, or "
+        "states that no promise was found. Judge only whether the text does this, not "
+        "whether the source is right.",
+        "attack_is_specific": "The text of the attacked field states at least one "
+        "concrete argument or check against the change, and its result. Judge only "
+        "whether the text does this, not whether the result is true.",
         "probe_is_user_visible": "The probe field is a test that asserts a result a "
         "FastMCP user would see, or it is empty and probe_note says why there is none.",
     },
@@ -1644,7 +1646,7 @@ def fix_batch_plan(settings: dict) -> dict:
     gather (code) picks the ready library fixes; judge (agent, one run per PR) decides
     whether we want each one and writes a test of it; sort (code) keeps what it would
     ship; prove (code, one run per PR, no credentials) runs those tests on main and on
-    the PR; compose (code, no credentials) merges the proven ones and tests them as
+    the PR; collect (code) gathers the proofs; compose (code, no credentials) merges the proven ones and tests them as
     one; deliver (code) keeps the verdicts and posts the batch.
 
     One PR's failure must not cost the others their place, so the steps after a mapped
@@ -1706,15 +1708,23 @@ def fix_batch_plan(settings: dict) -> dict:
             orchestration={**whatever_happened, "output_selection": "one_or_more"},
         ),
         "prove": prove,
+        "collect": code_node(
+            "Gather the proofs",
+            "flows.fix_batch:collect",
+            {"work": items, "proven": OBJECT},
+            {"proofs": OBJECT},
+            settings,
+            300,
+            optional=("proven",),
+            orchestration=whatever_happened,
+        ),
         "compose": code_node(
             "Test them together",
             "flows.fix_batch:compose",
-            {"work": items, "sorted": OBJECT, "proven": OBJECT},
+            {"work": items, "sorted": OBJECT, "proofs": OBJECT},
             {"composed": OBJECT},
             None,
-            5400,
-            optional=("proven",),
-            orchestration=whatever_happened,
+            7200,
         ),
         "deliver": code_node(
             "Post the batch",
@@ -1723,14 +1733,12 @@ def fix_batch_plan(settings: dict) -> dict:
                 "work": items,
                 "sorted": OBJECT,
                 "composed": OBJECT,
+                "proofs": OBJECT,
                 "announce": inputs["announce"],
-                "proven": OBJECT,
             },
             {"delivery": OBJECT},
             settings,
             300,
-            optional=("proven",),
-            orchestration=whatever_happened,
         ),
     }
 
@@ -1751,12 +1759,14 @@ def fix_batch_plan(settings: dict) -> dict:
         edge(output("sort", "work"), "prove", "item"),
         edge(output("sort", "work"), "compose", "work"),
         edge(output("sort", "sorted"), "compose", "sorted"),
-        edge(output("prove", "proven"), "compose", "proven"),
+        edge(output("sort", "work"), "collect", "work"),
+        edge(output("prove", "proven"), "collect", "proven"),
+        edge(output("collect", "proofs"), "compose", "proofs"),
         edge(output("sort", "work"), "deliver", "work"),
         edge(output("sort", "sorted"), "deliver", "sorted"),
         edge(output("compose", "composed"), "deliver", "composed"),
         edge(given("announce"), "deliver", "announce"),
-        edge(output("prove", "proven"), "deliver", "proven"),
+        edge(output("collect", "proofs"), "deliver", "proofs"),
     ]
     return {
         "schema_version": "0.5",

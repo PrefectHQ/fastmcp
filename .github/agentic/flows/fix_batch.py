@@ -1,6 +1,7 @@
 """The daily fix batch, a scheduled plan that prepares library fixes for one yes.
 
-    gather -> judge (agent, once per PR) -> sort -> prove (once per PR) -> compose -> deliver
+    gather -> judge (agent, once per PR) -> sort -> prove (once per PR)
+        -> collect -> compose -> deliver
 
 The plan is built in `plans.py`; every step here is one of its code nodes. Nothing
 in it merges, comments on or labels a PR.
@@ -169,8 +170,10 @@ def not_ready(
 
 
 def reusable(record: dict | None, head: str, now: datetime) -> bool:
+    """Whether an earlier verdict still stands. One whose run broke never does."""
     return bool(
         record
+        and not record.get("broke")
         and record.get("head_sha") == head
         and record.get("policy") == POLICY
         and datetime.fromisoformat(record["at"]) > now - REVISIT
@@ -274,20 +277,22 @@ def own_run() -> dict:
     return api("GET", f"/flow_runs/{running[0]['id']}/execution-plan")
 
 
-def judged_items(judged: dict | None, candidates: list[dict]) -> dict[int, dict]:
-    """Each PR's verdict. When Cloud rejects one PR's verdict the mapped node fails
-    as a whole and hands on nothing, so read the ones it accepted one by one."""
+def finished_items(
+    results: dict | None, items: list[dict], step: str, output: str
+) -> dict[int, dict]:
+    """What a mapped step returned for each PR. When one PR's item fails, the step
+    fails as a whole and hands on nothing, so read the finished ones one by one."""
     from flows.runtime import api
 
-    if judged is not None:
-        return {int(key): value for key, value in judged.items()}
-    if not candidates:
+    if results is not None:
+        return {int(key): value for key, value in results.items()}
+    if not items:
         return {}
     run = own_run()
-    (node,) = [n for n in run["nodes"] if n["node"] == "judge"]
+    (node,) = [n for n in run["nodes"] if n["node"] == step]
     path = f"/flow_runs/{run['snapshot']['flow_run_id']}/execution-plan/activations"
     return {
-        int(item["key"]): api("GET", f"{path}/{item['activation_id']}/outputs/result")
+        int(item["key"]): api("GET", f"{path}/{item['activation_id']}/outputs/{output}")
         for item in node.get("items") or []
         if item["status"] == "completed"
     }
@@ -313,7 +318,7 @@ def sort_verdicts(
         number = candidate["number"]
         if number not in results:
             why = "its review didn't pass Prefect Cloud's checks or didn't finish"
-            stripped.append(item_record(candidate, "unproven", why))
+            stripped.append(item_record(candidate, "unproven", why, broke=True))
             continue
         try:
             verdict = FixVerdict.model_validate(results[number])
@@ -341,7 +346,9 @@ def sort(candidates: list, pool: dict, judged: dict | None = None) -> dict:
 
     A PR an earlier batch proved, at the same commit, only needs composing again.
     """
-    work, stripped = sort_verdicts(candidates, judged_items(judged, candidates))
+    work, stripped = sort_verdicts(
+        candidates, finished_items(judged, candidates, "judge", "result")
+    )
     return {"work": work, "sorted": {**pool, "stripped": stripped}}
 
 
@@ -430,7 +437,7 @@ def prove(item: dict) -> dict:
         }
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         proven, why = False, f"the test run broke: {type(error).__name__}"
-        detail = {"problem": str(error)[-2000:]}
+        detail = {"problem": str(error)[-2000:], "broke": True}
     return {"proven": {"number": number, "ok": proven, "why": why, **detail}}
 
 
@@ -445,23 +452,67 @@ def problem(outcome: dict) -> str:
     return ""
 
 
+def collect(work: list, proven: dict | None = None) -> dict:
+    """Every PR's proof. `compose` has no credentials to look up a finished one itself."""
+    found = finished_items(proven, work, "prove", "proven")
+    crashed = {"ok": False, "why": "the test run crashed", "broke": True}
+    return {
+        "proofs": {
+            str(item["number"]): found.get(item["number"])
+            or {"number": item["number"], **crashed}
+            for item in work
+        }
+    }
+
+
 # --- compose --------------------------------------------------------------------
 
 
-def checked_runs(tests: Iterable[str]) -> list[tuple[str, list[str]]]:
-    """The commands the merged batch has to pass, each with what it checks."""
+def check_together(
+    repo: Path, tests: Iterable[str], probes: dict[str, str], env: dict[str, str]
+) -> list[dict]:
+    """Install, type-check and test the merged batch, per language it touches.
+
+    CI linted each PR, and lint problems don't come from combining them. The probes
+    are written after the type check, which only the PRs have to pass.
+    """
+    from flows.verification import RUNNERS, execute
+
+    by_language: dict[str, list[str]] = {"python": []}
+    for test in sorted({*tests, *probes}):
+        if language := language_of_test_file(test):
+            by_language.setdefault(language, []).append(test)
+    checks: list[dict] = []
+
+    def check(name: str, ran: dict) -> bool:
+        ok = not ran["returncode"] and not ran.get("timed_out")
+        tail = ran["output_tail"].strip()
+        output = tail.splitlines()[-1:] if ok else tail[-4000:]
+        checks.append({"name": name, "ok": ok, "output": output})
+        return ok
+
     uv = ["uv", "run", "--no-sync"]
-    runs = [
-        ("lint", [*uv, "ruff", "check", "fastmcp_slim", "tests"]),
-        ("types", [*uv, "ty", "check"]),
-    ]
-    if python := sorted(t for t in tests if language_of_test_file(t) == "python"):
-        folders = sorted({str(Path(t).parent) for t in python})
-        runs.append(("tests", [*uv, "pytest", "-q", "-n", "2", *folders]))
-    return runs
+    if check("Python setup", RUNNERS["python"].setup(repo, env)):
+        check("Python types", execute([*uv, "ty", "check"], repo, env, 900, None))
+        for path, source in probes.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(source)
+        if folders := sorted({str(Path(t).parent) for t in by_language["python"]}):
+            pytest = [*uv, "pytest", "-q", "-n", "2", *folders]
+            check("Python tests", execute(pytest, repo, env, 1500, None))
+    if (typescript := by_language.get("ts")) and check(
+        "TypeScript setup", RUNNERS["ts"].setup(repo, env)
+    ):
+        ts = repo / "ts"
+        types = ["npm", "run", "typecheck"]
+        check("TypeScript types", execute(types, ts, env, 600, None))
+        folders = sorted({str(Path(t).parent.relative_to("ts")) for t in typescript})
+        vitest = ["npx", "--no-install", "vitest", "run", "--maxWorkers=2", *folders]
+        check("TypeScript tests", execute(vitest, ts, env, 1500, None))
+    return checks
 
 
-def compose(work: list, sorted: dict, proven: dict | None = None) -> dict:
+def compose(work: list, sorted: dict, proofs: dict) -> dict:
     """Merge every proven PR onto main, oldest first, and test the result as one.
 
     Contributor code runs here, so this step gets no credentials.
@@ -469,11 +520,10 @@ def compose(work: list, sorted: dict, proven: dict | None = None) -> dict:
     from flows.item import install_git
     from flows.verification import environment, execute, git, install_tools
 
-    results = proven or {}
     ready = [
-        {**i, "tests": results[str(i["number"])]["tests"]}
+        {**i, "tests": proofs[str(i["number"])]["tests"]}
         for i in work
-        if (results.get(str(i["number"])) or {}).get("ok")
+        if proofs[str(i["number"])]["ok"]
     ]
     # Proven at this commit by an earlier batch and not merged yet.
     ready += [k for k in sorted["kept"] if k["status"] == "ready"]
@@ -525,29 +575,14 @@ def compose(work: list, sorted: dict, proven: dict | None = None) -> dict:
                 conflicts.append(item["number"])
                 continue
             merged.append(item["number"])
-            if probe := item["verdict"]["probe"]:
-                target = repo / probe_path(item["number"])
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(probe)
         chosen = [i for i in ready if i["number"] in merged]
         tests = {t for i in chosen for t in i["tests"]}
-        tests |= {probe_path(i["number"]) for i in chosen if i["verdict"]["probe"]}
-        setup = execute(["uv", "sync", "--frozen"], repo, env, 600, None)
-        checks = [{"name": "setup", "ok": not setup["returncode"]}]
-        if setup["returncode"]:
-            checks[0]["output"] = setup["output_tail"][-3000:]
-        else:
-            for name, command in checked_runs(tests):
-                ran = execute(command, repo, env, 1500, None)
-                ok = not ran["returncode"] and not ran["timed_out"]
-                tail = ran["output_tail"].strip()
-                checks.append(
-                    {
-                        "name": name,
-                        "ok": ok,
-                        "output": tail.splitlines()[-1:] if ok else tail[-4000:],
-                    }
-                )
+        probes = {
+            probe_path(i["number"]): i["verdict"]["probe"]
+            for i in chosen
+            if i["verdict"]["probe"]
+        }
+        checks = check_together(repo, tests, probes, env)
     return {
         "composed": {
             "merged": merged,
@@ -562,15 +597,12 @@ def compose(work: list, sorted: dict, proven: dict | None = None) -> dict:
 
 
 def settle(
-    work: list[dict], sorted_: dict, proven: dict, composed: dict
+    work: list[dict], sorted_: dict, proofs: dict, composed: dict
 ) -> tuple[list[dict], list[dict]]:
     """(records to keep, items in the batch)."""
     records = list(sorted_["stripped"])
     for item in work:
-        shown: dict = proven.get(str(item["number"])) or {
-            "ok": False,
-            "why": "its tests never ran",
-        }
+        shown = proofs[str(item["number"])]
         records.append(
             item_record(
                 item,
@@ -579,6 +611,7 @@ def settle(
                 verdict=item["verdict"],
                 tests=shown.get("tests") or [],
                 proof=shown,
+                broke=bool(shown.get("broke")),
             )
         )
     everything = [*sorted_["kept"], *records]
@@ -600,7 +633,7 @@ def report(batch: list[dict], others: list[dict], sorted_: dict, composed: dict)
     elif good:
         lines.append(
             f"Ready to merge: {len(batch)}. Merged together onto main at "
-            f"`{sorted_['main_sha'][:9]}`, they pass lint, types and their tests."
+            f"`{sorted_['main_sha'][:9]}`, they pass the type check and their tests."
         )
     else:
         failed = ", ".join(c["name"] for c in composed["checks"] if not c["ok"])
@@ -695,7 +728,7 @@ def latest_items() -> dict[int, dict]:
 
 
 def deliver(
-    work: list, sorted: dict, composed: dict, announce: bool, proven: dict | None = None
+    work: list, sorted: dict, composed: dict, proofs: dict, announce: bool
 ) -> dict:
     """Keep every verdict, write the batch, and post it when `announce` is on.
 
@@ -706,7 +739,7 @@ def deliver(
 
     from flows.digest import post
 
-    records, batch = settle(work, sorted, proven or {}, composed)
+    records, batch = settle(work, sorted, proofs, composed)
     shipped = {r["number"] for r in batch} | {*composed["conflicts"]}
     others = [r for r in [*sorted["kept"], *records] if r["number"] not in shipped]
     with get_client(sync_client=True) as client:
