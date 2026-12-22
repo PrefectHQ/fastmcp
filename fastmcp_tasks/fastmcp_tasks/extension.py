@@ -53,7 +53,7 @@ from fastmcp.tools.base import Tool, ToolResult
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID
 from fastmcp.utilities.versions import VersionSpec
-from fastmcp_tasks.components import colliding_components
+from fastmcp_tasks.components import colliding_components, registered_components
 from fastmcp_tasks.creation import create_task
 from fastmcp_tasks.dependencies import _current_docket
 from fastmcp_tasks.handlers import tasks_cancel, tasks_get, tasks_update
@@ -370,6 +370,10 @@ async def _submit_through_mounts(
     with the mapped arguments, and the task is created for the transformed tool
     with the arguments it received: the worker applies the same mapping when it
     runs the task.
+
+    A tool built with `Tool.from_tool()` around a mounted tool is different: the
+    worker runs that wrapper itself, which calls the mounted server and its
+    middleware. Such a level isn't gated here, or its middleware would run twice.
     """
     import mcp_types
 
@@ -378,10 +382,13 @@ async def _submit_through_mounts(
     from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
     from fastmcp.tools.tool_transform import TransformedTool
 
+    worker_mount = _wrapped_mount(_registered_component(tool, context))
+
     async def descend(
         current: Any, arguments: dict[str, Any] | None, *, gate_only: bool
     ) -> Any:
-        if isinstance(current, TransformedTool) and _reaches_mount(current):
+        mounted = _wrapped_mount(current)
+        if mounted is not None and not _same_mounted_tool(mounted, worker_mount):
             outcome = await _run_transform_gate(current, arguments)
             if gate_only or outcome is not _GATE_PASSED:
                 # A mount level that answered the call itself (a refusal or a
@@ -470,16 +477,32 @@ async def _submit_through_mounts(
 _GATE_PASSED: Any = object()
 
 
-def _reaches_mount(transformed: Any) -> bool:
-    """Whether a transformed tool's parent chain runs through a mounted server."""
+def _wrapped_mount(tool: Any) -> Any:
+    """The mounted tool a transformed tool calls, or None if it calls none."""
     from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
+    from fastmcp.tools.tool_transform import TransformedTool
 
-    current = transformed
-    while current is not None:
-        if isinstance(current, FastMCPProviderTool):
-            return True
-        current = getattr(current, "parent_tool", None)
-    return False
+    if not isinstance(tool, TransformedTool):
+        return None
+    current: Any = tool
+    while isinstance(current, TransformedTool):
+        current = current.parent_tool
+    return current if isinstance(current, FastMCPProviderTool) else None
+
+
+def _same_mounted_tool(a: Any, b: Any) -> bool:
+    return (
+        b is not None
+        and a._server is b._server
+        and a._original_name == b._original_name
+        and a.version == b.version
+    )
+
+
+def _registered_component(tool: Any, context: Context) -> Any:
+    """The component the worker runs for `tool`, or None if it isn't registered."""
+    docket = context.fastmcp._docket or _current_docket.get()
+    return registered_components(docket).get(tool.key) if docket is not None else None
 
 
 class _SubmissionGate(Tool):

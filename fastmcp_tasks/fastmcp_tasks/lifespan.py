@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from redis.credentials import CredentialProvider
 
     from fastmcp.server.server import FastMCP
-    from fastmcp.utilities.components import FastMCPComponent
     from fastmcp_tasks.settings import DocketSettings
 
 logger = get_logger(__name__)
@@ -51,6 +50,7 @@ async def docket_lifespan(
     from fastmcp_tasks.components import (
         colliding_components,
         register_component_with_docket,
+        registered_components,
     )
     from fastmcp_tasks.context import restore_task_snapshot
     from fastmcp_tasks.dependencies import (
@@ -85,7 +85,7 @@ async def docket_lifespan(
         credential_provider=credential_provider,
     ) as docket:
         server._docket = docket
-        registered: dict[str, FastMCPComponent] = {}
+        registered = registered_components(docket)
         for component in task_components:
             # Two components can share a key (two mounts without namespaces
             # that expose the same tool name). Docket keeps one function per

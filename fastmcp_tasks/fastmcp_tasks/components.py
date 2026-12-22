@@ -53,7 +53,15 @@ if TYPE_CHECKING:
     from docket.execution import Execution
 
 
+_registered: WeakKeyDictionary[Docket, dict[str, FastMCPComponent]] = (
+    WeakKeyDictionary()
+)
 _colliding: WeakKeyDictionary[Docket, dict[str, FastMCPComponent]] = WeakKeyDictionary()
+
+
+def registered_components(docket: Docket) -> dict[str, FastMCPComponent]:
+    """The component a worker runs for each key."""
+    return _registered.setdefault(docket, {})
 
 
 def colliding_components(docket: Docket) -> dict[str, FastMCPComponent]:

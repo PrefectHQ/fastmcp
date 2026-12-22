@@ -37,8 +37,13 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.server.providers.proxy import ClientFactoryT, ProxyTool
 from fastmcp.server.transforms import ToolTransform
+from fastmcp.tools import Tool
 from fastmcp.tools.base import ToolResult
-from fastmcp.tools.tool_transform import ArgTransformConfig, ToolTransformConfig
+from fastmcp.tools.tool_transform import (
+    ArgTransform,
+    ArgTransformConfig,
+    ToolTransformConfig,
+)
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 from tests.tasks.task_helpers import (
@@ -876,6 +881,90 @@ class TestMiddlewareWithMountedTasks:
         assert final.result is not None
         assert final.result["structuredContent"]["result"] == 42
         assert seen == [{"x": 21}]
+
+    @pytest.mark.parametrize("nested", [False, True])
+    async def test_wrapped_mounted_tool_runs_each_middleware_and_factory_once(
+        self, nested: bool
+    ):
+        """The worker runs a `Tool.from_tool()` wrapper, which calls the mount itself."""
+        seen: list[tuple[str, dict]] = []
+        ids = iter(range(10))
+
+        class Record(Middleware):
+            def __init__(self, server: str):
+                self.server = server
+
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                seen.append((self.server, dict(context.message.arguments or {})))
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[Record("child")])
+
+        @child.tool(task=True)
+        async def save(x: int, request_id: int) -> int:
+            return request_id
+
+        middle = FastMCP("Middle", middleware=[Record("middle")])
+        middle.mount(child, namespace="c")
+        wrapped = await middle.get_tool("c_save")
+        assert wrapped is not None
+        middle.add_tool(
+            Tool.from_tool(
+                wrapped,
+                name="wrapped",
+                transform_args={
+                    "request_id": ArgTransform(
+                        hide=True, default_factory=lambda: next(ids)
+                    )
+                },
+            )
+        )
+        root = middle
+        if nested:
+            root = FastMCP("Root")
+            root.mount(middle, tool_names={"wrapped": "renamed"})
+        root.add_extension(TasksExtension())
+        name = "renamed" if nested else "wrapped"
+
+        async with running_task_server(root):
+            final = await wait_for_task(
+                root, (await submit_task(root, name, {"x": 1})).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == 0
+        assert seen == [
+            ("middle", {"x": 1}),
+            ("child", {"x": 1, "request_id": 0}),
+        ]
+
+    async def test_wrapped_mounted_tool_is_still_gated_by_child_auth(self):
+        ran: list[int] = []
+        child = FastMCP(
+            "Child", middleware=[AuthMiddleware(auth=require_scopes("admin"))]
+        )
+
+        @child.tool(task=True)
+        async def admin_op(x: int) -> None:
+            ran.append(x)
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+        wrapped = await parent.get_tool("c_admin_op")
+        assert wrapped is not None
+        parent.add_tool(Tool.from_tool(wrapped, name="wrapped"))
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "wrapped", {"x": 1})).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["isError"] is True
+        assert ran == []
 
     @pytest.mark.parametrize("mask", [True, False])
     async def test_transformed_task_masks_errors_as_its_own_server_does(
