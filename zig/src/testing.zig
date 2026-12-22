@@ -74,14 +74,7 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
         /// `tools/call` with `arguments` given as any serializable value.
         /// The result is allocated in `arena`.
         pub fn call(self: *Self, arena: Allocator, name: []const u8, arguments: anytype) !mcp.client.Response {
-            const A = @TypeOf(arguments);
-            // `.{}` is an empty tuple, which would serialize as `[]`.
-            const empty = @typeInfo(A) == .@"struct" and @typeInfo(A).@"struct".field_names.len == 0;
-            const value: json.Value = if (empty) .{ .object = .empty } else value: {
-                const bytes = try json.Stringify.valueAlloc(arena, arguments, .{});
-                break :value try json.parseFromSliceLeaky(json.Value, arena, bytes, .{});
-            };
-            return self.client.callTool(arena, name, value);
+            return self.client.callTool(arena, name, try argumentsValue(arena, arguments));
         }
 
         /// The first text content of a successful, non-error tool result.
@@ -161,6 +154,89 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
             if (content != .object) return error.NoText;
             const text = content.object.get("text") orelse return error.NoText;
             return if (text == .string) text.string else error.NoText;
+        }
+    };
+}
+
+/// A server on a loopback port, for what only HTTP carries: bearer tokens,
+/// headers and routes beside `/mcp`. Each call is a client of its own, so
+/// one test can be several callers.
+///
+/// ```zig
+/// var h: fastmcp.testing.Http(Server) = undefined;
+/// try h.start(io, gpa, &app, tokens.verifier());
+/// defer h.stop();
+/// const text = try h.callText(arena, "alice-token", "add", .{ .a = 1, .b = 2 });
+/// ```
+pub fn Http(comptime S: type) type {
+    return struct {
+        const Self = @This();
+
+        server: S,
+        listener: Io.net.Server,
+        serving: Io.Future(Io.Cancelable!void),
+        io: Io,
+        gpa: Allocator,
+        router: @import("routes.zig").Router,
+        router_arena: std.heap.ArenaAllocator,
+        url_buffer: [64]u8,
+        /// `http://127.0.0.1:<port>/mcp`.
+        url: []const u8,
+
+        /// Initializes in place; `self` must not move until `stop`. Asks for
+        /// a token that `verifier` accepts, when given one.
+        pub fn start(self: *Self, io: Io, gpa: Allocator, app: anytype, verifier: ?mcp.resource_server.Verifier) !void {
+            self.io = io;
+            self.gpa = gpa;
+            try self.server.init(io, gpa, app);
+            errdefer self.server.deinit();
+            const address = try Io.net.IpAddress.parse("127.0.0.1", 0);
+            self.listener = try address.listen(io, .{ .reuse_address = true });
+            errdefer self.listener.deinit(io);
+            self.url = std.fmt.bufPrint(&self.url_buffer, "http://127.0.0.1:{d}/mcp", .{self.listener.socket.address.getPort()}) catch unreachable;
+            self.router_arena = .init(gpa);
+            errdefer self.router_arena.deinit();
+            self.router = try self.server.router(self.router_arena.allocator(), "/mcp", null);
+            const options: mcp.http.Options = .{
+                .fallback = self.router.route(),
+                .auth = if (verifier) |v| .{ .verifier = v, .resource = self.url } else null,
+            };
+            self.serving = try io.concurrent(serve, .{ &self.server.mcp, io, gpa, &self.listener, options });
+        }
+
+        fn serve(server: *S.Mcp, io: Io, gpa: Allocator, listener: *Io.net.Server, options: mcp.http.Options) Io.Cancelable!void {
+            return mcp.http.serveListener(server, io, gpa, listener, options);
+        }
+
+        pub fn stop(self: *Self) void {
+            self.serving.cancel(self.io) catch {};
+            self.listener.deinit(self.io);
+            self.router_arena.deinit();
+            self.server.deinit();
+        }
+
+        /// Calls a tool as the holder of `token` (none when null), from a
+        /// client that connects for this call only.
+        pub fn call(self: *Self, arena: Allocator, token: ?[]const u8, name: []const u8, arguments: anytype) !mcp.client.Response {
+            const NoInput = struct {};
+            var no_input: NoInput = .{};
+            const headers: []const std.http.Header = if (token) |t| &.{.{ .name = "authorization", .value = try std.mem.concat(arena, u8, &.{ "Bearer ", t }) }} else &.{};
+            var client: mcp.Client(NoInput) = try .init(self.gpa, self.io, &no_input, self.url, .{
+                .info = .{ .name = "fastmcp-test", .version = "0" },
+                .headers = headers,
+            });
+            defer client.deinit();
+            return client.callTool(arena, name, try argumentsValue(arena, arguments));
+        }
+
+        /// The first text content of a successful, non-error tool result.
+        pub fn callText(self: *Self, arena: Allocator, token: ?[]const u8, name: []const u8, arguments: anytype) ![]const u8 {
+            const result = switch (try self.call(arena, token, name, arguments)) {
+                .result => |r| r,
+                .failure => return error.ProtocolError,
+            };
+            if (result.get("isError")) |e| if (e == .bool and e.bool) return error.ToolError;
+            return firstText(result) orelse error.NoText;
         }
     };
 }
@@ -258,6 +334,15 @@ pub fn checkStore(io: Io, gpa: Allocator, store: Store) !void {
         try t.expectEqual(1, wins.load(.acquire));
     }
     try t.expect(try store.delete(io, two, "k"));
+}
+
+/// Tool arguments, given as a struct, as JSON.
+fn argumentsValue(arena: Allocator, arguments: anytype) !json.Value {
+    const A = @TypeOf(arguments);
+    // `.{}` is an empty tuple, which would serialize as `[]`.
+    if (@typeInfo(A) == .@"struct" and @typeInfo(A).@"struct".field_names.len == 0) return .{ .object = .empty };
+    const bytes = try json.Stringify.valueAlloc(arena, arguments, .{});
+    return json.parseFromSliceLeaky(json.Value, arena, bytes, .{});
 }
 
 /// What `Harness.complete` asks about: a prompt by name, or a resource
