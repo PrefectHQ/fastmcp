@@ -197,6 +197,8 @@ test "answers expire" {
 }
 
 test "a tool disabled, added or removed is so at once" {
+    var registry: fastmcp.Registry = .init(testing.allocator, .refuse);
+    defer registry.deinit();
     var f: Fixture = undefined;
     try f.start(.{});
     defer f.stop();
@@ -214,8 +216,6 @@ test "a tool disabled, added or removed is so at once" {
     try testing.expect(!try listed(&f, "add"));
     try testing.expectEqualStrings("-32602 Unknown tool: 'add'", try f.request("tools/call", call));
 
-    var registry: fastmcp.Registry = .init(testing.allocator, .refuse);
-    defer registry.deinit();
     try f.h.server.addProvider(.of(&registry), .{});
     try testing.expect(!try listed(&f, "late"));
     var plain = f.h.server.component(.tool, "skip");

@@ -263,8 +263,9 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
             return self.addProvider(child.provider(), options);
         }
 
-        /// Serves what `source` has beside the app's own components. Call
-        /// this before serving.
+        /// Serves what `source` has beside the app's own components. What it
+        /// points at is borrowed: `deinit` this server first. Call this
+        /// before serving.
         pub fn addProvider(self: *Self, source: Provider, options: MountOptions) (Allocator.Error || error{MountCycle})!void {
             try self.handler.attach(source, options);
             const extensions = self.offered();
@@ -279,21 +280,21 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
         }
 
         /// Shows the components `of` picks, whatever was said of them before.
-        /// Safe while serving; clients that listen learn of it from
-        /// `notifyToolsChanged` and its like.
+        /// Safe while serving: clients that listen to a list it may change are
+        /// told, here and on every server this one is mounted on.
         pub fn enable(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
-            return self.handler.visibility.add(io, &.{.{ .enabled = true, .of = of }});
+            return self.handler.show(io, &.{.{ .enabled = true, .of = of }});
         }
 
         /// Shows the components `of` picks and no others.
         pub fn enableOnly(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
-            return self.handler.visibility.add(io, &.{ .{ .enabled = false, .of = .{ .all = true } }, .{ .enabled = true, .of = of } });
+            return self.handler.show(io, &.{ .{ .enabled = false, .of = .{ .all = true } }, .{ .enabled = true, .of = of } });
         }
 
         /// Hides the components `of` picks: not listed, and answered as if
         /// they did not exist.
         pub fn disable(self: *Self, io: Io, of: transforms.Selector) Allocator.Error!void {
-            return self.handler.visibility.add(io, &.{.{ .enabled = false, .of = of }});
+            return self.handler.show(io, &.{.{ .enabled = false, .of = of }});
         }
 
         /// The HTTP routes of this server and of those mounted on it, for

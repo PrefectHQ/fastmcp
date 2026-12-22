@@ -12,6 +12,7 @@ const Kind = components.Kind;
 const Component = components.Component;
 const Route = @import("routes.zig").Route;
 const Authorize = @import("middleware/authorize.zig").Authorize;
+const log = std.log.scoped(.fastmcp);
 
 /// The server a request is in, which may be a mounted one.
 pub const Here = struct {
@@ -71,6 +72,16 @@ pub const News = struct {
         n.mutex.lockUncancelable(io);
         defer n.mutex.unlock(io);
         for (n.above.items) |above| try above.publish(io, change);
+    }
+
+    /// `publish` for a change that is already made, and so stands whether or
+    /// not anyone could be told.
+    pub fn announce(n: *News, io: std.Io, kind: Kind) void {
+        n.publish(io, switch (kind) {
+            .tool => .tools_list_changed,
+            .resource, .template => .resources_list_changed,
+            .prompt => .prompts_list_changed,
+        }) catch |err| log.warn("a list of {s}s changed, but not everyone listening was told: {s}", .{ @tagName(kind), @errorName(err) });
     }
 
     pub fn deinit(n: *News) void {
