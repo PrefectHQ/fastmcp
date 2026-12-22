@@ -200,6 +200,7 @@ async def test_code_mode_get_schema_full() -> None:
 
     result = await _run_tool(mcp, "get_schema", {"tools": ["square"], "detail": "full"})
     text = _unwrap_string_result(result)
+    assert "\n" not in text
     parsed = json.loads(text)
     assert isinstance(parsed, list)
     assert parsed[0]["name"] == "square"
@@ -432,6 +433,7 @@ async def test_code_mode_search_tool_full_detail() -> None:
 
     result = await _run_tool(mcp, "search", {"query": "square"})
     text = _unwrap_string_result(result)
+    assert "\n" not in text
     parsed = json.loads(text)
     assert isinstance(parsed, list)
     assert parsed[0]["name"] == "square"

@@ -337,10 +337,10 @@ def _render_tools(tools: Sequence[Tool], detail: ToolDetailLevel) -> str:
     """
     if not tools:
         if detail == "full":
-            return json.dumps([], indent=2)
+            return json.dumps([], separators=(",", ":"))
         return "No tools matched the query."
     if detail == "full":
-        return json.dumps(serialize_tools_for_output_json(tools), indent=2)
+        return json.dumps(serialize_tools_for_output_json(tools), separators=(",", ":"))
     if detail == "detailed":
         return serialize_tools_for_output_markdown(tools)
     # brief
@@ -487,7 +487,7 @@ class GetSchemas:
                 data = serialize_tools_for_output_json(matched)
                 if not_found:
                     data.append({"not_found": not_found})
-                return json.dumps(data, indent=2)
+                return json.dumps(data, separators=(",", ":"))
 
             result = _render_tools(matched, detail)
             if not_found:
