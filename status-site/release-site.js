@@ -128,7 +128,9 @@
       host.replaceChildren();
       const W = Math.max(280, host.clientWidth);
       const H = spec.height || (W < 560 ? 220 : 280);
-      const pad = { l: 46, r: 8, t: spec.markers ? 16 : 8, b: 24 };
+      // marker labels go in rows above the plot, where they fit
+      const labelRows = spec.markers?.some((mk) => mk.text) ? (W < 560 ? 2 : 3) : 0;
+      const pad = { l: 46, r: 8, t: (spec.markers ? 16 : 8) + labelRows * 14, b: 24 };
       const n = spec.x.length;
       const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
       const stacks = spec.x.map((_, i) => {
@@ -173,12 +175,20 @@
       });
       // release markers: short ticks along the top edge, colored by line
       const markerAt = new Map();
+      const rowEnds = Array(labelRows).fill(-Infinity);
       for (const mk of spec.markers || []) {
         const i = spec.x.indexOf(mk.x);
         if (i < 0) continue;
         (markerAt.get(i) || markerAt.set(i, []).get(i)).push(mk);
         svg.append(svgEl("line", { x1: X(i), x2: X(i), y1: pad.t - 12, y2: pad.t + ih, stroke: mk.color, "stroke-width": 1, opacity: 0.35 }));
         svg.append(svgEl("rect", { x: X(i) - 2, y: pad.t - 14, width: 4, height: 8, rx: 1, fill: mk.color }));
+        const width = (mk.text || "").length * 7 + 6;
+        const row = mk.text && X(i) + width <= W ? rowEnds.findIndex((end) => X(i) > end + 4) : -1;
+        if (row < 0) continue;
+        rowEnds[row] = X(i) + width;
+        const label = svgEl("text", { x: X(i) + 3, y: 12 + row * 14, class: "release-label", style: `fill: ${mk.textColor || mk.color}` });
+        label.textContent = mk.text;
+        svg.append(label);
       }
       const cursor = svgEl("line", { class: "cursor", y1: pad.t, y2: pad.t + ih, visibility: "hidden" });
       svg.append(cursor);

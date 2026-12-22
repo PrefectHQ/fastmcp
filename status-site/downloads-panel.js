@@ -1,7 +1,7 @@
 // fastmcp's downloads panel: one data set (downloads per day, by version
 // line, plus fastmcp-ts from npm), four views of it as tabs.
 (() => {
-  const { el, compact, full, day, getJSON, stackChart, legend, panelShell } = ReleaseSite.kit;
+  const { el, compact, full, day, getJSON, stackChart, legend, panelShell, tile } = ReleaseSite.kit;
 
   const SERIES = [
     { key: "4.x", label: "4.x", color: "var(--dl-4)" },
@@ -28,7 +28,15 @@
       ts: ts.get(d.day) || 0,
     }));
     const sum = (d) => SERIES.reduce((a, s) => a + d[s.key], 0);
-    const releases = dl.releases.filter((r) => !r.prerelease);
+    const tsTag = "@prefecthq/fastmcp-ts@";
+    const releases = dl.releases.map((r) => ({
+      ...r,
+      day: r.published_at.slice(0, 10),
+      name: r.version.startsWith(tsTag) ? `ts ${r.version.slice(tsTag.length)}` : r.version,
+    }));
+    let prereleases = false;
+    const releasesIn = (rows) =>
+      releases.filter((r) => (prereleases || !r.prerelease) && r.day >= rows[0].day && r.day <= rows[rows.length - 1].day);
 
     const params = new URLSearchParams(location.hash.split("?")[1] || "");
     let view = params.get("view") || "day";
@@ -39,12 +47,13 @@
     for (const [label, n] of RANGES) {
       ranges.append(el("button", { "data-n": n, "aria-pressed": n === range ? "true" : "false", onclick: () => { range = n; paint(); } }, label));
     }
-    head.append(ranges);
+    const pre = el("button", { "aria-pressed": "false", title: "Mark alpha, beta and rc releases too", onclick: () => { prereleases = !prereleases; paint(); } }, "prereleases");
+    head.append(el("div", { class: "ranges" }, ranges, pre));
 
     // each tab carries its own headline number, so the figures and the chart are one control
     const last = days.length - 1;
     const span = (from, to) => days.slice(Math.max(0, from), to + 1).reduce((a, d) => a + sum(d), 0);
-    const life = stats.daily.reduce((a, d) => a + d.python + (d.typescript || 0), 0);
+    const life = span(0, last) + preHistory(stats, days);
     const w7 = span(last - 6, last), p7 = span(last - 13, last - 7);
     const share4 = days.slice(-7).reduce((a, d) => a + d["4.x"], 0) / w7;
     const chg = (w7 - p7) / p7;
@@ -66,13 +75,33 @@
     const chart = el("div", { class: "chart-container", role: "tabpanel" });
     const legendSlot = el("div");
     const readout = el("div", { class: "readout", "aria-live": "polite" });
-    section.append(tabs, chart, legendSlot, readout);
+    // the last full calendar month (UTC), so a partial month never reads low
+    const nextDay = new Date(Date.parse(days[last].day + "T00:00:00Z") + 864e5);
+    const month = new Date(Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    const last30 = span(last - 29, last);
+    const monthTotal = days.filter((d) => d.day.startsWith(month)).reduce((a, d) => a + sum(d), 0);
+    const totals = el("div", { class: "totals downloads-totals" },
+      tile("last full day", compact(sum(days[last])), day(days[last].day), "", "PyPI counts days in UTC and publishes each one the next morning."),
+      tile("last 30 days", compact(last30), full(last30), "", "Downloads over the last 30 full days."),
+      tile(day(`${month}-15`, { month: "long" }).toLowerCase(), compact(monthTotal), "last full month", "", `${full(monthTotal)} downloads in the last full calendar month, UTC.`),
+      tile("github stars", compact(stats.github.stars), `${full(stats.github.contributors)} contributors`, "", `${full(stats.github.stars)} stars on PrefectHQ/fastmcp as of ${day(stats.github_as_of)}. Contributors are everyone with a commit on main, bots included.`));
+    const listTitle = el("summary");
+    const list = el("div");
+    section.append(tabs, chart, legendSlot, readout, totals, el("details", {}, listTitle, list));
     host.append(section);
 
     function paint() {
       for (const b of tabs.children) b.setAttribute("aria-selected", b.dataset.view === view ? "true" : "false");
       for (const b of ranges.children) b.setAttribute("aria-pressed", String(+b.dataset.n === range || (b.dataset.n === "Infinity" && range === Infinity)));
+      pre.setAttribute("aria-pressed", String(prereleases));
       const rows = range === Infinity ? days : days.slice(-range);
+      const shown = releasesIn(rows);
+      listTitle.textContent = `${shown.length} ${prereleases ? "releases" : "stable releases"} in range`;
+      list.replaceChildren(...shown.reverse().map((r) =>
+        el("div", { class: "work-row" },
+          el("a", { href: r.url }, r.name),
+          el("p", {}, r.title || ""),
+          el("span", { class: "state" }, `${day(r.day, { month: "short", day: "numeric", year: "numeric" })}${r.prerelease ? " · prerelease" : ""}`))));
       ({ day: perDay, week: perWeek, total: running, share: shareView })[view](rows);
     }
 
@@ -83,20 +112,29 @@
     const rangeText = (rows) => `${day(rows[0].day)} – ${day(rows[rows.length - 1].day)}`;
 
     function perDay(rows) {
-      const markers = releases
-        .filter((r) => r.published_at.slice(0, 10) >= rows[0].day)
-        .map((r) => ({ x: r.published_at.slice(0, 10), color: r.version.startsWith("4.") ? "var(--dl-4)" : r.version.startsWith("3.") ? "var(--dl-3)" : "var(--dim)", label: r.version }));
+      const shown = releasesIn(rows);
+      // over a year, patch releases would cover the chart, so only x.y.0 is marked
+      const marked = range >= 365 ? shown.filter((r) => /^\d+\.\d+(\.0)?$/.test(r.version)) : shown;
+      const lineOf = (r) => (r.version.startsWith("4.") ? "4" : r.version.startsWith("3.") ? "3" : null);
+      const markers = marked.map((r) => ({
+        x: r.day,
+        color: lineOf(r) ? `var(--dl-${lineOf(r)})` : "var(--dim)",
+        textColor: lineOf(r) ? `var(--dl-${lineOf(r)}-text)` : "var(--dim)",
+        text: r.name,
+      }));
       const total = rows.reduce((a, d) => a + sum(d), 0);
-      const idle = `${rangeText(rows)} · ${full(total)} downloads · ${markers.length} releases (marks along the top)`;
+      const idle = `${rangeText(rows)} · ${full(total)} downloads · ${shown.length} releases`;
       stackChart(chart, {
         label: "Downloads per day by version line",
         x: rows.map((d) => d.day),
         series: SERIES.map((s) => ({ ...s, values: rows.map((d) => d[s.key]) })),
         markers,
-        onHover: (i, mk) => {
+        onHover: (i) => {
           if (i == null) return (readout.textContent = idle);
           const d = rows[i];
-          readout.textContent = `${day(d.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })} · ${full(sum(d))} · ${parts(d)}${mk.length ? ` · released ${mk.map((m) => m.label).join(", ")}` : ""}`;
+          readout.textContent = `${day(d.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })} · ${full(sum(d))} · ${parts(d)}`;
+          for (const r of shown.filter((x) => x.day === d.day))
+            readout.append(" · released ", el("a", { href: r.url }, r.name), r.title ? ` ${r.title}` : "");
         },
       });
       legendFor(totalsOf(rows));
@@ -142,7 +180,7 @@
       });
       const end = cum[cum.length - 1];
       const idle = range === Infinity
-        ? `${full(sum(end))} downloads since the first release`
+        ? `${full(sum(end))} downloads since the first release · python ${compact(sum(end) - end.ts)} · typescript ${compact(end.ts)}`
         : `${full(sum(end))} downloads since ${day(rows[0].day, { month: "short", day: "numeric", year: "numeric" })}`;
       stackChart(chart, {
         label: "Running total of downloads",

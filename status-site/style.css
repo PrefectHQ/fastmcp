@@ -962,3 +962,8 @@ h2:hover .anchor,
   .notes { padding-left: 0; }
   .latest-version { font-size: 21px; display: block; }
 }
+
+/* figures under the downloads chart */
+.downloads-totals {
+  margin-top: 14px;
+}
