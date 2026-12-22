@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-maintenance/1",
   "publisher": "fastmcp-actions",
-  "as_of": "2026-12-22T05:53:02Z",
+  "as_of": "2026-12-22T05:54:34Z",
   "automations": [
     {
       "id": "issue-link-gate",
@@ -14,7 +14,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml",
       "window": "7d",
       "counts": {
-        "passed": 269,
+        "passed": 270,
         "blocked": 44
       },
       "daily": [
@@ -56,7 +56,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 33,
+          "succeeded": 34,
           "failed": 0,
           "blocked": 1
         }
@@ -132,7 +132,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 307,
+        "succeeded": 309,
         "failed": 0
       },
       "daily": [
@@ -150,7 +150,7 @@
         },
         {
           "day": "2026-12-18",
-          "succeeded": 39,
+          "succeeded": 38,
           "failed": 0,
           "blocked": 0
         },
@@ -174,7 +174,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 53,
+          "succeeded": 56,
           "failed": 0,
           "blocked": 0
         }
@@ -309,7 +309,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/minimize-resolved-reviews.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 187,
+        "succeeded": 186,
         "failed": 30
       },
       "daily": [
@@ -351,7 +351,7 @@
         },
         {
           "day": "2026-12-22",
-          "succeeded": 61,
+          "succeeded": 60,
           "failed": 3,
           "blocked": 0
         }
@@ -582,7 +582,7 @@
   "attention": {
     "schema": "fastmcp-attention/1",
     "repo": "PrefectHQ/fastmcp",
-    "as_of": "2026-12-22T05:52:01.482439+00:00",
+    "as_of": "2026-12-22T05:53:35.621634+00:00",
     "profile": "public-issue-signals",
     "judge": "jev",
     "assessment_model": "jev:jev-latest",
