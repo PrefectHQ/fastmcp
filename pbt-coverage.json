@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-21T19:22:21+00:00",
- "source_commit": "19e4701d522f7b468203bca76b92e722f5ad234e",
+ "generated_at": "2026-12-22T02:54:10+00:00",
+ "source_commit": "4bc8838fb417633e6b0ee2a061df65e71a4be1d8",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1625,7 +1625,7 @@
    "module": "fastmcp.experimental.transforms.code_mode",
    "path": "fastmcp_slim/fastmcp/experimental/transforms/code_mode.py",
    "public": true,
-   "statements": 251,
+   "statements": 253,
    "hit": 0,
    "functions": 38,
    "functions_hit": 0,
@@ -1633,7 +1633,7 @@
     {
      "name": "CodeMode",
      "kind": "class",
-     "statements": 75,
+     "statements": 77,
      "hit": 0
     },
     {
@@ -2815,10 +2815,10 @@
    "module": "fastmcp.server.elicitation",
    "path": "fastmcp_slim/fastmcp/server/elicitation.py",
    "public": true,
-   "statements": 164,
-   "hit": 107,
-   "functions": 19,
-   "functions_hit": 17,
+   "statements": 168,
+   "hit": 110,
+   "functions": 20,
+   "functions_hit": 18,
    "symbols": [
     {
      "name": "AcceptedElicitation",
@@ -3000,10 +3000,10 @@
    "module": "fastmcp.server.middleware.caching",
    "path": "fastmcp_slim/fastmcp/server/middleware/caching.py",
    "public": true,
-   "statements": 138,
-   "hit": 109,
-   "functions": 26,
-   "functions_hit": 23,
+   "statements": 175,
+   "hit": 140,
+   "functions": 30,
+   "functions_hit": 27,
    "symbols": [
     {
      "name": "CallToolSettings",
@@ -3026,8 +3026,8 @@
     {
      "name": "ResponseCachingMiddleware",
      "kind": "class",
-     "statements": 99,
-     "hit": 77
+     "statements": 105,
+     "hit": 83
     }
    ],
    "tests": 1,
@@ -3729,7 +3729,7 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 670,
+   "statements": 672,
    "hit": 293,
    "functions": 101,
    "functions_hit": 48,
@@ -3737,7 +3737,7 @@
     {
      "name": "FastMCPProxy",
      "kind": "class",
-     "statements": 14,
+     "statements": 16,
      "hit": 0
     },
     {
@@ -4903,7 +4903,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 781,
-   "hit": 468,
+   "hit": 474,
    "functions": 70,
    "functions_hit": 53,
    "symbols": [],
@@ -5182,7 +5182,7 @@
    "module": "fastmcp.utilities.openapi.schemas",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/schemas.py",
    "public": false,
-   "statements": 587,
+   "statements": 593,
    "hit": 160,
    "functions": 28,
    "functions_hit": 13,
