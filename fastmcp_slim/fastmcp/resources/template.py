@@ -6,7 +6,8 @@ import functools
 import inspect
 import re
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, ClassVar, overload
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, overload
 from urllib.parse import parse_qs, quote, unquote
 
 import mcp.types
@@ -55,6 +56,49 @@ def _has_shared_segment(template: str) -> bool:
     )
 
 
+class _Variable(NamedTuple):
+    """A path variable: its regex group and the characters it cannot contain."""
+
+    group: str
+    excluded: str
+
+
+def _path_tokens(template: str) -> tuple[str | _Variable, ...]:
+    """The literals and variables of `template`'s path, in order."""
+    # Remove query parameter syntax for path matching
+    template_without_query = re.sub(r"\{\?[^}]+\}", "", template)
+
+    tokens: list[str | _Variable] = []
+    # The literal between this variable and the previous one, if any.
+    preceding = ""
+    after_variable = False
+    for part in re.split(r"(\{[^}]+\})", template_without_query):
+        if part.startswith("{") and part.endswith("}"):
+            name = part[1:-1]
+            if name.endswith("*"):
+                # `.+`, which matches anything but a newline.
+                excluded = "\n"
+                name = name[:-1]
+            else:
+                # A value never holds the delimiter between it and the previous
+                # variable: a greedy match leaves it to the variable on the
+                # left. Excluding it keeps `{a}.{b}.{c}` from backtracking
+                # polynomially.
+                delimiter = preceding[-1:]
+                if delimiter.isalnum() or delimiter in "/%":
+                    delimiter = ""
+                excluded = "/" + delimiter
+            tokens.append(_Variable(name.replace("-", "_"), excluded))
+            preceding = ""
+            after_variable = True
+        else:
+            if part:
+                tokens.append(part)
+            preceding = part if after_variable else ""
+            after_variable = False
+    return tuple(tokens)
+
+
 def build_regex(template: str) -> re.Pattern[str] | None:
     """Build regex pattern for URI template, handling RFC 6570 syntax.
 
@@ -69,42 +113,112 @@ def build_regex(template: str) -> re.Pattern[str] | None:
     Returns None if the template produces an invalid regex (e.g. parameter
     names with leading digits or duplicates from a remote server).
     """
-    # Remove query parameter syntax for path matching
-    template_without_query = re.sub(r"\{\?[^}]+\}", "", template)
-
-    parts = re.split(r"(\{[^}]+\})", template_without_query)
     pattern = ""
-    # The literal between this variable and the previous one, if any.
-    preceding = ""
-    after_variable = False
-    for part in parts:
-        if part.startswith("{") and part.endswith("}"):
-            name = part[1:-1]
-            if name.endswith("*"):
-                name = name[:-1]
-                group = name.replace("-", "_")
-                pattern += f"(?P<{group}>.+)"
-            else:
-                group = name.replace("-", "_")
-                # A value never holds the delimiter between it and the previous
-                # variable: a greedy match leaves it to the variable on the
-                # left. Excluding it keeps `{a}.{b}.{c}` from backtracking
-                # polynomially.
-                delimiter = preceding[-1:]
-                if delimiter.isalnum() or delimiter in "/%":
-                    delimiter = ""
-                excluded = "/" + delimiter
-                pattern += f"(?P<{group}>[^{re.escape(excluded)}]+)"
-            preceding = ""
-            after_variable = True
+    for token in _path_tokens(template):
+        if isinstance(token, str):
+            pattern += re.escape(token)
+        elif token.excluded == "\n":
+            pattern += f"(?P<{token.group}>.+)"
         else:
-            pattern += re.escape(part)
-            preceding = part if after_variable else ""
-            after_variable = False
+            pattern += f"(?P<{token.group}>[^{re.escape(token.excluded)}]+)"
     try:
         return re.compile(f"^{pattern}$")
     except re.error:
         return None
+
+
+def _has_contended_variables(tokens: tuple[str | _Variable, ...]) -> bool:
+    """Whether the regex engine could retry many splits of a URI for `tokens`.
+
+    A variable is pinned when the literal right after it holds a character the
+    variable cannot contain, as `{a}/{b}` holds `/`: it then ends in one place.
+    The regex is safe when every variable but the last is pinned, or when the
+    one unpinned variable is next to last and the last cannot hold a character
+    of the literal between them, as in `{name}.{ext}`: each try of the last
+    variable stops at the next such character, so the tries add up to one pass
+    over the URI. In any other layout, like `{a*}/{b*}`, a failing match costs
+    a power of the URI's length that grows with the number of variables.
+    """
+    variables = [i for i, t in enumerate(tokens) if isinstance(t, _Variable)]
+    for i, following in pairwise(variables):
+        between = set("".join(t for t in tokens[i:following] if isinstance(t, str)))
+        variable, next_variable = tokens[i], tokens[following]
+        assert isinstance(variable, _Variable) and isinstance(next_variable, _Variable)
+        if between & set(variable.excluded):
+            continue
+        if following == variables[-1] and between & set(next_variable.excluded):
+            continue
+        return True
+    return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _contended_tokens(template: str) -> tuple[str | _Variable, ...] | None:
+    """`template`'s tokens if `_match_contended` has to match it, else None."""
+    tokens = _path_tokens(template)
+    return tokens if _has_contended_variables(tokens) else None
+
+
+def _match_contended(
+    tokens: tuple[str | _Variable, ...], text: str
+) -> dict[str, str] | None:
+    """Find the match `build_regex` would, in time linear in `text`.
+
+    The regex engine gives each variable, left to right, the longest value that
+    lets the rest of the pattern match. Where the rest can match is worked out
+    first, from the last token backwards, so no choice is ever retried.
+    """
+    size = len(text)
+    run_ends: dict[str, list[int]] = {}
+    for token in tokens:
+        if isinstance(token, _Variable) and token.excluded not in run_ends:
+            # For each position, where a run of allowed characters stops.
+            ends = [size] * (size + 1)
+            for pos in range(size - 1, -1, -1):
+                ends[pos] = pos if text[pos] in token.excluded else ends[pos + 1]
+            run_ends[token.excluded] = ends
+
+    # Positions from which the tokens after the current one can match.
+    matches = bytearray(size + 1)
+    matches[size] = 1
+    if text.endswith("\n"):
+        # `$` also matches before a trailing newline.
+        matches[size - 1] = 1
+
+    # Per variable, the last position in `matches` at or before each position.
+    stops: dict[int, list[int]] = {}
+    for i in range(len(tokens) - 1, -1, -1):
+        token = tokens[i]
+        here = bytearray(size + 1)
+        if isinstance(token, str):
+            pos = text.find(token)
+            while pos != -1:
+                here[pos] = matches[pos + len(token)]
+                pos = text.find(token, pos + 1)
+        else:
+            last = -1
+            stops[i] = latest = []
+            for pos in range(size + 1):
+                if matches[pos]:
+                    last = pos
+                latest.append(last)
+            ends = run_ends[token.excluded]
+            for pos in range(size):
+                here[pos] = latest[ends[pos]] > pos
+        matches = here
+
+    if not matches[0]:
+        return None
+    values: dict[str, str] = {}
+    pos = 0
+    for i, token in enumerate(tokens):
+        if isinstance(token, str):
+            pos += len(token)
+        else:
+            stop = stops[i][run_ends[token.excluded][pos]]
+            values[token.group] = text[pos:stop]
+            pos = stop
+    return values
 
 
 def match_uri_template(uri: str, uri_template: str) -> dict[str, str] | None:
@@ -125,11 +239,16 @@ def match_uri_template(uri: str, uri_template: str) -> dict[str, str] | None:
         len(segment) > MAX_SHARED_SEGMENT_LENGTH for segment in uri_path.split("/")
     ):
         return None
-    match = regex.match(uri_path)
-    if not match:
+    tokens = _contended_tokens(uri_template)
+    if tokens is not None:
+        values = _match_contended(tokens, uri_path)
+    else:
+        match = regex.match(uri_path)
+        values = match.groupdict() if match else None
+    if values is None:
         return None
 
-    params = {k: unquote(v) for k, v in match.groupdict().items()}
+    params = {k: unquote(v) for k, v in values.items()}
 
     # Extract query parameters if present in URI and template
     if query_string:
