@@ -726,8 +726,13 @@ def _create_numeric_type(
             and math.isfinite(multiple_of)
             and multiple_of > 0
         ):
-            # An integer n is divisible by p/q (in lowest terms) iff p | n.
-            constraints["multiple_of"] = Fraction(str(multiple_of)).numerator
+            # An integer n is divisible by p/q (in lowest terms) iff p | n. A float that
+            # already holds an integer keeps it: str() rounds large ones to another value.
+            constraints["multiple_of"] = (
+                int(multiple_of)
+                if multiple_of.is_integer()
+                else Fraction(str(multiple_of)).numerator
+            )
 
     return Annotated[base, Field(**constraints)] if constraints else base  # type: ignore[return-value]  # ty:ignore[invalid-type-form]
 
