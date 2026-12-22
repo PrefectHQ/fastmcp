@@ -217,17 +217,34 @@ class Repo:
         body = response.json()
         return body["value"], body["cid"]
 
-    def records(self, collection: str, limit: int = 100) -> list[tuple[str, dict, str]]:
-        """The newest `limit` records, as (rkey, value, cid), newest first."""
-        response = self._client.get(
-            self.base + "com.atproto.repo.listRecords",
-            params={"repo": self.did, "collection": collection, "limit": limit},
-        )
-        _check(response, "listRecords")
-        rows = [
-            (row["uri"].rsplit("/", 1)[-1], row["value"], row["cid"])
-            for row in response.json().get("records", [])
-        ]
+    def records(
+        self, collection: str, limit: int | None = 100
+    ) -> list[tuple[str, dict, str]]:
+        """The highest-keyed `limit` records (None: all), as (rkey, value, cid),
+        highest key first. A log's keys are TIDs, so there that is newest first."""
+        rows: list[tuple[str, dict, str]] = []
+        cursor = None
+        while limit is None or len(rows) < limit:
+            size = 100 if limit is None else min(100, limit - len(rows))
+            response = self._client.get(
+                self.base + "com.atproto.repo.listRecords",
+                params={
+                    "repo": self.did,
+                    "collection": collection,
+                    "limit": size,
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            )
+            _check(response, "listRecords")
+            body = response.json()
+            page = body.get("records", [])
+            rows += [
+                (row["uri"].rsplit("/", 1)[-1], row["value"], row["cid"])
+                for row in page
+            ]
+            cursor = body.get("cursor")
+            if not page or not cursor:
+                break
         return sorted(rows, key=lambda row: row[0], reverse=True)
 
     # ---- writes ----
@@ -393,7 +410,7 @@ class Board:
         """Live claims, after marking any lapsed ones expired."""
         now = self.clock()
         live = []
-        for _, value, cid in self.repo.records(CLAIM):
+        for _, value, cid in self.repo.records(CLAIM, limit=None):
             if value.get("repo") != REPO:
                 continue
             claim = Claim.of(value, cid)
