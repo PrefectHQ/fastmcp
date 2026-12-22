@@ -11,7 +11,7 @@ specification as written.
 zig 0.17.1.
 
 ```sh
-zig fetch --save https://tangled.org/zzstoatzz.io/fastmzp/archive/v0.1.0-alpha.2.tar.gz
+zig fetch --save https://tangled.org/zzstoatzz.io/fastmzp/archive/v0.1.0-alpha.3.tar.gz
 ```
 
 ```zig
