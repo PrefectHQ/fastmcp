@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-22T04:53:21+00:00",
- "source_commit": "203890cb557de97359f234a9dd2382159c48022d",
+ "generated_at": "2026-12-22T04:56:17+00:00",
+ "source_commit": "4c7894adb933208c6b096dae2d76d40aaacc66fb",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -2688,16 +2688,16 @@
    "module": "fastmcp.server.context",
    "path": "fastmcp_slim/fastmcp/server/context.py",
    "public": true,
-   "statements": 272,
-   "hit": 102,
-   "functions": 51,
-   "functions_hit": 16,
+   "statements": 290,
+   "hit": 111,
+   "functions": 53,
+   "functions_hit": 17,
    "symbols": [
     {
      "name": "Context",
      "kind": "class",
-     "statements": 249,
-     "hit": 102
+     "statements": 264,
+     "hit": 111
     }
    ],
    "tests": 11,
@@ -2903,9 +2903,9 @@
    "module": "fastmcp.server.http",
    "path": "fastmcp_slim/fastmcp/server/http.py",
    "public": false,
-   "statements": 257,
+   "statements": 267,
    "hit": 0,
-   "functions": 37,
+   "functions": 41,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -3913,8 +3913,8 @@
    "module": "fastmcp.server.sessions",
    "path": "fastmcp_slim/fastmcp/server/sessions.py",
    "public": true,
-   "statements": 105,
-   "hit": 23,
+   "statements": 108,
+   "hit": 25,
    "functions": 29,
    "functions_hit": 3,
    "symbols": [
@@ -4869,7 +4869,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 783,
-   "hit": 470,
+   "hit": 466,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
