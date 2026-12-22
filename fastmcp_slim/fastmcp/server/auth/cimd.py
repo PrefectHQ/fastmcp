@@ -554,14 +554,16 @@ class CIMDAssertionValidator:
         client_id: str,
         token_endpoint: str,
         cimd_doc: CIMDDocument,
+        issuer: str | None = None,
     ) -> bool:
         """Validate JWT assertion from client.
 
         Args:
             assertion: The JWT assertion string
             client_id: Expected client_id (must match iss and sub claims)
-            token_endpoint: Token endpoint URL (must match aud claim)
+            token_endpoint: Token endpoint URL (accepted in aud claim)
             cimd_doc: CIMD document containing JWKS for key verification
+            issuer: Authorization server issuer identifier (also accepted in aud)
 
         Returns:
             True if valid
@@ -573,6 +575,12 @@ class CIMDAssertionValidator:
 
         # Periodic cleanup of expired JTIs
         self._maybe_cleanup()
+
+        audiences = [token_endpoint]
+        if issuer:
+            for candidate in (issuer, issuer.rstrip("/"), issuer.rstrip("/") + "/"):
+                if candidate and candidate not in audiences:
+                    audiences.append(candidate)
 
         # 1. Validate CIMD document has key material and get/create verifier.
         # The verifier only accepts keys of the type its algorithm needs, so
@@ -587,13 +595,13 @@ class CIMDAssertionValidator:
 
         if cimd_doc.jwks_uri:
             jwks_uri_str = str(cimd_doc.jwks_uri)
-            cache_key = f"{jwks_uri_str}|{client_id}|{token_endpoint}|{algorithm}"
+            cache_key = f"{jwks_uri_str}|{client_id}|{token_endpoint}|{issuer or ''}|{algorithm}"
             verifier = self._verifier_cache.get(cache_key)
             if verifier is None:
                 verifier = _JWTVerifier(
                     jwks_uri=jwks_uri_str,
                     issuer=client_id,
-                    audience=token_endpoint,
+                    audience=audiences if len(audiences) > 1 else token_endpoint,
                     algorithm=algorithm,
                     ssrf_safe=True,
                 )
@@ -607,7 +615,7 @@ class CIMDAssertionValidator:
             verifier = _JWTVerifier(
                 public_key=public_key,
                 issuer=client_id,
-                audience=token_endpoint,
+                audience=audiences if len(audiences) > 1 else token_endpoint,
                 algorithm=algorithm,
             )
         else:
@@ -862,6 +870,7 @@ class CIMDClientManager:
         assertion: str,
         client,  # OAuthProxyClient, untyped to avoid circular import
         token_endpoint: str,
+        issuer: str | None = None,
     ) -> bool:
         """Validate JWT assertion for private_key_jwt auth.
 
@@ -869,6 +878,7 @@ class CIMDClientManager:
             assertion: JWT assertion string from client
             client: OAuth proxy client (must have cimd_document)
             token_endpoint: Token endpoint URL for aud validation
+            issuer: Authorization server issuer identifier (accepted in aud)
 
         Returns:
             True if assertion is valid
@@ -883,6 +893,10 @@ class CIMDClientManager:
         if cimd_doc.token_endpoint_auth_method != "private_key_jwt":
             raise ValueError("CIMD document must specify private_key_jwt auth method")
 
+        if issuer is None:
+            return await self._assertion_validator.validate_assertion(
+                assertion, client.client_id, token_endpoint, cimd_doc
+            )
         return await self._assertion_validator.validate_assertion(
-            assertion, client.client_id, token_endpoint, cimd_doc
+            assertion, client.client_id, token_endpoint, cimd_doc, issuer=issuer
         )

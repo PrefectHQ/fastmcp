@@ -357,6 +357,7 @@ class PrivateKeyJWTClientAuthenticator(_SDKClientAuthenticator):
         provider: OAuthAuthorizationServerProvider[Any, Any, Any],
         cimd_manager: CIMDClientManager,
         token_endpoint_url: str,
+        issuer_url: str | None = None,
     ):
         """Initialize the authenticator.
 
@@ -364,10 +365,12 @@ class PrivateKeyJWTClientAuthenticator(_SDKClientAuthenticator):
             provider: OAuth provider for client lookups
             cimd_manager: CIMD manager for private_key_jwt validation
             token_endpoint_url: Token endpoint URL for audience validation
+            issuer_url: Authorization server issuer identifier accepted in aud
         """
         super().__init__(provider)
         self._cimd_manager = cimd_manager
         self._token_endpoint_url = token_endpoint_url
+        self._issuer_url = issuer_url
 
     async def authenticate_request(
         self, request: Request
@@ -424,6 +427,7 @@ class PrivateKeyJWTClientAuthenticator(_SDKClientAuthenticator):
                     assertion=assertion,
                     client=client,
                     token_endpoint=self._token_endpoint_url,
+                    issuer=self._issuer_url,
                 )
             except ValueError as e:
                 raise AuthenticationError(f"Invalid client assertion: {e}") from e

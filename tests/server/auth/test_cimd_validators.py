@@ -158,6 +158,56 @@ class TestCIMDAssertionValidator:
                 assertion, client_id, token_endpoint, cimd_doc_with_jwks_uri
             )
 
+    async def test_valid_assertion_with_issuer_audience(
+        self, validator, key_pair, cimd_doc_with_inline_jwks
+    ):
+        """Issuer identifier is accepted as aud for RFC 7523bis clients."""
+        client_id = "https://example.com/client.json"
+        token_endpoint = "https://oauth.example.com/token"
+        issuer = "https://oauth.example.com/"
+
+        assertion = key_pair.create_token(
+            subject=client_id,
+            issuer=client_id,
+            audience=issuer,
+            additional_claims={"jti": "unique-jti-issuer-aud"},
+            expires_in_seconds=60,
+            kid="test-key-1",
+        )
+
+        assert await validator.validate_assertion(
+            assertion,
+            client_id,
+            token_endpoint,
+            cimd_doc_with_inline_jwks,
+            issuer=issuer,
+        )
+
+    async def test_valid_assertion_with_issuer_audience_without_slash(
+        self, validator, key_pair, cimd_doc_with_inline_jwks
+    ):
+        """Issuer audience without the trailing slash is also accepted."""
+        client_id = "https://example.com/client.json"
+        token_endpoint = "https://oauth.example.com/token"
+        issuer = "https://oauth.example.com/"
+
+        assertion = key_pair.create_token(
+            subject=client_id,
+            issuer=client_id,
+            audience="https://oauth.example.com",
+            additional_claims={"jti": "unique-jti-issuer-aud-no-slash"},
+            expires_in_seconds=60,
+            kid="test-key-1",
+        )
+
+        assert await validator.validate_assertion(
+            assertion,
+            client_id,
+            token_endpoint,
+            cimd_doc_with_inline_jwks,
+            issuer=issuer,
+        )
+
     async def test_valid_assertion_with_inline_jwks(
         self, validator, key_pair, cimd_doc_with_inline_jwks
     ):
@@ -873,6 +923,38 @@ class TestCIMDClientManagerValidatePrivateKeyJwt:
             "https://example.com/client.json",
             "https://oauth.example.com/token",
             cimd_doc,
+        )
+
+    async def test_issuer_forwarded_to_assertion_validator(self, manager):
+        """validate_private_key_jwt forwards the issuer audience to the validator."""
+        cimd_doc = CIMDDocument(
+            client_id=AnyHttpUrl("https://example.com/client.json"),
+            redirect_uris=["http://localhost:3000/callback"],
+            token_endpoint_auth_method="private_key_jwt",
+            jwks_uri=AnyHttpUrl("https://example.com/.well-known/jwks.json"),
+        )
+        client = ProxyDCRClient(
+            client_id="https://example.com/client.json",
+            client_secret=None,
+            redirect_uris=None,
+            cimd_document=cimd_doc,
+        )
+
+        manager._assertion_validator.validate_assertion = AsyncMock(return_value=True)
+
+        result = await manager.validate_private_key_jwt(
+            "test.jwt.assertion",
+            client,
+            "https://oauth.example.com/token",
+            issuer="https://oauth.example.com/",
+        )
+        assert result is True
+        manager._assertion_validator.validate_assertion.assert_awaited_once_with(
+            "test.jwt.assertion",
+            "https://example.com/client.json",
+            "https://oauth.example.com/token",
+            cimd_doc,
+            issuer="https://oauth.example.com/",
         )
 
 
