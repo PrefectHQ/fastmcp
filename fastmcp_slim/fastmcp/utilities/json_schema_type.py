@@ -283,7 +283,8 @@ class _Conversion:
     # than a class (a union, a `$ref`, a dict), where "#" binds to the enclosing
     # class being built instead.
     root_class_name: str | None
-    enclosing_class_name: str | None = None
+    enclosing_class: tuple[str, str] | None = None
+    root_reference_name: str | None = None
     resolved_refs: dict[str, Any] = field(default_factory=dict)
     building: set[tuple[str, str]] = field(default_factory=set)
     classes: dict[tuple[str, str], type] = field(default_factory=dict)
@@ -300,6 +301,20 @@ class _Conversion:
         name = f"_FastMCPRef_{digest}"
         self.recursive_refs[name] = key
         return ForwardRef(name)
+
+    def root_reference(self) -> Any:
+        """Refer to the class that `"$ref": "#"` resolves to.
+
+        The schema chooses the class name, so a reference by that name could
+        resolve to anything in this module's globals. Like `reference`, this
+        uses a generated name that only `_resolve_recursive_types` binds.
+        """
+        if self.root_class_name is None:
+            if self.enclosing_class is None:
+                return Any
+            return self.reference(self.enclosing_class)
+        self.root_reference_name = f"_FastMCPRoot_{self.root_hash}"
+        return ForwardRef(self.root_reference_name)
 
 
 _conversion: ContextVar[_Conversion] = ContextVar("json_schema_conversion")
@@ -493,33 +508,31 @@ def _root_class_name(schema: Mapping[str, Any], name: str | None) -> str | None:
 
 def _resolve_recursive_types(conversion: _Conversion) -> None:
     """Bind recursive fields after every class in the conversion has been built."""
-    if not conversion.recursive_refs and not conversion.unchecked_defaults:
-        return
-    namespace = {
-        name: conversion.classes[key] for name, key in conversion.recursive_refs.items()
+    # A reference whose schema did not convert to a class accepts any value.
+    namespace: dict[str, Any] = {
+        name: conversion.classes.get(key, Any)
+        for name, key in conversion.recursive_refs.items()
     }
-    # Root references use the root's public name, including when a nested
-    # mutually recursive class also points back to the conversion root.
-    root_class_name = conversion.root_class_name
-    if root_class_name is not None:
-        for cls in conversion.classes.values():
-            if cls.__name__ == root_class_name:
-                namespace[root_class_name] = cls
+    if conversion.root_reference_name is not None:
+        namespace[conversion.root_reference_name] = next(
+            (
+                cls
+                for cls in conversion.classes.values()
+                if cls.__name__ == conversion.root_class_name
+            ),
+            Any,
+        )
+    if not namespace and not conversion.unchecked_defaults:
+        return
     for cls in conversion.classes.values():
-        if conversion.recursive_refs and is_dataclass(cls):
-            hints = get_type_hints(
-                cls,
-                localns={cls.__name__: cls, **namespace},
-                include_extras=True,
-            )
+        if namespace and is_dataclass(cls):
+            hints = get_type_hints(cls, localns=namespace, include_extras=True)
             cls.__annotations__.update(hints)
             for dataclass_field in fields(cls):
                 dataclass_field.type = hints[dataclass_field.name]
     for cls in conversion.classes.values():
-        if conversion.recursive_refs and issubclass(cls, BaseModel):
-            cls.model_rebuild(
-                force=True, _types_namespace={cls.__name__: cls, **namespace}
-            )
+        if namespace and issubclass(cls, BaseModel):
+            cls.model_rebuild(force=True, _types_namespace=namespace)
     rechecked: set[type[BaseModel]] = set()
     for cls, field_name in conversion.unchecked_defaults:
         if issubclass(cls, BaseModel):
@@ -540,16 +553,12 @@ def _resolve_recursive_types(conversion: _Conversion) -> None:
         dataclass_field = cls.__dataclass_fields__[field_name]  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
         factory = dataclass_field.default_factory
         default = factory() if callable(factory) else dataclass_field.default
-        # A `"#"` reference in a nested dataclass stays a forward reference
-        # to the root, so the probe needs the namespace.
         if _default_is_valid(dataclass_field.type, default, namespace):
             dataclass_field.metadata = MappingProxyType(
                 {**dataclass_field.metadata, "validate_default": True}
             )
     for model in rechecked:
-        model.model_rebuild(
-            force=True, _types_namespace={model.__name__: model, **namespace}
-        )
+        model.model_rebuild(force=True, _types_namespace=namespace)
 
 
 def _default_is_valid(
@@ -1215,12 +1224,7 @@ def _convert_schema(
         ref = schema["$ref"]
         # Handle self-reference
         if ref == "#":
-            conversion = _conversion.get()
-            return ForwardRef(
-                conversion.root_class_name
-                or conversion.enclosing_class_name
-                or _sanitize_name(_schema_title(schema, "Root"))
-            )
+            return _conversion.get().root_reference()
         if ref in resolving_refs:
             resolved = _resolve_ref(ref, schemas)
             if isinstance(resolved, Mapping) and (
@@ -1748,14 +1752,14 @@ def _create_pydantic_model(
         return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     conversion.building.add(cache_key)
-    enclosing_class_name = conversion.enclosing_class_name
-    conversion.enclosing_class_name = sanitized_name
+    enclosing_class = conversion.enclosing_class
+    conversion.enclosing_class = cache_key
     try:
         cls = _build_pydantic_model(
             schema, sanitized_name, schemas or {}, resolving_refs
         )
     finally:
-        conversion.enclosing_class_name = enclosing_class_name
+        conversion.enclosing_class = enclosing_class
         conversion.building.discard(cache_key)
     conversion.classes[cache_key] = cls
     return cls
@@ -1779,7 +1783,7 @@ def _build_pydantic_model(
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
             prop_schema = {}
         elif prop_schema.get("$ref") == "#":
-            field_type = ForwardRef(_conversion.get().root_class_name or name)
+            field_type = _conversion.get().root_reference()
         else:
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
 
@@ -1865,12 +1869,12 @@ def _create_dataclass(
         return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     conversion.building.add(cache_key)
-    enclosing_class_name = conversion.enclosing_class_name
-    conversion.enclosing_class_name = sanitized_name
+    enclosing_class = conversion.enclosing_class
+    conversion.enclosing_class = cache_key
     try:
         cls = _build_dataclass(schema, sanitized_name, schemas or {}, resolving_refs)
     finally:
-        conversion.enclosing_class_name = enclosing_class_name
+        conversion.enclosing_class = enclosing_class
         conversion.building.discard(cache_key)
     if isinstance(cls, type):
         conversion.classes[cache_key] = cls
@@ -1889,7 +1893,7 @@ def _build_dataclass(
         ref = schema["$ref"]
         if ref == "#":
             # "#" resolves to the conversion root, not to this class.
-            return ForwardRef(_conversion.get().root_class_name or sanitized_name)
+            return _conversion.get().root_reference()
         if ref in resolving_refs:
             return Any
         schema = _resolve_ref(ref, schemas)
@@ -1920,7 +1924,7 @@ def _build_dataclass(
         elif prop_schema.get("$ref") == "#":
             # A direct "#" reference points at the conversion root, which
             # may be a different class than the one being built here.
-            field_type = ForwardRef(_conversion.get().root_class_name or sanitized_name)
+            field_type = _conversion.get().root_reference()
         else:
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
 
