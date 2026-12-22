@@ -57,6 +57,7 @@ def test_issue_lines_sort_into_groups():
         "review PR #6865": "has-pr",
         "review PR #1": "fix-pr-closed",
         "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
+        "review the linked contribution": "fix-pr-closed",
         "something new": "other",
     }
     for line, group in cases.items():

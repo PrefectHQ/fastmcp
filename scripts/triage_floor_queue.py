@@ -187,13 +187,14 @@ def issue_group(line: str, open_prs: set[int]) -> str:
         return "reproduced"
     if re.match(r"(Should|Will you|close\?)", line):
         return "decision"
-    if line.startswith(("review PR", "review the linked contribution")) or (
+    if line == "review the linked contribution":
+        # an issue with an open PR that closes it was grouped before this
+        return "fix-pr-closed"
+    if line.startswith("review PR") or (
         line.startswith("For issue #") and " PR #" in line
     ):
         refs = {int(m) for m in re.findall(r"#(\d+)", line)}
-        if refs & open_prs or line.startswith("review the linked contribution"):
-            return "has-pr"
-        return "fix-pr-closed"
+        return "has-pr" if refs & open_prs else "fix-pr-closed"
     return "other"
 
 

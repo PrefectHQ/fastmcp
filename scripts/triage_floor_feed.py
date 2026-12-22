@@ -377,7 +377,8 @@ def snapshot(now: datetime) -> dict:
         row = slim(item)
         row["draft"] = row["n"] in drafts
         open_items.append(row)
-    since = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    # to the second: a bare date would count from midnight, up to eight days
+    since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def count(q: str, kinds: tuple[str, ...] = ("issue", "pr")) -> int:
         # the search API wants each kind asked for separately
