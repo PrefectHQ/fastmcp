@@ -115,6 +115,7 @@ test {
     _ = @import("catalog_tests.zig");
     _ = @import("components.zig");
     _ = @import("events.zig");
+    _ = @import("options.zig");
     _ = @import("events_client.zig");
     _ = @import("events_tests.zig");
     _ = @import("fetch.zig");

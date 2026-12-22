@@ -120,9 +120,24 @@ fn coerceBut(comptime Rest: type, comptime T: type, comptime value: anytype, com
             }
             return out;
         },
+        .pointer => |p| if (p.size == .slice and isListLiteral(V)) {
+            const items = value.*;
+            var out: [items.len]p.child = undefined;
+            inline for (&out, 0..) |*item, i| item.* = coerce(p.child, items[i]);
+            const final = out;
+            return &final;
+        },
         else => {},
     }
     return value;
+}
+
+/// `&.{ a, b }`: a pointer to a tuple.
+fn isListLiteral(comptime V: type) bool {
+    const info = @typeInfo(V);
+    if (info != .pointer or info.pointer.size != .one) return false;
+    const child = @typeInfo(info.pointer.child);
+    return child == .@"struct" and child.@"struct".is_tuple;
 }
 
 pub const ToolOptions = struct {
@@ -349,4 +364,14 @@ pub fn skillsOf(comptime value: anytype) []const Skill {
         }
         return value;
     }
+}
+
+test "a list of anonymous structs is read as a slice of options" {
+    const settings = comptime Settings.of(.{
+        .name = "n",
+        .version = "0",
+        .visibility = &.{.{ .enabled = false, .of = .{ .tags = &.{"internal"} } }},
+    });
+    try std.testing.expectEqual(1, settings.visibility.len);
+    try std.testing.expectEqualStrings("internal", settings.visibility[0].of.tags.?[0]);
 }
