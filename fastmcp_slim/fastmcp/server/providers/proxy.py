@@ -704,10 +704,6 @@ class ProxyResource(Resource):
                 )
             if isinstance(result, mcp_types.InputRequiredResult):
                 return InputRequiredResourceResult(result)
-            if not result.contents:
-                raise ResourceError(
-                    f"Remote server returned empty content for {backend_uri}"
-                )
 
             # Process all items in the result list, not just the first one
             contents: list[ResourceContent] = []
@@ -871,11 +867,6 @@ class ProxyTemplate(ResourceTemplate):
                 _cached_content=InputRequiredResourceResult(result),
             )
 
-        if not result.contents:
-            raise ResourceError(
-                f"Remote server returned empty content for {parameterized_uri}"
-            )
-
         # Process all items in the result list, not just the first one
         contents: list[ResourceContent] = []
         for item in result.contents:
@@ -910,9 +901,9 @@ class ProxyTemplate(ResourceTemplate):
             name=self.name,
             title=self.title,
             description=self.description,
-            mime_type=result.contents[
-                0
-            ].mime_type,  # Use first item's mimeType for backward compatibility
+            mime_type=result.contents[0].mime_type
+            if result.contents
+            else self.mime_type,
             icons=self.icons,
             meta=self.meta,
             version=self.version,
