@@ -109,3 +109,17 @@ async def test_generated_help_still_shows_advertised_default(
     app = await generated_app(server)
     app.help_print(["call-tool", "record"])
     assert "default: 3" in capsys.readouterr().out
+
+
+async def test_generated_cli_imports_with_an_optional_null_parameter(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = FastMCP("defaults")
+
+    @server.tool
+    def nothing(x: None = None) -> bool:
+        return x is None
+
+    app = await generated_app(server)
+    await app.run_async(["call-tool", "nothing"], result_action="return_value")
+    assert json.loads(capsys.readouterr().out) == {"result": True}

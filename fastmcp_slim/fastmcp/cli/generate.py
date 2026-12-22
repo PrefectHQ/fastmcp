@@ -413,7 +413,12 @@ def _tool_function_source(tool: mcp_types.Tool) -> str:
                     else str(default)
                 )
                 default_arg = f"show_default=lambda _: {display_default!r}, "
-            annotation = f"Annotated[{py_type} | None, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
+            # A null-typed or nullable union already includes None; adding
+            # another would render `None | None`, which fails at import.
+            optional_type = (
+                py_type if "None" in py_type.split(" | ") else f"{py_type} | None"
+            )
+            annotation = f"Annotated[{optional_type}, cyclopts.Parameter({flag_arg}{default_arg}help={help_text!r})]"
             param_lines.append(f"    {safe_name}: {annotation} = None,")
 
         call_args.append(f"{prop_name!r}: {safe_name}")
