@@ -30,15 +30,20 @@ from mcp_types import Tool as MCPTool
 from mcp_types import ToolExecution
 
 from fastmcp import Context, FastMCP
-from fastmcp.exceptions import AuthorizationError
-from fastmcp.server.auth import require_scopes
+from fastmcp.exceptions import AuthorizationError, ToolError
+from fastmcp.server.auth import require_scopes, restrict_tag
 from fastmcp.server.dependencies import CurrentFastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.middleware.authorization import AuthMiddleware
 from fastmcp.server.providers.proxy import ClientFactoryT, ProxyTool
 from fastmcp.server.transforms import ToolTransform
+from fastmcp.tools import Tool
 from fastmcp.tools.base import ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.tools.tool_transform import (
+    ArgTransform,
+    ArgTransformConfig,
+    ToolTransformConfig,
+)
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 from tests.tasks.task_helpers import (
@@ -229,6 +234,28 @@ class TestRemoteWorkerServerResolution:
                 is None
             )
             assert await _resolve_owning_server(TaskContextSnapshot()) is None
+        finally:
+            _current_server.reset(token)
+
+    async def test_resolve_owning_server_follows_a_rename(self, parent_server):
+        import weakref
+
+        from fastmcp_tasks.context import (
+            TaskContextSnapshot,
+            _resolve_owning_server,
+        )
+
+        from fastmcp.server.dependencies import _current_server
+
+        child = await parent_server.get_tool("child_multiply")
+        parent_server.add_transform(
+            ToolTransform({"child_multiply": ToolTransformConfig(name="renamed")})
+        )
+
+        token = _current_server.set(weakref.ref(parent_server))
+        try:
+            snapshot = TaskContextSnapshot(owning_tool_name="renamed")
+            assert await _resolve_owning_server(snapshot) is child._server
         finally:
             _current_server.reset(token)
 
@@ -616,6 +643,442 @@ class TestMiddlewareWithMountedTasks:
                 await submit_task(parent, "c_admin_op", {"x": 1})
         assert ran == []
 
+    async def test_task_runs_the_tool_the_call_resolves_when_mounts_collide(self):
+        """Two mounts exposing one name run the same tool as a task and in the foreground."""
+        ran: list[str] = []
+        public = FastMCP("public")
+
+        @public.tool(name="save", task=True)
+        async def public_save(x: int) -> str:
+            ran.append("public")
+            return f"public:{x}"
+
+        admin = FastMCP("admin")
+
+        @admin.tool(name="save", task=True, auth=require_scopes("admin"))
+        async def admin_save(x: int) -> str:
+            ran.append("admin")
+            return f"admin:{x}"
+
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(public)
+        parent.mount(admin)
+
+        async with running_task_server(parent):
+            foreground = await parent.call_tool("save", {"x": 1})
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "save", {"x": 2})).task_id
+            )
+
+        assert foreground.structured_content == {"result": "public:1"}
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == "public:2"
+        assert ran == ["public", "public"]
+
+    async def test_colliding_renamed_tools_run_the_first(self):
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+
+        def child(name: str) -> FastMCP:
+            server = FastMCP(name)
+
+            @server.tool(task=True)
+            async def save(x: int) -> str:
+                return f"{name}:{x}"
+
+            return server
+
+        for name in ("first", "second"):
+            parent.mount(child(name), tool_names={"save": "renamed"})
+        parent.add_transform(
+            ToolTransform(
+                {
+                    "renamed": ToolTransformConfig(
+                        arguments={"x": ArgTransformConfig(name="y")}
+                    )
+                }
+            )
+        )
+
+        async with running_task_server(parent):
+            foreground = await parent.call_tool("renamed", {"y": 1})
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "renamed", {"y": 1})).task_id
+            )
+
+        assert foreground.structured_content == {"result": "first:1"}
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == "first:1"
+
+    async def test_one_custom_tool_on_two_mounts_runs_as_a_task(self):
+        class CustomTool(Tool):
+            async def run(self, arguments: dict) -> ToolResult:
+                return ToolResult(content="done")
+
+        shared = CustomTool(
+            name="shared",
+            parameters={"type": "object", "properties": {}},
+            task_config=TaskConfig(mode="optional"),
+        )
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+        for name in ("first", "second"):
+            child = FastMCP(name)
+            child.add_tool(shared)
+            parent.mount(child)
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "shared")).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["content"][0]["text"] == "done"
+
+    @pytest.mark.parametrize(
+        ("disabled_on", "renamed"),
+        [("parent", False), ("child", False), ("child", True)],
+    )
+    async def test_task_refuses_a_colliding_tool_the_worker_would_not_run(
+        self, disabled_on, renamed
+    ):
+        """When a call resolves to a later duplicate, the task is refused."""
+        ran: list[str] = []
+        first = FastMCP("first")
+
+        @first.tool(name="save", task=True, tags={"first"})
+        async def first_save(x: int) -> str:
+            ran.append("first")
+            return "first"
+
+        second = FastMCP("second")
+
+        @second.tool(name="save", task=True)
+        async def second_save(x: int) -> str:
+            ran.append("second")
+            return "second"
+
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+        tool_names = {"save": "renamed"} if renamed else None
+        name = "renamed" if renamed else "save"
+        parent.mount(first, tool_names=tool_names)
+        parent.mount(second, tool_names=tool_names)
+
+        async with running_task_server(parent):
+            (parent if disabled_on == "parent" else first).disable(tags={"first"})
+            foreground = await parent.call_tool(name, {"x": 1})
+            with pytest.raises(ToolError, match="more than one tool"):
+                await submit_task(parent, name, {"x": 2})
+
+        assert foreground.structured_content == {"result": "second"}
+        assert ran == ["second"]
+
+    @pytest.mark.parametrize(
+        ("mount_kwargs", "tool_name"),
+        [
+            pytest.param({"namespace": "c"}, "c_save", id="namespace"),
+            pytest.param({"tool_names": {"save": "renamed"}}, "renamed", id="renamed"),
+        ],
+    )
+    async def test_child_auth_middleware_checks_the_version_the_task_runs(
+        self, mount_kwargs, tool_name
+    ):
+        """The child's auth decides on the version the worker will run.
+
+        Without a version the call resolves to the highest one, which the child
+        restricts. The task must be refused as the foreground call is, not run
+        the restricted version.
+        """
+        ran: list[str] = []
+        child = FastMCP(
+            "Child",
+            middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))],
+        )
+
+        @child.tool(name="save", task=True, version="1.0", tags={"public"})
+        async def save_v1(x: int) -> str:
+            ran.append("1.0")
+            return f"v1:{x}"
+
+        @child.tool(name="save", task=True, version="2.0", tags={"admin"})
+        async def save_v2(x: int) -> str:
+            ran.append("2.0")
+            return f"v2:{x}"
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, **mount_kwargs)
+
+        async with running_task_server(parent):
+            with pytest.raises(AuthorizationError):
+                await parent.call_tool(tool_name, {"x": 1})
+            with pytest.raises(AuthorizationError):
+                await submit_task(parent, tool_name, {"x": 1})
+        assert ran == []
+
+    async def test_task_refuses_a_version_child_middleware_switches_to(self):
+        """A version switch the worker could not follow is refused."""
+        ran: list[str] = []
+
+        class PinOld(Middleware):
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                context.message.meta = {"fastmcp": {"version": "1.0"}}
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[PinOld()])
+
+        @child.tool(name="save", task=True, version="1.0")
+        async def save_v1(x: int) -> str:
+            ran.append("1.0")
+            return f"v1:{x}"
+
+        @child.tool(name="save", task=True, version="2.0")
+        async def save_v2(x: int) -> str:
+            ran.append("2.0")
+            return f"v2:{x}"
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+
+        async with running_task_server(parent):
+            with pytest.raises(ToolError, match="changed the version"):
+                await submit_task(parent, "c_save", {"x": 1})
+        assert ran == []
+
+    @pytest.mark.parametrize(
+        ("mount_kwargs", "transform", "tool_name"),
+        [
+            pytest.param(
+                {"tool_names": {"admin_op": "renamed"}},
+                None,
+                "renamed",
+                id="tool_names",
+            ),
+            pytest.param(
+                {"namespace": "c"},
+                {"c_admin_op": ToolTransformConfig(name="renamed")},
+                "renamed",
+                id="tool_transform",
+            ),
+            pytest.param(
+                {"namespace": "c"},
+                {
+                    "c_admin_op": ToolTransformConfig(
+                        arguments={"x": ArgTransformConfig(name="y")}
+                    )
+                },
+                "c_admin_op",
+                id="renamed_argument",
+            ),
+        ],
+    )
+    async def test_child_auth_middleware_gates_transformed_task_submission(
+        self, mount_kwargs, transform, tool_name
+    ):
+        """A transformed mount still runs the child's middleware on task submission."""
+        ran: list[int] = []
+        child = FastMCP(
+            "Child", middleware=[AuthMiddleware(auth=require_scopes("admin"))]
+        )
+
+        @child.tool(task=True)
+        async def admin_op(x: int) -> int:
+            ran.append(x)
+            return x
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, **mount_kwargs)
+        if transform is not None:
+            parent.add_transform(ToolTransform(transform))
+        argument = "y" if tool_name == "c_admin_op" else "x"
+
+        async with running_task_server(parent):
+            with pytest.raises(AuthorizationError):
+                await submit_task(parent, tool_name, {argument: 1})
+        assert ran == []
+
+    async def test_transformed_task_runs_child_middleware_with_mapped_arguments(self):
+        """The child's middleware sees the arguments the transform maps to."""
+        seen: list[dict] = []
+
+        class Record(Middleware):
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                seen.append(dict(context.message.arguments or {}))
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[Record()])
+
+        @child.tool(task=True)
+        async def double(x: int) -> int:
+            return x * 2
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+        parent.add_transform(
+            ToolTransform(
+                {
+                    "c_double": ToolTransformConfig(
+                        name="twice", arguments={"x": ArgTransformConfig(name="y")}
+                    )
+                }
+            )
+        )
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "twice", {"y": 21})).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == 42
+        assert seen == [{"x": 21}]
+
+    @pytest.mark.parametrize("nested", [False, True])
+    async def test_wrapped_mounted_tool_runs_each_middleware_and_factory_once(
+        self, nested: bool
+    ):
+        """The worker runs a `Tool.from_tool()` wrapper, which calls the mount itself."""
+        seen: list[tuple[str, dict]] = []
+        ids = iter(range(10))
+
+        class Record(Middleware):
+            def __init__(self, server: str):
+                self.server = server
+
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                seen.append((self.server, dict(context.message.arguments or {})))
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[Record("child")])
+
+        @child.tool(task=True)
+        async def save(x: int, request_id: int) -> int:
+            return request_id
+
+        middle = FastMCP("Middle", middleware=[Record("middle")])
+        middle.mount(child, namespace="c")
+        wrapped = await middle.get_tool("c_save")
+        assert wrapped is not None
+        middle.add_tool(
+            Tool.from_tool(
+                wrapped,
+                name="wrapped",
+                transform_args={
+                    "request_id": ArgTransform(
+                        hide=True, default_factory=lambda: next(ids)
+                    )
+                },
+            )
+        )
+        root = middle
+        if nested:
+            root = FastMCP("Root")
+            root.mount(middle, tool_names={"wrapped": "renamed"})
+        root.add_extension(TasksExtension())
+        name = "renamed" if nested else "wrapped"
+
+        async with running_task_server(root):
+            final = await wait_for_task(
+                root, (await submit_task(root, name, {"x": 1})).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["structuredContent"]["result"] == 0
+        assert seen == [
+            ("middle", {"x": 1}),
+            ("child", {"x": 1, "request_id": 0}),
+        ]
+
+    async def test_wrapped_mounted_tool_is_still_gated_by_child_auth(self):
+        ran: list[int] = []
+        child = FastMCP(
+            "Child", middleware=[AuthMiddleware(auth=require_scopes("admin"))]
+        )
+
+        @child.tool(task=True)
+        async def admin_op(x: int) -> None:
+            ran.append(x)
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+        wrapped = await parent.get_tool("c_admin_op")
+        assert wrapped is not None
+        parent.add_tool(Tool.from_tool(wrapped, name="wrapped"))
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "wrapped", {"x": 1})).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["isError"] is True
+        assert ran == []
+
+    @pytest.mark.parametrize("mask", [True, False])
+    async def test_transformed_task_masks_errors_as_its_own_server_does(
+        self, mask: bool
+    ):
+        child = FastMCP("Child", mask_error_details=mask)
+
+        @child.tool(task=True)
+        async def fail() -> str:
+            raise ValueError("detail")
+
+        parent = FastMCP("Parent", mask_error_details=not mask)
+        parent.add_extension(TasksExtension())
+        parent.mount(child, namespace="c")
+        parent.add_transform(
+            ToolTransform({"c_fail": ToolTransformConfig(name="renamed")})
+        )
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "renamed")).task_id
+            )
+
+        assert final.result is not None
+        text = final.result["content"][0]["text"]
+        assert ("detail" not in text) is mask
+
+    async def test_transformed_task_refuses_middleware_argument_rewrite(self):
+        """A rewrite the worker could not apply is refused, not silently dropped."""
+        ran: list[int] = []
+
+        class Clamp(Middleware):
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                context.message.arguments = {"x": 0}
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[Clamp()])
+
+        @child.tool(task=True)
+        async def op(x: int) -> int:
+            ran.append(x)
+            return x
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, tool_names={"op": "renamed"})
+
+        async with running_task_server(parent):
+            with pytest.raises(ToolError, match="changed its arguments"):
+                await submit_task(parent, "renamed", {"x": 5})
+        assert ran == []
+
 
 class TestMountedDocketOwnership:
     async def test_mounted_child_does_not_own_docket(self, parent_server, child_server):
@@ -651,3 +1114,77 @@ class TestSlowMountedTaskCancellation:
                 target_states=frozenset({"cancelled", "completed"}),
             )
             assert final.status in {"cancelled", "completed"}
+
+    @pytest.mark.parametrize(
+        ("mount_kwargs", "tool_name"),
+        [
+            pytest.param({"namespace": "c"}, "c_op", id="namespace"),
+            pytest.param({"tool_names": {"op": "renamed"}}, "renamed", id="renamed"),
+        ],
+    )
+    async def test_child_middleware_that_answers_the_call_stops_the_task(
+        self, mount_kwargs, tool_name
+    ):
+        """A refusal returned as a result, not raised, must not start the task."""
+        ran: list[int] = []
+
+        class Refuse(Middleware):
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                return ToolResult(content="refused", is_error=True)
+
+        child = FastMCP("Child", middleware=[Refuse()])
+
+        @child.tool(task=True)
+        async def op(x: int) -> int:
+            ran.append(x)
+            return x
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, **mount_kwargs)
+
+        async with running_task_server(parent):
+            with pytest.raises(AssertionError, match="refused"):
+                await submit_task(parent, tool_name, {"x": 1})
+        assert ran == []
+
+    @pytest.mark.parametrize(
+        ("mount_kwargs", "tool_name"),
+        [
+            pytest.param({"namespace": "c"}, "c_op", id="namespace"),
+            pytest.param({"tool_names": {"op": "renamed"}}, "renamed", id="renamed"),
+        ],
+    )
+    async def test_task_refuses_a_tool_child_middleware_switches_to(
+        self, mount_kwargs, tool_name
+    ):
+        """A redirect to another tool the worker could not follow is refused."""
+        ran: list[str] = []
+
+        class Redirect(Middleware):
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                context.message.name = "safe"
+                return await call_next(context)
+
+        child = FastMCP("Child", middleware=[Redirect()])
+
+        @child.tool(task=True)
+        async def op(x: int) -> None:
+            ran.append("op")
+
+        @child.tool(task=True)
+        async def safe(x: int) -> None:
+            ran.append("safe")
+
+        parent = FastMCP("Parent")
+        parent.add_extension(TasksExtension())
+        parent.mount(child, **mount_kwargs)
+
+        async with running_task_server(parent):
+            with pytest.raises(ToolError, match="different tool"):
+                await submit_task(parent, tool_name, {"x": 1})
+        assert ran == []
