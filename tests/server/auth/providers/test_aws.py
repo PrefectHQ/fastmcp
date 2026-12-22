@@ -172,6 +172,11 @@ class TestAWSCognitoProvider:
             )
 
         verifier = provider.get_token_verifier()
+        # MultiAuth derives a source's identity from the issuer, so it stays put.
+        assert (
+            verifier.issuer
+            == "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX"
+        )
         verifier.public_key = rsa_key_pair.public_key
         verifier.jwks_uri = None
         token = rsa_key_pair.create_token(
