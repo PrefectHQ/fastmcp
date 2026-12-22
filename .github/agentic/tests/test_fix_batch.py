@@ -1,0 +1,286 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from flows import fix_batch
+from flows.fix_batch import (
+    POLICY,
+    FixBatchConfig,
+    changes_requested,
+    ci_problem,
+    judged_items,
+    message,
+    not_ready,
+    out_of_scope,
+    proof,
+    report,
+    reusable,
+    settle,
+    sort_verdicts,
+)
+
+HEAD = "a" * 40
+BOT = "reviewer[bot]"
+PROBE = "tests.agentic_probes.test_fix_batch_1::test_it"
+
+
+def pull(**changes) -> dict:
+    return {
+        "number": 1,
+        "title": "Fix it",
+        "body": "",
+        "user": {"login": "someone", "type": "User"},
+        "base": {"ref": "main"},
+        "head": {"sha": HEAD},
+        "labels": [{"name": "bug"}],
+        "mergeable": True,
+        **changes,
+    }
+
+
+def review(outcome: str, head: str = HEAD, id: int = 1) -> dict:
+    return {
+        "id": id,
+        "user": {"login": BOT, "type": "Bot"},
+        "commit_id": head,
+        "state": "COMMENTED",
+        "body": f'<!-- fastmcp-pr-review:v1 {{"tier": "light", "outcome": "{outcome}"}} -->',
+    }
+
+
+def check(name: str, conclusion: str | None, id: int = 1) -> dict:
+    return {"id": id, "name": name, "conclusion": conclusion, "status": "completed"}
+
+
+GREEN = [check("Tests: Python 3.12 on ubuntu-latest", "success")]
+LIBRARY = [{"filename": "fastmcp_slim/fastmcp/server/server.py"}]
+
+
+def ready(**changes) -> str | None:
+    given = {
+        "pull": pull(),
+        "files": LIBRARY,
+        "reviews": [review("no_findings")],
+        "runs": GREEN,
+        **changes,
+    }
+    return not_ready(**given, reviewer=BOT)
+
+
+def verdict(**changes) -> dict:
+    return {
+        "number": 1,
+        "head_sha": HEAD,
+        "verdict": "ship",
+        "problem": "calls fail",
+        "who": "a server with a renamed tool",
+        "contract": "docs/servers/tools.mdx",
+        "behavior_change": "none",
+        "attacked": "tried an unset name; it still works",
+        "why": "it is a real bug",
+        "question": "",
+        "probe": "def test_it(): assert False",
+        "probe_note": "asserts the call works",
+        **changes,
+    }
+
+
+CANDIDATE = {
+    "number": 1,
+    "head_sha": HEAD,
+    "base_sha": "b" * 40,
+    "title": "Fix it",
+    "author": "someone",
+    "evidence": {},
+}
+
+
+def test_a_green_clean_library_fix_is_ready():
+    assert out_of_scope(pull(), FixBatchConfig()) is None
+    assert ready() is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"draft": True},
+        {"base": {"ref": "release/3.x"}},
+        {"labels": [{"name": "enhancement"}]},
+        {"labels": [{"name": "security"}]},
+        {"labels": [{"name": "DON'T MERGE"}]},
+        {"user": {"login": "renovate[bot]", "type": "Bot"}},
+    ],
+)
+def test_out_of_scope_pulls_never_reach_the_judge(changes):
+    assert out_of_scope(pull(**changes), FixBatchConfig())
+
+
+def test_a_parked_pull_is_not_raised_again():
+    config = FixBatchConfig.model_validate({"parked": {"1": "not yet"}})
+    assert out_of_scope(pull(), config) == "parked: not yet"
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        ({"files": [{"filename": "docs/x.mdx"}]}, "library code"),
+        ({"pull": pull(mergeable=False)}, "conflicts"),
+        ({"reviews": []}, "missing"),
+        ({"reviews": [review("no_findings", "c" * 40)]}, "stale"),
+        (
+            {"reviews": [review("no_findings"), review("findings", id=2)]},
+            "findings",
+        ),
+        ({"runs": []}, "never ran"),
+        ({"runs": [*GREEN, check("static_analysis", "failure")]}, "static_analysis"),
+        ({"runs": [*GREEN, check("static_analysis", None)]}, "static_analysis"),
+    ],
+)
+def test_what_is_missing_keeps_a_pull_out(changes, why):
+    assert why in (ready(**changes) or "")
+
+
+def test_the_issue_link_check_only_counts_without_a_bypass():
+    runs = [*GREEN, check("check-issue-link", "failure")]
+    assert ci_problem(runs, set())
+    assert ci_problem(runs, {"bypass-issue-check"}) is None
+
+
+def test_a_rerun_replaces_the_failure_before_it():
+    runs = [check("static_analysis", "failure", 1), *GREEN]
+    assert ci_problem([*runs, check("static_analysis", "success", 2)], set()) is None
+
+
+def test_a_later_approval_clears_requested_changes():
+    person = {"login": "nate", "type": "User"}
+    asked = {"id": 1, "user": person, "state": "CHANGES_REQUESTED"}
+    assert changes_requested([asked]) == "nate"
+    assert changes_requested([asked, {**asked, "id": 2, "state": "APPROVED"}]) is None
+
+
+def test_a_verdict_is_reused_only_for_the_same_commit_and_policy():
+    now = datetime.now(UTC)
+    record = {"head_sha": HEAD, "policy": POLICY, "at": now.isoformat()}
+    assert reusable(record, HEAD, now)
+    assert not reusable(record, "c" * 40, now)
+    assert not reusable({**record, "policy": POLICY - 1}, HEAD, now)
+    assert not reusable(record, HEAD, now + timedelta(days=15))
+    assert not reusable(None, HEAD, now)
+
+
+def test_only_ship_goes_on_to_be_proven():
+    work, stripped = sort_verdicts([CANDIDATE], {1: verdict()})
+    assert [w["number"] for w in work] == [1] and stripped == []
+    work, stripped = sort_verdicts([CANDIDATE], {1: verdict(verdict="user_error")})
+    assert work == [] and stripped[0]["status"] == "user_error"
+
+
+@pytest.mark.parametrize(
+    "results",
+    [{}, {1: {"number": 1}}, {1: verdict(head_sha="c" * 40)}],
+)
+def test_a_missing_or_wrong_review_is_unproven_not_shipped(results):
+    work, stripped = sort_verdicts([CANDIDATE], results)
+    assert work == [] and stripped[0]["status"] == "unproven"
+
+
+def test_one_rejected_review_does_not_cost_the_others(monkeypatch):
+    run = {
+        "snapshot": {"flow_run_id": "run"},
+        "nodes": [
+            {
+                "node": "judge",
+                "items": [
+                    {"key": "1", "status": "completed", "activation_id": "x"},
+                    {"key": "2", "status": "failed", "activation_id": "y"},
+                ],
+            }
+        ],
+    }
+    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
+    monkeypatch.setattr("flows.runtime.api", lambda method, path: {"path": path})
+    assert list(judged_items(None, [CANDIDATE])) == [1]
+    assert judged_items(None, []) == {}
+
+
+def outcome(**changes) -> dict:
+    return {
+        "status": "verification_recorded",
+        "head": {"status": "passed"},
+        "adjacent": {"status": "passed"},
+        "comparison": {"fixed_tests": [PROBE, "tests.x::y"], "regressed_tests": []},
+        **changes,
+    }
+
+
+def test_proof_needs_our_own_test_to_fail_on_main():
+    assert proof(outcome(), True)[0]
+    theirs = {"fixed_tests": ["tests.x::y"], "regressed_tests": []}
+    assert not proof(outcome(comparison=theirs), True)[0]
+    assert proof(outcome(comparison=theirs), False)[0]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "environment_failure", "reason": "no network"},
+        {"head": {"status": "test_failure"}},
+        {"adjacent": {"status": "test_timeout"}},
+        {"comparison": {"fixed_tests": [PROBE], "regressed_tests": ["tests.x::z"]}},
+    ],
+)
+def test_anything_else_wrong_is_no_proof(changes):
+    assert not proof(outcome(**changes), True)[0]
+
+
+POOL = {
+    "at": "2026-12-22T13:00:00+00:00",
+    "main_sha": "b" * 40,
+    "kept": [],
+    "out": [],
+    "waiting": 0,
+}
+
+
+def test_the_batch_holds_only_what_was_proven_and_merged_cleanly():
+    second = {**CANDIDATE, "number": 2}
+    work, stripped = sort_verdicts(
+        [CANDIDATE, second, {**CANDIDATE, "number": 3}],
+        {
+            1: verdict(),
+            2: verdict(number=2),
+            3: verdict(number=3, verdict="user_error"),
+        },
+    )
+    proven = {"1": {"ok": True, "why": "proved"}, "2": {"ok": False, "why": "no bug"}}
+    composed = {"merged": [1], "conflicts": [], "checks": [], "ok": True}
+    pool = {**POOL, "stripped": stripped}
+    records, batch = settle(work, pool, proven, composed)
+    assert [r["number"] for r in batch] == [1]
+    assert {r["number"]: r["status"] for r in records} == {
+        1: "ready",
+        2: "unproven",
+        3: "user_error",
+    }
+    others = [r for r in records if r["number"] != 1]
+    text = report(batch, others, pool, composed)
+    assert "1 fixes are ready" not in text
+    assert "User error" in text and "Couldn't be proven" in text
+    posted = message(batch, others, composed, "https://example.com")
+    assert "1 ready for one yes" in posted and "User error" in posted
+
+
+def test_a_batch_that_fails_together_is_not_offered():
+    records, batch = settle(
+        [{**CANDIDATE, "verdict": verdict()}],
+        {**POOL, "stripped": []},
+        {"1": {"ok": True, "why": "proved"}},
+        composed := {
+            "merged": [1],
+            "conflicts": [],
+            "checks": [{"name": "tests", "ok": False, "output": "boom"}],
+            "ok": False,
+        },
+    )
+    assert "Don't merge" in report(batch, [], {**POOL, "stripped": []}, composed)
+    assert "not ready" in message(batch, [], composed, "https://example.com")

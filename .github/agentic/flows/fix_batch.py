@@ -1,0 +1,745 @@
+"""The daily fix batch, a scheduled plan that prepares library fixes for one yes.
+
+    gather -> judge (agent, once per PR) -> sort -> prove (once per PR) -> compose -> deliver
+
+The plan is built in `plans.py`; every step here is one of its code nodes. Nothing
+in it merges, comments on or labels a PR.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from flows.backlog import bundle, is_bot, security_related
+from flows.github import (
+    CONFIG_VARIABLE,
+    REPOSITORY,
+    GitHub,
+    hold_reason,
+    labels_of,
+)
+from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
+
+# The PR reviewer answers "is this change correct?" and finds nothing wrong with most
+# of what it reads. A maintainer saying yes to a batch needs three more things, and
+# used to dig for them by hand on every item:
+#
+# - do we want it? `judge` applies the review-pr skill's "who hits this in supported
+#   use" test and argues against the change. User error and fixes not worth carrying
+#   come out of the batch and are listed on their own.
+# - is it true? The judge writes its own test of the behavior. `prove` runs that test
+#   on main and on the PR: it has to fail on main and pass on the PR, whatever the
+#   judge claimed. Code decides this, not an agent.
+# - does the lot work together? `compose` merges every proven PR onto today's main and
+#   runs their tests as one.
+#
+# An item reaches the batch only by passing every step. Anything missing, failed or
+# unreadable keeps it out, with the reason.
+
+ROOT = f"repos/{REPOSITORY}"
+FLOW = "fastmcp-fix-batch"
+ITEM_TYPE = "fastmcp-fix-batch-item"
+SUMMARY_KEY = "fastmcp-fix-batch"
+# Bump to judge every PR again after changing what the judge is asked.
+POLICY = 1
+REVISIT = timedelta(days=14)
+LIBRARY = (
+    "fastmcp_slim/",
+    "fastmcp_tasks/",
+    "fastmcp_events/",
+    "fastmcp_remote/",
+    "ts/src/",
+)
+NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
+GATE_CHECK = "check-issue-link"
+GATE_BYPASS = "bypass-issue-check"
+PASSING = frozenset({"success", "skipped", "neutral"})
+STRIPPED = {
+    "user_error": "User error, not a FastMCP bug",
+    "not_worth_it": "Real, but not worth carrying",
+    "needs_decision": "Needs your call",
+    "needs_work": "Needs changes first",
+    "unproven": "Couldn't be proven",
+}
+
+Read = Callable[[str], object]
+
+
+class FixBatchConfig(BaseModel):
+    """`fastmcp_triage_config.fix_batch`."""
+
+    model_config = ConfigDict(extra="ignore")
+    # PRs the maintainer already said no or not yet to, with why: never raised again.
+    parked: dict[int, str] = Field(default_factory=dict)
+
+
+# --- gather ----------------------------------------------------------------------
+
+
+def review_outcome(reviews: list[dict], reviewer: str, number: int, head: str) -> str:
+    """What the reviewer's newest review says about this exact head."""
+    from flows.pr_review import review_state
+
+    mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
+    if not mine:
+        return "missing"
+    latest = max(mine, key=lambda review: review["id"])
+    if latest.get("commit_id") != head:
+        return "stale"
+    body = latest.get("body") or ""
+    if feedback := read_feedback(body, number, head):
+        return str(feedback["outcome"])
+    return review_state(body)[1] or "unreadable"
+
+
+def changes_requested(reviews: list[dict]) -> str | None:
+    """A person whose latest verdict on the PR asks for changes."""
+    latest: dict[str, str] = {}
+    for review in sorted(reviews, key=lambda r: r["id"]):
+        if not is_bot(review.get("user")) and review.get("state") in (
+            "APPROVED",
+            "CHANGES_REQUESTED",
+            "DISMISSED",
+        ):
+            latest[review["user"]["login"]] = review["state"]
+    return next((who for who, s in latest.items() if s == "CHANGES_REQUESTED"), None)
+
+
+def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
+    """Why CI doesn't vouch for this head, or None."""
+    latest: dict[str, dict] = {}
+    for run in sorted(runs, key=lambda r: r["id"]):
+        latest[run["name"]] = run
+    if not any(
+        run.get("conclusion") == "success" and name.startswith("Tests")
+        for name, run in latest.items()
+    ):
+        return "its tests never ran on the latest commit"
+    for name, run in latest.items():
+        if name == GATE_CHECK and GATE_BYPASS in labels:
+            continue
+        outcome = run.get("conclusion") or run.get("status")
+        if outcome not in PASSING:
+            return f"CI isn't green ({name}: {outcome})"
+    return None
+
+
+def out_of_scope(pull: dict, config: FixBatchConfig) -> str | None:
+    """Why this PR isn't a ready library fix, from the PR alone."""
+    if is_bot(pull.get("user")):
+        return "opened by a bot"
+    if pull["base"]["ref"] != "main":
+        return "not based on main"
+    if pull["number"] in config.parked:
+        return f"parked: {config.parked[pull['number']]}"
+    if security_related(pull):
+        return "security work, handled privately"
+    if why := hold_reason(pull):
+        return why
+    if found := labels_of(pull) & NOT_FIXES:
+        return f"labeled {sorted(found)[0]}, not a fix"
+    return None
+
+
+def not_ready(
+    pull: dict, files: list[dict], reviews: list[dict], runs: list[dict], reviewer: str
+) -> str | None:
+    """Why this fix can't be judged yet, from its files, reviews and CI."""
+    if not any(f["filename"].startswith(LIBRARY) for f in files):
+        return "doesn't change library code"
+    if pull.get("mergeable") is False:
+        return "conflicts with main"
+    if why := ci_problem(runs, labels_of(pull)):
+        return why
+    if who := changes_requested(reviews):
+        return f"{who} asked for changes"
+    outcome = review_outcome(reviews, reviewer, pull["number"], pull["head"]["sha"])
+    if outcome != "no_findings":
+        return f"adversarial review of the latest commit: {outcome.replace('_', ' ')}"
+    return None
+
+
+def reusable(record: dict | None, head: str, now: datetime) -> bool:
+    return bool(
+        record
+        and record.get("head_sha") == head
+        and record.get("policy") == POLICY
+        and datetime.fromisoformat(record["at"]) > now - REVISIT
+    )
+
+
+def gather(limit: int, numbers: list[int]) -> dict:
+    """Every open PR that is a ready library fix, and why each other one isn't.
+
+    `numbers` judges just those PRs, again if need be; the readiness checks still apply.
+    """
+    from prefect.variables import Variable
+
+    from flows import instructions
+    from flows.runtime import secret_sync
+
+    raw = Variable.get(CONFIG_VARIABLE, default={})
+    raw = raw if isinstance(raw, dict) else {}
+    config = FixBatchConfig.model_validate(raw.get("fix_batch") or {})
+    reviewer = raw["pr_review"]["app"]["slug"] + "[bot]"
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    read, pages = github.request, github.pages
+    now = datetime.now(UTC)
+    main = read(f"{ROOT}/commits/main")
+    assert isinstance(main, dict)
+    records = latest_items()
+    candidates: list[dict] = []
+    kept: list[dict] = []
+    out: list[dict] = []
+    waiting = 0
+    # Oldest first: a fix that has been ready longest is judged first.
+    for listed in pages(f"{ROOT}/pulls?state=open&sort=created&direction=asc"):
+        number, head = listed["number"], listed["head"]["sha"]
+        if numbers and number not in numbers:
+            continue
+        why = out_of_scope(listed, config)
+        if why is None:
+            pull = read(f"{ROOT}/pulls/{number}")
+            checks = read(f"{ROOT}/commits/{head}/check-runs?per_page=100")
+            assert isinstance(pull, dict) and isinstance(checks, dict)
+            why = not_ready(
+                pull,
+                pages(f"{ROOT}/pulls/{number}/files"),
+                pages(f"{ROOT}/pulls/{number}/reviews"),
+                checks["check_runs"],
+                reviewer,
+            )
+        if why is not None:
+            out.append({"number": number, "title": listed["title"], "why": why})
+            continue
+        if not numbers and reusable(records.get(number), head, now):
+            kept.append(records[number])
+            continue
+        if len(candidates) >= limit:
+            waiting += 1
+            continue
+        issue = read(f"{ROOT}/issues/{number}")
+        assert isinstance(issue, dict)
+        candidates.append(
+            {
+                "number": number,
+                "head_sha": head,
+                "base_sha": main["sha"],
+                "title": listed["title"],
+                "author": listed["user"]["login"],
+                "evidence": bundle(read, pages, issue, None, []),
+            }
+        )
+    return {
+        "candidates": candidates,
+        "instructions": instructions.load(read, main["sha"])["fix_batch_instructions"],
+        "pool": {
+            "main_sha": main["sha"],
+            "at": now.isoformat(),
+            "kept": kept,
+            "out": out,
+            "waiting": waiting,
+        },
+    }
+
+
+# --- sort ------------------------------------------------------------------------
+
+
+def own_run() -> dict:
+    """This plan run's live snapshot. A code node isn't told its run, so take the one
+    run of this flow that is going, and refuse to guess between two."""
+    from flows.runtime import api
+
+    flow = api("GET", f"/flows/name/{FLOW}")
+    running = api(
+        "POST",
+        "/flow_runs/filter",
+        {
+            "flows": {"id": {"any_": [flow["id"]]}},
+            "flow_runs": {"state": {"type": {"any_": ["RUNNING"]}}},
+        },
+    )
+    if len(running) != 1:
+        raise RuntimeError(f"Expected one running {FLOW} run, found {len(running)}")
+    return api("GET", f"/flow_runs/{running[0]['id']}/execution-plan")
+
+
+def judged_items(judged: dict | None, candidates: list[dict]) -> dict[int, dict]:
+    """Each PR's verdict. When Cloud rejects one PR's verdict the mapped node fails
+    as a whole and hands on nothing, so read the ones it accepted one by one."""
+    from flows.runtime import api
+
+    if judged is not None:
+        return {int(key): value for key, value in judged.items()}
+    if not candidates:
+        return {}
+    run = own_run()
+    (node,) = [n for n in run["nodes"] if n["node"] == "judge"]
+    path = f"/flow_runs/{run['snapshot']['flow_run_id']}/execution-plan/activations"
+    return {
+        int(item["key"]): api("GET", f"{path}/{item['activation_id']}/outputs/result")
+        for item in node.get("items") or []
+        if item["status"] == "completed"
+    }
+
+
+def item_record(candidate: dict, status: str, why: str, **details: object) -> dict:
+    return {
+        **{k: candidate[k] for k in ("number", "head_sha", "title", "author")},
+        "status": status,
+        "why": why,
+        "policy": POLICY,
+        "at": datetime.now(UTC).isoformat(),
+        **details,
+    }
+
+
+def sort_verdicts(
+    candidates: list[dict], results: dict[int, dict]
+) -> tuple[list[dict], list[dict]]:
+    """(PRs to prove, records of the ones the judge took out)."""
+    work, stripped = [], []
+    for candidate in candidates:
+        number = candidate["number"]
+        if number not in results:
+            why = "its review didn't pass Prefect Cloud's checks or didn't finish"
+            stripped.append(item_record(candidate, "unproven", why))
+            continue
+        try:
+            verdict = FixVerdict.model_validate(results[number])
+        except ValidationError as error:
+            why = f"its review was incomplete: {error.errors()[0]['msg']}"
+            stripped.append(item_record(candidate, "unproven", why))
+            continue
+        if (verdict.number, verdict.head_sha) != (number, candidate["head_sha"]):
+            why = "its review was of another commit"
+            stripped.append(item_record(candidate, "unproven", why))
+            continue
+        said = verdict.model_dump(mode="json")
+        if verdict.verdict != "ship":
+            stripped.append(
+                item_record(candidate, verdict.verdict, verdict.why, verdict=said)
+            )
+            continue
+        slim = {k: v for k, v in candidate.items() if k != "evidence"}
+        work.append({**slim, "verdict": said})
+    return work, stripped
+
+
+def sort(candidates: list, pool: dict, judged: dict | None = None) -> dict:
+    """Send what the judge would ship to be proven; keep the rest with its reason.
+
+    A PR an earlier batch proved, at the same commit, only needs composing again.
+    """
+    work, stripped = sort_verdicts(candidates, judged_items(judged, candidates))
+    return {"work": work, "sorted": {**pool, "stripped": stripped}}
+
+
+# --- prove -----------------------------------------------------------------------
+
+
+def probe_path(number: int) -> str:
+    return f"tests/agentic_probes/test_fix_batch_{number}.py"
+
+
+def is_probe(case: str) -> bool:
+    return "agentic_probes" in case
+
+
+def proof(outcome: dict, wants_probe: bool) -> tuple[bool, str]:
+    """Whether the tests show the bug on main and the fix on the PR, in plain words."""
+    if outcome["status"] != "verification_recorded":
+        reason = (outcome.get("reason") or outcome["status"]).splitlines()[0]
+        return False, f"the test run didn't settle it: {reason[:300]}"
+    compared = outcome["comparison"]
+    if broke := compared["regressed_tests"]:
+        return False, f"{len(broke)} test(s) pass on main and fail on the PR"
+    for stage in ("head", "adjacent", "probe_head"):
+        status = (outcome.get(stage) or {}).get("status", "not_run")
+        if status not in ("passed", "not_run"):
+            return False, f"tests on the PR ended as {status.replace('_', ' ')}"
+    fixed = compared["fixed_tests"]
+    if wants_probe:
+        ours = [case for case in fixed if is_probe(case)]
+        if not ours:
+            return (
+                False,
+                "our own test of the bug doesn't fail on main, so no bug shown",
+            )
+        theirs = len(fixed) - len(ours)
+        return True, (
+            f"our own test fails on main and passes on the PR; {theirs} of the "
+            "PR's tests do too"
+        )
+    if not fixed:
+        return False, "none of its tests fail on main, so no bug shown"
+    return True, f"{len(fixed)} of the PR's tests fail on main and pass on the PR"
+
+
+def prove(item: dict) -> dict:
+    """Run the judge's test and the PR's own on main and on the PR.
+
+    Contributor code runs here, so this step gets no credentials. It never raises: one
+    broken PR must not cost the others their proof.
+    """
+    from flows.item import install_git
+    from flows.verification import VerificationSpec, install_tools, verify
+
+    number, probe = item["number"], item["verdict"]["probe"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="fastmcp-fix-batch-") as temporary:
+            root = Path(temporary)
+            install_git(root / "git")
+            install_tools.fn(root / "tools")
+            work = root / "work"
+            work.mkdir()
+            outcome = verify(
+                VerificationSpec(
+                    issue_number=number,
+                    pr_number=number,
+                    head_sha=item["head_sha"],
+                    trunk_sha=item["base_sha"],
+                    trunk_ref="main",
+                    evidence_revision=digest(item["verdict"]),
+                    probes={probe_path(number): probe} if probe else {},
+                ),
+                work,
+            )
+        proven, why = proof(outcome, bool(probe))
+        failing = [
+            case["detail"][-1500:]
+            for stage in ("probe_base", "base")
+            for case in (outcome.get(stage) or {}).get("cases", [])
+            if is_probe(case["id"]) and case["state"] == "failure"
+        ]
+        detail = {
+            "tests": outcome.get("changed_tests", []),
+            "comparison": outcome.get("comparison"),
+            "failure_on_main": failing[:1],
+            "problem": None if proven else problem(outcome),
+        }
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        proven, why = False, f"the test run broke: {type(error).__name__}"
+        detail = {"problem": str(error)[-2000:]}
+    return {"proven": {"number": number, "ok": proven, "why": why, **detail}}
+
+
+def problem(outcome: dict) -> str:
+    """The output of the first stage on the PR that didn't pass, else main's."""
+    for stage in ("probe_head", "head", "adjacent", "probe_base", "base"):
+        ran = outcome.get(stage) or {}
+        if ran.get("status", "not_run") not in ("passed", "not_run"):
+            return (
+                f"{stage}: {str(ran.get('output_tail') or ran.get('reason'))[-2000:]}"
+            )
+    return ""
+
+
+# --- compose --------------------------------------------------------------------
+
+
+def checked_runs(tests: Iterable[str]) -> list[tuple[str, list[str]]]:
+    """The commands the merged batch has to pass, each with what it checks."""
+    uv = ["uv", "run", "--no-sync"]
+    runs = [
+        ("lint", [*uv, "ruff", "check", "fastmcp_slim", "tests"]),
+        ("types", [*uv, "ty", "check"]),
+    ]
+    if python := sorted(t for t in tests if language_of_test_file(t) == "python"):
+        folders = sorted({str(Path(t).parent) for t in python})
+        runs.append(("tests", [*uv, "pytest", "-q", "-n", "2", *folders]))
+    return runs
+
+
+def compose(work: list, sorted: dict, proven: dict | None = None) -> dict:
+    """Merge every proven PR onto main, oldest first, and test the result as one.
+
+    Contributor code runs here, so this step gets no credentials.
+    """
+    from flows.item import install_git
+    from flows.verification import environment, execute, git, install_tools
+
+    results = proven or {}
+    ready = [
+        {**i, "tests": results[str(i["number"])]["tests"]}
+        for i in work
+        if (results.get(str(i["number"])) or {}).get("ok")
+    ]
+    # Proven at this commit by an earlier batch and not merged yet.
+    ready += [k for k in sorted["kept"] if k["status"] == "ready"]
+    ready.sort(key=lambda item: item["number"])
+    if not ready:
+        return {"composed": {"merged": [], "conflicts": [], "checks": [], "ok": True}}
+    with tempfile.TemporaryDirectory(prefix="fastmcp-fix-batch-") as temporary:
+        root = Path(temporary)
+        install_git(root / "git")
+        install_tools.fn(root / "tools")
+        env = environment(root / "home")
+        repo = root / "repo"
+        repo.mkdir()
+        heads = [item["head_sha"] for item in ready]
+        git(repo, env, "init")
+        git(
+            repo, env, "remote", "add", "origin", f"https://github.com/{REPOSITORY}.git"
+        )
+        shas = [sorted["main_sha"], *heads]
+        # Merges need each PR's fork point, which can be months back.
+        fetched = execute(
+            ["git", "fetch", "--filter=blob:none", "origin", *shas],
+            repo,
+            env,
+            600,
+            None,
+        )
+        if fetched["returncode"]:
+            raise RuntimeError(f"Fetch failed: {fetched['output_tail'][-1000:]}")
+        git(repo, env, "checkout", "--detach", sorted["main_sha"])
+        merged, conflicts = [], []
+        for item in ready:
+            done = execute(
+                [
+                    "git",
+                    "merge",
+                    "--no-ff",
+                    "-m",
+                    f"#{item['number']}",
+                    item["head_sha"],
+                ],
+                repo,
+                env,
+                300,
+                None,
+            )
+            if done["returncode"]:
+                execute(["git", "merge", "--abort"], repo, env)
+                conflicts.append(item["number"])
+                continue
+            merged.append(item["number"])
+            if probe := item["verdict"]["probe"]:
+                target = repo / probe_path(item["number"])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(probe)
+        chosen = [i for i in ready if i["number"] in merged]
+        tests = {t for i in chosen for t in i["tests"]}
+        tests |= {probe_path(i["number"]) for i in chosen if i["verdict"]["probe"]}
+        setup = execute(["uv", "sync", "--frozen"], repo, env, 600, None)
+        checks = [{"name": "setup", "ok": not setup["returncode"]}]
+        if setup["returncode"]:
+            checks[0]["output"] = setup["output_tail"][-3000:]
+        else:
+            for name, command in checked_runs(tests):
+                ran = execute(command, repo, env, 1500, None)
+                ok = not ran["returncode"] and not ran["timed_out"]
+                tail = ran["output_tail"].strip()
+                checks.append(
+                    {
+                        "name": name,
+                        "ok": ok,
+                        "output": tail.splitlines()[-1:] if ok else tail[-4000:],
+                    }
+                )
+    return {
+        "composed": {
+            "merged": merged,
+            "conflicts": conflicts,
+            "checks": checks,
+            "ok": all(check["ok"] for check in checks),
+        }
+    }
+
+
+# --- deliver --------------------------------------------------------------------
+
+
+def settle(
+    work: list[dict], sorted_: dict, proven: dict, composed: dict
+) -> tuple[list[dict], list[dict]]:
+    """(records to keep, items in the batch)."""
+    records = list(sorted_["stripped"])
+    for item in work:
+        shown: dict = proven.get(str(item["number"])) or {
+            "ok": False,
+            "why": "its tests never ran",
+        }
+        records.append(
+            item_record(
+                item,
+                "ready" if shown["ok"] else "unproven",
+                shown["why"],
+                verdict=item["verdict"],
+                tests=shown.get("tests") or [],
+                proof=shown,
+            )
+        )
+    everything = [*sorted_["kept"], *records]
+    batch = [r for r in everything if r["number"] in composed["merged"]]
+    batch.sort(key=lambda r: r["number"])
+    return records, batch
+
+
+def link(number: int) -> str:
+    return f"[#{number}](https://github.com/{REPOSITORY}/pull/{number})"
+
+
+def report(batch: list[dict], others: list[dict], sorted_: dict, composed: dict) -> str:
+    """The batch as the maintainer reads it."""
+    good = composed["ok"]
+    lines = [f"# Fix batch, {sorted_['at'][:10]}", ""]
+    if not batch:
+        lines.append("Nothing is ready today.")
+    elif good:
+        lines.append(
+            f"Ready to merge: {len(batch)}. Merged together onto main at "
+            f"`{sorted_['main_sha'][:9]}`, they pass lint, types and their tests."
+        )
+    else:
+        failed = ", ".join(c["name"] for c in composed["checks"] if not c["ok"])
+        lines.append(
+            f"Don't merge this batch: each fix passes alone, but the {len(batch)} "
+            f"fail together ({failed})."
+        )
+    lines.append("")
+    for r in batch:
+        said = r["verdict"]
+        lines += [
+            f"## {link(r['number'])} {r['title']}",
+            "",
+            f"- **Problem:** {said['problem']}",
+            f"- **Who hits it:** {said['who']}",
+            f"- **What we promise:** {said['contract']}",
+            f"- **What changes for working code:** {said['behavior_change']}",
+            f"- **Proof:** {r['why']}.",
+            f"- **Best case against:** {said['attacked']}",
+            "",
+        ]
+    if composed["conflicts"]:
+        named = ", ".join(link(n) for n in composed["conflicts"])
+        lines += [f"Ready, but conflicts with a fix above: {named}", ""]
+    for status, title in STRIPPED.items():
+        rows = [r for r in others if r["status"] == status]
+        if not rows:
+            continue
+        lines += [f"## Taken out: {title} ({len(rows)})", ""]
+        for r in rows:
+            question = (r.get("verdict") or {}).get("question") or ""
+            lines.append(f"- {link(r['number'])} {r['title']}: {r['why']} {question}")
+        lines.append("")
+    if sorted_["waiting"]:
+        lines += [f"{sorted_['waiting']} more ready PRs wait for the next run.", ""]
+    lines += [f"## Never considered ({len(sorted_['out'])})", ""]
+    lines += [f"- {link(o['number'])} {o['title']}: {o['why']}" for o in sorted_["out"]]
+    for check in composed["checks"]:
+        if not check["ok"]:
+            lines += ["", f"### {check['name']} output", "", "```"]
+            lines += [str(check["output"]), "```"]
+    return "\n".join(lines) + "\n"
+
+
+def message(batch: list[dict], fresh: list[dict], composed: dict, url: str) -> str:
+    """The Slack post: the batch, then what was taken out today, one line each."""
+    from flows.github import clip, mrkdwn
+
+    def row(number: int, text: str) -> str:
+        pull = f"https://github.com/{REPOSITORY}/pull/{number}"
+        return f"• <{pull}|#{number}> {mrkdwn(clip(text, 220))}"
+
+    lines = []
+    if batch and composed["ok"]:
+        lines.append(f"*Fix batch: {len(batch)} ready for one yes* (<{url}|evidence>)")
+    elif batch:
+        lines.append(f"*Fix batch: not ready, the fixes fail together* (<{url}|why>)")
+    else:
+        lines.append(f"*Fix batch: nothing ready today* (<{url}|details>)")
+    lines += [row(r["number"], r["verdict"]["problem"]) for r in batch]
+    for status, title in STRIPPED.items():
+        rows = [r for r in fresh if r["status"] == status]
+        if rows:
+            lines.append(f"*Taken out: {title}*")
+            lines += [row(r["number"], r["why"]) for r in rows]
+    return "\n".join(lines)
+
+
+def latest_items() -> dict[int, dict]:
+    """The latest record of every PR a batch has judged."""
+    from prefect.client.orchestration import get_client
+    from prefect.client.schemas.filters import (
+        ArtifactCollectionFilter,
+        ArtifactCollectionFilterType,
+    )
+
+    found: dict[int, dict] = {}
+    with get_client(sync_client=True) as client:
+        while True:
+            page = client.read_latest_artifacts(
+                artifact_filter=ArtifactCollectionFilter(
+                    type=ArtifactCollectionFilterType(any_=[ITEM_TYPE])
+                ),
+                limit=200,
+                offset=len(found),
+            )
+            found |= {
+                a.data["number"]: a.data for a in page if isinstance(a.data, dict)
+            }
+            if len(page) < 200:
+                return found
+
+
+def deliver(
+    work: list, sorted: dict, composed: dict, announce: bool, proven: dict | None = None
+) -> dict:
+    """Keep every verdict, write the batch, and post it when `announce` is on.
+
+    A day with nothing ready and nothing newly taken out posts nothing.
+    """
+    from prefect.client.orchestration import get_client
+    from prefect.client.schemas.actions import ArtifactCreate
+
+    from flows.digest import post
+
+    records, batch = settle(work, sorted, proven or {}, composed)
+    shipped = {r["number"] for r in batch} | {*composed["conflicts"]}
+    others = [r for r in [*sorted["kept"], *records] if r["number"] not in shipped]
+    with get_client(sync_client=True) as client:
+        for record in records:
+            client.create_artifact(
+                ArtifactCreate(
+                    key=f"{ITEM_TYPE}-{record['number']}", type=ITEM_TYPE, data=record
+                )
+            )
+        artifact = client.create_artifact(
+            ArtifactCreate(
+                key=SUMMARY_KEY,
+                type="markdown",
+                data=report(batch, others, sorted, composed),
+            )
+        )
+    account, workspace = (
+        os.environ["PREFECT_API_URL"].split("/accounts/")[1].split("/workspaces/")
+    )
+    url = (
+        f"https://app.prefect.cloud/account/{account}/workspace/{workspace}"
+        f"/artifacts/artifact/{artifact.id}"
+    )
+    fresh = [r for r in records if r["number"] not in shipped]
+    if announce and (batch or fresh):
+        post(message(batch, fresh, composed, url))
+    return {
+        "delivery": {
+            "ok": composed["ok"],
+            "batch": [
+                {"number": r["number"], "head_sha": r["head_sha"]} for r in batch
+            ],
+            "taken_out": [
+                {k: r[k] for k in ("number", "status", "why")} for r in others
+            ],
+            "url": url,
+        }
+    }
