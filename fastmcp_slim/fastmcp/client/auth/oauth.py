@@ -5,6 +5,7 @@ import webbrowser
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
+from urllib.parse import urljoin
 
 import anyio
 import httpx2
@@ -12,8 +13,18 @@ from key_value.aio.adapters.pydantic import PydanticAdapter
 from key_value.aio.protocols import AsyncKeyValue
 from key_value.aio.stores.memory import MemoryStore
 from mcp.client.auth import OAuthClientProvider, OAuthFlowError, TokenStorage
-from mcp.client.auth.utils import issuers_match
-from mcp.shared._httpx_utils import McpHttpClientFactory
+from mcp.client.auth.oauth2 import OAuthContext
+from mcp.client.auth.utils import (
+    build_oauth_authorization_server_metadata_discovery_urls,
+    build_protected_resource_metadata_discovery_urls,
+    create_oauth_metadata_request,
+    credentials_match_issuer,
+    handle_auth_metadata_response,
+    handle_protected_resource_response,
+    issuers_match,
+    validate_metadata_issuer,
+)
+from mcp.shared._httpx_utils import McpHttpClientFactory, request_within_origin
 from mcp.shared.auth import (
     AuthorizationCodeResult,
     OAuthClientInformationFull,
@@ -133,12 +144,19 @@ class TokenStorageAdapter(TokenStorage):
     def _get_token_expiry_cache_key(self) -> str:
         return f"{self._cache_key_prefix()}/token_expiry"
 
+    def _get_token_issuer_cache_key(self) -> str:
+        return f"{self._server_url}/token_issuer"
+
     async def clear(self) -> None:
         await self._storage_oauth_token.delete(key=self._get_token_cache_key())
         await self._storage_client_info.delete(key=self._get_client_info_cache_key())
         await self._key_value_store.delete(
             key=self._get_token_expiry_cache_key(),
             collection="mcp-oauth-token-expiry",
+        )
+        await self._key_value_store.delete(
+            key=self._get_token_issuer_cache_key(),
+            collection="mcp-oauth-token-issuer",
         )
 
     @override
@@ -175,6 +193,21 @@ class TokenStorageAdapter(TokenStorage):
             return float(raw["expires_at"])
         return None
 
+    async def set_token_issuer(self, issuer: str) -> None:
+        await self._key_value_store.put(
+            key=self._get_token_issuer_cache_key(),
+            value={"issuer": issuer},
+            collection="mcp-oauth-token-issuer",
+            ttl=60 * 60 * 24 * 365,
+        )
+
+    async def get_token_issuer(self) -> str | None:
+        raw = await self._key_value_store.get(
+            key=self._get_token_issuer_cache_key(),
+            collection="mcp-oauth-token-issuer",
+        )
+        return str(raw["issuer"]) if raw is not None else None
+
     @override
     async def get_client_info(self) -> OAuthClientInformationFull | None:
         return await self._storage_client_info.get(
@@ -198,6 +231,42 @@ class TokenStorageAdapter(TokenStorage):
             value=client_info,
             ttl=ttl,
         )
+
+
+class _OAuthContext(OAuthContext):
+    """Context that only refreshes a token at the server that issued it.
+
+    The SDK refreshes at whatever endpoint the last discovery left behind, or at
+    the MCP server's own `/token` without one. A discovery for a login that never
+    finished may have named another server, so the endpoint has to be the one the
+    current token came from. It is unknown for a token loaded from storage.
+    """
+
+    token_endpoint: str | None = None
+    token_issuer: str | None = None
+
+    def current_token_endpoint(self) -> str:
+        """Where the SDK would send a token request now."""
+        if self.oauth_metadata is not None and self.oauth_metadata.token_endpoint:
+            return str(self.oauth_metadata.token_endpoint)
+        return urljoin(self.get_authorization_base_url(self.server_url), "/token")
+
+    def current_issuer(self) -> str:
+        """The authorization server the MCP server points at now."""
+        return self.auth_server_url or self.get_authorization_base_url(self.server_url)
+
+    def can_refresh_token(self) -> bool:
+        if self.token_endpoint != self.current_token_endpoint():
+            return False
+        if self.token_issuer is None or not issuers_match(
+            self.token_issuer, self.current_issuer()
+        ):
+            return False
+        return super().can_refresh_token()
+
+
+class _DiscoveryUnavailable(Exception):
+    """Discovery failed in a way that may not last."""
 
 
 class OAuth(OAuthClientProvider):
@@ -365,12 +434,15 @@ class OAuth(OAuthClientProvider):
             callback_handler=self.callback_handler,
             client_metadata_url=self._client_metadata_url,
         )
+        self.context: _OAuthContext = _OAuthContext(**vars(self.context))
 
         self._bound = True
 
     async def _initialize(self) -> None:
         """Load stored tokens and client info, properly setting token expiry."""
         await super()._initialize()
+        self.context.token_endpoint = None
+        self.context.token_issuer = await self.token_storage_adapter.get_token_issuer()
 
         if self._static_client_info is not None:
             self.context.client_info = self._static_client_info
@@ -398,6 +470,107 @@ class OAuth(OAuthClientProvider):
                 self.context.token_expiry_time = stored_expiry
             else:
                 self.context.update_token_expiry(self.context.current_tokens)
+
+    async def _handle_token_response(self, response: httpx2.Response) -> None:
+        await super()._handle_token_response(response)
+        self.context.token_endpoint = self.context.current_token_endpoint()
+        # A failed refresh asks for a reload, but the context is current again.
+        self._initialized = True
+        await self._record_token_issuer()
+
+    async def _record_token_issuer(self) -> None:
+        issuer = self.context.current_issuer()
+        self.context.token_issuer = issuer
+        await self.token_storage_adapter.set_token_issuer(issuer)
+
+    async def _prepare_refresh(self) -> None:
+        """Find the authorization server before refreshing a reloaded token.
+
+        Its metadata isn't persisted, and `_OAuthContext` won't refresh a reloaded
+        token without it. If the server publishes none, drop the refresh token so
+        the next 401 runs the full flow; if discovery was only unavailable, keep
+        it so the next request tries again.
+        """
+        async with self.context.lock:
+            if not self._initialized:
+                await self._initialize()
+            tokens = self.context.current_tokens
+            if (
+                self.context.token_endpoint is not None
+                or self.context.is_token_valid()
+                or self.context.client_info is None
+                or tokens is None
+                or tokens.refresh_token is None
+            ):
+                return
+            try:
+                await self._discover_authorization_server()
+            except (_DiscoveryUnavailable, httpx2.HTTPError) as exc:
+                logger.debug("Authorization server discovery unavailable: %s", exc)
+                return
+            except OAuthFlowError as exc:
+                logger.debug("Authorization server discovery failed: %s", exc)
+            if self.context.oauth_metadata is None:
+                self.context.current_tokens = tokens.model_copy(
+                    update={"refresh_token": None}
+                )
+                return
+            self.context.token_endpoint = self.context.current_token_endpoint()
+            if self.context.token_issuer is None:
+                # Stored before issuers were recorded.
+                await self._record_token_issuer()
+
+    async def _discover_authorization_server(self) -> None:
+        """Load authorization server metadata as the SDK does after a 401."""
+        # An unfinished login may have left another server's metadata.
+        self.context.auth_server_url = None
+        self.context.oauth_metadata = None
+
+        async def fetch(url: str) -> httpx2.Response:
+            request = create_oauth_metadata_request(url)
+            response = await request_within_origin(
+                client, request.method, request.url, headers=request.headers
+            )
+            if response.status_code >= 500 or response.status_code == 429:
+                raise _DiscoveryUnavailable(f"{url}: HTTP {response.status_code}")
+            return response
+
+        async with self.httpx_client_factory() as client:
+            for url in build_protected_resource_metadata_discovery_urls(
+                None, self.context.server_url
+            ):
+                resource = await handle_protected_resource_response(await fetch(url))
+                if resource is not None:
+                    await self._validate_resource_match(resource)
+                    self.context.protected_resource_metadata = resource
+                    self.context.auth_server_url = self._select_authorization_server(
+                        [str(server) for server in resource.authorization_servers]
+                    )
+                    break
+
+            issuer = self._expected_issuer()
+            # A CIMD client ID works at any authorization server, but a refresh
+            # token belongs to the one that issued it, so CIMD gets no exception.
+            if self.context.client_info is None or not credentials_match_issuer(
+                self.context.client_info, issuer, client_metadata_url=None
+            ):
+                return
+            recorded = self.context.token_issuer
+            if recorded is not None and not issuers_match(recorded, issuer):
+                return
+
+            for url in build_oauth_authorization_server_metadata_discovery_urls(
+                self.context.auth_server_url, self.context.server_url
+            ):
+                _, metadata = await handle_auth_metadata_response(await fetch(url))
+                if metadata is not None:
+                    if self.context.auth_server_url is None and issuers_match(
+                        str(metadata.issuer), issuer
+                    ):
+                        issuer = str(metadata.issuer)
+                    validate_metadata_issuer(metadata, issuer)
+                    self.context.oauth_metadata = metadata
+                    return
 
     def _expected_issuer(self) -> str:
         """Fail closed when the server points pre-registered credentials elsewhere.
@@ -523,6 +696,7 @@ class OAuth(OAuthClientProvider):
                 "OAuth provider has no server URL. Either pass mcp_url to OAuth() "
                 "or use it with Client(auth=...) which provides the URL automatically."
             )
+        await self._prepare_refresh()
         try:
             # First attempt with potentially cached credentials
             async with aclosing(super().async_auth_flow(request)) as gen:
