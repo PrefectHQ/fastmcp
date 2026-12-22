@@ -459,7 +459,7 @@ def retain_artifact(
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
-# {"labels": "on", "sweep": "dry_run"}; default "dry_run") is read on every run, so
+# {"labels": "on", "assign": "dry_run"}; default "dry_run") is read on every run, so
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
@@ -1356,6 +1356,17 @@ def addressed(pulls: list[dict]) -> dict[int, list[dict]]:
         for number in referenced_issues(body):
             if directly_addresses(body, number):
                 found.setdefault(number, []).append(pull)
+    return found
+
+
+def followed(open_items: list[dict]) -> set[int]:
+    """Issues an open PR says it closes. Each one follows its PR, so whatever is
+    asked about the PR isn't asked a second time about the issue."""
+    found = set()
+    for item in open_items:
+        if "pull_request" in item:
+            body = item.get("body") or ""
+            found |= {n for n in referenced_issues(body) if directly_addresses(body, n)}
     return found
 
 

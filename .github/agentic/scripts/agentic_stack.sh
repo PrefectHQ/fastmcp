@@ -17,12 +17,12 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
 # Deployments that no longer exist (replaced by code-node plans, or folded into
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification)
-# Runs that must finish before a deploy. The sweep, memory sync and health check are short and
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
+# Runs that must finish before a deploy. Memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 # Plan files of roles whose flows were deleted. An older commit still has them, so a
 # rollback skips them instead of refusing for want of a pinned flow.

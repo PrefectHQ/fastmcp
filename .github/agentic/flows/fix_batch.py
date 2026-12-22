@@ -12,19 +12,23 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from flows.backlog import bundle, is_bot, security_related
+from flows.backlog import MAINTAINERS, bundle, is_bot, security_related
 from flows.github import (
     CONFIG_VARIABLE,
     REPOSITORY,
     GitHub,
+    directly_addresses,
     hold_reason,
     labels_of,
+    referenced_issues,
 )
 from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
 
@@ -43,11 +47,16 @@ from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
 #
 # An item reaches the batch only by passing every step. Anything missing, failed or
 # unreadable keeps it out, with the reason.
+#
+# This is the only place that asks whether we want a ready fix. The backlog pass skips
+# what `why_not` lets through. The batch isn't posted from here: the morning digest
+# (`digest.py`) opens with it, and the floor's queue sorts PRs by the item records.
 
 ROOT = f"repos/{REPOSITORY}"
 FLOW = "fastmcp-fix-batch"
 ITEM_TYPE = "fastmcp-fix-batch-item"
 SUMMARY_KEY = "fastmcp-fix-batch"
+LATEST_KEY = "fastmcp-fix-batch-latest"
 # Bump to judge every PR again after changing what the judge is asked.
 POLICY = 1
 REVISIT = timedelta(days=14)
@@ -169,6 +178,66 @@ def not_ready(
     return None
 
 
+def settings_in(raw: dict) -> FixBatchConfig:
+    return FixBatchConfig.model_validate(raw.get("fix_batch") or {})
+
+
+def reviewer_in(raw: dict) -> str:
+    return raw["pr_review"]["app"]["slug"] + "[bot]"
+
+
+def why_not(
+    read: Read,
+    pages: Callable[[str], list[dict]],
+    number: int,
+    config: FixBatchConfig,
+    reviewer: str,
+) -> str | None:
+    """Why an open PR isn't a library fix ready to be judged, or None when it is."""
+    pull = read(f"{ROOT}/pulls/{number}")
+    assert isinstance(pull, dict)
+    if why := out_of_scope(pull, config):
+        return why
+    # GitHub works out whether a PR merges only after someone asks, and says null until
+    # then. Still null after this, `compose` finds out by merging it.
+    for _ in range(3):
+        if pull.get("mergeable") is not None:
+            break
+        time.sleep(3)
+        pull = read(f"{ROOT}/pulls/{number}")
+        assert isinstance(pull, dict)
+    checks = read(f"{ROOT}/commits/{pull['head']['sha']}/check-runs?per_page=100")
+    assert isinstance(checks, dict)
+    return not_ready(
+        pull,
+        pages(f"{ROOT}/pulls/{number}/files"),
+        pages(f"{ROOT}/pulls/{number}/reviews"),
+        checks["check_runs"],
+        reviewer,
+    )
+
+
+def credit(read: Read, pull: dict) -> list[str]:
+    """Who reported what this PR fixes, when it wasn't its author or a maintainer.
+    The merge commit has to name them."""
+    body = pull.get("body") or ""
+    found = []
+    for number in referenced_issues(body):
+        issue = (
+            read(f"{ROOT}/issues/{number}")
+            if directly_addresses(body, number)
+            else None
+        )
+        if (
+            isinstance(issue, dict)
+            and not is_bot(issue.get("user"))
+            and issue.get("author_association") not in MAINTAINERS
+            and issue["user"]["login"] != pull["user"]["login"]
+        ):
+            found.append(issue["user"]["login"])
+    return sorted(set(found))
+
+
 def reusable(record: dict | None, head: str, now: datetime) -> bool:
     """Whether an earlier verdict still stands. One whose run broke never does."""
     return bool(
@@ -183,7 +252,8 @@ def reusable(record: dict | None, head: str, now: datetime) -> bool:
 def gather(limit: int, numbers: list[int]) -> dict:
     """Every open PR that is a ready library fix, and why each other one isn't.
 
-    `numbers` judges just those PRs, again if need be; the readiness checks still apply.
+    `numbers` judges just those PRs, again if need be, and keeps the earlier verdicts on
+    the rest; the readiness checks still apply.
     """
     from prefect.variables import Variable
 
@@ -192,8 +262,7 @@ def gather(limit: int, numbers: list[int]) -> dict:
 
     raw = Variable.get(CONFIG_VARIABLE, default={})
     raw = raw if isinstance(raw, dict) else {}
-    config = FixBatchConfig.model_validate(raw.get("fix_batch") or {})
-    reviewer = raw["pr_review"]["app"]["slug"] + "[bot]"
+    config, reviewer = settings_in(raw), reviewer_in(raw)
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read, pages = github.request, github.pages
     now = datetime.now(UTC)
@@ -207,27 +276,16 @@ def gather(limit: int, numbers: list[int]) -> dict:
     # Oldest first: a fix that has been ready longest is judged first.
     for listed in pages(f"{ROOT}/pulls?state=open&sort=created&direction=asc"):
         number, head = listed["number"], listed["head"]["sha"]
-        if numbers and number not in numbers:
-            continue
-        why = out_of_scope(listed, config)
-        if why is None:
-            pull = read(f"{ROOT}/pulls/{number}")
-            checks = read(f"{ROOT}/commits/{head}/check-runs?per_page=100")
-            assert isinstance(pull, dict) and isinstance(checks, dict)
-            why = not_ready(
-                pull,
-                pages(f"{ROOT}/pulls/{number}/files"),
-                pages(f"{ROOT}/pulls/{number}/reviews"),
-                checks["check_runs"],
-                reviewer,
-            )
+        why = out_of_scope(listed, config) or why_not(
+            read, pages, number, config, reviewer
+        )
         if why is not None:
             out.append({"number": number, "title": listed["title"], "why": why})
             continue
-        if not numbers and reusable(records.get(number), head, now):
+        if number not in numbers and reusable(records.get(number), head, now):
             kept.append(records[number])
             continue
-        if len(candidates) >= limit:
+        if len(candidates) >= limit or (numbers and number not in numbers):
             waiting += 1
             continue
         issue = read(f"{ROOT}/issues/{number}")
@@ -239,6 +297,7 @@ def gather(limit: int, numbers: list[int]) -> dict:
                 "base_sha": main["sha"],
                 "title": listed["title"],
                 "author": listed["user"]["login"],
+                "credit": credit(read, listed),
                 "evidence": bundle(read, pages, issue, None, []),
             }
         )
@@ -301,6 +360,7 @@ def finished_items(
 def item_record(candidate: dict, status: str, why: str, **details: object) -> dict:
     return {
         **{k: candidate[k] for k in ("number", "head_sha", "title", "author")},
+        "credit": candidate.get("credit") or [],
         "status": status,
         "why": why,
         "policy": POLICY,
@@ -375,6 +435,13 @@ def proof(outcome: dict, wants_probe: bool) -> tuple[bool, str]:
         status = (outcome.get(stage) or {}).get("status", "not_run")
         if status not in ("passed", "not_run"):
             return False, f"tests on the PR ended as {status.replace('_', ' ')}"
+    for stage in ("probe_base", "base"):
+        status = (outcome.get(stage) or {}).get("status", "not_run")
+        if status not in ("passed", "test_failure", "not_run"):
+            return False, (
+                f"the test run on main ended as {status.replace('_', ' ')}, so it "
+                "can't show the bug either way"
+            )
     fixed = compared["fixed_tests"]
     if wants_probe:
         ours = [case for case in fixed if is_probe(case)]
@@ -614,10 +681,16 @@ def settle(
                 broke=bool(shown.get("broke")),
             )
         )
-    everything = [*sorted_["kept"], *records]
-    batch = [r for r in everything if r["number"] in composed["merged"]]
-    batch.sort(key=lambda r: r["number"])
-    return records, batch
+    # A conflict is with today's main or today's other fixes, so it is noted, not judged:
+    # the next batch tries the merge again.
+    for record in [*records, *sorted_["kept"]]:
+        clash = record["number"] in composed["conflicts"]
+        if clash != bool(record.get("conflicts")):
+            record["conflicts"] = clash
+            if record not in records:
+                records.append(record)
+    everything = {r["number"]: r for r in [*sorted_["kept"], *records]}
+    return records, [everything[number] for number in sorted(composed["merged"])]
 
 
 def link(number: int) -> str:
@@ -653,11 +726,14 @@ def report(batch: list[dict], others: list[dict], sorted_: dict, composed: dict)
             f"- **What changes for working code:** {said['behavior_change']}",
             f"- **Proof:** {r['why']}.",
             f"- **Best case against:** {said['attacked']}",
-            "",
         ]
+        if r.get("credit"):
+            named = ", ".join(f"@{login}" for login in r["credit"])
+            lines.append(f"- **Credit in the merge commit:** {named}, who reported it")
+        lines.append("")
     if composed["conflicts"]:
         named = ", ".join(link(n) for n in composed["conflicts"])
-        lines += [f"Ready, but conflicts with a fix above: {named}", ""]
+        lines += [f"Proven, but conflicts with main or a fix above: {named}", ""]
     for status, title in STRIPPED.items():
         rows = [r for r in others if r["status"] == status]
         if not rows:
@@ -678,8 +754,14 @@ def report(batch: list[dict], others: list[dict], sorted_: dict, composed: dict)
     return "\n".join(lines) + "\n"
 
 
+def noticeable(record: dict) -> bool:
+    """Whether the judge said someone whose code works today could see a difference."""
+    return bool((record.get("verdict") or {}).get("noticeable"))
+
+
 def message(batch: list[dict], fresh: list[dict], composed: dict, url: str) -> str:
-    """The Slack post: the batch, then what was taken out today, one line each."""
+    """The batch as the morning post opens with it: what is ready, with the fixes
+    someone could notice on their own, then what was taken out today."""
     from flows.github import clip, mrkdwn
 
     def row(number: int, text: str) -> str:
@@ -693,12 +775,20 @@ def message(batch: list[dict], fresh: list[dict], composed: dict, url: str) -> s
         lines.append(f"*Fix batch: not ready, the fixes fail together* (<{url}|why>)")
     else:
         lines.append(f"*Fix batch: nothing ready today* (<{url}|details>)")
-    lines += [row(r["number"], r["verdict"]["problem"]) for r in batch]
+    lines += [
+        row(r["number"], r["verdict"]["problem"]) for r in batch if not noticeable(r)
+    ]
+    if seen := [r for r in batch if noticeable(r)]:
+        lines.append("*In the batch, but someone could notice*")
+        lines += [row(r["number"], r["verdict"]["behavior_change"]) for r in seen]
     for status, title in STRIPPED.items():
         rows = [r for r in fresh if r["status"] == status]
         if rows:
             lines.append(f"*Taken out: {title}*")
-            lines += [row(r["number"], r["why"]) for r in rows]
+            lines += [
+                row(r["number"], (r.get("verdict") or {}).get("question") or r["why"])
+                for r in rows
+            ]
     return "\n".join(lines)
 
 
@@ -727,17 +817,22 @@ def latest_items() -> dict[int, dict]:
                 return found
 
 
-def deliver(
-    work: list, sorted: dict, composed: dict, proofs: dict, announce: bool
-) -> dict:
-    """Keep every verdict, write the batch, and post it when `announce` is on.
+def todays(record: dict | None, now: datetime) -> dict | None:
+    """The latest batch, if this morning's run wrote it."""
+    if record is None:
+        return None
+    chicago = ZoneInfo("America/Chicago")
+    written = datetime.fromisoformat(record["at"]).astimezone(chicago)
+    return record if written.date() == now.astimezone(chicago).date() else None
 
-    A day with nothing ready and nothing newly taken out posts nothing.
+
+def deliver(work: list, sorted: dict, composed: dict, proofs: dict) -> dict:
+    """Keep every verdict and write the batch for the morning digest to open with.
+
+    A day with nothing ready and nothing newly taken out has nothing to say.
     """
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import ArtifactCreate
-
-    from flows.digest import post
 
     records, batch = settle(work, sorted, proofs, composed)
     shipped = {r["number"] for r in batch} | {*composed["conflicts"]}
@@ -764,8 +859,20 @@ def deliver(
         f"/artifacts/artifact/{artifact.id}"
     )
     fresh = [r for r in records if r["number"] not in shipped]
-    if announce and (batch or fresh):
-        post(message(batch, fresh, composed, url))
+    with get_client(sync_client=True) as client:
+        client.create_artifact(
+            ArtifactCreate(
+                key=LATEST_KEY,
+                type=FLOW,
+                data={
+                    "at": datetime.now(UTC).isoformat(),
+                    "text": message(batch, fresh, composed, url)
+                    if batch or fresh
+                    else "",
+                    "judged": [r["number"] for r in [*batch, *others]],
+                },
+            )
+        )
     return {
         "delivery": {
             "ok": composed["ok"],

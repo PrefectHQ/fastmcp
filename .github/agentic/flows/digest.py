@@ -21,13 +21,17 @@ from prefect.client.schemas.filters import (
 )
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
+from prefect.variables import Variable
 
 from flows.github import (
+    CONFIG_VARIABLE,
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
     GitHub,
     can_write,
     directly_addresses,
+    followed,
+    labels_of,
 )
 from flows.plans import Digest
 from flows.runtime import secret_sync
@@ -51,7 +55,9 @@ from flows.vouch import load_standing
 # `morning` runs each weekday morning for the digest. `check` runs twice in the working
 # day and posts only something new that shouldn't wait for the next morning. The
 # morning run also carries the audit of triage's own writes and decisions
-# (`audit.py`), so the maintainer gets one message a day, not two. It never
+# (`audit.py`), the day's fix batch (`fix_batch.py`), which code puts at the top word for
+# word, and the backlog pass's questions (`backlog.asks`), so the maintainer gets one
+# message a day and it holds every yes or no triage wants from him. A check never
 # sees the closed contributions (those wait for the digest), and `deliver` drops a
 # check post that only names items an earlier post already named.
 
@@ -100,13 +106,17 @@ def artifacts(key: str, limit: int) -> list[dict]:
     return [record.data for record in records if isinstance(record.data, dict)]
 
 
-def waiting(pages: Callable[[str], list[dict]]) -> list[dict]:
-    """Every open issue labeled `needs:triage`, oldest first."""
-    found = pages(
-        f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
-        "&sort=created&direction=asc"
-    )
-    return [item for item in found if "pull_request" not in item]
+def waiting(open_items: list[dict]) -> list[dict]:
+    """The open issues labeled `needs:triage` that no open PR fixes, oldest first. An
+    issue with a fix PR follows it, and the PR is judged on its own."""
+    following = followed(open_items)
+    return [
+        item
+        for item in open_items
+        if "pull_request" not in item
+        and TRIAGE_LABEL in labels_of(item)
+        and item["number"] not in following
+    ]
 
 
 def queue_entry(item: dict, now: datetime) -> dict:
@@ -314,22 +324,36 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
 
     The morning run audits the last `hours` of triage's writes too.
     """
-    from flows import audit
+    from flows import audit, backlog, fix_batch
 
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    morning = mode == "morning"
+    open_items = read.pages(
+        f"repos/{REPOSITORY}/issues?state=open&sort=created&direction=asc"
+    )
+    batch, asks = None, []
+    if morning:
+        latest = artifacts(fix_batch.LATEST_KEY, 1)
+        batch = fix_batch.todays(latest[0] if latest else None, now)
+        raw = Variable.get(CONFIG_VARIABLE, default={})
+        parked = fix_batch.settings_in(raw if isinstance(raw, dict) else {}).parked
+        judged = set(fix_batch.latest_items())
+        asks = backlog.asks(backlog.latest_records(), open_items, judged | set(parked))
     return {
         "context": {
             "mode": mode,
             "now": now.isoformat(),
             "queue_url": QUEUE_URL,
-            "queue": [queue_entry(item, now) for item in waiting(read.pages)],
+            "batch": batch,
+            "asks": asks,
+            "queue": [queue_entry(item, now) for item in waiting(open_items)],
             "closed_contributions": gate_closed(read.request, load_standing(), now)
-            if mode == "morning"
+            if morning
             else [],
             "runs": intake_runs(now - timedelta(hours=24)),
             "recent": artifacts(POSTED_KEY, 8),
-            "audit": audit.gather_context(hours) if mode == "morning" else None,
+            "audit": audit.gather_context(hours) if morning else None,
         }
     }
 
@@ -370,8 +394,13 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
         and repeats(result.text, gathered.get("recent") or [])
     ):
         posted, why = False, f"Dropped as a repeat of a recent post. {why}"[:1000]
+    # The agent knows the batch is there but doesn't write it: a rephrased "ready"
+    # could promise something the proof didn't show.
+    batch = (gathered.get("batch") or {}).get("text") or ""
+    said = [part for part in (batch, result.text if posted else "") if part.strip()]
+    posted = bool(said)
     if posted:
-        post(result.text)
+        post("\n\n".join(said))
     return {
         "delivery": {
             "posted": posted,
