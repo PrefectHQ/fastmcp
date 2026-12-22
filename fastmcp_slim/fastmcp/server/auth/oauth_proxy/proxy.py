@@ -83,6 +83,8 @@ from fastmcp.server.auth.auth import (
     TokenHandler,
     TokenVerificationError,
     TokenVerifier,
+    body_limited_cors_endpoint,
+    body_limited_endpoint,
 )
 from fastmcp.server.auth.cimd import CIMDClientManager
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
@@ -1403,12 +1405,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Look up client code data
         code_model = await self._code_store.get(key=authorization_code)
         if not code_model:
-            logger.debug("Authorization code not found: %s", authorization_code)
+            logger.debug("Authorization code not found")
             return None
 
         # Check if code expired
         if time.time() > code_model.expires_at:
-            logger.debug("Authorization code expired: %s", authorization_code)
+            logger.debug("Authorization code expired")
             _ = await self._code_store.delete(key=authorization_code)
             return None
 
@@ -1473,10 +1475,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Look up stored code data
         code_model = await self._code_store.get(key=authorization_code.code)
         if not code_model:
-            logger.error(
-                "Authorization code not found in client codes: %s",
-                authorization_code.code,
-            )
+            logger.error("Authorization code not found in client codes")
             raise TokenError("invalid_grant", "Authorization code not found")
 
         # Get stored upstream tokens
@@ -3004,7 +3003,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/authorize",
-                        endpoint=authorize_handler.handle,
+                        endpoint=body_limited_endpoint(authorize_handler.handle),
                         methods=["GET", "POST"],
                     )
                 )
@@ -3042,7 +3041,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             token_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],
@@ -3089,7 +3088,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 custom_routes.append(
                     Route(
                         path="/register",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             registration_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],
@@ -3172,7 +3171,9 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # Handle both GET (show page) and POST (submit) at /consent
         custom_routes.append(
             Route(
-                path="/consent", endpoint=self._handle_consent, methods=["GET", "POST"]
+                path="/consent",
+                endpoint=body_limited_endpoint(self._handle_consent),
+                methods=["GET", "POST"],
             )
         )
 
