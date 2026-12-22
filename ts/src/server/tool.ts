@@ -24,10 +24,15 @@ export class ToolResult {
   constructor(readonly result: CallToolResult) {}
 }
 
+// Mounted tools also return ToolResult, so the wrapper alone cannot
+// distinguish an automatic object from an explicitly authored result.
+export const AUTO_STRUCTURED_OUTPUT = Symbol('autoStructuredOutput')
+
 export function convertResult(
   value: unknown,
   stateless?: boolean,
   logger?: ResolvedLogger,
+  hasOutputSchema = false,
 ): CallToolResult | InputRequiredResult {
   // Multi-round-trip escape hatch (protocol revision 2026-07-28): a handler that
   // needs more input from the client returns inputRequired({ ... }) — passed through
@@ -72,10 +77,10 @@ export function convertResult(
       ],
     }
   }
-  if (value === undefined || value === null) {
+  if (value === undefined || (value === null && !hasOutputSchema)) {
     return { content: [] }
   }
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && !hasOutputSchema) {
     if (logger) {
       logger.warn(
         'Tool returned an array; structuredContent will not be set (MCP spec requires a plain object). Wrap in an object or use ToolResult to suppress this warning.',
@@ -86,21 +91,24 @@ export function convertResult(
         '[fastmcp] Tool returned an array — structuredContent will not be set (MCP spec requires a plain object). Wrap in an object or use ToolResult to suppress this warning.',
       )
     }
-    return {
-      content: [{ type: 'text', text: JSON.stringify(value) }],
+  }
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+  const content = [{ type: 'text' as const, text }]
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const result = {
+      content,
+      structuredContent: value,
+      ...(hasOutputSchema ? { [AUTO_STRUCTURED_OUTPUT]: true } : {}),
     }
+    return result
   }
-  if (typeof value === 'object') {
-    const json = JSON.stringify(value)
-    return {
-      content: [{ type: 'text', text: json }],
-      structuredContent: value as Record<string, unknown>,
-    }
+  const isJsonValue =
+    value === null || Array.isArray(value) || typeof value === 'string' ||
+    typeof value === 'boolean' || Number.isFinite(value)
+  if (hasOutputSchema && isJsonValue) {
+    return { content, structuredContent: value }
   }
-  // string, number, boolean
-  return {
-    content: [{ type: 'text', text: String(value) }],
-  }
+  return { content }
 }
 
 export async function toJsonSchema(
