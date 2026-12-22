@@ -239,7 +239,7 @@
                 "text": "The text of the attacked field states at least one concrete argument or check against the change, and its result. Judge only whether the text does this, not whether the result is true."
               },
               "probe_is_user_visible": {
-                "text": "The probe field is a test that asserts a result a FastMCP user would see, or it is empty and probe_note says why there is none."
+                "text": "The text of the probe field is a test that asserts a result a FastMCP user would see, or the field is empty and probe_note gives a reason. Judge only the text, not whether any test ran."
               }
             }
           }
@@ -274,7 +274,7 @@
           "map": {
             "input": "item",
             "key": "$.number",
-            "concurrency": 5
+            "concurrency": 20
           }
         },
         "label": "Do we want this fix?"
