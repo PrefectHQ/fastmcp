@@ -1267,3 +1267,151 @@ class TestEmptyListCaching:
             auth_context_var.reset(tok)
 
         assert counter.list_calls == 1
+
+
+class TestDisabledComponentsAreNotServedFromCache:
+    """A cached result must not outlive the component that produced it.
+
+    Disabling a tool, resource or prompt at runtime has to refuse calls that
+    were answered before, not only calls the cache has not seen yet.
+    """
+
+    def _server(self) -> FastMCP:
+        mcp = FastMCP("DisabledCachingTestServer")
+        mcp.add_middleware(ResponseCachingMiddleware(cache_storage=MemoryStore()))
+
+        @mcp.tool
+        def get_price(sku: str) -> str:
+            return f"price of {sku}"
+
+        @mcp.resource("data://config")
+        def config() -> str:
+            return "config"
+
+        @mcp.resource("data://items/{item_id}")
+        def item(item_id: str) -> str:
+            return f"item {item_id}"
+
+        @mcp.prompt
+        def summarize() -> str:
+            return "Summarize this."
+
+        return mcp
+
+    async def test_disabled_tool_is_not_served_from_cache(self):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            await client.call_tool("get_price", {"sku": "a"})
+            mcp.disable(names={"get_price"})
+            with pytest.raises(Exception, match="Unknown tool"):
+                await client.call_tool("get_price", {"sku": "a"})
+
+    @pytest.mark.parametrize(
+        ("uri", "name"),
+        [
+            ("data://config", "data://config"),
+            ("data://items/1", "data://items/{item_id}"),
+        ],
+    )
+    async def test_disabled_resource_is_not_served_from_cache(
+        self, uri: str, name: str
+    ):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            await client.read_resource(uri)
+            mcp.disable(names={name})
+            with pytest.raises(Exception, match="Resource not found"):
+                await client.read_resource(uri)
+
+    async def test_disabled_prompt_is_not_served_from_cache(self):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            await client.get_prompt("summarize")
+            mcp.disable(names={"summarize"})
+            with pytest.raises(Exception, match="Unknown prompt"):
+                await client.get_prompt("summarize")
+
+    async def test_reenabled_tool_is_served_from_cache_again(self):
+        mcp = self._server()
+        calls = 0
+
+        @mcp.tool
+        def counted() -> int:
+            nonlocal calls
+            calls += 1
+            return calls
+
+        async with Client(mcp) as client:
+            await client.call_tool("counted", {})
+            mcp.disable(names={"counted"})
+            mcp.enable(names={"counted"})
+            result = await client.call_tool("counted", {})
+            assert result.data == 1
+            assert calls == 1
+
+    async def test_disabled_resource_is_not_served_through_matching_template(self):
+        mcp = self._server()
+
+        @mcp.resource("data://{name}")
+        def by_name(name: str) -> str:
+            return f"template {name}"
+
+        async with Client(mcp) as client:
+            await client.read_resource("data://config")
+            mcp.disable(keys={"resource:data://config@"})
+            with pytest.raises(Exception, match="Resource not found"):
+                await client.read_resource("data://config")
+
+
+class TestCachedResultsFollowTheResolvedVersion:
+    """A versionless request cached from one version must not be replayed once
+    another version answers that request."""
+
+    def _server(self) -> FastMCP:
+        mcp = FastMCP("VersionChangeCachingTestServer")
+        mcp.add_middleware(ResponseCachingMiddleware(cache_storage=MemoryStore()))
+
+        def answer(kind: str, version: str):
+            return lambda: f"{kind} {version}"
+
+        for version in ("1.0", "2.0"):
+            mcp.tool(answer("tool", version), name="calc", version=version)
+            mcp.resource("data://config", name="config", version=version)(
+                answer("resource", version)
+            )
+            mcp.prompt(answer("prompt", version), name="greet", version=version)
+
+        return mcp
+
+    async def test_tool(self):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            first = await client.call_tool("calc", {})
+            assert first.content == [TextContent(type="text", text="tool 2.0")]
+            mcp.disable(keys={"tool:calc@2.0"})
+            second = await client.call_tool("calc", {})
+            assert second.content == [TextContent(type="text", text="tool 1.0")]
+
+    async def test_resource(self):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            first = await client.read_resource("data://config")
+            assert isinstance(first[0], TextResourceContents)
+            assert first[0].text == "resource 2.0"
+            mcp.disable(keys={"resource:data://config@2.0"})
+            second = await client.read_resource("data://config")
+            assert isinstance(second[0], TextResourceContents)
+            assert second[0].text == "resource 1.0"
+
+    async def test_prompt(self):
+        mcp = self._server()
+        async with Client(mcp) as client:
+            first = await client.get_prompt("greet")
+            assert first.messages[0].content == TextContent(
+                type="text", text="prompt 2.0"
+            )
+            mcp.disable(keys={"prompt:greet@2.0"})
+            second = await client.get_prompt("greet")
+            assert second.messages[0].content == TextContent(
+                type="text", text="prompt 1.0"
+            )
