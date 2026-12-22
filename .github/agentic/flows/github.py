@@ -48,6 +48,7 @@ REPOSITORY = "PrefectHQ/fastmcp"
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
 RETRY_STATUSES = frozenset({500, 502, 503, 504})
 READ_DELAYS = (2.0, 10.0)
+RATE_LIMIT_WAIT_CAP = 60.0
 
 
 def can_write(read: Callable[[str], object], login: str) -> bool:
@@ -59,6 +60,31 @@ def can_write(read: Callable[[str], object], login: str) -> bool:
     return (
         grant.get("role_name") in WRITE_ROLES or grant.get("permission") in WRITE_ROLES
     )
+
+
+def rate_limit_wait(error: urllib.error.HTTPError) -> float | None:
+    """Seconds to wait when GitHub refused for a rate limit, else None."""
+    headers = error.headers or {}
+    retry_after = headers.get("retry-after")
+    remaining = headers.get("x-ratelimit-remaining")
+    if error.code == 429 or retry_after is not None or remaining == "0":
+        pass
+    elif error.code == 403:
+        try:
+            text = error.read().decode(errors="replace").lower()
+        except OSError:
+            text = ""
+        if "rate limit" not in text:
+            return None
+    else:
+        return None
+    if retry_after is not None and retry_after.isdigit():
+        return min(float(retry_after), RATE_LIMIT_WAIT_CAP)
+    reset = headers.get("x-ratelimit-reset")
+    if remaining == "0" and reset is not None and reset.isdigit():
+        return min(max(float(reset) - time.time(), 1.0), RATE_LIMIT_WAIT_CAP)
+    # GitHub: with no timing header, wait at least a minute before retrying.
+    return RATE_LIMIT_WAIT_CAP
 
 
 class GitHub:
@@ -80,9 +106,11 @@ class GitHub:
                 "X-GitHub-Api-Version": "2026-03-10",
             },
         )
-        # Reads retry GitHub's brief 5xx outages; writes are not idempotent.
+        # Reads retry GitHub's brief 5xx outages, rate limits and dropped
+        # connections; writes are not idempotent.
         delays = READ_DELAYS if body is None else ()
         for attempt in range(len(delays) + 1):
+            last = attempt == len(delays)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     return None if response.status == 204 else json.load(response)
@@ -90,7 +118,14 @@ class GitHub:
                 # Absent (404) or deleted (410): a read finds nothing.
                 if error.code in (404, 410) and body is None:
                     return None
-                if error.code not in RETRY_STATUSES or attempt == len(delays):
+                if last:
+                    raise
+                wait = rate_limit_wait(error)
+                if wait is None and error.code not in RETRY_STATUSES:
+                    raise
+                time.sleep(max(delays[attempt], wait or 0.0))
+            except (urllib.error.URLError, ConnectionError, TimeoutError):
+                if last:
                     raise
                 time.sleep(delays[attempt])
         raise AssertionError("unreachable")
