@@ -180,6 +180,9 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
             if (settings.list_page_size == 0) @compileError(".list_page_size must be at least 1");
             if (settings.cache_scope == .public and authorizer_names.len > 0)
                 @compileError(".cache_scope = .public lets one caller's lists be shown to another, which middleware.Authorize must not allow");
+            for (tool_names) |name| _ = method_mod.Signature(App, name);
+            for (prompt_names) |name| _ = method_mod.Signature(App, name);
+            if (settings.completion) |name| _ = method_mod.Signature(App, name);
             if (settings.load_skills) |name| method_mod.checkLoader(App, name);
         }
     };

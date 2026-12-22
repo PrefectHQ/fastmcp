@@ -142,4 +142,6 @@ const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "missing_name", .says = "fastmcp.Server needs .name" },
     .{ .file = "unknown_provider_method", .says = "Source.listPrompt is not a method of a fastmcp.Provider" },
     .{ .file = "unknown_transform_method", .says = "Hide.changeResources is not a method of a fastmcp.Transform" },
+    .{ .file = "state_by_value", .says = "state_by_value.Notebook is taken by value: take *const state_by_value.Notebook, or a caller of the method would supply it" },
+    .{ .file = "context_by_value", .says = "the context is taken by value: take *fastmcp.Context" },
 };
