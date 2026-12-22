@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from docket import Docket
 
     from fastmcp.server.server import FastMCP
+    from fastmcp.utilities.components import FastMCPComponent
 
 logger = get_logger(__name__)
 
@@ -131,6 +132,7 @@ class LifespanMixin:
                 _current_worker,
             )
             from fastmcp.server.tasks.context import restore_task_snapshot
+            from fastmcp.server.tasks.handlers import colliding_components
 
             # Create Docket instance using configured name and URL
             async with Docket(
@@ -140,7 +142,22 @@ class LifespanMixin:
                 self._docket = docket
 
                 # Register task-enabled components with Docket
+                registered: dict[str, FastMCPComponent] = {}
                 for component in task_components:
+                    # Two components can share a key (two mounts without
+                    # namespaces that expose the same tool name). Docket keeps
+                    # one function per name, so register the one a call resolves
+                    # to, the first, rather than letting a later one replace it.
+                    if component.key in registered:
+                        logger.warning(
+                            f"Task component {component.key!r} is defined more "
+                            "than once; background tasks run the first definition."
+                        )
+                        colliding_components(docket)[component.key] = registered[
+                            component.key
+                        ]
+                        continue
+                    registered[component.key] = component
                     component.register_with_docket(docket)
 
                 docket_token = _current_docket.set(docket)

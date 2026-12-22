@@ -17,11 +17,12 @@ from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.prompts.base import PromptResult
 from fastmcp.resources.base import ResourceResult
+from fastmcp.server.auth import require_scopes
 from fastmcp.server.dependencies import CurrentDocket, CurrentFastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import ProxyTool
 from fastmcp.server.tasks import TaskConfig
-from fastmcp.tools.base import ToolResult
+from fastmcp.tools.base import Tool, ToolResult
 
 
 @pytest.fixture(autouse=True)
@@ -483,7 +484,7 @@ class TestMountedFunctionNameCollisions:
             assert result2.data == 30  # child2's process (triples)
 
     async def test_no_prefix_mount_collision(self):
-        """No-prefix mounts with same tool name - last mount wins."""
+        """A task runs the first mount's tool, like a plain call does."""
         child1 = FastMCP("child1")
         child2 = FastMCP("child2")
 
@@ -497,13 +498,13 @@ class TestMountedFunctionNameCollisions:
 
         parent = FastMCP("parent")
         parent.mount(child1)  # No prefix
-        parent.mount(child2)  # No prefix - overwrites child1's "process"
+        parent.mount(child2)  # No prefix
 
         async with Client(parent) as client:
-            # Last mount wins - child2's process should execute
+            foreground = await client.call_tool("process", {"value": 10})
             task = await client.call_tool("process", {"value": 10}, task=True)
             result = await task.result()
-            assert result.data == 30  # child2's process (triples)
+            assert foreground.data == result.data == 20
 
     async def test_nested_mount_prefix_accumulation(self):
         """Nested mounts accumulate prefixes correctly for tasks."""
@@ -1086,3 +1087,118 @@ class TestMountedTasksWithTaskMetaParameter:
         async with Client(parent) as client:
             result = await client.call_tool("outer", {})
             assert "task:" in str(result)
+
+
+class TestMountsSharingAName:
+    """Two mounts without namespaces can expose components under one name."""
+
+    async def test_task_runs_the_tool_the_call_resolves(self):
+        ran: list[str] = []
+        public = FastMCP("public")
+
+        @public.tool(name="save", task=True)
+        async def public_save(x: int) -> str:
+            ran.append("public")
+            return f"public:{x}"
+
+        admin = FastMCP("admin")
+
+        @admin.tool(name="save", task=True, auth=require_scopes("admin"))
+        async def admin_save(x: int) -> str:
+            ran.append("admin")
+            return f"admin:{x}"
+
+        parent = FastMCP("parent")
+        parent.mount(public)
+        parent.mount(admin)
+
+        async with Client(parent) as client:
+            foreground = await client.call_tool("save", {"x": 1})
+            task = await client.call_tool("save", {"x": 2}, task=True)
+            background = await task.result()
+
+        assert foreground.data == "public:1"
+        assert background.data == "public:2"
+        assert ran == ["public", "public"]
+
+    async def test_resource_and_prompt_tasks_run_what_the_call_resolves(self):
+        parent = FastMCP("parent")
+        for name in ("first", "second"):
+            child = FastMCP(name)
+
+            def register(child: FastMCP, name: str) -> None:
+                @child.resource("data://fixed", task=True)
+                async def fixed() -> str:
+                    return name
+
+                @child.resource("data://items/{id}", task=True)
+                async def item(id: str) -> str:
+                    return f"{name}:{id}"
+
+                @child.prompt(name="ask", task=True)
+                async def ask() -> str:
+                    return name
+
+            register(child, name)
+            parent.mount(child)
+
+        async with Client(parent) as client:
+            fixed = await (await client.read_resource("data://fixed", task=True))
+            item = await (await client.read_resource("data://items/7", task=True))
+            prompt = await (await client.get_prompt("ask", task=True))
+
+        assert fixed[0].text == "first"
+        assert item[0].text == "first:7"
+        assert prompt.messages[0].content.text == "first"
+
+    async def test_one_custom_tool_on_two_mounts_runs_as_a_task(self):
+        class CustomTool(Tool):
+            async def run(self, arguments: dict) -> ToolResult:
+                return ToolResult(content="done")
+
+        shared = CustomTool(
+            name="shared",
+            parameters={"type": "object", "properties": {}},
+            task_config=TaskConfig(mode="optional"),
+        )
+        parent = FastMCP("parent")
+        for name in ("first", "second"):
+            child = FastMCP(name)
+            child.add_tool(shared)
+            parent.mount(child)
+
+        async with Client(parent) as client:
+            result = await (await client.call_tool("shared", {}, task=True))
+
+        assert result.content[0].text == "done"
+
+    @pytest.mark.parametrize("disabled_on", ["parent", "child"])
+    async def test_task_refuses_a_tool_the_worker_would_not_run(self, disabled_on: str):
+        ran: list[str] = []
+        first = FastMCP("first")
+
+        @first.tool(name="save", task=True, tags={"first"})
+        async def first_save() -> str:
+            ran.append("first")
+            return "first"
+
+        second = FastMCP("second")
+
+        @second.tool(name="save", task=True)
+        async def second_save() -> str:
+            ran.append("second")
+            return "second"
+
+        parent = FastMCP("parent")
+        parent.mount(first)
+        parent.mount(second)
+
+        async with Client(parent) as client:
+            (parent if disabled_on == "parent" else first).disable(tags={"first"})
+            foreground = await client.call_tool("save", {})
+            with pytest.raises(Exception, match="more than one component"):
+                task = await client.call_tool("save", {}, task=True)
+                await task.result()
+
+        assert foreground.data == "second"
+        assert ran == ["second"]
