@@ -1,5 +1,6 @@
 """Tests for fastmcp list and fastmcp call CLI commands."""
 
+import io
 import json
 import warnings
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel, Field
+from rich.console import Console
 
 from fastmcp import FastMCP
 from fastmcp.cli import client as client_module
@@ -1199,6 +1201,62 @@ class TestListCommandCLI:
         await list_command("fake://server", prompts=True)
         captured = capsys.readouterr()
         assert "ask" in captured.out
+
+    @pytest.mark.parametrize("json_output", [False, True])
+    async def test_list_schemas_preserve_brackets_and_closing_tags(
+        self, monkeypatch: pytest.MonkeyPatch, json_output: bool
+    ):
+        class SlugOut(BaseModel):
+            slug: Annotated[
+                str,
+                Field(pattern="^[a-z]+$", description="output [/b] pattern"),
+            ]
+
+        server = FastMCP("SchemaMarkupServer")
+
+        @server.tool
+        def find(
+            slug: Annotated[
+                str,
+                Field(pattern="^[a-z]+$", description="input [/b] pattern"),
+            ],
+        ) -> SlugOut:
+            return SlugOut(slug=slug)
+
+        output = io.StringIO()
+        monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command(
+                "fake://server",
+                input_schema=True,
+                output_schema=True,
+                json_output=json_output,
+            )
+
+        text = output.getvalue()
+        if json_output:
+            data = json.loads(text)
+            (tool,) = data["tools"]
+            assert tool["inputSchema"]["properties"]["slug"]["pattern"] == "^[a-z]+$"
+            assert (
+                tool["inputSchema"]["properties"]["slug"]["description"]
+                == "input [/b] pattern"
+            )
+            assert tool["outputSchema"]["properties"]["slug"]["pattern"] == "^[a-z]+$"
+            assert (
+                tool["outputSchema"]["properties"]["slug"]["description"]
+                == "output [/b] pattern"
+            )
+        else:
+            input_line = next(line for line in text.splitlines() if "Input:" in line)
+            output_line = next(line for line in text.splitlines() if "Output:" in line)
+            assert '"pattern": "^[a-z]+$"' in input_line
+            assert '"description": "input [/b] pattern"' in input_line
+            assert '"pattern": "^[a-z]+$"' in output_line
+            assert '"description": "output [/b] pattern"' in output_line
 
 
 class TestCallCommandCLI:

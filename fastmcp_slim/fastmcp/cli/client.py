@@ -749,18 +749,22 @@ def _print_schema(label: str, schema: dict[str, Any]) -> None:
     properties = schema.get("properties", {})
     if not properties:
         return
-    console.print(f"    [dim]{label}: {json.dumps(schema)}[/dim]")
+    console.print(f"    {label}: {json.dumps(schema)}", style="dim", markup=False)
 
 
-def _sanitize_untrusted_text(value: str) -> str:
-    """Escape rich markup and encode control chars for terminal-safe output."""
-    sanitized = escape_rich_markup(value)
+def _encode_control_chars(value: str) -> str:
+    """Encode control chars for terminal-safe output without Rich escaping."""
     return "".join(
         ch
         if ch in {"\n", "\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
         else f"\\x{ord(ch):02x}"
-        for ch in sanitized
+        for ch in value
     )
+
+
+def _sanitize_untrusted_text(value: str) -> str:
+    """Escape rich markup and encode control chars for terminal-safe output."""
+    return _encode_control_chars(escape_rich_markup(value))
 
 
 def _format_call_result_text(result: CallToolResult) -> None:
@@ -1176,7 +1180,11 @@ async def list_command(
                 console.print(f"[bold]Skills ({len(skill_entries)})[/bold]")
                 console.print()
                 if skills_unavailable:
-                    console.print(f"  [dim]{skills_unavailable}[/dim]")
+                    console.print(
+                        f"  {_encode_control_chars(skills_unavailable)}",
+                        style="dim",
+                        markup=False,
+                    )
                 elif not skill_entries:
                     console.print("  [dim]No skills found.[/dim]")
                 for entry in skill_entries:
@@ -1371,6 +1379,7 @@ async def discover_command(
         return
 
     from rich.table import Table
+    from rich.text import Text
 
     # Group by source and configuration file.
     by_config: dict[tuple[str, Path], list[DiscoveredServer]] = {}
@@ -1379,7 +1388,7 @@ async def discover_command(
 
     for (source_name, config_path), group in by_config.items():
         console.print()
-        console.print(f"[bold]Source:[/bold]  {source_name}")
+        console.print(f"[bold]Source:[/bold]  {escape_rich_markup(source_name)}")
         console.print(
             f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
         )
@@ -1397,7 +1406,10 @@ async def discover_command(
         table.add_column("Transport", style="dim")
 
         for s in group:
-            table.add_row(s.name, s.transport_summary)
+            table.add_row(
+                Text(_encode_control_chars(s.name)),
+                Text(_encode_control_chars(s.transport_summary)),
+            )
 
         console.print(table)
         console.print()
