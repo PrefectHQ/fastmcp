@@ -70,7 +70,7 @@ shared by every call, and `ctx` belongs to this one call.
 what a call makes goes in `ctx.arena`, which is freed once the answer is sent.
 what outlives it, like the client's open connections, uses `init.gpa`. calls
 run at the same time: `std.http.Client` allows that, and
-[state of your own needs a lock](docs/guide.md#calls-overlap).
+[state of your own needs a lock or `.serial = true`](docs/guide.md#calls-overlap).
 
 the program serves streamable HTTP at `/mcp` on port 8000 (or `$PORT`), and
 stdio with `--stdio`.
