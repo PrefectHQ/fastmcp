@@ -388,26 +388,11 @@ provider = ProxyProvider(lambda: ProxyClient("http://backend/mcp"), cache_ttl=60
 provider = ProxyProvider(lambda: ProxyClient("http://backend/mcp"), cache_ttl=0)
 ```
 
-### Request-Scoped Sessions
+### Session Reuse for Stateless Backends
 
-By default, `ProxyProvider` opens at most one backend session for each frontend request. Resolving a component and running it share that session, so a `tools/call` that has to fetch the backend's tool list first still connects to the backend once. The session closes when the request ends.
+By default, each tool call opens a fresh MCP session to the backend. This is the safe default because it prevents state from leaking between requests. However, for stateless HTTP backends where there's no session state to protect, this overhead is unnecessary.
 
-Concurrent frontend requests never share a live backend session, even when the client factory returns the same disconnected client object. That keeps forwarded headers, sampling, elicitation and other interactions with the right caller.
-
-```python
-from fastmcp.server.providers.proxy import ProxyProvider, ProxyClient
-
-base_client = ProxyClient("http://backend:8000/mcp")
-provider = ProxyProvider(lambda: base_client)
-```
-
-The factory only creates or returns clients; the connection opens on the first backend operation. Component-list caches are still shared across requests.
-
-Clients that manage their own lifetime keep it. An already-connected client is reused as it is, and `StatefulProxyClient.new_stateful` keeps one backend session for each frontend connection.
-
-### Sharing One Session Across Requests
-
-For a stateless HTTP backend you can share one session across concurrent requests by setting `session_scope="operation"` and returning the same client from the factory. Each list, read, render or call then manages its own client context, and the client's reference counting lets concurrent callers share the connection.
+You can reuse a single backend session by providing a client factory that returns the same client instance:
 
 ```python
 from fastmcp.server.providers.proxy import FastMCPProxy, ProxyClient
@@ -417,15 +402,16 @@ shared_client = base_client.new()
 
 proxy = FastMCPProxy(
     client_factory=lambda: shared_client,
-    session_scope="operation",
-    name="SharedSessionProxy",
+    name="ReusedSessionProxy",
 )
 ```
+
+This eliminates the MCP initialization handshake on every call, which can reduce latency under load. The `Client` uses reference counting for its session lifecycle, so concurrent callers can share the same instance.
 
 Forwarded headers are attached when a session connects, so a shared session carries the headers of whichever request opened it to every request that reuses it. Set `forward_incoming_headers=False` on a shared client, as above, and give it the backend credentials directly.
 
 <Warning>
-Only share a session when you know the backend is stateless (e.g. stateless HTTP). For stateful backends (stdio processes, servers that track session state), keep the default request scope to avoid context mixing.
+Only reuse sessions when you know the backend is stateless (e.g. stateless HTTP). For stateful backends (stdio processes, servers that track session state), use the default fresh-session behavior to avoid context mixing.
 </Warning>
 
 ## Advanced Usage

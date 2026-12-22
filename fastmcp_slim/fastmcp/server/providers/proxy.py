@@ -12,7 +12,7 @@ import inspect
 import json
 import time
 import warnings
-from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -69,17 +69,6 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import is_app_tool_with_identity
 from fastmcp.server.providers.aggregate import ProviderErrorStrategy
 from fastmcp.server.providers.base import Provider
-from fastmcp.server.providers.proxy_sessions import (
-    ClientFactoryT,
-    ProxySessionScope,
-    RequestProxySession,
-)
-from fastmcp.server.request_resources import (
-    RequestResourceKey,
-    get_request_resource,
-    request_resources_active,
-    set_request_resource,
-)
 from fastmcp.server.server import FastMCP
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.tools.base import (
@@ -108,6 +97,8 @@ _ResultT = TypeVar("_ResultT")
 
 logger = get_logger(__name__)
 
+# Type alias for client factory functions
+ClientFactoryT = Callable[[], Client] | Callable[[], Awaitable[Client]]
 ProxyIdentity = Literal["proxy", "upstream"]
 
 
@@ -346,11 +337,13 @@ async def _relay_read_resource(
 def _stash_proxy_request_context(client: Client, ctx: Context) -> None:
     """Stash the proxy's ``RequestContext`` on a ``ProxyClient`` before a backend call.
 
-    The shared proxy client context manager calls this for every backend operation
-    so forwarding handlers can restore the frontend request before relaying a
-    server-initiated request (roots/sampling/elicitation). Under SDK v2 an
-    in-memory backend shares this event loop, so a handler's ``get_context()``
-    would otherwise resolve to the backend context and hang until timeout.
+    Every proxy component (tool, resource, template, prompt) must call this
+    before relaying to its backend so the forwarding handlers can restore the
+    proxy's request context before relaying a server-initiated request
+    (roots/sampling/elicitation) back to the proxy's client. Required for every
+    proxy client: under SDK v2 an in-memory backend shares this event loop, so a
+    handler's ``get_context()`` would otherwise resolve to the backend context
+    and the server-initiated request would hang until timeout.
 
     We stash a ``(RequestContext, weakref[FastMCP])`` tuple — never a ``Context``
     instance — because ``Context`` properties are themselves ContextVar-dependent
@@ -361,36 +354,6 @@ def _stash_proxy_request_context(client: Client, ctx: Context) -> None:
             ctx.request_context,
             ctx._fastmcp,  # weakref to FastMCP, not the Context
         )
-
-
-_REQUEST_PROXY_SESSIONS = RequestResourceKey[dict[Client, RequestProxySession]]()
-
-
-@asynccontextmanager
-async def _proxy_client_context(client: Client) -> AsyncGenerator[None]:
-    """Balance one operation while retaining its request-owned connection."""
-    try:
-        frontend_context = get_context()
-    except RuntimeError:
-        frontend_context = None
-    if frontend_context is not None:
-        _stash_proxy_request_context(client, frontend_context)
-
-    sessions = get_request_resource(_REQUEST_PROXY_SESSIONS)
-    request_session = sessions.get(client) if sessions is not None else None
-    try:
-        if request_session is not None:
-            await request_session.retain()
-        async with client:
-            yield
-    except MCPError as error:
-        if (
-            error.error.code == mcp_types.CONNECTION_CLOSED
-            and error.error.message == "Connection closed"
-            and not client.is_connected()
-        ):
-            raise _proxy_upstream_error(RuntimeError(error.error.message)) from error
-        raise
 
 
 class ProxyInitializeMiddleware(Middleware):
@@ -417,7 +380,14 @@ class ProxyInitializeMiddleware(Middleware):
         client = await self.proxy._get_client()
         upstream_instructions: str | None = None
         try:
-            async with _proxy_client_context(client):
+            if isinstance(client, ProxyClient):
+                ctx = context.fastmcp_context
+                if ctx is not None:
+                    client._proxy_rc_ref[0] = (
+                        ctx.request_context,
+                        ctx._fastmcp,
+                    )
+            async with client:
                 # Entering the context already ran connect-time negotiation.
                 # `initialize()` returns the handshake result on a legacy backend,
                 # but raises on a modern (server/discover) backend, which has no
@@ -533,8 +503,9 @@ class ProxyTool(Tool):
         ) as span:
             span.set_attribute("fastmcp.provider.type", "ProxyProvider")
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 ctx = context or get_context()
+                _stash_proxy_request_context(client, ctx)
                 # Forward the inbound request's hop-safe `_meta` (trace
                 # context, progress token, etc.) to the backend. Task
                 # submission is a first-class params field rather than context
@@ -720,7 +691,8 @@ class ProxyResource(Resource):
             span.set_attribute("fastmcp.provider.type", "ProxyProvider")
             client = await self._get_client()
             ctx = get_context()
-            async with _proxy_client_context(client):
+            async with client:
+                _stash_proxy_request_context(client, ctx)
                 result = await _relay_read_resource(
                     client, backend_uri, ctx, version=self.version
                 )
@@ -839,7 +811,8 @@ class ProxyTemplate(ResourceTemplate):
         parameterized_uri = forward_uri(backend_template, params, uri)
         client = await self._get_client()
         ctx = context or get_context()
-        async with _proxy_client_context(client):
+        async with client:
+            _stash_proxy_request_context(client, ctx)
             result = await _relay_read_resource(
                 client, parameterized_uri, ctx, version=self.version
             )
@@ -1000,7 +973,8 @@ class ProxyPrompt(Prompt):
             span.set_attribute("fastmcp.provider.type", "ProxyProvider")
             client = await self._get_client()
             ctx = get_context()
-            async with _proxy_client_context(client):
+            async with client:
+                _stash_proxy_request_context(client, ctx)
                 meta = _forwardable_request_meta(ctx, version=self.version)
                 if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
                     # See `_relay_modern_call` for how a backend guard's ask
@@ -1111,14 +1085,13 @@ class ProxyProvider(Provider):
         *,
         identity: ProxyIdentity = "proxy",
         skills: bool = False,
-        session_scope: ProxySessionScope = "request",
     ):
         """Initialize a ProxyProvider.
 
         Args:
-            client_factory: A synchronous or asynchronous callable that creates
-                or returns a Client. The factory does not connect it; connection
-                lifetime is controlled by ``session_scope``.
+            client_factory: A callable that returns a Client instance when called.
+                           This gives you full control over session creation and reuse.
+                           Can be either a synchronous or an asynchronous function.
             cache_ttl: How long (in seconds) to cache component lists for
                       individual lookups.  Defaults to 300.  Set to 0 to
                       disable caching.
@@ -1129,19 +1102,11 @@ class ProxyProvider(Provider):
             skills: Forward the backend's Skills discovery (`skills/list` and
                 `skills/get`). Registers `SkillsExtension` on the server
                 this provider is added to.
-            session_scope: ``"request"`` reuses one isolated backend session
-                within each frontend request. ``"operation"`` preserves the
-                legacy behavior where every proxy operation manages only its
-                own client context.
         """
         super().__init__()
-        if session_scope not in ("request", "operation"):
-            raise ValueError("session_scope must be 'request' or 'operation'")
         self.client_factory = client_factory
         self.identity = identity
         self._skills = skills
-        self.session_scope = session_scope
-        self._request_session_key = RequestResourceKey[RequestProxySession]()
         self._cache_ttl = cache_ttl if cache_ttl is not None else _DEFAULT_CACHE_TTL
         self._tools_cache: _CacheEntry[Tool] | None = None
         self._resources_cache: _CacheEntry[Resource] | None = None
@@ -1181,24 +1146,7 @@ class ProxyProvider(Provider):
         return (SkillsExtension(),)
 
     async def _get_client(self) -> Client:
-        """Get a client without connecting it."""
-        if self.session_scope == "request" and request_resources_active():
-            request_session = get_request_resource(self._request_session_key)
-            if request_session is None:
-                request_session = RequestProxySession(self.client_factory)
-                set_request_resource(
-                    self._request_session_key,
-                    request_session,
-                    request_session.close,
-                )
-            client = await request_session.get_client()
-            sessions = get_request_resource(_REQUEST_PROXY_SESSIONS)
-            if sessions is None:
-                sessions = {}
-                set_request_resource(_REQUEST_PROXY_SESSIONS, sessions)
-            sessions[client] = request_session
-            return client
-
+        """Gets a client instance by calling the sync or async factory."""
         client = self.client_factory()
         if inspect.isawaitable(client):
             client = cast(Client, await client)
@@ -1214,10 +1162,12 @@ class ProxyProvider(Provider):
         generation = self._tools_generation
         try:
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 mcp_tools = await client.list_tools()
                 tools = [
-                    ProxyTool.from_mcp_tool(self._get_client, t, identity=self.identity)
+                    ProxyTool.from_mcp_tool(
+                        self.client_factory, t, identity=self.identity
+                    )
                     for t in mcp_tools
                 ]
         except MCPError as e:
@@ -1321,11 +1271,11 @@ class ProxyProvider(Provider):
         generation = self._resources_generation
         try:
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 mcp_resources = await client.list_resources()
                 resources = [
                     ProxyResource.from_mcp_resource(
-                        self._get_client, r, identity=self.identity
+                        self.client_factory, r, identity=self.identity
                     )
                     for r in mcp_resources
                 ]
@@ -1370,11 +1320,11 @@ class ProxyProvider(Provider):
         generation = self._templates_generation
         try:
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 mcp_templates = await client.list_resource_templates()
                 templates = [
                     ProxyTemplate.from_mcp_template(
-                        self._get_client, t, identity=self.identity
+                        self.client_factory, t, identity=self.identity
                     )
                     for t in mcp_templates
                 ]
@@ -1419,11 +1369,11 @@ class ProxyProvider(Provider):
         generation = self._prompts_generation
         try:
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 mcp_prompts = await client.list_prompts()
                 prompts = [
                     ProxyPrompt.from_mcp_prompt(
-                        self._get_client, p, identity=self.identity
+                        self.client_factory, p, identity=self.identity
                     )
                     for p in mcp_prompts
                 ]
@@ -1564,9 +1514,16 @@ class ProxyMetadataMiddleware(Middleware):
             return _UpstreamServerMetadata.from_discover(result)
         return _UpstreamServerMetadata.from_client(client)
 
-    async def _read_upstream(self, client: Client) -> _UpstreamServerMetadata | None:
+    async def _read_upstream(
+        self, client: Client, context: Context | None
+    ) -> _UpstreamServerMetadata | None:
+        if context is not None:
+            _stash_proxy_request_context(client, context)
+
         try:
-            async with _proxy_client_context(client):
+            if client.is_connected():
+                return await self._read_connected(client)
+            async with client:
                 return await self._read_connected(client)
         except (MCPError, *_PROXY_TRANSPORT_ERRORS) as error:
             if isinstance(error, RuntimeError) and not _has_transport_cause(error):
@@ -1614,7 +1571,7 @@ class ProxyMetadataMiddleware(Middleware):
             context.message.params.capabilities if context.message else None
         )
         try:
-            upstream = await self._read_upstream(client)
+            upstream = await self._read_upstream(client, context.fastmcp_context)
         finally:
             _initializing_front_capabilities.reset(token)
         if upstream is None:
@@ -1633,7 +1590,7 @@ class ProxyMetadataMiddleware(Middleware):
         if not isinstance(result, mcp_types.DiscoverResult):
             return result
         client = await self.provider._get_client()
-        upstream = await self._read_upstream(client)
+        upstream = await self._read_upstream(client, context.fastmcp_context)
         if upstream is None:
             return result
         return result.model_copy(update=self._updates(result, upstream))
@@ -1835,17 +1792,17 @@ class FastMCPProxy(FastMCP):
         provider_error_strategy: ProviderErrorStrategy = "warn",
         identity: ProxyIdentity = "proxy",
         skills: bool = False,
-        session_scope: ProxySessionScope = "request",
         **kwargs,
     ):
         """Initialize the proxy server.
 
-        FastMCPProxy requires an explicit client factory. Use create_proxy() for
-        convenience when FastMCP should build the factory from a target.
+        FastMCPProxy requires explicit session management via client_factory.
+        Use create_proxy() for convenience with automatic session strategy.
 
         Args:
-            client_factory: A synchronous or asynchronous callable that creates
-                or returns a Client. It must not connect the client.
+            client_factory: A callable that returns a Client instance when called.
+                           This gives you full control over session creation and reuse.
+                           Can be either a synchronous or asynchronous function.
             provider_error_strategy: How provider errors should affect aggregate
                 operations. Defaults to ``"warn"`` for compatibility; use
                 ``"raise"`` when the proxy should surface upstream failures.
@@ -1854,26 +1811,21 @@ class FastMCPProxy(FastMCP):
                 result metadata. Defaults to ``"proxy"``
                 for compatibility.
             skills: Forward the backend's Skills discovery.
-            session_scope: Backend session lifetime. ``"request"`` reuses an
-                isolated session within one frontend request; ``"operation"``
-                preserves the legacy per-operation lifecycle.
             **kwargs: Additional settings for the FastMCP server.
         """
         super().__init__(**kwargs)
         self.provider_error_strategy = provider_error_strategy
         self.client_factory = client_factory
-        self._proxy_provider = ProxyProvider(
-            client_factory,
-            identity=identity,
-            skills=skills,
-            session_scope=session_scope,
-        )
-        self.add_provider(self._proxy_provider)
-        self.middleware.append(ProxyMetadataMiddleware(self._proxy_provider))
+        provider = ProxyProvider(client_factory, identity=identity, skills=skills)
+        self.add_provider(provider)
+        self.middleware.append(ProxyMetadataMiddleware(provider))
         self._setup_proxy_ping_handler()
 
     async def _get_client(self) -> Client:
-        return await self._proxy_provider._get_client()
+        client = self.client_factory()
+        if inspect.isawaitable(client):
+            client = cast(Client, await client)
+        return client
 
     def _setup_proxy_ping_handler(self) -> None:
         async def ping_remote(
@@ -1881,7 +1833,7 @@ class FastMCPProxy(FastMCP):
             _params: mcp_types.RequestParams | None,
         ) -> mcp_types.EmptyResult:
             client = await self._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 if client.protocol_version in MODERN_PROTOCOL_VERSIONS:
                     # SEP-2322 dropped `ping` from the modern protocol, so probe
                     # a modern backend with `server/discover` instead. Await it
@@ -2323,10 +2275,6 @@ class StatefulProxyClient(ProxyClient[ClientTransportT]):
     (see its docstring); this subclass additionally caches one client per stable
     ``Connection`` and forces disconnect when the connection is torn down.
     """
-
-    # Request-scoped proxies use this client as-is: it already keeps one
-    # backend session per frontend connection.
-    _keeps_own_session = True
 
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
