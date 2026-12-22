@@ -1,0 +1,25 @@
+when:
+  - event: ["push", "pull_request"]
+    branch: main
+
+engine: nixery
+
+dependencies:
+  nixpkgs:
+    - uv
+    - git
+    - python3
+
+# zig comes from the `ziglang` wheel on PyPI so the compiler is pinned to an
+# exact release; nixpkgs' `zig` moves with the channel.
+environment:
+  ZIG: "uv run --no-project --with ziglang==0.17.1 python -m ziglang"
+
+steps:
+  - name: check formatting
+    command: |
+      $ZIG fmt --check $(git ls-files '*.zig' '*.zon')
+
+  - name: run tests
+    command: |
+      $ZIG build test --summary all
