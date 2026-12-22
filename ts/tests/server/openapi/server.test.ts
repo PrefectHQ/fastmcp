@@ -260,6 +260,15 @@ describe('createOpenAPIServer options', () => {
     expect(() => createOpenAPIServer({ spec: relative })).toThrow('must be absolute')
   })
 
+  it('throws when the servers URL or explicit baseUrl uses a non-HTTP(S) protocol', () => {
+    const fileSpec = spec()
+    fileSpec.servers = [{ url: 'file:///etc/passwd' }]
+    expect(() => createOpenAPIServer({ spec: fileSpec })).toThrow('must use http: or https: protocol')
+    expect(() =>
+      createOpenAPIServer({ spec: spec(), client: { baseUrl: 'javascript:alert(1)' } }),
+    ).toThrow('must use http: or https: protocol')
+  })
+
   it('fills server URL variables with their defaults', () => {
     const withVars = spec()
     withVars.servers = [

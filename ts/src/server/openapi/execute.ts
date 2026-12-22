@@ -75,11 +75,17 @@ export function resolveClient(
     }
     baseUrl = fillServerVariables(serverUrl, first?.variables)
   }
+  let parsed: URL
   try {
-    new URL(baseUrl)
+    parsed = new URL(baseUrl)
   } catch {
     throw new Error(
       `OpenAPI base URL must be absolute, got '${baseUrl}'. Provide client.baseUrl explicitly.`,
+    )
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `OpenAPI base URL must use http: or https: protocol, got '${baseUrl}'. Provide client.baseUrl explicitly.`,
     )
   }
 
