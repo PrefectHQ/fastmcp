@@ -251,8 +251,8 @@ const Counter = struct {
 const Weather = struct {
     seen: Counter = .{},
 
-    pub fn report() ![]const schema.Content {
-        return &.{ .fromText("see"), .{ .resource_link = .{ .uri = "weather://today", .name = "today" } } };
+    pub fn report(ctx: *Context) ![]const schema.Content {
+        return ctx.arena.dupe(schema.Content, &.{ .fromText("see"), .{ .resource_link = .{ .uri = "weather://today", .name = "today" } } });
     }
     pub fn today() []const u8 {
         return "sunny";
