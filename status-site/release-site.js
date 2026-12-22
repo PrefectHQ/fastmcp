@@ -162,7 +162,7 @@
           stacks.forEach((st, i) => {
             const [a, b] = st[k];
             if (b - a <= 0) return;
-            const h = Math.max(0, Y(a) - Y(b) - (k ? 2 : 0));
+            const h = Math.max(0, Y(a) - Y(b) - (a > 0 ? 2 : 0));
             g.append(svgEl("rect", { x: X(i) - bw / 2 + 1, y: Y(b), width: Math.max(1, bw - 2), height: h, rx: k === spec.series.length - 1 ? 2 : 0, opacity: spec.dim?.(i) ? 0.45 : 1 }));
           });
           svg.append(g);
@@ -399,7 +399,7 @@
   window.ReleaseSite = {
     register: (type, render) => panels.set(type, render),
     mount,
-    kit: { el, svgEl, compact, full, day, ago, getJSON, stackChart, legend, tile, panelShell },
+    kit: { el, svgEl, compact, full, day, ago, getJSON, listRecords, stackChart, legend, tile, panelShell },
   };
 
   const theme = () => {

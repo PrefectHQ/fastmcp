@@ -28,6 +28,10 @@
   --pbt-2: #8fd3c0;
   --pbt-3: #23826d;
   --pbt-4: #0b5f4f;
+  --sev-critical: #6b0f20;
+  --sev-high: #b02a3a;
+  --sev-medium: #d8625f;
+  --sev-low: #e79a90;
   --up: #14795f;
   --down: #b13540;
   font-family:
@@ -67,6 +71,10 @@
   --pbt-2: #266a5a;
   --pbt-3: #5cc4a8;
   --pbt-4: #a3eed8;
+  --sev-critical: #ffd0c9;
+  --sev-high: #f08a88;
+  --sev-medium: #bf4b58;
+  --sev-low: #7e3440;
   --up: #44aa99;
   --down: #e06c75;
 }
@@ -966,4 +974,10 @@ h2:hover .anchor,
 /* figures under the downloads chart */
 .downloads-totals {
   margin-top: 14px;
+}
+
+/* security advisories: the severity column needs more room than an item number */
+.advisory-row { grid-template-columns: 92px 1fr auto; }
+@media (max-width: 600px) {
+  .advisory-row { grid-template-columns: 84px 1fr; }
 }
