@@ -382,6 +382,27 @@ class TestFractionalIntegerConstraints:
             with pytest.raises(ValidationError):
                 validator.validate_python(item)
 
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            {},
+            {"minimum": 1.000000000000001e18, "maximum": 1.000000000000001e18},
+        ],
+        ids=["divisor-alone", "with-equal-bounds"],
+    )
+    def test_integral_float_multiple_of_keeps_its_exact_value(self, bounds):
+        """The divisor is the integer the float holds, not its shortest decimal form."""
+        divisor = 1.000000000000001e18
+        exact, shortest_decimal = 1000000000000001024, 1000000000000001000
+        assert int(divisor) == exact
+
+        validator = TypeAdapter(
+            json_schema_to_type({"type": "integer", "multipleOf": divisor, **bounds})
+        )
+        assert validator.validate_python(exact) == exact
+        with pytest.raises(ValidationError):
+            validator.validate_python(shortest_decimal)
+
     async def test_client_call_tool_hydrates_fractional_integer_output_schema(self):
         from fastmcp import Client, FastMCP
 
