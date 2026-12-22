@@ -1,5 +1,6 @@
-// status-page panels that read release records (latest release, release
-// list) and the downloads panel, mounted into slots on index.html
+// status-page panels that read records from the PDS (latest release, release
+// list, security advisories) and the downloads panel, mounted into slots on
+// index.html
 addEventListener("DOMContentLoaded", () => {
   const RAW = "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/";
   ReleaseSite.mount(
@@ -12,9 +13,10 @@ addEventListener("DOMContentLoaded", () => {
       panels: [
         { type: "latest" },
         { type: "downloads", records: false, stats: RAW + "stats.json", downloads: RAW + "downloads.json" },
+        { type: "advisories", records: false, collection: "io.prefect.security.advisory", repo: "PrefectHQ/fastmcp" },
         { type: "releases" },
       ],
     },
-    { latest: "latest-slot", downloads: "downloads-slot", releases: "releases-slot" },
+    { latest: "latest-slot", downloads: "downloads-slot", advisories: "advisories-slot", releases: "releases-slot" },
   );
 });
