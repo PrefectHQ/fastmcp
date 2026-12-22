@@ -93,6 +93,75 @@ pub fn HarnessWith(comptime S: type, comptime Input: type) type {
             if (result.get("isError")) |e| if (e == .bool and e.bool) return error.ToolError;
             return firstText(result) orelse error.NoText;
         }
+
+        /// The names of the tools the client is shown, in order, every page.
+        pub fn toolNames(self: *Self, arena: Allocator) ![]const []const u8 {
+            var names: std.ArrayList([]const u8) = .empty;
+            var cursor: ?[]const u8 = null;
+            while (true) {
+                const page = switch (try self.client.listTools(arena, cursor)) {
+                    .result => |r| r,
+                    .failure => return error.ProtocolError,
+                };
+                for (page.get("tools").?.array.items) |tool| try names.append(arena, tool.object.get("name").?.string);
+                cursor = if (page.get("nextCursor")) |next| next.string else return names.items;
+            }
+        }
+
+        /// The text of the first content a successful `resources/read` gives.
+        pub fn readText(self: *Self, arena: Allocator, uri: []const u8) ![]const u8 {
+            const result = switch (try self.client.readResource(arena, uri)) {
+                .result => |r| r,
+                .failure => return error.ProtocolError,
+            };
+            const contents = result.get("contents") orelse return error.NoText;
+            if (contents != .array or contents.array.items.len == 0 or contents.array.items[0] != .object) return error.NoText;
+            const text = contents.array.items[0].object.get("text") orelse return error.NoText;
+            return if (text == .string) text.string else error.NoText;
+        }
+
+        /// The values `completion/complete` suggests for `argument` of a
+        /// prompt or resource template, typed so far as `value`.
+        pub fn complete(self: *Self, arena: Allocator, of: Completable, argument: []const u8, value: []const u8) ![]const []const u8 {
+            var ref: json.ObjectMap = .empty;
+            switch (of) {
+                .prompt => |name| {
+                    try ref.put(arena, "type", .{ .string = "ref/prompt" });
+                    try ref.put(arena, "name", .{ .string = name });
+                },
+                .resource => |uri| {
+                    try ref.put(arena, "type", .{ .string = "ref/resource" });
+                    try ref.put(arena, "uri", .{ .string = uri });
+                },
+            }
+            const result = switch (try self.client.complete(arena, .{ .object = ref }, argument, value, null)) {
+                .result => |r| r,
+                .failure => return error.ProtocolError,
+            };
+            const values = (result.get("completion") orelse return error.NoValues).object.get("values") orelse return error.NoValues;
+            const out = try arena.alloc([]const u8, values.array.items.len);
+            for (out, values.array.items) |*o, v| o.* = v.string;
+            return out;
+        }
+
+        /// The text of the first message a successful `prompts/get` gives.
+        /// `arguments` is a struct of strings.
+        pub fn promptText(self: *Self, arena: Allocator, name: []const u8, arguments: anytype) ![]const u8 {
+            var given: json.ObjectMap = .empty;
+            inline for (@typeInfo(@TypeOf(arguments)).@"struct".field_names) |field| {
+                try given.put(arena, field, .{ .string = @field(arguments, field) });
+            }
+            const result = switch (try self.client.getPrompt(arena, name, given)) {
+                .result => |r| r,
+                .failure => return error.ProtocolError,
+            };
+            const messages = result.get("messages") orelse return error.NoText;
+            if (messages != .array or messages.array.items.len == 0 or messages.array.items[0] != .object) return error.NoText;
+            const content = messages.array.items[0].object.get("content") orelse return error.NoText;
+            if (content != .object) return error.NoText;
+            const text = content.object.get("text") orelse return error.NoText;
+            return if (text == .string) text.string else error.NoText;
+        }
     };
 }
 
@@ -189,6 +258,27 @@ pub fn checkStore(io: Io, gpa: Allocator, store: Store) !void {
         try t.expectEqual(1, wins.load(.acquire));
     }
     try t.expect(try store.delete(io, two, "k"));
+}
+
+/// What `Harness.complete` asks about: a prompt by name, or a resource
+/// template by its URI template.
+pub const Completable = union(enum) { prompt: []const u8, resource: []const u8 };
+
+/// An elicitation answer for an `Input.elicit` to return: the user accepted
+/// the form and filled it in with `content`, a struct.
+pub fn accept(arena: Allocator, content: anytype) !json.Value {
+    var answer: json.ObjectMap = .empty;
+    try answer.put(arena, "action", .{ .string = "accept" });
+    const bytes = try json.Stringify.valueAlloc(arena, content, .{});
+    try answer.put(arena, "content", try json.parseFromSliceLeaky(json.Value, arena, bytes, .{}));
+    return .{ .object = answer };
+}
+
+/// An elicitation answer: the user declined to fill in the form.
+pub fn decline(arena: Allocator) !json.Value {
+    var answer: json.ObjectMap = .empty;
+    try answer.put(arena, "action", .{ .string = "decline" });
+    return .{ .object = answer };
 }
 
 /// The text of the first content item of a tool result.
