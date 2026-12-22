@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-22T03:00:41+00:00",
- "source_commit": "f5c967e42b82eb4ff4378aa8a71e3e5cda622b97",
+ "generated_at": "2026-12-22T03:04:04+00:00",
+ "source_commit": "0e771618c365892396d14867de8e9339c9120900",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -768,15 +768,15 @@
    "path": "fastmcp_slim/fastmcp/client/client.py",
    "public": true,
    "statements": 435,
-   "hit": 197,
+   "hit": 194,
    "functions": 51,
-   "functions_hit": 25,
+   "functions_hit": 24,
    "symbols": [
     {
      "name": "Client",
      "kind": "class",
      "statements": 414,
-     "hit": 185
+     "hit": 182
     }
    ],
    "tests": 8,
@@ -2939,8 +2939,8 @@
    "module": "fastmcp.server.low_level",
    "path": "fastmcp_slim/fastmcp/server/low_level.py",
    "public": false,
-   "statements": 150,
-   "hit": 112,
+   "statements": 148,
+   "hit": 110,
    "functions": 19,
    "functions_hit": 17,
    "symbols": [],
@@ -3729,15 +3729,15 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 677,
-   "hit": 296,
-   "functions": 101,
-   "functions_hit": 48,
+   "statements": 659,
+   "hit": 273,
+   "functions": 100,
+   "functions_hit": 47,
    "symbols": [
     {
      "name": "FastMCPProxy",
      "kind": "class",
-     "statements": 16,
+     "statements": 19,
      "hit": 0
     },
     {
@@ -3749,30 +3749,16 @@
     {
      "name": "ProxyMetadataMiddleware",
      "kind": "class",
-     "statements": 57,
+     "statements": 61,
      "hit": 0
     },
     {
      "name": "ProxyProvider",
      "kind": "class",
-     "statements": 184,
-     "hit": 124
+     "statements": 168,
+     "hit": 112
     }
    ],
-   "tests": 1,
-   "test_ids": [
-    "tests/pbt/test_components_machine.py::TestComponents::runTest"
-   ]
-  },
-  {
-   "module": "fastmcp.server.providers.proxy_sessions",
-   "path": "fastmcp_slim/fastmcp/server/providers/proxy_sessions.py",
-   "public": false,
-   "statements": 57,
-   "hit": 40,
-   "functions": 6,
-   "functions_hit": 4,
-   "symbols": [],
    "tests": 1,
    "test_ids": [
     "tests/pbt/test_components_machine.py::TestComponents::runTest"
@@ -3874,27 +3860,6 @@
    "tests": 1,
    "test_ids": [
     "tests/pbt/test_components_machine.py::TestComponents::runTest"
-   ]
-  },
-  {
-   "module": "fastmcp.server.request_resources",
-   "path": "fastmcp_slim/fastmcp/server/request_resources.py",
-   "public": false,
-   "statements": 33,
-   "hit": 28,
-   "functions": 6,
-   "functions_hit": 6,
-   "symbols": [],
-   "tests": 8,
-   "test_ids": [
-    "tests/pbt/test_components_machine.py::TestComponents::runTest",
-    "tests/pbt/test_elicitation.py::test_the_server_gets_what_the_user_chose",
-    "tests/pbt/test_middleware.py::test_a_cached_server_answers_like_an_uncached_one",
-    "tests/pbt/test_middleware.py::test_listing_and_calling_agree",
-    "tests/pbt/test_openapi.py::test_openapi_tool_sends_described_request",
-    "tests/pbt/test_openapi_params.py::test_each_parameter_reaches_the_backend_as_sent",
-    "tests/pbt/test_resource_read.py::test_read_roundtrip",
-    "tests/pbt/test_tool_transform.py::test_transformed_tool_matches_model"
    ]
   },
   {
@@ -4903,7 +4868,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 781,
-   "hit": 470,
+   "hit": 474,
    "functions": 70,
    "functions_hit": 53,
    "symbols": [],
