@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-22T04:55:59+00:00",
-  "source_commit": "4c7894adb933208c6b096dae2d76d40aaacc66fb",
+  "generated_at": "2026-12-22T05:29:05+00:00",
+  "source_commit": "512240d80c9c4839a2019305fb40b8ecd0297838",
   "reference": "python",
   "groups": {
     "basics": "Basics",
