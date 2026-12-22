@@ -1850,10 +1850,39 @@ class FastMCPProxy(FastMCP):
         super().__init__(**kwargs)
         self.provider_error_strategy = provider_error_strategy
         self.client_factory = client_factory
+        self.add_completion_handler(self._forward_completion)
         provider = ProxyProvider(client_factory, identity=identity, skills=skills)
         self.add_provider(provider)
         self.middleware.append(ProxyMetadataMiddleware(provider))
         self._setup_proxy_ping_handler()
+
+    async def _forward_completion(
+        self,
+        ref: mcp_types.PromptReference | mcp_types.ResourceTemplateReference,
+        argument: mcp_types.CompletionArgument,
+        context: mcp_types.CompletionContext | None,
+    ) -> mcp_types.Completion | None:
+        """Ask the backend to complete an argument.
+
+        A backend without completions answers `Method not found`, which becomes
+        an empty completion.
+        """
+        client = self.client_factory()
+        if inspect.isawaitable(client):
+            client = cast(Client, await client)
+        async with client:
+            _stash_proxy_request_context(client, get_context())
+            try:
+                result = await client.complete_mcp(
+                    ref,
+                    {"name": argument.name, "value": argument.value},
+                    context_arguments=context.arguments if context else None,
+                )
+            except MCPError as error:
+                if error.error.code == mcp_types.METHOD_NOT_FOUND:
+                    return None
+                raise
+        return result.completion
 
     async def _get_client(self) -> Client:
         client = self.client_factory()

@@ -185,6 +185,8 @@ proxy = create_proxy(Path("advanced_backend.py"))
 
 The proxy declares roots, sampling, and elicitation to its backend only when your client declared them, so a backend that falls back for clients without elicitation still does so through the proxy. A handler you pass to the `ProxyClient` yourself answers on the proxy and stays declared.
 
+`create_proxy` also forwards argument [completion](/servers/completions) requests to the backend. A backend without completions gives an empty result. A proxy built by adding a `ProxyProvider` to your own server does not forward them.
+
 Protocol extensions are not forwarded automatically, because the proxy doesn't know which ones its backend supports. To forward a backend's Skills discovery, pass `skills=True` to `create_proxy` or `ProxyProvider`; see [Proxied servers](/servers/skills#proxied-servers).
 
 ### Disabling Features

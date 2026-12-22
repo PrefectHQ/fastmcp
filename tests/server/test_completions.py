@@ -22,6 +22,7 @@ from mcp_types import (
 )
 
 from fastmcp import Client, FastMCP
+from fastmcp.server import create_proxy
 from fastmcp.server.completions import normalize_completion
 
 # Both protocol eras the connection may negotiate.
@@ -497,3 +498,51 @@ async def test_versioned_template_completion_checks_the_listed_version(mode):
             {"name": "id", "value": ""},
         )
     assert result.values == ["v"]
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_proxy_forwards_completion_to_the_backend(mode: str):
+    backend = FastMCP("backend")
+
+    @backend.prompt
+    def poem(theme: str) -> str:
+        return theme
+
+    @backend.resource("data://items/{name}")
+    def item(name: str) -> str:
+        return name
+
+    @backend.completion
+    def complete(ref, argument, context):
+        given = context.arguments if context else None
+        return [f"{argument.value}-{ref.type}-{given}"]
+
+    async with Client(create_proxy(backend), mode=mode) as client:
+        prompt = await client.complete(
+            PromptReference(type="ref/prompt", name="poem"),
+            {"name": "theme", "value": "na"},
+            context_arguments={"tone": "dry"},
+        )
+        template = await client.complete(
+            ResourceTemplateReference(type="ref/resource", uri="data://items/{name}"),
+            {"name": "name", "value": "it"},
+        )
+
+    assert prompt.values == ["na-ref/prompt-{'tone': 'dry'}"]
+    assert template.values == ["it-ref/resource-None"]
+
+
+async def test_proxy_completion_is_empty_when_the_backend_has_none():
+    backend = FastMCP("backend")
+
+    @backend.prompt
+    def poem(theme: str) -> str:
+        return theme
+
+    async with Client(create_proxy(backend)) as client:
+        result = await client.complete(
+            PromptReference(type="ref/prompt", name="poem"),
+            {"name": "theme", "value": "na"},
+        )
+
+    assert result.values == []
