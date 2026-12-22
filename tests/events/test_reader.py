@@ -14,6 +14,7 @@ from fastmcp_events import (
     EventPoll,
     EventsClientExtension,
     EventsExtension,
+    ListEventsResult,
     list_events,
     poll_events_mcp,
     subscribe_events,
@@ -141,3 +142,16 @@ def test_a_type_has_one_reader():
         @events.reader(EmailReceived)
         def again(poll: EventPoll) -> EventBatch:
             return EventBatch()
+
+
+def test_listing_without_an_input_schema_is_accepted() -> None:
+    """fastmcp-events 4.2.10 omits `inputSchema` for events with no parameters."""
+    listing = {
+        "events": [
+            {"name": "deploy.finished", "delivery": ["poll"], "payloadSchema": {}}
+        ],
+    }
+
+    [event_type] = ListEventsResult.model_validate(listing).events
+
+    assert event_type.input_schema == {}

@@ -19,7 +19,9 @@ class EventType(BaseModel):
     name: str
     description: str | None = None
     delivery: list[Literal["poll", "push", "webhook"]] = Field(min_length=1)
-    input_schema: dict[str, Any] = Field(alias="inputSchema")
+    # fastmcp-events 4.2.10 and older leave this out for events that take no
+    # subscription parameters.
+    input_schema: dict[str, Any] = Field(default_factory=dict, alias="inputSchema")
     payload_schema: dict[str, Any] = Field(alias="payloadSchema")
     meta: dict[str, Any] | None = Field(default=None, alias="_meta")
 
