@@ -1,0 +1,48 @@
+# Deploys the public status page (https://sites.wisp.place/prefect.io/fastmcp/)
+# when it changes on main. The page reads its data from the `status` branch in
+# the browser, so new data never needs a deploy. maintenance-status.yml publishes
+# the same files to the older GitHub Pages copy.
+name: Deploy status site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "status-site/**"
+      - ".github/workflows/deploy-status-site.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy-status-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: status-site
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install wispctl
+        run: npm install --prefix "$RUNNER_TEMP/wispctl" --ignore-scripts --no-save wispctl@2.2.1
+      - name: Deploy
+        env:
+          # the same prefect.io account that publishes the release records
+          ATPROTO_HANDLE: ${{ vars.RELEASE_RECORDS_ATPROTO_HANDLE || 'prefect.io' }}
+          WISPCTL_APP_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
+          WISPCTL_NO_KEYCHAIN: "1"
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          cp status-site/*.html status-site/*.css status-site/*.js "$RUNNER_TEMP/site"
+          "$RUNNER_TEMP/wispctl/node_modules/.bin/wispctl" deploy "$ATPROTO_HANDLE" \
+            --path "$RUNNER_TEMP/site" --site fastmcp --yes --quiet
