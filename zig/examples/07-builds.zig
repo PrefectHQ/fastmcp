@@ -31,7 +31,7 @@ pub const Finished = struct {
 
 pub const Ci = struct {
     gpa: std.mem.Allocator,
-    lock: std.Io.Mutex = .init,
+    mutex: std.Io.Mutex = .init,
     /// Every finished build, oldest first. A cursor is a position in it.
     finished: std.ArrayList(Finished) = .empty,
     /// How long clients wait between polls when nothing is new.
@@ -47,16 +47,16 @@ pub const Ci = struct {
     pub fn report(self: *Ci, ctx: *Context, args: Report) !u32 {
         const branch = try self.gpa.dupe(u8, args.branch);
         errdefer self.gpa.free(branch);
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         const build: u32 = @intCast(self.finished.items.len + 1);
         try self.finished.append(self.gpa, .{ .build = build, .branch = branch, .passed = args.passed });
         return build;
     }
 
     pub fn readFinished(self: *Ci, ctx: *Context, poll: fastmcp.EventPoll(Finished)) !fastmcp.EventBatch(Finished) {
-        try self.lock.lock(ctx.io);
-        defer self.lock.unlock(ctx.io);
+        try self.mutex.lock(ctx.io);
+        defer self.mutex.unlock(ctx.io);
         const end = self.finished.items.len;
         const from = if (poll.cursor) |cursor|
             std.fmt.parseInt(usize, cursor, 10) catch return ctx.reject(.invalid_params, "not a cursor from this server")
