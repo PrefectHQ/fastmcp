@@ -448,22 +448,6 @@ class OAuth(OAuthClientProvider):
             self.context.client_info = self._static_client_info
             await self.token_storage_adapter.set_client_info(self._static_client_info)
 
-        # Authorization server metadata isn't persisted, so refreshing a
-        # reloaded token would fall back to the MCP server's own /token
-        # endpoint and send the issuer-bound secret there unchecked. Drop the
-        # refresh token so the next 401 rediscovers and checks the issuer.
-        tokens = self.context.current_tokens
-        if (
-            self._issuer is not None
-            and self._static_client_info is not None
-            and self.context.oauth_metadata is None
-            and tokens is not None
-            and tokens.refresh_token is not None
-        ):
-            self.context.current_tokens = tokens.model_copy(
-                update={"refresh_token": None}
-            )
-
         if self.context.current_tokens and self.context.current_tokens.expires_in:
             stored_expiry = await self.token_storage_adapter.get_token_expiry()
             if stored_expiry is not None:
@@ -549,14 +533,16 @@ class OAuth(OAuthClientProvider):
                     break
 
             issuer = self._expected_issuer()
-            # A CIMD client ID works at any authorization server, but a refresh
-            # token belongs to the one that issued it, so CIMD gets no exception.
-            if self.context.client_info is None or not credentials_match_issuer(
-                self.context.client_info, issuer, client_metadata_url=None
-            ):
-                return
             recorded = self.context.token_issuer
             if recorded is not None and not issuers_match(recorded, issuer):
+                return
+            # A CIMD client ID works at any authorization server, but a refresh
+            # token belongs to the one that issued it. For a token stored before
+            # that was recorded, the registration's issuer is the only evidence.
+            portable_client = self._client_metadata_url if recorded else None
+            if self.context.client_info is None or not credentials_match_issuer(
+                self.context.client_info, issuer, client_metadata_url=portable_client
+            ):
                 return
 
             for url in build_oauth_authorization_server_metadata_discovery_urls(

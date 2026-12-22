@@ -304,3 +304,60 @@ async def test_refresh_token_is_not_sent_to_a_server_named_by_an_unfinished_logi
             await http.get(f"{SERVER}/mcp")
 
     assert token_requests_to(network, other) == []
+
+
+@pytest.mark.parametrize(
+    ("issuer", "token_requests"),
+    [
+        pytest.param(ISSUER, [f"{ISSUER}/token"], id="same-issuer"),
+        pytest.param("https://original.example.com", [], id="other-issuer"),
+    ],
+)
+async def test_issuer_bound_static_client_refreshes_after_a_restart(
+    issuer: str, token_requests: list[str]
+):
+    network = Network()
+    stored = await restarted_client(network)
+    oauth = OAuth(
+        f"{SERVER}/mcp",
+        client_id="client",
+        client_secret="secret",
+        issuer=issuer,
+        token_storage=stored.token_storage_adapter._key_value_store,
+        httpx_client_factory=network.client,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    )
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(network), auth=oauth
+    ) as http:
+        await http.get(f"{SERVER}/mcp")
+
+    assert network.token_requests == token_requests
+
+
+async def test_cimd_client_refreshes_at_the_server_its_token_came_from():
+    """The issuer kept with a portable client ID doesn't limit where it works."""
+    client_id = "https://app.example.com/client.json"
+    network = Network()
+    stored = await restarted_client(network)
+    await stored.token_storage_adapter.set_client_info(
+        OAuthClientInformationFull(
+            client_id=client_id,
+            redirect_uris=None,
+            issuer="https://original.example.com",
+        )
+    )
+    await stored.token_storage_adapter.set_token_issuer(ISSUER)
+    oauth = OAuth(
+        f"{SERVER}/mcp",
+        client_metadata_url=client_id,
+        token_storage=stored.token_storage_adapter._key_value_store,
+        httpx_client_factory=network.client,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    )
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.MockTransport(network), auth=oauth
+    ) as http:
+        await http.get(f"{SERVER}/mcp")
+
+    assert network.token_requests == [f"{ISSUER}/token"]
