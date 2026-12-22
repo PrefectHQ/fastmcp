@@ -7,8 +7,9 @@ running; the doc comments in `src/` are the reference for every field.
 ## tools
 
 a tool is a method. it takes, in any order and each optional, the app
-(`*App`), the context (`*fastmcp.Context`) and one argument struct. the
-struct is the tool's `inputSchema`: a field is required unless it is
+(`*App`), the context (`*fastmcp.Context`) and one argument struct, which
+reads best declared beside the method with a name of its own. the struct is
+the tool's `inputSchema`: a field is required unless it is
 optional or has a default, defaults are advertised, and a
 `pub const json_schema` on the struct describes fields and bounds them. as
 in FastMCP, a number or boolean a model sends as a string (`"3"`) is read as
@@ -30,6 +31,18 @@ clients; what `ctx.fail` says still gets through.
 a tool's `.timeout_ms` stops it and fails the call. `.task = .optional` or
 `.required` lets a client run it in the background (SEP-2663) and collect
 the result later; `ctx.progress` reports how far along it is either way.
+
+## memory
+
+a request's own data goes in `ctx.arena`: results, text formatted for an
+answer, lists built along the way. it is freed when the request ends, so
+nothing in it is freed by hand. what outlives a request, the app's own
+state, goes in an allocator the app holds. the examples take `init.gpa` from
+`std.process.Init`: the process's general purpose allocator, which checks
+for leaks in debug builds and is safe from several threads, as it must be
+since requests run concurrently. `Server.run` uses the same one for its own
+bookkeeping. what lives as long as the process and is never freed can go in
+`init.arena`.
 
 ## resources and prompts
 
