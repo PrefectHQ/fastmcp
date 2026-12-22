@@ -60,6 +60,69 @@ def test_a_read_still_fails_when_the_outage_lasts(monkeypatch) -> None:
         GitHub("token").request("repos/PrefectHQ/fastmcp/issues/1")
 
 
+@pytest.mark.parametrize(
+    ("code", "headers", "body", "waited"),
+    [
+        (403, {}, b'{"message": "You have exceeded a secondary rate limit."}', 2.0),
+        (403, {"retry-after": "30"}, b"", 30.0),
+        (429, {"retry-after": "600"}, b"", github.RATE_LIMIT_WAIT_CAP),
+    ],
+)
+def test_a_read_waits_out_a_rate_limit(monkeypatch, code, headers, body, waited):
+    # 12-22: secondary rate limit 403s failed backlog and follow-through runs.
+    calls, slept = [], []
+
+    def urlopen(request, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                code,
+                "",
+                headers,
+                io.BytesIO(body),  # type: ignore[arg-type]
+            )
+        return Response(b"[]")
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github.time, "sleep", slept.append)
+    assert GitHub("token").request("repos/PrefectHQ/fastmcp/issues") == []
+    assert slept == [waited]
+
+
+def test_a_forbidden_read_that_is_not_a_rate_limit_still_raises(monkeypatch):
+    def urlopen(request, timeout):
+        raise urllib.error.HTTPError(
+            request.full_url,
+            403,
+            "",
+            {},
+            io.BytesIO(b'{"message": "Resource not accessible"}'),  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github.time, "sleep", lambda seconds: None)
+    with pytest.raises(urllib.error.HTTPError):
+        GitHub("token").request("repos/PrefectHQ/fastmcp/issues")
+
+
+def test_a_read_survives_a_dropped_connection(monkeypatch):
+    # 12-21: RemoteDisconnected on the gated-PR list failed follow-through.
+    import http.client
+
+    calls = []
+
+    def urlopen(request, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise http.client.RemoteDisconnected("closed")
+        return Response(b"[]")
+
+    monkeypatch.setattr(github.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(github.time, "sleep", lambda seconds: None)
+    assert GitHub("token").request("repos/PrefectHQ/fastmcp/pulls") == []
+
+
 def test_a_write_is_not_retried(monkeypatch) -> None:
     calls = []
 
