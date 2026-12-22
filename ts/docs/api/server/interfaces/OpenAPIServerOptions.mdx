@@ -2,7 +2,7 @@
 title: "OpenAPIServerOptions"
 ---
 
-Defined in: server/openapi/index.ts:40
+Defined in: [server/openapi/index.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L40)
 
 ## Properties
 
@@ -12,7 +12,7 @@ Defined in: server/openapi/index.ts:40
 allowPathSlashes?: boolean;
 ```
 
-Defined in: server/openapi/index.ts:71
+Defined in: [server/openapi/index.ts:71](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L71)
 
 Whether path parameter values may contain slashes. False (default) rejects
 them: many servers decode `%2F` before routing, so a value like `1/admin`
@@ -27,7 +27,7 @@ need slashes in path values, such as GitLab project paths.
 client?: OpenAPIClientOptions;
 ```
 
-Defined in: server/openapi/index.ts:48
+Defined in: [server/openapi/index.ts:48](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L48)
 
 HTTP client configuration (base URL, headers, auth, fetch, timeout).
 
@@ -39,7 +39,7 @@ HTTP client configuration (base URL, headers, auth, fetch, timeout).
 componentFn?: ComponentFn;
 ```
 
-Defined in: server/openapi/index.ts:54
+Defined in: [server/openapi/index.ts:54](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L54)
 
 Component customization hook, called before each registration.
 
@@ -51,7 +51,7 @@ Component customization hook, called before each registration.
 name?: string;
 ```
 
-Defined in: server/openapi/index.ts:44
+Defined in: [server/openapi/index.ts:44](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L44)
 
 Server name. Default 'OpenAPI Server'.
 
@@ -63,7 +63,7 @@ Server name. Default 'OpenAPI Server'.
 names?: Record<string, string>;
 ```
 
-Defined in: server/openapi/index.ts:56
+Defined in: [server/openapi/index.ts:56](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L56)
 
 Overrides mapping operationId → component name.
 
@@ -75,7 +75,7 @@ Overrides mapping operationId → component name.
 routeMapFn?: RouteMapFn;
 ```
 
-Defined in: server/openapi/index.ts:52
+Defined in: [server/openapi/index.ts:52](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L52)
 
 Route-type hook, run after the route maps on every route.
 
@@ -87,7 +87,7 @@ Route-type hook, run after the route maps on every route.
 routeMaps?: RouteMap[];
 ```
 
-Defined in: server/openapi/index.ts:50
+Defined in: [server/openapi/index.ts:50](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L50)
 
 Route maps checked in order before the default (everything → tool).
 
@@ -99,7 +99,7 @@ Route maps checked in order before the default (everything → tool).
 serverOptions?: Omit<FastMCPOptions, "name" | "version">;
 ```
 
-Defined in: server/openapi/index.ts:73
+Defined in: [server/openapi/index.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L73)
 
 Remaining FastMCP options (auth, middleware, page sizes, ...).
 
@@ -111,7 +111,7 @@ Remaining FastMCP options (auth, middleware, page sizes, ...).
 spec: string | Record<string, unknown>;
 ```
 
-Defined in: server/openapi/index.ts:42
+Defined in: [server/openapi/index.ts:42](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L42)
 
 The OpenAPI 3.0/3.1 spec: a parsed object, or YAML/JSON text.
 
@@ -123,7 +123,7 @@ The OpenAPI 3.0/3.1 spec: a parsed object, or YAML/JSON text.
 tags?: string[];
 ```
 
-Defined in: server/openapi/index.ts:58
+Defined in: [server/openapi/index.ts:58](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L58)
 
 Tags added to every generated component.
 
@@ -135,7 +135,7 @@ Tags added to every generated component.
 validateOutput?: boolean;
 ```
 
-Defined in: server/openapi/index.ts:64
+Defined in: [server/openapi/index.ts:64](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L64)
 
 When true (default), tools advertise the output schema extracted from
 the spec. When false, a permissive schema is advertised instead (the
@@ -149,6 +149,6 @@ wrap-result marker is preserved).
 version?: string;
 ```
 
-Defined in: server/openapi/index.ts:46
+Defined in: [server/openapi/index.ts:46](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L46)
 
 Server version. Defaults to FastMCP's own default.
