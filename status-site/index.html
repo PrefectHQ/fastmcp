@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FastMCP's public status: the latest release, open issues and pull requests over time, downloads, daily activity, PRs waiting on review, property-based test coverage and how each FastMCP SDK conforms."
+      content="FastMCP's public status: the latest release, open issues and pull requests over time, downloads, daily activity, PRs waiting on review, property-based test coverage, how each FastMCP SDK conforms and published security advisories."
     />
     <title>FastMCP / status</title>
     <link rel="stylesheet" href="style.css" />
@@ -14,6 +14,7 @@
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js" defer></script>
     <script src="release-site.js" defer></script>
     <script src="downloads-panel.js" defer></script>
+    <script src="advisories-panel.js" defer></script>
     <script src="site-panels.js" defer></script>
     <script src="pbt.js" defer></script>
     <script src="conformance.js" defer></script>
@@ -157,6 +158,8 @@
         </details>
       </section>
 
+      <div id="advisories-slot"></div>
+
       <div id="releases-slot"></div>
 
       <section id="method" class="method" aria-labelledby="method-title">
@@ -171,6 +174,7 @@
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
             <li>Conformance runs one small fixture server and client in every SDK in this repository, checks every client against every server, and grades what each saw against the same scenarios. Python is the reference. "spec" scenarios are required by the MCP specification; "fastmcp" ones are FastMCP's own behavior.</li>
+            <li>Security advisories are the ones published on GitHub, copied to records on prefect.io every two hours. Each counts in the month it was published, not when the flaw was reported or introduced.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
         </details>
@@ -180,7 +184,7 @@
         <a id="data-link" href="backlog.json">backlog.json</a
         ><a id="lifetime-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/stats.json">stats.json</a
         ><a id="downloads-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/downloads.json">downloads.json</a
-        ><a href="https://pdsls.dev/at://did:plc:lw3xovv4fu42jcxe4vt7glsg">release records</a
+        ><a href="https://pdsls.dev/at://did:plc:lw3xovv4fu42jcxe4vt7glsg">records</a
         ><a id="triage-data" href="triage.json">triage.json</a
         ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
         ><a id="conformance-data" href="conformance.json">conformance.json</a

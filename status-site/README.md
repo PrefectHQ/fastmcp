@@ -50,6 +50,22 @@ Both panels read the `software.release` records and release notes that
 prefect.io publishes for every fastmcp and fastmcp-ts release, so a new release
 shows up without a deploy.
 
+## Security advisories
+
+One bar per month counts the advisories published on this repository, by
+severity. The panel reads `io.prefect.security.advisory` records from
+prefect.io's PDS and never calls GitHub. `publish-advisory-records.yml` keeps
+those records current every two hours, so a new advisory needs no deploy.
+
+It reads GitHub signed out, which returns only published advisories, and stops
+without writing if it ever sees one that isn't. A record holds the public facts
+(id, summary, severity, dates, packages, CVE) and links to the advisory for its
+text. Records are updated when an advisory is edited and never deleted.
+
+```sh
+python scripts/advisory_records.py  # print what would change, write nothing
+```
+
 ## Downloads
 
 One panel shows downloads per day, per week, as a running total and as each
