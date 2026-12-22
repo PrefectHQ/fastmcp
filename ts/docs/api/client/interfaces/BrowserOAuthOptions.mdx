@@ -2,7 +2,7 @@
 title: "BrowserOAuthOptions"
 ---
 
-Defined in: client/browser-oauth.ts:60
+Defined in: [client/browser-oauth.ts:60](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L60)
 
 ## Extends
 
@@ -16,7 +16,7 @@ Defined in: client/browser-oauth.ts:60
 clientId?: string;
 ```
 
-Defined in: client/auth.ts:148
+Defined in: [client/auth.ts:148](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L148)
 
 Pre-registered client ID. When set, Dynamic Client Registration is skipped.
 
@@ -32,7 +32,7 @@ Pre-registered client ID. When set, Dynamic Client Registration is skipped.
 clientMetadataUrl?: string;
 ```
 
-Defined in: client/auth.ts:185
+Defined in: [client/auth.ts:185](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L185)
 
 Client ID Metadata Document URL (SEP-991 / CIMD) — an HTTPS URL, with a
 non-root path, that serves this client's metadata document. When the
@@ -54,7 +54,7 @@ eagerly in the constructor.
 clientName?: string;
 ```
 
-Defined in: client/auth.ts:162
+Defined in: [client/auth.ts:162](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L162)
 
 Client name used in Dynamic Client Registration. Default: "FastMCP Client".
 
@@ -70,7 +70,7 @@ Client name used in Dynamic Client Registration. Default: "FastMCP Client".
 clientSecret?: string;
 ```
 
-Defined in: client/auth.ts:150
+Defined in: [client/auth.ts:150](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L150)
 
 Pre-registered client secret. Set `issuer` too, so it is only sent there.
 
@@ -86,7 +86,7 @@ Pre-registered client secret. Set `issuer` too, so it is only sent there.
 issuer?: string;
 ```
 
-Defined in: client/auth.ts:158
+Defined in: [client/auth.ts:158](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L158)
 
 Issuer identifier of the authorization server that registered `clientId`.
 When set, the pre-registered credentials only go to that authorization
@@ -106,7 +106,7 @@ the MCP server names.
 mode?: "redirect" | "popup" | "deferred";
 ```
 
-Defined in: client/browser-oauth.ts:75
+Defined in: [client/browser-oauth.ts:75](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L75)
 
 'popup' (default) opens the authorization URL in a popup window as soon as
 authorization is needed. 'deferred' opens nothing on its own: the connect
@@ -122,7 +122,7 @@ with [BrowserOAuth.resumeFromRedirect](/api/client/classes/BrowserOAuth#resumefr
 popupFeatures?: string;
 ```
 
-Defined in: client/browser-oauth.ts:77
+Defined in: [client/browser-oauth.ts:77](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L77)
 
 `window.open` features string for popup and deferred modes.
 
@@ -134,7 +134,7 @@ Defined in: client/browser-oauth.ts:77
 redirectUri: string;
 ```
 
-Defined in: client/browser-oauth.ts:67
+Defined in: [client/browser-oauth.ts:67](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/browser-oauth.ts#L67)
 
 Redirect URI registered with the provider. Must serve a page that calls
 [handleOAuthCallback](/api/client/functions/handleOAuthCallback) (popup and deferred modes) or is your app route
@@ -148,7 +148,7 @@ that reads the returned `?code=` (redirect mode).
 scopes?: string | string[];
 ```
 
-Defined in: client/auth.ts:160
+Defined in: [client/auth.ts:160](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L160)
 
 Requested OAuth scopes (space-separated string or array).
 
@@ -164,7 +164,7 @@ Requested OAuth scopes (space-separated string or array).
 store?: KeyValueStore;
 ```
 
-Defined in: client/auth.ts:164
+Defined in: [client/auth.ts:164](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L164)
 
 Persistent key-value store for tokens, client info, and discovery state. Default: in-memory.
 
