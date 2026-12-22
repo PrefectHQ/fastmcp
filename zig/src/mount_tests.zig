@@ -601,6 +601,26 @@ test "a registry announces what is added to it and removed, wherever it is mount
     try testing.expect((try sub.next(a, wait)).? == .tools_list_changed);
 }
 
+test "a server that could not start leaves what it was to serve as it was" {
+    const Kid = struct {
+        const Server = fastmcp.Server(@This(), .{ .name = "kid", .version = "0" });
+    };
+    const Host = struct {
+        added: fastmcp.Registry,
+        kid: Kid = .{},
+        const Server = fastmcp.Server(@This(), .{ .name = "host", .version = "0", .mount = .{ .added = .{ .namespace = "n" }, .kid = .{ .server = Kid.Server } } });
+
+        fn run(gpa: Allocator) !void {
+            var app: @This() = .{ .added = .init(testing.allocator, .refuse) };
+            defer app.added.deinit();
+            var server: Server = undefined;
+            try server.init(testing.io, gpa, &app);
+            server.deinit();
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, Host.run, .{});
+}
+
 test "showing and hiding announce the lists they may change" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
