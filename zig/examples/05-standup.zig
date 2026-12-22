@@ -93,10 +93,7 @@ const team: fastmcp.auth.StaticTokens = .{ .tokens = &.{
 pub fn main(init: std.process.Init) !void {
     var standup: Standup = .init(init.gpa);
     defer standup.deinit();
-    try Server.run(&standup, init, .{ .auth = .{
-        .verifier = team.verifier(),
-        .resource = "http://127.0.0.1:8000/mcp",
-    } });
+    try Server.run(&standup, init, .{ .auth = .{ .verifier = team.verifier() } });
 }
 
 const testing = std.testing;

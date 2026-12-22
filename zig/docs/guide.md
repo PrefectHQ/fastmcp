@@ -122,6 +122,12 @@ authorization server, and `auth.StaticTokens` is for development. a signed
 token must name this server as its audience unless `.audience` says
 otherwise.
 
+tokens are issued for the URL clients reach `/mcp` at, `.auth.resource`.
+left out, it is the address the server listens on, which is right on your
+own machine. behind a proxy or on a hosting platform the public URL is not
+the listen address, so give it there; a server listening on every
+interface refuses to start without it rather than guess.
+
 `.auth` on a tool, resource or prompt lists checks on the caller:
 `.{ .scopes = &.{"write"} }`, `.{ .roles = ... }` or `.{ .call = myCheck }`.
 to anyone who fails one, the component does not exist.

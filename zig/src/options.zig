@@ -329,10 +329,66 @@ pub const ExtensionMethod = struct {
 pub const RunOptions = struct {
     /// Your own routes beside `/mcp`. Borrowed.
     fallback: ?mcp.http.Route = null,
-    /// OAuth bearer verification at the endpoint. Borrowed.
-    auth: ?mcp.resource_server.Config = null,
+    /// Bearer tokens at the endpoint. Borrowed.
+    auth: ?Auth = null,
     response_mode: mcp.http.ResponseMode = .auto,
+
+    /// `mcp.resource_server.Config`, but for the URL, which `run` can work
+    /// out from where it listens.
+    pub const Auth = struct {
+        verifier: mcp.resource_server.Verifier,
+        /// The URL clients reach the endpoint at, which tokens are issued
+        /// for: `https://mcp.example.com/mcp`. Null is the address `run`
+        /// listens on, `http://127.0.0.1:8000/mcp` say. Behind a proxy or a
+        /// platform the two differ, so give it there: `run` refuses to
+        /// guess when it listens on every interface.
+        resource: ?[]const u8 = null,
+        authorization_servers: []const []const u8 = &.{},
+        required_scopes: []const []const u8 = &.{},
+        tool_scopes: []const mcp.resource_server.ToolScopes = &.{},
+        policy: ?mcp.resource_server.ScopePolicy = null,
+        scopes_supported: ?[]const []const u8 = null,
+        resource_name: ?[]const u8 = null,
+        resource_documentation: ?[]const u8 = null,
+        implies: ?*const fn (granted: []const u8, required: []const u8) bool = null,
+        leeway_s: i64 = 0,
+
+        /// The endpoint's configuration, for an endpoint listening on
+        /// `address` and `port`. `resource` is formatted into `arena`.
+        pub fn config(a: Auth, arena: std.mem.Allocator, address: []const u8, port: u16) error{ OutOfMemory, PublicUrlNeeded }!mcp.resource_server.Config {
+            const resource = a.resource orelse resource: {
+                if (eql(u8, address, "0.0.0.0") or eql(u8, address, "::")) return error.PublicUrlNeeded;
+                const bracketed = std.mem.indexOfScalar(u8, address, ':') != null;
+                break :resource try std.fmt.allocPrint(arena, "http://{s}{s}{s}:{d}/mcp", .{
+                    if (bracketed) "[" else "", address, if (bracketed) "]" else "", port,
+                });
+            };
+            var out: mcp.resource_server.Config = .{ .verifier = a.verifier, .resource = resource };
+            inline for (@typeInfo(mcp.resource_server.Config).@"struct".field_names) |name| {
+                if (comptime !eql(u8, name, "verifier") and !eql(u8, name, "resource")) @field(out, name) = @field(a, name);
+            }
+            return out;
+        }
+    };
 };
+
+test "the resource defaults to where the server listens, except on every interface" {
+    const verifier: mcp.resource_server.Verifier = undefined;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const auth: RunOptions.Auth = .{ .verifier = verifier, .required_scopes = &.{"read"} };
+
+    const local = try auth.config(a, "127.0.0.1", 8000);
+    try std.testing.expectEqualStrings("http://127.0.0.1:8000/mcp", local.resource);
+    try std.testing.expectEqualStrings("read", local.required_scopes[0]);
+    try std.testing.expectEqualStrings("http://[::1]:9000/mcp", (try auth.config(a, "::1", 9000)).resource);
+    try std.testing.expectError(error.PublicUrlNeeded, auth.config(a, "0.0.0.0", 8000));
+
+    var public = auth;
+    public.resource = "https://mcp.example.com/mcp";
+    try std.testing.expectEqualStrings("https://mcp.example.com/mcp", (try public.config(a, "0.0.0.0", 8000)).resource);
+}
 
 /// An entry of `.mount` as `MountOptions`.
 pub fn mountOf(comptime given: anytype) MountOptions {

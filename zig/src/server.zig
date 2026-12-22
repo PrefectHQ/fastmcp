@@ -358,7 +358,13 @@ pub fn Server(comptime App: type, comptime spec: anytype) type {
                 .port = port_number,
                 .allowed_hosts = hosts.items,
                 .fallback = beside.route(),
-                .auth = run_options.auth,
+                .auth = if (run_options.auth) |auth| auth.config(init_.arena.allocator(), address, port_number) catch |err| switch (err) {
+                    error.PublicUrlNeeded => {
+                        log.err("listening on {s}, so set RunOptions.auth.resource to the URL clients reach /mcp at", .{address});
+                        return err;
+                    },
+                    else => |e| return e,
+                } else null,
                 .response_mode = run_options.response_mode,
             });
         }
