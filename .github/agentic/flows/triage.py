@@ -1017,6 +1017,15 @@ def commit(owner: UUID, scope: str, state: dict) -> dict:
     return state
 
 
+def as_deployed(runtime: Runtime, version: str | None) -> Runtime:
+    """The runtime with the commit this run was deployed from.
+
+    A deploy registers the new version about a minute before it repins the
+    automations, so an event in between arrives with the previous commit.
+    """
+    return Runtime.model_validate({**runtime.model_dump(), "source_sha": version})
+
+
 @flow(name="fastmcp-triage-intake", timeout_seconds=7500)
 def triage_intake(
     config: Intake, runtime: Runtime, controller_id: UUID
@@ -1025,12 +1034,9 @@ def triage_intake(
     if context is None or context.flow_run is None:
         raise ValueError("Managed intake run required")
     current = context.flow_run
-    if (
-        current.deployment_id is None
-        or current.deployment_version != runtime.source_sha
-        or current.work_pool_name != "managed"
-    ):
-        raise ValueError("Intake must run from its pinned managed deployment")
+    if current.deployment_id is None or current.work_pool_name != "managed":
+        raise ValueError("Intake must run from a managed deployment")
+    runtime = as_deployed(runtime, current.deployment_version)
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(current.deployment_id)
     if (

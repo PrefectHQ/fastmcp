@@ -244,10 +244,9 @@ case "${1:-}" in
     }
     register
     publish_code_plans "$revision"
-    # A batch refuses to run an agent plan that isn't its flow's active version, and
-    # flows refuse to run while their deployment version differs from the pinned
-    # source_sha, so activate changed plans and repin both automations right after
-    # registration.
+    # A PR review refuses to run an agent plan that isn't its flow's active version,
+    # so repin changed plans right after activating them. Intake uses the commit it
+    # was deployed from, so an event that arrives before the repin still runs.
     if [[ -s $scratch/changed-plans ]]; then
       publish_plans "$scratch/changed-plans" "$scratch/pins.json" "$scratch" > "$scratch/new-pins.json"
       if jq -e '.pr_review' "$scratch/new-pins.json" >/dev/null; then
