@@ -39,7 +39,7 @@
       releases.filter((r) => (prereleases || !r.prerelease) && r.day >= rows[0].day && r.day <= rows[rows.length - 1].day);
 
     const params = new URLSearchParams(location.hash.split("?")[1] || "");
-    let view = params.get("view") || "day";
+    let view = (VIEWS.find((v) => v.id === params.get("view")) || VIEWS[0]).id;
     let range = 90;
 
     const { section, head } = panelShell("downloads", "downloads", `pypi + npm · through ${day(stats.through)} UTC`);

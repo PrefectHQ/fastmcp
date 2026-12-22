@@ -108,8 +108,8 @@
   const installLine = (rel) => {
     for (const a of rel.manifest?.value.artifacts || []) {
       if (!a.url) continue;
-      if (a.url.includes("pythonhosted.org")) return `pip install ${rel.project}`;
-      const npm = a.url.match(/registry\.npmjs\.org\/(@[^/]+\/[^/]+|[^/@][^/]*)\/-\//);
+      if (a.url.startsWith("https://files.pythonhosted.org/")) return `pip install ${rel.project}`;
+      const npm = a.url.match(/^https:\/\/registry\.npmjs\.org\/(@[^/]+\/[^/]+|[^/@][^/]*)\/-\//);
       if (npm) return `npm i ${npm[1]}`;
     }
     return null;
