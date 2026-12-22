@@ -37,27 +37,27 @@ pub const Ci = struct {
     /// How long clients wait between polls when nothing is new.
     poll_ms: u64 = 2_000,
 
-    pub const Run = struct { branch: []const u8, passed: bool };
+    pub const Report = struct { branch: []const u8, passed: bool };
 
-    pub fn deinit(ci: *Ci) void {
-        for (ci.finished.items) |build| ci.gpa.free(build.branch);
-        ci.finished.deinit(ci.gpa);
+    pub fn deinit(self: *Ci) void {
+        for (self.finished.items) |build| self.gpa.free(build.branch);
+        self.finished.deinit(self.gpa);
     }
 
-    pub fn report(ci: *Ci, ctx: *Context, run: Run) !u32 {
-        const branch = try ci.gpa.dupe(u8, run.branch);
-        errdefer ci.gpa.free(branch);
-        ci.lock.lockUncancelable(ctx.io);
-        defer ci.lock.unlock(ctx.io);
-        const build: u32 = @intCast(ci.finished.items.len + 1);
-        try ci.finished.append(ci.gpa, .{ .build = build, .branch = branch, .passed = run.passed });
+    pub fn report(self: *Ci, ctx: *Context, args: Report) !u32 {
+        const branch = try self.gpa.dupe(u8, args.branch);
+        errdefer self.gpa.free(branch);
+        self.lock.lockUncancelable(ctx.io);
+        defer self.lock.unlock(ctx.io);
+        const build: u32 = @intCast(self.finished.items.len + 1);
+        try self.finished.append(self.gpa, .{ .build = build, .branch = branch, .passed = args.passed });
         return build;
     }
 
-    pub fn readFinished(ci: *Ci, ctx: *Context, poll: fastmcp.EventPoll(Finished)) !fastmcp.EventBatch(Finished) {
-        ci.lock.lockUncancelable(ctx.io);
-        defer ci.lock.unlock(ctx.io);
-        const end = ci.finished.items.len;
+    pub fn readFinished(self: *Ci, ctx: *Context, poll: fastmcp.EventPoll(Finished)) !fastmcp.EventBatch(Finished) {
+        self.lock.lockUncancelable(ctx.io);
+        defer self.lock.unlock(ctx.io);
+        const end = self.finished.items.len;
         const from = if (poll.cursor) |cursor|
             std.fmt.parseInt(usize, cursor, 10) catch return ctx.reject(.invalid_params, "not a cursor from this server")
         else
@@ -66,7 +66,7 @@ pub const Ci = struct {
         const to = @min(end, from + (poll.max_events orelse 50));
 
         const events = try ctx.arena.alloc(fastmcp.Event(Finished), to - from);
-        for (events, ci.finished.items[from..to]) |*event, build| event.* = .{
+        for (events, self.finished.items[from..to]) |*event, build| event.* = .{
             .data = .{ .build = build.build, .branch = try ctx.arena.dupe(u8, build.branch), .passed = build.passed },
             .event_id = try ctx.print("build-{d}", .{build.build}),
         };
@@ -74,7 +74,7 @@ pub const Ci = struct {
             .events = events,
             .cursor = try ctx.print("{d}", .{to}),
             .has_more = to < end,
-            .next_poll_ms = ci.poll_ms,
+            .next_poll_ms = self.poll_ms,
         };
     }
 };

@@ -1,8 +1,8 @@
-//! Notes kept in memory: the three things an MCP server offers.
+//! Notebook kept in memory: the three things an MCP server offers.
 //!
 //! A tool is something a model may do, a resource is something it may read,
 //! and a prompt is a message a person may start from. Each is a method of
-//! `Notes`; its parameters and return type are the schema.
+//! `Notebook`; its parameters and return type are the schema.
 //!
 //!     zig build run-notes -- --stdio
 //!     zig build run-notes                  # streamable HTTP on :8000/mcp
@@ -11,9 +11,9 @@ const std = @import("std");
 const fastmcp = @import("fastmcp");
 const Context = fastmcp.Context;
 
-pub const Notes = struct {
+pub const Notebook = struct {
     gpa: std.mem.Allocator,
-    list: std.ArrayList(Note) = .empty,
+    notes: std.ArrayList(Note) = .empty,
 
     pub const Note = struct { title: []const u8, body: []const u8 };
 
@@ -30,51 +30,51 @@ pub const Notes = struct {
     pub const Query = struct { text: []const u8 };
     pub const ByTitle = struct { title: []const u8 };
 
-    pub fn deinit(notes: *Notes) void {
-        for (notes.list.items) |kept| {
-            notes.gpa.free(kept.title);
-            notes.gpa.free(kept.body);
+    pub fn deinit(self: *Notebook) void {
+        for (self.notes.items) |kept| {
+            self.gpa.free(kept.title);
+            self.gpa.free(kept.body);
         }
-        notes.list.deinit(notes.gpa);
+        self.notes.deinit(self.gpa);
     }
 
     /// Returns how many notes there are now.
-    pub fn add(notes: *Notes, ctx: *Context, draft: Draft) !usize {
-        if (notes.find(draft.title) != null) return ctx.fail("there is already a note called {s}", .{draft.title});
-        const title = try notes.gpa.dupe(u8, draft.title);
-        errdefer notes.gpa.free(title);
-        const body = try notes.gpa.dupe(u8, draft.body);
-        errdefer notes.gpa.free(body);
-        try notes.list.append(notes.gpa, .{ .title = title, .body = body });
-        return notes.list.items.len;
+    pub fn add(self: *Notebook, ctx: *Context, args: Draft) !usize {
+        if (self.find(args.title) != null) return ctx.fail("there is already a note called {s}", .{args.title});
+        const title = try self.gpa.dupe(u8, args.title);
+        errdefer self.gpa.free(title);
+        const body = try self.gpa.dupe(u8, args.body);
+        errdefer self.gpa.free(body);
+        try self.notes.append(self.gpa, .{ .title = title, .body = body });
+        return self.notes.items.len;
     }
 
-    pub fn search(notes: *Notes, ctx: *Context, query: Query) ![]const []const u8 {
+    pub fn search(self: *Notebook, ctx: *Context, args: Query) ![]const []const u8 {
         var found: std.ArrayList([]const u8) = .empty;
-        for (notes.list.items) |kept| {
-            if (contains(kept.title, query.text) or contains(kept.body, query.text)) try found.append(ctx.arena, kept.title);
+        for (self.notes.items) |kept| {
+            if (contains(kept.title, args.text) or contains(kept.body, args.text)) try found.append(ctx.arena, kept.title);
         }
         return found.items;
     }
 
-    pub fn titles(notes: *Notes, ctx: *Context) ![]const []const u8 {
-        const out = try ctx.arena.alloc([]const u8, notes.list.items.len);
-        for (out, notes.list.items) |*title, kept| title.* = kept.title;
+    pub fn titles(self: *Notebook, ctx: *Context) ![]const []const u8 {
+        const out = try ctx.arena.alloc([]const u8, self.notes.items.len);
+        for (out, self.notes.items) |*title, kept| title.* = kept.title;
         return out;
     }
 
-    pub fn note(notes: *Notes, ctx: *Context, wanted: ByTitle) ![]const u8 {
-        const found = notes.find(wanted.title) orelse return ctx.fail("no note called {s}", .{wanted.title});
+    pub fn note(self: *Notebook, ctx: *Context, args: ByTitle) ![]const u8 {
+        const found = self.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
         return found.body;
     }
 
-    pub fn review(notes: *Notes, ctx: *Context, wanted: ByTitle) ![]const u8 {
-        const found = notes.find(wanted.title) orelse return ctx.fail("no note called {s}", .{wanted.title});
+    pub fn review(self: *Notebook, ctx: *Context, args: ByTitle) ![]const u8 {
+        const found = self.find(args.title) orelse return ctx.fail("no note called {s}", .{args.title});
         return ctx.print("Read my note \"{s}\" and tell me what is unclear or missing.\n\n{s}", .{ found.title, found.body });
     }
 
-    fn find(notes: *Notes, title: []const u8) ?Note {
-        for (notes.list.items) |kept| if (std.ascii.eqlIgnoreCase(kept.title, title)) return kept;
+    fn find(self: *Notebook, title: []const u8) ?Note {
+        for (self.notes.items) |kept| if (std.ascii.eqlIgnoreCase(kept.title, title)) return kept;
         return null;
     }
 
@@ -83,7 +83,7 @@ pub const Notes = struct {
     }
 };
 
-pub const Server = fastmcp.Server(Notes, .{
+pub const Server = fastmcp.Server(Notebook, .{
     .name = "notes",
     .version = "0.1.0",
     .instructions = "Keeps notes in memory. Search before adding, titles are unique.",
@@ -101,18 +101,18 @@ pub const Server = fastmcp.Server(Notes, .{
 });
 
 pub fn main(init: std.process.Init) !void {
-    var notes: Notes = .{ .gpa = init.gpa };
-    defer notes.deinit();
-    try Server.run(&notes, init, .{});
+    var notebook: Notebook = .{ .gpa = init.gpa };
+    defer notebook.deinit();
+    try Server.run(&notebook, init, .{});
 }
 
 const testing = std.testing;
 
 test "a note added by a tool can be searched for and read" {
-    var notes: Notes = .{ .gpa = testing.allocator };
-    defer notes.deinit();
+    var notebook: Notebook = .{ .gpa = testing.allocator };
+    defer notebook.deinit();
     var h: fastmcp.testing.Harness(Server) = undefined;
-    try h.start(testing.io, testing.allocator, &notes);
+    try h.start(testing.io, testing.allocator, &notebook);
     defer h.stop();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

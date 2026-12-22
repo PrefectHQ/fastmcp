@@ -17,7 +17,7 @@ const notes = @import("01-notes.zig");
 const library = @import("02-library.zig");
 
 pub const Workspace = struct {
-    notes: *notes.Notes,
+    notes: *notes.Notebook,
     library: *library.Library,
 
     pub fn today() []const u8 {
@@ -45,7 +45,7 @@ pub const Server = fastmcp.Server(Workspace, .{
 });
 
 pub fn main(init: std.process.Init) !void {
-    var kept: notes.Notes = .{ .gpa = init.gpa };
+    var kept: notes.Notebook = .{ .gpa = init.gpa };
     defer kept.deinit();
     var books = shelf;
     var lent: library.Library = .{ .books = &books };
@@ -68,7 +68,7 @@ const Reader = struct {
 };
 
 test "the mounted servers answer under their namespaces, and lending opens with the desk" {
-    var kept: notes.Notes = .{ .gpa = testing.allocator };
+    var kept: notes.Notebook = .{ .gpa = testing.allocator };
     defer kept.deinit();
     var books = shelf;
     var lent: library.Library = .{ .books = &books };

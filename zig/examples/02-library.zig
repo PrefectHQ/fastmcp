@@ -27,8 +27,8 @@ pub const Library = struct {
     pub const ByTitle = struct { title: []const u8 };
     pub const Shelf = struct { title: []const u8, author: []const u8, available: u8 };
 
-    pub fn borrow(library: *Library, ctx: *Context, wanted: ByTitle) ![]const u8 {
-        const lent = library.find(wanted.title) orelse return ctx.fail("the library has no {s}", .{wanted.title});
+    pub fn borrow(self: *Library, ctx: *Context, args: ByTitle) ![]const u8 {
+        const lent = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
         if (lent.out == lent.copies) return ctx.fail("every copy of {s} is lent out", .{lent.title});
 
         const asked = try ctx.print("Which library card should {s} go on?", .{lent.title});
@@ -43,24 +43,24 @@ pub const Library = struct {
         return ctx.print("{s} is lent on card {s}, due back in three weeks", .{ lent.title, card });
     }
 
-    pub fn give_back(library: *Library, ctx: *Context, wanted: ByTitle) ![]const u8 {
-        const lent = library.find(wanted.title) orelse return ctx.fail("the library has no {s}", .{wanted.title});
+    pub fn give_back(self: *Library, ctx: *Context, args: ByTitle) ![]const u8 {
+        const lent = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
         if (lent.out == 0) return ctx.fail("no copy of {s} is lent out", .{lent.title});
         lent.out -= 1;
         try ctx.notifyResourceUpdated(try bookUri(ctx, lent.title));
         return ctx.print("thanks for bringing back {s}", .{lent.title});
     }
 
-    pub fn book(library: *Library, ctx: *Context, wanted: ByTitle) !Shelf {
-        const found = library.find(wanted.title) orelse return ctx.fail("the library has no {s}", .{wanted.title});
+    pub fn book(self: *Library, ctx: *Context, args: ByTitle) !Shelf {
+        const found = self.find(args.title) orelse return ctx.fail("the library has no {s}", .{args.title});
         return .{ .title = found.title, .author = found.author, .available = found.copies - found.out };
     }
 
     /// Titles that start with what the user typed so far.
-    pub fn suggest(library: *Library, ctx: *Context, asked: fastmcp.CompletionRequest) ![]const []const u8 {
+    pub fn suggest(self: *Library, ctx: *Context, request: fastmcp.CompletionRequest) ![]const []const u8 {
         var titles: std.ArrayList([]const u8) = .empty;
-        for (library.books) |b| {
-            if (std.ascii.startsWithIgnoreCase(b.title, asked.value)) try titles.append(ctx.arena, b.title);
+        for (self.books) |b| {
+            if (std.ascii.startsWithIgnoreCase(b.title, request.value)) try titles.append(ctx.arena, b.title);
         }
         return titles.items;
     }
@@ -71,8 +71,8 @@ pub const Library = struct {
         pub const json_schema = .{ .fields = .{ .number = .{ .description = "the 8 digits on the back of the card" } } };
     };
 
-    fn find(library: *Library, title: []const u8) ?*Book {
-        for (library.books) |*b| if (std.ascii.eqlIgnoreCase(b.title, title)) return b;
+    fn find(self: *Library, title: []const u8) ?*Book {
+        for (self.books) |*b| if (std.ascii.eqlIgnoreCase(b.title, title)) return b;
         return null;
     }
 

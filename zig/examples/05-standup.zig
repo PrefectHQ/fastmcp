@@ -32,40 +32,40 @@ pub const Standup = struct {
         return .{ .gpa = gpa, .limits = .{ .gpa = gpa, .max_requests_per_second = 2, .client_of = fastmcp.middleware.perToken } };
     }
 
-    pub fn deinit(standup: *Standup) void {
-        standup.clear();
-        standup.updates.deinit(standup.gpa);
-        standup.limits.deinit();
+    pub fn deinit(self: *Standup) void {
+        self.clear();
+        self.updates.deinit(self.gpa);
+        self.limits.deinit();
     }
 
     /// The author is whoever the token says, never what the caller claims.
-    pub fn post(standup: *Standup, ctx: *Context, update: Post) ![]const u8 {
+    pub fn post(self: *Standup, ctx: *Context, args: Post) ![]const u8 {
         const author = ctx.auth().?.client_id orelse return ctx.fail("this token names no one", .{});
-        const text = try standup.gpa.dupe(u8, update.text);
-        errdefer standup.gpa.free(text);
-        const owned = try standup.gpa.dupe(u8, author);
-        errdefer standup.gpa.free(owned);
-        try standup.updates.append(standup.gpa, .{ .author = owned, .text = text });
+        const text = try self.gpa.dupe(u8, args.text);
+        errdefer self.gpa.free(text);
+        const owned = try self.gpa.dupe(u8, author);
+        errdefer self.gpa.free(owned);
+        try self.updates.append(self.gpa, .{ .author = owned, .text = text });
         return ctx.print("posted for {s}", .{author});
     }
 
-    pub fn today(standup: *Standup, ctx: *Context) ![]const u8 {
-        if (standup.updates.items.len == 0) return "nobody has posted yet";
+    pub fn today(self: *Standup, ctx: *Context) ![]const u8 {
+        if (self.updates.items.len == 0) return "nobody has posted yet";
         var out: std.Io.Writer.Allocating = .init(ctx.arena);
-        for (standup.updates.items) |update| try out.writer.print("{s}: {s}\n", .{ update.author, update.text });
+        for (self.updates.items) |update| try out.writer.print("{s}: {s}\n", .{ update.author, update.text });
         return out.written();
     }
 
-    pub fn clear(standup: *Standup) void {
-        for (standup.updates.items) |update| {
-            standup.gpa.free(update.author);
-            standup.gpa.free(update.text);
+    pub fn clear(self: *Standup) void {
+        for (self.updates.items) |update| {
+            self.gpa.free(update.author);
+            self.gpa.free(update.text);
         }
-        standup.updates.clearRetainingCapacity();
+        self.updates.clearRetainingCapacity();
     }
 
-    pub fn health(standup: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
-        return .fromJson(request.arena, .{ .status = "ok", .updates = standup.updates.items.len });
+    pub fn health(self: *Standup, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        return .fromJson(request.arena, .{ .status = "ok", .updates = self.updates.items.len });
     }
 };
 
