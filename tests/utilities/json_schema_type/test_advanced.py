@@ -598,7 +598,7 @@ class TestNameHandling:
         next_field_type = get_dataclass_field(Type, "next").type
 
         assert next_field_type.__origin__ is Union  # ty: ignore[unresolved-attribute]
-        assert next_field_type.__args__[0].__forward_arg__ == "Node"  # ty: ignore[unresolved-attribute]
+        assert next_field_type.__args__[0] is Type  # type: ignore
         assert next_field_type.__args__[1] is type(None)  # ty: ignore[unresolved-attribute]
 
     def test_name_caching_with_different_titles(self):
