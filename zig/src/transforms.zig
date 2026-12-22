@@ -182,9 +182,14 @@ pub const Selector = struct {
     /// Every component, whatever else is given.
     all: bool = false,
 
+    /// Whether nothing was given to pick by.
+    pub fn picksNothing(s: Selector) bool {
+        return !s.all and s.names == null and s.keys == null and s.tags == null and s.version == null and s.kinds == null;
+    }
+
     pub fn matches(s: Selector, comptime kind: Kind, c: *const Component(kind)) bool {
         if (s.all) return true;
-        if (s.names == null and s.keys == null and s.tags == null and s.version == null and s.kinds == null) return false;
+        if (s.picksNothing()) return false;
         if (s.kinds) |kinds| if (std.mem.indexOfScalar(Kind, kinds, kind) == null) return false;
         if (s.names) |names| if (!contains(names, c.id()) and !contains(names, c.info.name)) return false;
         if (s.keys) |keys| for (keys) |key| {

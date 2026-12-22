@@ -181,9 +181,13 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
             if (settings.list_page_size == 0) @compileError(".list_page_size must be at least 1");
             if (settings.cache_scope == .public and authorizer_names.len > 0)
                 @compileError(".cache_scope = .public lets one caller's lists be shown to another, which middleware.Authorize must not allow");
-            for (tool_names) |name| _ = method_mod.Signature(App, name);
+            for (tool_names) |name| {
+                _ = method_mod.Signature(App, name);
+                if (coerce(ToolOptions, @field(tools, name)).timeout_ms == 0) @compileError("tool " ++ name ++ ": .timeout_ms must be at least 1");
+            }
             for (prompt_names) |name| _ = method_mod.Signature(App, name);
-            if (settings.completion) |name| _ = method_mod.Signature(App, name);
+            if (settings.completion) |name| method_mod.checkCompletion(App, name);
+            for (settings.visibility) |rule| if (rule.of.picksNothing()) @compileError("a .visibility rule picks nothing; .all = true picks every component");
             for (route_names) |name| {
                 method_mod.checkRoute(App, name);
                 routes.checkPath(coerce(routes.RouteOptions, @field(route_spec, name)).path);
