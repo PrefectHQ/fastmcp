@@ -158,10 +158,10 @@ reviews use all API pages; inline threads and other timeline events are excluded
 Failed reads stay unavailable, never “unanswered.” Maintainer account activity
 can be agent-assisted and is not acknowledgement or approval. Triage-app review
 presence is separated from an authenticated EGM marker matching the PR number,
-snapshot head, submitted-review commit and separately collected target-branch tip.
+snapshot head and submitted-review commit. A review of the PR's latest commit
+stays current when `main` moves on.
 `base_sha` is the PR metadata's reported base; `baseline_sha` is the target tip
-read from the branch endpoint. A missing target tip makes revision matching
-unknown, not false. Valid public marker bindings retain the review ID and body
+read from the branch endpoint. Valid public marker bindings retain the review ID and body
 hash, not the body. None of these observations proves tests or independent
 verification. Reads are not atomic: recheck heads, holds, discussion,
 CI, compatibility and supported behavior before any action. Missing from this
