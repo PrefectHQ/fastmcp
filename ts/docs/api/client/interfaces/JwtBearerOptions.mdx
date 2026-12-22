@@ -2,7 +2,7 @@
 title: "JwtBearerOptions"
 ---
 
-Defined in: [client/auth.ts:782](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L782)
+Defined in: client/auth.ts:782
 
 Configuration for [JwtBearerAuth](/api/client/classes/JwtBearerAuth).
 
@@ -21,7 +21,7 @@ service-account token, a cloud instance-identity JWT, etc.).
 assertion: AssertionSource;
 ```
 
-Defined in: [client/auth.ts:790](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L790)
+Defined in: client/auth.ts:790
 
 The workload assertion (a signed JWT). Pass a string for a fixed assertion,
 or a callback to mint/read a fresh one each time a token is fetched (the
@@ -35,7 +35,7 @@ usual case — workload JWTs are short-lived).
 authMethod?: ClientAuthMethod;
 ```
 
-Defined in: [client/auth.ts:797](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L797)
+Defined in: client/auth.ts:797
 
 Token-endpoint client authentication. Default: `none` (public client — the
 assertion itself is the credential, so no separate client secret is sent).
@@ -48,7 +48,7 @@ assertion itself is the credential, so no separate client secret is sent).
 clientId?: string;
 ```
 
-Defined in: [client/auth.ts:792](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L792)
+Defined in: client/auth.ts:792
 
 The client identifier registered for this workload.
 
@@ -60,7 +60,7 @@ The client identifier registered for this workload.
 clientSecret?: string;
 ```
 
-Defined in: [client/auth.ts:799](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L799)
+Defined in: client/auth.ts:799
 
 Client secret, when `authMethod` is `client_secret_basic`/`_post`.
 
@@ -72,7 +72,7 @@ Client secret, when `authMethod` is `client_secret_basic`/`_post`.
 refreshBufferSeconds?: number;
 ```
 
-Defined in: [client/auth.ts:812](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L812)
+Defined in: client/auth.ts:812
 
 How many seconds before expiry to proactively re-fetch. Default: 60.
 
@@ -84,7 +84,7 @@ How many seconds before expiry to proactively re-fetch. Default: 60.
 scope?: string;
 ```
 
-Defined in: [client/auth.ts:801](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L801)
+Defined in: client/auth.ts:801
 
 Requested scopes (space-separated).
 
@@ -96,7 +96,7 @@ Requested scopes (space-separated).
 store?: KeyValueStore;
 ```
 
-Defined in: [client/auth.ts:810](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L810)
+Defined in: client/auth.ts:810
 
 Persistent token store. Default: in-memory. The cache key is derived from
 `tokenEndpoint` alone, with no client identity in it — use one store per
@@ -113,6 +113,6 @@ cached tokens.
 tokenEndpoint: string;
 ```
 
-Defined in: [client/auth.ts:784](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L784)
+Defined in: client/auth.ts:784
 
 The authorization server's token endpoint.
