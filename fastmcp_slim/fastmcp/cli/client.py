@@ -401,11 +401,15 @@ def _client_extensions(*, skills: bool, events: bool) -> list[Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
+def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any] | bool:
     """Reduce an optional schema (``X | None``) to the schema for ``X``."""
 
     if "anyOf" in schema:
-        non_null = [s for s in schema["anyOf"] if s.get("type") != "null"]
+        non_null = [
+            s
+            for s in schema["anyOf"]
+            if s is not False and (s is True or s.get("type") != "null")
+        ]
         if len(non_null) == 1:
             return non_null[0]
 
@@ -418,16 +422,18 @@ def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any]] | None:
+def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any] | bool] | None:
     """Return the ``anyOf``/``oneOf`` branches of a union schema, if any."""
 
     branches = schema.get("anyOf", schema.get("oneOf"))
     return branches if isinstance(branches, list) else None
 
 
-def _schema_allows_null(schema: dict[str, Any]) -> bool:
+def _schema_allows_null(schema: dict[str, Any] | bool) -> bool:
     """Return True if the schema permits a null/None value."""
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_allows_null(s) for s in branches)
@@ -438,13 +444,15 @@ def _schema_allows_null(schema: dict[str, Any]) -> bool:
     return schema_type == "null"
 
 
-def _schema_may_be_string(schema: dict[str, Any]) -> bool:
+def _schema_may_be_string(schema: dict[str, Any] | bool) -> bool:
     """Return True if a non-null value matching ``schema`` could be a string.
 
     Branches without a ``type`` (a ``$ref``, an enum, an unconstrained schema)
     are treated as possibly strings so the raw CLI input is preserved.
     """
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_may_be_string(s) for s in branches)
@@ -500,13 +508,18 @@ def _resolve_local_refs(
 
 
 def coerce_value(
-    raw: str, schema: dict[str, Any], root_schema: dict[str, Any] | None = None
+    raw: str, schema: dict[str, Any] | bool, root_schema: dict[str, Any] | None = None
 ) -> Any:
     """Coerce a string CLI value according to a JSON-Schema type hint.
 
     *root_schema* is the tool's input schema, which local ``$ref``s in
     *schema* (such as ``#/$defs/Node``) are resolved against.
     """
+
+    if schema is True:
+        return raw
+    if schema is False:
+        raise ValueError("This schema does not accept any value")
 
     # A local ``$ref`` (a model parameter, kept as a reference for recursive
     # models) has no ``type`` of its own. Resolve it, and any union branches
@@ -524,6 +537,10 @@ def coerce_value(
         return None
 
     unwrapped = _unwrap_nullable(schema)
+    if unwrapped is True:
+        return raw
+    if unwrapped is False:
+        raise ValueError("This schema does not accept any value")
 
     # Unions with several non-null branches (``int | list[int]``, a
     # discriminated ``Cat | Dog``) have no top-level type, and a ``type`` list
@@ -696,7 +713,9 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = prop_schema.get("default")
+            default = (
+                prop_schema.get("default") if isinstance(prop_schema, dict) else None
+            )
             default_repr = repr(default) if default is not None else "..."
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
