@@ -86,6 +86,8 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
         pub const masks_errors = settings.mask_error_details;
 
         app: *App,
+        /// Held while a method of a `.serial` server runs.
+        turn: if (settings.serial) Io.Mutex else void = if (settings.serial) .init else {},
         skills: if (has_skills) skills.Catalog else void,
         /// Set on the server the client talks to, not on a mounted one.
         tasks: ?*mcp.tasks.Manager = null,
@@ -671,7 +673,11 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             for (ctx.call.loaded.items) |loaded| if (loaded.core == @as(*const anyopaque, h)) return loaded.catalog;
             const per_request = try ctx.arena.create(skills.Catalog);
             per_request.* = try h.skills.copy(ctx.arena);
-            try @field(App, name)(h.app, ctx, per_request);
+            {
+                if (settings.serial) try h.turn.lock(ctx.io);
+                defer if (settings.serial) h.turn.unlock(ctx.io);
+                try @field(App, name)(h.app, ctx, per_request);
+            }
             try ctx.call.loaded.append(ctx.arena, .{ .core = h, .catalog = per_request });
             return per_request;
         }
@@ -693,7 +699,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 pub fn serve(h: *Self, req: *mcp.Request) !schema.Json {
                     inline for (ext.methods, ext.app_methods) |wire, method| {
-                        if (eql(u8, req.method, wire.name)) return h.runMethod(method, req);
+                        if (eql(u8, req.method, wire.name)) return h.inTurn(schema.Json, req, runMethod, .{ h, method, req });
                     }
                     return req.reject(.method_not_found, "Method not found");
                 }
@@ -709,6 +715,10 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 pub fn check(ectx: *events.Context, arguments: ?json.ObjectMap, cursor: ?[]const u8) anyerror!events.Batch {
                     const h: *Self = @ptrCast(@alignCast(ectx.event.state.?));
+                    return h.inTurn(events.Batch, ectx.req, read, .{ h, ectx, arguments, cursor });
+                }
+
+                fn read(h: *Self, ectx: *events.Context, arguments: ?json.ObjectMap, cursor: ?[]const u8) anyerror!events.Batch {
                     const req = ectx.req;
                     const given: json.Value = .{ .object = arguments orelse .empty };
                     const args = if (Args == void) {
@@ -797,7 +807,7 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 fn run(ptr: *anyopaque, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
                     const core: *Self = @ptrCast(@alignCast(ptr));
-                    return core.runTool(method, name, mode, ctx, params);
+                    return core.inTurn(mcp.ToolOutcome, ctx.request.?, runTool, .{ core, method, name, mode, ctx, params });
                 }
             };
         }
@@ -924,6 +934,10 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 fn run(ptr: *anyopaque, request: *HttpRequest) anyerror!HttpResponse {
                     const core: *Self = @ptrCast(@alignCast(ptr));
+                    return core.inTurn(HttpResponse, request, respond, .{ core, request });
+                }
+
+                fn respond(core: *Self, request: *HttpRequest) anyerror!HttpResponse {
                     const f = @field(App, method);
                     var call: std.meta.ArgsTuple(@TypeOf(f)) = undefined;
                     inline for (@typeInfo(@TypeOf(f)).@"fn".param_types, 0..) |P, i| {
@@ -954,9 +968,15 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             const seen = if (prompt) try h.find(.prompt, ctx, id.string, null) == .found else try h.seesTemplate(ctx, id.string);
             if (!seen) return none;
 
+            return h.inTurn(schema.CompleteResult, req, suggest, .{ h, method, ctx, prompt, id.string, params });
+        }
+
+        fn suggest(h: *Self, comptime method: []const u8, ctx: *Context, prompt: bool, id: []const u8, params: schema.CompleteParams) anyerror!schema.CompleteResult {
+            const req = ctx.request.?;
+            const none: schema.CompleteResult = .{ .completion = .{ .values = &.{} } };
             const chosen = if (params.context) |c| c.arguments else null;
             const answer = h.invoke(method, ctx, .{
-                .of = if (prompt) .{ .prompt = id.string } else .{ .resource = id.string },
+                .of = if (prompt) .{ .prompt = id } else .{ .resource = id },
                 .argument = params.argument.name,
                 .value = params.argument.value,
                 .chosen = if (chosen) |c| if (c == .object) c.object else null else null,
@@ -1026,10 +1046,10 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 fn run(ptr: *anyopaque, ctx: *Context, params: schema.ReadResourceParams) anyerror!schema.ReadResourceResult {
                     const core: *Self = @ptrCast(@alignCast(ptr));
-                    if (of == .fixed) return core.runResource(method, ctx, params.uri, .{});
+                    if (of == .fixed) return core.inTurn(schema.ReadResourceResult, ctx.request.?, runResource, .{ core, method, ctx, params.uri, .{} });
                     const template = coerce(ResourceOptions, @field(resources, method)).uri;
                     const matched = try components.matchTemplate(ctx.arena, template, params.uri) orelse return core.noResource(ctx, params.uri);
-                    return core.runResource(method, ctx, params.uri, matched);
+                    return core.inTurn(schema.ReadResourceResult, ctx.request.?, runResource, .{ core, method, ctx, params.uri, matched });
                 }
             };
         }
@@ -1085,6 +1105,10 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
             return struct {
                 fn run(ptr: *anyopaque, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
                     const core: *Self = @ptrCast(@alignCast(ptr));
+                    return core.inTurn(schema.GetPromptResult, ctx.request.?, render, .{ core, ctx, params });
+                }
+
+                fn render(core: *Self, ctx: *Context, params: schema.GetPromptParams) anyerror!schema.GetPromptResult {
                     const sig = method_mod.Signature(App, method);
                     const req = ctx.request.?;
                     if (try decode.missingArguments(sig.Args, ctx.arena, params.arguments)) |names|
@@ -1101,6 +1125,19 @@ pub fn Core(comptime App: type, comptime spec: anytype) type {
                     };
                 }
             };
+        }
+
+        /// `f(args...)`, which runs one of the app's methods to answer `req`
+        /// (a `*mcp.Request` or a `*HttpRequest`). On a `.serial` server it
+        /// waits until no other does, and what it gives is copied to the
+        /// request's arena, since it may point at what the next one changes.
+        fn inTurn(h: *Self, comptime Reply: type, req: anytype, comptime f: anytype, args: anytype) anyerror!Reply {
+            if (!settings.serial) return @call(.auto, f, args);
+            try h.turn.lock(req.io);
+            defer h.turn.unlock(req.io);
+            // The client may have given up in the meantime.
+            if (@TypeOf(req) == *mcp.Request and req.cancelled()) return error.Canceled;
+            return components.copy(Reply, req.arena, try @call(.auto, f, args));
         }
 
         /// Calls method `method` of the app with whichever of the app,

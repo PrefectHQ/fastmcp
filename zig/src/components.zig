@@ -230,12 +230,13 @@ pub fn Component(comptime component_kind: Kind) type {
 }
 
 /// `value` with everything it points at copied into `arena`.
-fn copy(comptime T: type, arena: Allocator, value: T) Allocator.Error!T {
+pub fn copy(comptime T: type, arena: Allocator, value: T) Allocator.Error!T {
     if (T == json.Value) return copyJson(arena, value);
     switch (@typeInfo(T)) {
         .optional => |o| return if (value) |v| try copy(o.child, arena, v) else null,
         .pointer => |p| {
             comptime std.debug.assert(p.size == .slice);
+            if (p.child == u8) return arena.dupe(u8, value);
             const out = try arena.alloc(p.child, value.len);
             for (value, out) |from, *to| to.* = try copy(p.child, arena, from);
             return out;

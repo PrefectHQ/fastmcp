@@ -33,7 +33,11 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
 
         pub const tool_modes = blk: {
             var modes: [tool_names.len]TaskMode = undefined;
-            for (tool_names, &modes) |method, *mode| mode.* = coerce(ToolOptions, @field(tools, method)).task;
+            for (tool_names, &modes) |method, *mode| {
+                mode.* = coerce(ToolOptions, @field(tools, method)).task;
+                if (settings.serial and mode.* != .forbidden)
+                    @compileError("." ++ method ++ " has .task, and in the background it would hold up every other call of a .serial server");
+            }
             const final = modes;
             break :blk final;
         };

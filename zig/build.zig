@@ -180,5 +180,6 @@ const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "uri_variables_run_together", .says = "nothing in library://{book}{page} separates {book} from {page}" },
     .{ .file = "completion_without_request", .says = ".completion suggest must take a fastmcp.CompletionRequest" },
     .{ .file = "visibility_of_nothing", .says = "a .visibility rule picks nothing; .all = true picks every component" },
+    .{ .file = "serial_with_background_tool", .says = ".build has .task, and in the background it would hold up every other call of a .serial server" },
     .{ .file = "tools_as_a_list", .says = ".tools is keyed by name, .{ .<name> = .{ ... } }" },
 };

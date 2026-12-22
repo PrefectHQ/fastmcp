@@ -275,3 +275,205 @@ test "HTTP routes beside the MCP endpoint" {
         .{ "POST /mcp/", "{}", "307 - - /mcp -" },
     }) |case| try testing.expectEqualStrings(case[2], try fetch(a, port, case[0], case[1]));
 }
+
+/// Every kind of method, each using the same bytes.
+const Serial = struct {
+    inside: std.atomic.Value(bool) = .init(false),
+    met: std.atomic.Value(bool) = .init(false),
+    shared: [8]u8 = undefined,
+
+    /// Points at bytes that whoever runs next writes over.
+    fn use(app: *Serial, io: Io, letter: u8) ![]const u8 {
+        if (app.inside.swap(true, .acq_rel)) app.met.store(true, .release);
+        defer app.inside.store(false, .release);
+        @memset(&app.shared, letter);
+        try io.sleep(.fromMicroseconds(500), .awake);
+        return &app.shared;
+    }
+
+    pub fn text(app: *Serial, ctx: *Context) ![]const u8 {
+        return app.use(ctx.io, 't');
+    }
+    pub fn content(app: *Serial, ctx: *Context) ![]const mcp.schema.Content {
+        return ctx.arena.dupe(mcp.schema.Content, &.{.fromText(try app.use(ctx.io, 'c'))});
+    }
+    pub fn limited(app: *Serial, ctx: *Context) ![]const u8 {
+        return app.use(ctx.io, 'l');
+    }
+    pub fn fixed(app: *Serial, ctx: *Context) ![]const u8 {
+        return app.use(ctx.io, 'f');
+    }
+    pub fn page(app: *Serial, ctx: *Context, args: struct { n: []const u8 }) ![]const u8 {
+        return app.use(ctx.io, args.n[0]);
+    }
+    pub fn prompt(app: *Serial, ctx: *Context) ![]const u8 {
+        return app.use(ctx.io, 'p');
+    }
+    pub fn suggest(app: *Serial, ctx: *Context, _: fastmcp.CompletionRequest) !fastmcp.Completion {
+        return .{ .values = try ctx.arena.dupe([]const u8, &.{try app.use(ctx.io, 's')}) };
+    }
+    const Named = struct { name: []const u8 };
+    pub fn extra(app: *Serial, ctx: *Context) !Named {
+        return .{ .name = try app.use(ctx.io, 'x') };
+    }
+    pub fn read(app: *Serial, ctx: *Context, _: fastmcp.EventPoll(Named)) !fastmcp.EventBatch(Named) {
+        return .{ .events = &.{}, .cursor = try app.use(ctx.io, 'e') };
+    }
+    pub fn route(app: *Serial, request: *fastmcp.HttpRequest) !fastmcp.HttpResponse {
+        return .{ .body = try app.use(request.io, 'r') };
+    }
+    pub fn load(app: *Serial, ctx: *Context, _: *fastmcp.skills.Catalog) !void {
+        _ = try app.use(ctx.io, 'k');
+    }
+
+    fn Served(comptime serial: bool) type {
+        return fastmcp.Server(Serial, .{
+            .name = "t",
+            .version = "0",
+            .serial = serial,
+            .tools = .{ .text = .{}, .content = .{}, .limited = .{ .timeout_ms = 60_000 } },
+            .resources = .{ .fixed = .{ .uri = "x://fixed" }, .page = .{ .uri = "y://{n}" } },
+            .prompts = .{ .prompt = .{} },
+            .completion = "suggest",
+            .extensions = .{ .@"com.example/x" = .{ .methods = .{ .@"x/extra" = "extra" } } },
+            .events = .{ .@"x.named" = .{ .payload = Named, .read = "read" } },
+            .routes = .{ .route = .{ .path = "/route" } },
+            .load_skills = "load",
+        });
+    }
+
+    const kinds = 10;
+
+    /// The answer to one request of kind `n`, and what it should be.
+    fn ask(h: anytype, a: std.mem.Allocator, n: usize) ![2][]const u8 {
+        const Reply = struct {
+            fn in(harness: @TypeOf(h), arena: std.mem.Allocator, method: []const u8, params: []const u8, keys: []const []const u8) ![]const u8 {
+                const given = try json.parseFromSliceLeaky(json.Value, arena, params, .{});
+                var value: json.Value = .{ .object = (try harness.client.request(arena, method, given.object)).result };
+                for (keys) |key| value = if (value == .array) value.array.items[0] else value.object.get(key).?;
+                return value.string;
+            }
+        };
+        return switch (n) {
+            0 => .{ try h.callText(a, "text", .{}), "tttttttt" },
+            1 => .{ try h.callText(a, "content", .{}), "cccccccc" },
+            2 => .{ try h.callText(a, "limited", .{}), "llllllll" },
+            3 => .{ try h.readText(a, "x://fixed"), "ffffffff" },
+            4 => .{ try h.readText(a, "y://q"), "qqqqqqqq" },
+            5 => .{ try h.promptText(a, "prompt", .{}), "pppppppp" },
+            6 => .{ try Reply.in(h, a, "completion/complete", "{\"ref\":{\"type\":\"ref/prompt\",\"name\":\"prompt\"},\"argument\":{\"name\":\"a\",\"value\":\"\"}}", &.{ "completion", "values", "0" }), "ssssssss" },
+            7 => .{ try Reply.in(h, a, "x/extra", "{}", &.{"name"}), "xxxxxxxx" },
+            8 => .{ try Reply.in(h, a, "events/poll", "{\"name\":\"x.named\",\"cursor\":null}", &.{"cursor"}), "eeeeeeee" },
+            9 => route: {
+                const router = try h.server.router(a, "/mcp", null);
+                var request: fastmcp.HttpRequest = .{ .http = undefined, .arena = a, .io = testing.io, .method = .GET, .headers = .{ .raw = "" }, .path = "/route", .query = "" };
+                break :route .{ (try router.routes[0].runFn(router.routes[0].ptr, &request)).body, "rrrrrrrr" };
+            },
+            else => unreachable,
+        };
+    }
+
+    /// Asks for everything from several clients at once. Whether two methods
+    /// met, or an answer was not its own.
+    fn collide(comptime serial: bool) !bool {
+        var app: Serial = .{};
+        var h: Harness(Served(serial)) = undefined;
+        try h.start(testing.io, testing.allocator, &app);
+        defer h.stop();
+        const Asking = struct {
+            fn run(harness: *Harness(Served(serial)), first: usize) anyerror!bool {
+                var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+                defer arena.deinit();
+                var wrong = false;
+                for (0..3 * kinds) |i| {
+                    const got, const want = try ask(harness, arena.allocator(), (first + i) % kinds);
+                    if (!std.mem.eql(u8, got, want)) wrong = true;
+                }
+                return wrong;
+            }
+        };
+        var asking: [kinds]Io.Future(anyerror!bool) = undefined;
+        var started: usize = 0;
+        defer for (asking[0..started]) |*future| {
+            _ = future.cancel(testing.io) catch {};
+        };
+        for (&asking, 0..) |*future, i| {
+            future.* = try testing.io.concurrent(Asking.run, .{ &h, i });
+            started += 1;
+        }
+        var wrong = false;
+        for (&asking) |*future| if (try future.await(testing.io)) {
+            wrong = true;
+        };
+        return wrong or app.met.load(.acquire);
+    }
+};
+
+test "a serial server runs one method at a time, and answers with what each returned" {
+    try testing.expect(try Serial.collide(false));
+    try testing.expect(!try Serial.collide(true));
+}
+
+test "waiting for a turn is not part of a tool's time limit" {
+    const App = struct {
+        const App = @This();
+        pub fn naps(ctx: *Context) ![]const u8 {
+            try ctx.io.sleep(.fromMilliseconds(100), .awake);
+            return "rested";
+        }
+        const Server = fastmcp.Server(App, .{ .name = "t", .version = "0", .serial = true, .tools = .{ .naps = .{ .timeout_ms = 300 } } });
+        fn call(h: *Harness(Server)) anyerror!void {
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            try testing.expectEqualStrings("rested", try h.callText(arena.allocator(), "naps", .{}));
+        }
+    };
+    var app: App = .{};
+    var h: Harness(App.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var calls: [6]Io.Future(anyerror!void) = undefined;
+    var started: usize = 0;
+    defer for (calls[0..started]) |*future| future.cancel(testing.io) catch {};
+    for (&calls) |*future| {
+        future.* = try testing.io.concurrent(App.call, .{&h});
+        started += 1;
+    }
+    for (&calls) |*future| try future.await(testing.io);
+}
+
+test "a serial server does not run what was given up while it waited for its turn" {
+    const App = struct {
+        const App = @This();
+        started: Io.Event = .unset,
+        quick_runs: std.atomic.Value(u32) = .init(0),
+
+        pub fn hangs(app: *App, ctx: *Context) ![]const u8 {
+            app.started.set(ctx.io);
+            while (!ctx.cancelled()) try ctx.io.sleep(.fromMilliseconds(1), .awake);
+            return "gave up";
+        }
+        pub fn quick(app: *App) u32 {
+            return app.quick_runs.fetchAdd(1, .monotonic) + 1;
+        }
+        const Server = fastmcp.Server(App, .{ .name = "t", .version = "0", .serial = true, .tools = .{ .hangs = .{}, .quick = .{} } });
+        fn call(h: *Harness(Server), name: []const u8) anyerror!void {
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            _ = try h.callText(arena.allocator(), name, .{});
+        }
+    };
+    var app: App = .{};
+    var h: Harness(App.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    var hanging = try testing.io.concurrent(App.call, .{ &h, "hangs" });
+    try app.started.wait(testing.io);
+    var waiting = try testing.io.concurrent(App.call, .{ &h, "quick" });
+    try testing.io.sleep(.fromMilliseconds(20), .awake);
+    try testing.expectError(error.Canceled, waiting.cancel(testing.io));
+    try testing.expectError(error.Canceled, hanging.cancel(testing.io));
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    try testing.expectEqualStrings("1", try h.callText(arena.allocator(), "quick", .{}));
+}

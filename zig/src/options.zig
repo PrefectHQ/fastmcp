@@ -44,6 +44,13 @@ pub const Settings = struct {
     /// Tell clients that a tool, resource or prompt failed but not why, unless
     /// it said so itself with `ctx.fail`.
     mask_error_details: bool = false,
+    /// Run the app's methods one at a time, so that state only they touch needs
+    /// no lock. What they return is copied before the next one runs. It covers
+    /// everything named in the server's options as a method, routes included,
+    /// but not middleware, checks (`.auth`), providers, or tasks of your own.
+    /// A slow method holds up all others, so this is refused with a tool that
+    /// has `.task`. A server mounted on this one goes by its own setting.
+    serial: bool = false,
     /// How many components one page of a list has; null for all of them.
     list_page_size: ?usize = null,
     /// Which components are shown. The last rule that matches one wins.
