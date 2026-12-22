@@ -36,6 +36,9 @@ const Role = enum { app, context, args };
 pub fn role(comptime App: type, comptime P: type) Role {
     if (P == *App or P == *const App) return .app;
     if (P == *Context) return .context;
+    // By value they would be read as the argument struct, and be the caller's to fill in.
+    if (P == App) @compileError(@typeName(App) ++ " is taken by value: take *const " ++ @typeName(App) ++ ", or a caller of the method would supply it");
+    if (P == Context) @compileError("the context is taken by value: take *fastmcp.Context");
     if (@typeInfo(P) == .@"struct") return .args;
     @compileError("unsupported parameter type " ++ @typeName(P) ++ ": expected *App, *fastmcp.Context or an argument struct");
 }
