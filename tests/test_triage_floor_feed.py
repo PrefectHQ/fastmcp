@@ -422,7 +422,11 @@ def test_every_lexicon_is_named_for_its_path():
             doc["id"].split(".")
         )
         assert doc["id"].startswith(
-            ("io.prefect.triage.floor.", "io.prefect.triage.work.")
+            (
+                "io.prefect.security.",
+                "io.prefect.triage.floor.",
+                "io.prefect.triage.work.",
+            )
         )
 
 
