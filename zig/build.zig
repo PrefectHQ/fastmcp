@@ -177,5 +177,8 @@ const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "unknown_route_method", .says = "App has no pub method helth for .routes" },
     .{ .file = "uri_variable_without_field", .says = "{title} in library://book/{title} is not a field of its arguments" },
     .{ .file = "argument_without_uri_variable", .says = "nothing in library://book gives its argument title" },
+    .{ .file = "uri_variables_run_together", .says = "nothing in library://{book}{page} separates {book} from {page}" },
+    .{ .file = "completion_without_request", .says = ".completion suggest must take a fastmcp.CompletionRequest" },
+    .{ .file = "visibility_of_nothing", .says = "a .visibility rule picks nothing; .all = true picks every component" },
     .{ .file = "tools_as_a_list", .says = ".tools is keyed by name, .{ .<name> = .{ ... } }" },
 };

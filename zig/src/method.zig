@@ -3,6 +3,8 @@
 const std = @import("std");
 const Context = @import("Context.zig");
 const HttpRequest = @import("routes.zig").HttpRequest;
+const HttpResponse = @import("routes.zig").HttpResponse;
+const CompletionRequest = @import("options.zig").CompletionRequest;
 const Catalog = @import("catalog.zig").Catalog;
 
 /// What a method of `App` takes and returns.
@@ -76,20 +78,39 @@ pub fn checkRoute(comptime App: type, comptime name: []const u8) void {
         if (T != *App and T != *const App and T != *HttpRequest)
             @compileError("route " ++ name ++ " takes the app and a *fastmcp.HttpRequest, not " ++ @typeName(T));
     }
+    const Ret = @typeInfo(F).@"fn".return_type orelse @compileError("route " ++ name ++ ": generic return types are not supported");
+    const Response = if (@typeInfo(Ret) == .error_union) @typeInfo(Ret).error_union.payload else Ret;
+    if (Response != HttpResponse) @compileError("route " ++ name ++ " must return a fastmcp.HttpResponse");
 }
 
-/// Refuses a resource whose URI cannot fill the method's arguments: each
-/// variable is a field, and each field without a default is a variable.
+/// Refuses a `.completion` method that is not asked for one.
+pub fn checkCompletion(comptime App: type, comptime name: []const u8) void {
+    if (Signature(App, name).Args != CompletionRequest) @compileError(".completion " ++ name ++ " must take a fastmcp.CompletionRequest");
+}
+
+/// Refuses a resource that could never be read: one whose URI has no
+/// scheme or cannot be told apart into its variables, or does not fit the
+/// method's arguments. Each variable is a field, and each field without a
+/// default is a variable.
 pub fn checkUri(comptime App: type, comptime method: []const u8, comptime uri: []const u8) void {
     const info = @typeInfo(Signature(App, method).Args).@"struct";
+    const refused = "resource " ++ method ++ ": ";
+    if ((std.mem.indexOfScalar(u8, uri, ':') orelse 0) == 0) @compileError(refused ++ uri ++ " is not a URI: it has no scheme");
     var variables: []const []const u8 = &.{};
+    var greedy = 0;
     var rest = uri;
     while (std.mem.indexOfScalar(u8, rest, '{')) |open| {
-        const close = std.mem.indexOfScalarPos(u8, rest, open, '}') orelse @compileError("resource " ++ method ++ ": " ++ uri ++ " has a { without a }");
-        var names = std.mem.splitScalar(u8, std.mem.trimStart(u8, rest[open + 1 .. close], "+#./;?&"), ',');
+        const close = std.mem.indexOfScalarPos(u8, rest, open, '}') orelse @compileError(refused ++ uri ++ " has a { without a }");
+        const inside = rest[open + 1 .. close];
+        if (std.mem.startsWith(u8, inside, "+") or std.mem.startsWith(u8, inside, "#")) greedy += 1;
+        if (greedy > 1) @compileError(refused ++ uri ++ " has more than one {+variable}, so where one ends is not known");
+        if (open == 0 and variables.len > 0 and std.mem.indexOfAny(u8, inside, "#./;?&") != 0)
+            @compileError(refused ++ "nothing in " ++ uri ++ " separates {" ++ variables[variables.len - 1] ++ "} from {" ++ inside ++ "}");
+        var names = std.mem.splitScalar(u8, std.mem.trimStart(u8, inside, "+#./;?&"), ',');
         while (names.next()) |name| {
             if (std.mem.indexOfAny(u8, name, "*:") != null)
-                @compileError("resource " ++ method ++ ": {" ++ name ++ "} has a modifier, which a URI cannot be matched against");
+                @compileError(refused ++ "{" ++ name ++ "} has a modifier, which a URI cannot be matched against");
+            for (variables) |other| if (std.mem.eql(u8, other, name)) @compileError(refused ++ uri ++ " has {" ++ name ++ "} twice");
             variables = variables ++ &[_][]const u8{name};
         }
         rest = rest[close + 1 ..];
@@ -97,12 +118,12 @@ pub fn checkUri(comptime App: type, comptime method: []const u8, comptime uri: [
     for (variables) |variable| {
         for (info.field_names) |field| {
             if (std.mem.eql(u8, field, variable)) break;
-        } else @compileError("resource " ++ method ++ ": {" ++ variable ++ "} in " ++ uri ++ " is not a field of its arguments");
+        } else @compileError(refused ++ "{" ++ variable ++ "} in " ++ uri ++ " is not a field of its arguments");
     }
     for (info.field_names, info.field_types, info.field_attrs) |field, F, attrs| {
         if (attrs.default_value_ptr != null or @typeInfo(F) == .optional) continue;
         for (variables) |variable| {
             if (std.mem.eql(u8, field, variable)) break;
-        } else @compileError("resource " ++ method ++ ": nothing in " ++ uri ++ " gives its argument " ++ field);
+        } else @compileError(refused ++ "nothing in " ++ uri ++ " gives its argument " ++ field);
     }
 }
