@@ -1,6 +1,7 @@
 //! For the examples' tests: the same call from several clients at once.
 //! A server answers them at the same time, so a tool that changes the
-//! server's state without a lock loses some of it, or crashes.
+//! server's state with neither a lock nor `.serial = true` loses some of it,
+//! or crashes.
 
 const std = @import("std");
 const Io = std.Io;
