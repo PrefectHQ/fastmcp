@@ -70,6 +70,7 @@ from fastmcp.server.auth.auth import (
     TokenHandler,
     TokenVerifier,
 )
+from fastmcp.server.auth.body_limit import limit_request_bodies
 from fastmcp.server.auth.cimd import CIMDClientManager
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
 from fastmcp.server.auth.jwt_issuer import (
@@ -2137,7 +2138,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             )
         )
 
-        return custom_routes
+        return limit_request_bodies(custom_routes)
 
     # -------------------------------------------------------------------------
     # IdP Callback Forwarding
