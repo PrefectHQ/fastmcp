@@ -115,7 +115,40 @@ def read(
     number: Annotated[int, Field(description="Issue or PR number.", ge=1)],
 ) -> dict:
     """The current issue or PR, read live from GitHub: state, labels, body and
-    human comments, with what triage last settled on for it."""
+    human comments, with what triage last settled on for it. If GitHub's rate
+    limit is reached, the last indexed copy, with a note saying so."""
+    try:
+        data, comments = _live(number)
+    except httpx.HTTPStatusError as error:
+        # The repository is public, so GitHub refuses a read only for its rate limit.
+        if error.response.status_code not in {403, 429}:
+            raise
+        found = index().item(number)
+        if found is None:
+            raise
+        return {
+            "number": number,
+            "url": url_of(number, found["kind"]),
+            **found,
+            "triage_outcome": index().outcome(number),
+            "note": (
+                "GitHub's rate limit was reached, so this is the indexed copy, "
+                "normally at most about 30 minutes old."
+            ),
+        }
+    kind = "pr" if data.get("pull_request") else "issue"
+    return {
+        "number": number,
+        "kind": kind,
+        "state": status_of(data),
+        "url": url_of(number, kind),
+        "text": render(data, comments),
+        "triage_outcome": index().outcome(number),
+    }
+
+
+def _live(number: int) -> tuple[dict, list[dict]]:
+    """The issue or PR and its human comments, from GitHub."""
     headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -132,15 +165,7 @@ def read(
             comments.extend(c for c in batch if not is_bot(c.get("user")))
             if len(batch) < PAGE:
                 break
-    kind = "pr" if data.get("pull_request") else "issue"
-    return {
-        "number": number,
-        "kind": kind,
-        "state": status_of(data),
-        "url": url_of(number, kind),
-        "text": render(data, comments),
-        "triage_outcome": index().outcome(number),
-    }
+    return data, comments
 
 
 # ---------- work claims: who is working on what ----------
