@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import TypeAliasType
 
 from fastmcp import Client, FastMCP
 from fastmcp.tools import Tool, ToolResult
@@ -144,6 +145,14 @@ class Item(BaseModel):
 class TreeNode(BaseModel):
     value: int
     children: list["TreeNode"] = []
+
+
+Tree = TypeAliasType("Tree", "dict[str, Tree]")
+
+
+class Listing(BaseModel):
+    name: str
+    tree: Tree
 
 
 class TestStructuredResultHydration:
@@ -306,6 +315,41 @@ class TestStructuredResultHydration:
             data = (await client.call_tool("recent")).data
 
         assert data["days"] == [date(2026, 8, 27), date(2026, 8, 28)]
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_recursive_dict_nested_in_model_hydrates(
+        self, dereference_schemas: bool
+    ):
+        mcp = FastMCP(dereference_schemas=dereference_schemas)
+
+        @mcp.tool
+        def listing() -> Listing:
+            return Listing(name="src", tree={"pkg": {"module": {}}})
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("listing")
+
+        assert result.structured_content == {
+            "name": "src",
+            "tree": {"pkg": {"module": {}}},
+        }
+        assert result.data is not None
+        assert result.data.name == "src"
+        assert result.data.tree == {"pkg": {"module": {}}}
+
+    @pytest.mark.parametrize("dereference_schemas", [True, False])
+    async def test_recursive_dict_result_hydrates(self, dereference_schemas: bool):
+        mcp = FastMCP(dereference_schemas=dereference_schemas)
+
+        @mcp.tool
+        def tree() -> Tree:
+            return {"pkg": {"module": {}}}
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("tree")
+
+        assert result.structured_content == {"pkg": {"module": {}}}
+        assert result.data == {"pkg": {"module": {}}}
 
 
 class TestWrappedResultKeepsDefs:

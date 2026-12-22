@@ -1,4 +1,4 @@
-"""Recursive objects with the same display name must retain their own fields."""
+"""Recursive schemas must hydrate nested values instead of dropping result data."""
 
 from __future__ import annotations
 
@@ -6,10 +6,13 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from typing_extensions import TypeAliasType
 
 from fastmcp import Client, FastMCP
+from fastmcp.tools import ToolResult
 from fastmcp.utilities import json_schema_type
+from fastmcp.utilities.json_schema_type import json_schema_to_type
 
 
 @pytest.fixture(autouse=True)
@@ -203,3 +206,173 @@ async def test_client_hydrates_mutually_recursive_models() -> None:
         assert result.data.pet.owner.pet.owner is None
         assert type(result.data.pet.owner.pet) is type(result.data.pet)
     assert type(first.data) is type(second.data)
+
+
+Tree = TypeAliasType("Tree", "dict[str, Tree]")
+TreeOrInt = TypeAliasType("TreeOrInt", "dict[str, TreeOrInt | int]")
+TreeList = TypeAliasType("TreeList", "list[TreeList]")
+
+
+class Listing(BaseModel):
+    name: str
+    tree: Tree
+
+
+TREE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": {"$ref": "#/$defs/Tree"},
+    "$defs": {
+        "Tree": {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/$defs/Tree"},
+        }
+    },
+}
+
+
+def test_recursive_dict_schema_converts_and_validates() -> None:
+    generated = json_schema_to_type(TREE_SCHEMA)
+    value = {"pkg": {"module": {}}}
+    result = TypeAdapter[Any](generated).validate_python(value)
+    assert result == value
+    with pytest.raises(ValidationError):
+        TypeAdapter[Any](generated).validate_python({"pkg": 1})
+
+
+def test_root_self_reference_map_validates() -> None:
+    generated = json_schema_to_type(
+        {"type": "object", "additionalProperties": {"$ref": "#"}}
+    )
+    value = {"pkg": {"module": {}}}
+    assert TypeAdapter[Any](generated).validate_python(value) == value
+    with pytest.raises(ValidationError):
+        TypeAdapter[Any](generated).validate_python({"pkg": 1})
+
+
+def test_nested_dicts_keep_plain_dict_types() -> None:
+    generated = json_schema_to_type(
+        {
+            "type": "object",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": {"type": "integer"},
+            },
+        }
+    )
+    assert generated == dict[str, dict[str, int]]
+    assert TypeAdapter[Any](generated).validate_python({"a": {"b": 1}}) == {
+        "a": {"b": 1}
+    }
+
+
+def test_union_containing_recursive_dict_validates() -> None:
+    generated = json_schema_to_type(
+        {
+            "anyOf": [{"$ref": "#/$defs/Tree"}, {"type": "null"}],
+            "$defs": TREE_SCHEMA["$defs"],
+        }
+    )
+    adapter = TypeAdapter[Any](generated)
+    assert adapter.validate_python(None) is None
+    assert adapter.validate_python({"pkg": {"module": {}}}) == {"pkg": {"module": {}}}
+
+
+@pytest.mark.parametrize("dereference_schemas", [True, False])
+async def test_client_hydrates_recursive_dict_nested_in_model(
+    dereference_schemas: bool,
+) -> None:
+    server = FastMCP(dereference_schemas=dereference_schemas)
+
+    @server.tool
+    def listing() -> Listing:
+        return Listing(name="src", tree={"pkg": {"module": {}}})
+
+    async with Client(server) as client:
+        result = await client.call_tool("listing", {})
+
+    assert result.structured_content == {
+        "name": "src",
+        "tree": {"pkg": {"module": {}}},
+    }
+    assert result.data is not None
+    assert result.data.name == "src"
+    assert result.data.tree == {"pkg": {"module": {}}}
+    assert result.data.tree["pkg"]["module"] == {}
+
+
+@pytest.mark.parametrize("dereference_schemas", [True, False])
+async def test_client_hydrates_recursive_dict_result(
+    dereference_schemas: bool,
+) -> None:
+    server = FastMCP(dereference_schemas=dereference_schemas)
+
+    @server.tool
+    def tree() -> Tree:
+        return {"pkg": {"module": {}}}
+
+    async with Client(server) as client:
+        result = await client.call_tool("tree", {})
+
+    assert result.structured_content == {"pkg": {"module": {}}}
+    assert result.data == {"pkg": {"module": {}}}
+    assert result.data["pkg"]["module"] == {}
+
+
+async def test_client_hydrates_recursive_dict_union_values() -> None:
+    server = FastMCP()
+
+    @server.tool
+    def tree() -> TreeOrInt:
+        return {"a": 1, "b": {"c": 2}}
+
+    async with Client(server) as client:
+        result = await client.call_tool("tree", {})
+
+    assert result.data == {"a": 1, "b": {"c": 2}}
+    assert type(result.data["a"]) is int
+
+
+class TreeNode(BaseModel):
+    value: int
+    children: list[TreeNode] = []
+
+
+async def test_client_hydrates_recursive_model_and_list_results() -> None:
+    server = FastMCP()
+
+    @server.tool
+    def node() -> TreeNode:
+        return TreeNode(value=1, children=[TreeNode(value=2)])
+
+    @server.tool
+    def nodes() -> list[TreeNode]:
+        return [TreeNode(value=1, children=[TreeNode(value=2)])]
+
+    @server.tool
+    def tree_list() -> TreeList:
+        return [[[]]]
+
+    async with Client(server) as client:
+        model = await client.call_tool("node", {})
+        models = await client.call_tool("nodes", {})
+        nested = await client.call_tool("tree_list", {})
+
+    assert model.data.value == 1
+    assert model.data.children[0].value == 2
+    assert models.data[0].children[0].value == 2
+    assert nested.data == [[[]]]
+
+
+async def test_client_hydrates_explicit_recursive_dict_output_schema() -> None:
+    server = FastMCP()
+    payload = {"pkg": {"module": {}}}
+
+    @server.tool(output_schema=TREE_SCHEMA)
+    def tree() -> ToolResult:
+        return ToolResult(content=[], structured_content=payload)
+
+    async with Client(server) as client:
+        result = await client.call_tool("tree", {})
+
+    assert result.structured_content == payload
+    assert result.data == payload

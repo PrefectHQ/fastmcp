@@ -10,7 +10,7 @@ for validation with Pydantic. It supports:
 - String constraints (minLength, maxLength, pattern)
 - Array constraints (minItems, maxItems, uniqueItems)
 - Object properties with defaults
-- References and recursive schemas, including references into arrays
+- References and recursive schemas, including references into arrays and maps
 - Enums and constants
 - Union types
 
@@ -109,7 +109,7 @@ from pydantic import (
 from pydantic.fields import FieldInfo
 from pydantic_core import SchemaError as _PydanticSchemaError
 from pydantic_core import core_schema
-from typing_extensions import TypedDict
+from typing_extensions import TypeAliasType, TypedDict
 
 __all__ = ["JSONSchema", "json_schema_to_type"]
 
@@ -288,7 +288,8 @@ class _Conversion:
     root_reference_name: str | None = None
     resolved_refs: dict[str, Any] = field(default_factory=dict)
     building: set[tuple[str, str]] = field(default_factory=set)
-    classes: dict[tuple[str, str], type] = field(default_factory=dict)
+    # Generated classes and recursive dict aliases, keyed like the class cache.
+    classes: dict[tuple[str, str], Any] = field(default_factory=dict)
     recursive_refs: dict[str, tuple[str, str]] = field(default_factory=dict)
     # Model and dataclass fields whose default failed its probe, possibly only
     # because a recursive reference was still unresolved; rechecked at the end.
@@ -473,8 +474,11 @@ def _convert_normalized(schema: dict[str, Any], name: str | None) -> type:
         _resolve_recursive_types(conversion)
         # Publish only complete graphs: another conversion must not reuse a
         # class whose recursive fields still depend on this conversion's namespace.
+        # Recursive dict aliases stay conversion-local; their ForwardRefs bind
+        # through this conversion's namespace.
         for key, cls in conversion.classes.items():
-            _classes.put(key, cls, conversion.root_size)
+            if isinstance(cls, type):
+                _classes.put(key, cls, conversion.root_size)
         return result  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
     finally:
         _conversion.reset(token)
@@ -519,20 +523,20 @@ def _resolve_recursive_types(conversion: _Conversion) -> None:
             (
                 cls
                 for cls in conversion.classes.values()
-                if cls.__name__ == conversion.root_class_name
+                if isinstance(cls, type) and cls.__name__ == conversion.root_class_name
             ),
             Any,
         )
     if not namespace and not conversion.unchecked_defaults:
         return
     for cls in conversion.classes.values():
-        if namespace and is_dataclass(cls):
+        if namespace and isinstance(cls, type) and is_dataclass(cls):
             hints = get_type_hints(cls, localns=namespace, include_extras=True)
             cls.__annotations__.update(hints)
             for dataclass_field in fields(cls):
                 dataclass_field.type = hints[dataclass_field.name]
     for cls in conversion.classes.values():
-        if namespace and issubclass(cls, BaseModel):
+        if namespace and isinstance(cls, type) and issubclass(cls, BaseModel):
             cls.model_rebuild(force=True, _types_namespace=namespace)
     rechecked: set[type[BaseModel]] = set()
     for cls, field_name in conversion.unchecked_defaults:
@@ -1126,12 +1130,66 @@ def _return_Any() -> Any:
     return Any
 
 
+def _dict_schema_to_type(
+    schema: Mapping[str, Any],
+    additional_props: Mapping[str, Any] | bool,
+    schemas: Mapping[str, Any],
+    resolving_refs: frozenset[str],
+    name: str | None,
+) -> Any:
+    """Convert a map schema, closing recursive `$ref` cycles with a type alias.
+
+    Objects with declared properties become classes, so a recursive reference
+    can point at the class while it is still being built. A map has no class:
+    without the same cycle break, converting `additionalProperties` re-enters
+    this schema until the depth limit and the client leaves `result.data` empty.
+    """
+    conversion = _conversion.get()
+    sanitized_name = _sanitize_name(name or _schema_title(schema, "Dict"))
+    cache_key = (
+        _hash_schema(schema)
+        + conversion.root_hash
+        + (conversion.root_class_name or ""),
+        f"_dict_{sanitized_name}",
+    )
+
+    existing = conversion.classes.get(cache_key)
+    if existing is not None:
+        return existing
+    if cache_key in conversion.building:
+        return conversion.reference(cache_key)
+
+    conversion.building.add(cache_key)
+    enclosing_class = conversion.enclosing_class
+    conversion.enclosing_class = cache_key
+    try:
+        value_type = _schema_to_type(additional_props, schemas, resolving_refs)
+        result: Any = dict[str, value_type]  # ty:ignore[invalid-type-form]
+        recursive_name = next(
+            (
+                ref_name
+                for ref_name, key in conversion.recursive_refs.items()
+                if key == cache_key
+            ),
+            None,
+        )
+        if recursive_name is not None:
+            # Name the alias after the ForwardRef that recursive uses already
+            # emitted, so Pydantic can close the cycle without a second rebuild.
+            result = TypeAliasType(recursive_name, result)  # ty: ignore[invalid-type-alias-type]
+            conversion.classes[cache_key] = result
+        return result
+    finally:
+        conversion.enclosing_class = enclosing_class
+        conversion.building.discard(cache_key)
+
+
 def _object_schema_to_type(
     schema: Mapping[str, Any],
     schemas: Mapping[str, Any],
     name: str | None = None,
     resolving_refs: frozenset[str] = frozenset(),
-) -> type:
+) -> Any:
     """Convert an object schema to the appropriate Python type.
 
     Single source of truth for the four object-schema cases, used by both the
@@ -1159,8 +1217,9 @@ def _object_schema_to_type(
     if not has_properties and additional_props:
         if additional_props is True:
             return dict[str, Any]
-        value_type = _schema_to_type(additional_props, schemas, resolving_refs)
-        return cast(type[Any], dict[str, value_type])  # type: ignore[valid-type]  # ty:ignore[invalid-type-form]
+        return _dict_schema_to_type(
+            schema, additional_props, schemas, resolving_refs, class_name
+        )
 
     if not has_properties and not additional_props:
         return dict[str, Any]
