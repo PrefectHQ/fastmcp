@@ -676,6 +676,31 @@ class TestMiddlewareWithMountedTasks:
         assert final.result["structuredContent"]["result"] == "public:2"
         assert ran == ["public", "public"]
 
+    async def test_one_custom_tool_on_two_mounts_runs_as_a_task(self):
+        class CustomTool(Tool):
+            async def run(self, arguments: dict) -> ToolResult:
+                return ToolResult(content="done")
+
+        shared = CustomTool(
+            name="shared",
+            parameters={"type": "object", "properties": {}},
+            task_config=TaskConfig(mode="optional"),
+        )
+        parent = FastMCP("parent")
+        parent.add_extension(TasksExtension())
+        for name in ("first", "second"):
+            child = FastMCP(name)
+            child.add_tool(shared)
+            parent.mount(child)
+
+        async with running_task_server(parent):
+            final = await wait_for_task(
+                parent, (await submit_task(parent, "shared")).task_id
+            )
+
+        assert final.result is not None
+        assert final.result["content"][0]["text"] == "done"
+
     @pytest.mark.parametrize(
         ("disabled_on", "renamed"),
         [("parent", False), ("child", False), ("child", True)],

@@ -547,9 +547,9 @@ def _require_registered_target(resolved: Any, tool: Any, context: Context) -> No
 
     When several components shared the tool's key at startup, the worker runs
     the one registered then. A call can resolve to another of them, for example
-    because the first is disabled or hidden from the caller. Only a plain
-    function can be matched to its registration; anything else that collided is
-    refused.
+    because the first is disabled or hidden from the caller. Only the registered
+    tool itself, or one with the same function, is known to match; anything else
+    is refused.
     """
     from fastmcp.tools.function_tool import FunctionTool
 
@@ -557,7 +557,7 @@ def _require_registered_target(resolved: Any, tool: Any, context: Context) -> No
     if docket is None:
         return
     registered = colliding_components(docket).get(tool.key)
-    if registered is None:
+    if registered is None or resolved is registered:
         return
     if (
         isinstance(resolved, FunctionTool)
