@@ -19,36 +19,25 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
-    const example = b.addExecutable(.{
-        .name = "fastmcp-notes",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("examples/notes.zig"),
+    // Each example is a server you can run (`zig build run-notes`) whose
+    // tests drive it through the real protocol, and run with the others.
+    const examples_step = b.step("examples", "Run the tests of every example");
+    test_step.dependOn(examples_step);
+    for (examples) |name| {
+        const root = b.createModule(.{
+            .root_source_file = b.path(b.fmt("examples/{s}.zig", .{name})),
             .target = target,
             .optimize = optimize,
             .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
-        }),
-    });
-    b.installArtifact(example);
-    const run = b.addRunArtifact(example);
-    run.addPassthruArgs();
-    b.step("example", "Run the example server (pass -- --stdio for stdio)").dependOn(&run.step);
-
-    // The events extension without `fastmcp.Server`: a CI server reporting
-    // finished builds, followed by an in-memory client (`--check`).
-    const events_example = b.addExecutable(.{
-        .name = "fastmcp-events",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("examples/events.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{ .{ .name = "fastmcp", .module = mod }, .{ .name = "mcp", .module = mcp } },
-        }),
-    });
-    b.installArtifact(events_example);
-    const events_check = b.addRunArtifact(events_example);
-    events_check.addArg("--check");
-    b.step("events-check", "Follow the events example's builds with an in-memory client").dependOn(&events_check.step);
-    test_step.dependOn(&events_check.step);
+        });
+        const short = name[std.mem.indexOfScalar(u8, name, '-').? + 1 ..];
+        const exe = b.addExecutable(.{ .name = b.fmt("fastmcp-{s}", .{short}), .root_module = root });
+        b.installArtifact(exe);
+        const run = b.addRunArtifact(exe);
+        run.addPassthruArgs();
+        b.step(b.fmt("run-{s}", .{short}), b.fmt("Run examples/{s}.zig", .{name})).dependOn(&run.step);
+        examples_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = root, .filters = filters })).step);
+    }
 
     // The agent of the cross-SDK conformance suite in PrefectHQ/fastmcp.
     const agent = b.addExecutable(.{
@@ -135,6 +124,17 @@ fn hasTest(source: []const u8) bool {
     while (lines.next()) |line| if (std.mem.startsWith(u8, std.mem.trimStart(u8, line, " "), "test ")) return true;
     return false;
 }
+
+/// In the order to read them: each uses more of fastmcp than the one before.
+const examples = [_][]const u8{
+    "01-notes",
+    "02-library",
+    "03-reports",
+    "04-workspace",
+    "05-standup",
+    "06-releases",
+    "07-builds",
+};
 
 const compile_errors = [_]struct { file: []const u8, says: []const u8 }{
     .{ .file = "unknown_setting", .says = "fastmcp.Server has no option .mask_error_detail" },
