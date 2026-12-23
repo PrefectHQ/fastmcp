@@ -27,6 +27,7 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 
 // Path to the built simple-server fixture
 const SIMPLE_SERVER = resolve(import.meta.dirname, 'fixtures/simple-server.mjs')
+const COMMONJS_PROJECT_SERVER = resolve(import.meta.dirname, 'fixtures/commonjs-project/server.ts')
 const ERROR_SERVER = resolve(import.meta.dirname, 'fixtures/error-server.mjs')
 const EMPTY_SERVER = resolve(import.meta.dirname, 'fixtures/empty-server.mjs')
 const HTTP_SERVER = resolve(import.meta.dirname, 'fixtures/http-server.mjs')
@@ -39,7 +40,6 @@ const ENTRYPOINT_FACTORY_SERVER = resolve(import.meta.dirname, 'fixtures/entrypo
 const ENTRYPOINT_ALREADY_RUNNING_SERVER = resolve(import.meta.dirname, 'fixtures/entrypoint-already-running-server.ts')
 const ENTRYPOINT_INVALID_EXPORT = resolve(import.meta.dirname, 'fixtures/entrypoint-invalid-export.ts')
 const ENTRYPOINT_AUTODETECT_SKIP = resolve(import.meta.dirname, 'fixtures/entrypoint-autodetect-skip-fixture.ts')
-const COMMONJS_PROJECT_SERVER = resolve(import.meta.dirname, 'fixtures/commonjs-project/server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
 // Claude Desktop's config directory is OS-specific (mirrors the branching in
