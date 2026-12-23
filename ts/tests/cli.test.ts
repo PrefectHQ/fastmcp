@@ -1246,6 +1246,11 @@ describe.sequential('CLI — run stops its server', () => {
     expect(exitCode).toBe(137)
   })
 
+  it('exits cleanly when a stop reaches the server before the CLI', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER], { env: { DIE_BY: 'SIGTERM' } })
+    expect(exitCode).toBe(0)
+  })
+
   it('--reload restarts a TypeScript server on the same port', async () => {
     // Inside the package so the copy resolves its imports like the fixtures do.
     const dir = await mkdtemp(join(import.meta.dirname, 'fixtures/reload-'))

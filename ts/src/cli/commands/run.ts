@@ -96,6 +96,9 @@ export default defineCommand({
       proc.on('exit', (code, signal) => {
         if (!reporter.done) reporter.fail()
         if (args.reload || stoppingSince !== undefined) return
+        // Ctrl-C reaches the server and this CLI together, and the server can be
+        // gone before our own handler runs, so these two always mean a stop.
+        if (signal === 'SIGINT' || signal === 'SIGTERM') return
         // A crash by signal (out of memory, abort) has no exit code. Report it
         // the way a shell does, so a supervisor sees a failure and restarts.
         const status = signal ? 128 + constants.signals[signal] : code
