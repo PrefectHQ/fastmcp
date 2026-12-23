@@ -12,7 +12,6 @@ import hashlib
 import json
 import re
 import subprocess
-import tomllib
 from copy import deepcopy
 from functools import cache
 from pathlib import Path
@@ -1323,9 +1322,10 @@ def build_triage_plan(models: dict) -> dict:
 #
 # Committed plans name the commit as SOURCE_SHA; `pin` puts the deployed commit in
 # its place when the deploy publishes them, so one plan version is one version of
-# the code. Code nodes get no workspace credentials of their own, so each one runs
-# with the `fastmcp-triage-code-nodes` service account's key from a Secret block, and
-# reads Variables, Secrets and artifacts the way a flow does.
+# the code. The deploy also fills in the packages, from uv.lock. Code nodes get no
+# workspace credentials of their own, so each one runs with the
+# `fastmcp-triage-code-nodes` service account's key from a Secret block, and reads
+# Variables, Secrets and artifacts the way a flow does.
 #
 # Scheduled plans start on the schedules published with them and always run the
 # plan version active when they fire.
@@ -1385,16 +1385,13 @@ def main({parameters}) -> Outputs:
 '''
 
 
-def dependencies(*groups: str) -> list[str]:
-    """The same packages the flows run with, plus the named dependency groups."""
-    project = tomllib.loads((AGENTIC_DIR / "pyproject.toml").read_text())
-    extra = [
-        package
-        for group in groups
-        for package in project["dependency-groups"][group]
-        if isinstance(package, str)
-    ]
-    return project["project"]["dependencies"] + extra
+def requirements(*groups: str) -> str:
+    """The placeholder the deploy fills with the versions uv.lock pins.
+
+    They cover the flows' packages plus the named dependency groups
+    (scripts/locked.py), so a version bump changes the lockfile and no plan.
+    """
+    return "__" + "_".join(["LOCKED_REQUIREMENTS", *groups]) + "__"
 
 
 JSON_TYPES = {
@@ -1432,7 +1429,7 @@ def code_node(
     """
     module, function = entry.split(":")
     script = LOADER.format(
-        dependencies=json.dumps(dependencies(*groups)),
+        dependencies=requirements(*groups),
         module=module,
         function=function,
         sha=SOURCE_SHA,
