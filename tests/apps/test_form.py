@@ -201,16 +201,37 @@ class TestRenderedSubmitAction:
             "window_seat": True,
         }
 
-    async def test_blank_optional_fields_submit_as_none(self):
+    async def test_blank_optional_number_submits_as_none(self):
         submitted = await self._submit(
-            {"name": "Ada", "guests": "", "note": "", "window_seat": False}
+            {"name": "Ada", "guests": "", "note": "Hi", "window_seat": False}
         )
         assert submitted == {
             "name": "Ada",
             "guests": None,
-            "note": None,
+            "note": "Hi",
             "window_seat": False,
         }
+
+    async def test_blank_optional_string_reaches_callback_unchanged(self):
+        """An empty string is valid for `str | None`, so it is not read as None."""
+        received: list[Any] = []
+
+        def on_submit(booking: Any) -> str:
+            received.append(booking)
+            return booking.model_dump_json()
+
+        await self._submit(
+            {"name": "Ada", "guests": "", "note": "", "window_seat": False},
+            on_submit=on_submit,
+        )
+        assert received[0].note == ""
+        assert received[0].guests is None
+
+    async def test_blank_optional_does_not_hide_other_errors(self):
+        with pytest.raises(ToolError, match="window_seat"):
+            await self._submit(
+                {"name": "Ada", "guests": "", "note": "", "window_seat": "maybe"}
+            )
 
     async def test_blank_required_field_is_kept(self):
         """A blank required string is the user's value, not a missing field."""

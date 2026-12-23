@@ -85,24 +85,31 @@ def _backfill_boolean_defaults(
     return data
 
 
-def _drop_blank_optionals(
+def _validate_submission(
     model: type[pydantic.BaseModel],
     data: dict[str, Any],
-) -> dict[str, Any]:
-    """Remove empty strings submitted for fields that default to ``None``.
+) -> pydantic.BaseModel:
+    """Validate submitted data, reading rejected blanks as "no value".
 
-    An input the user leaves blank is submitted as ``""``. For an optional
-    field that means "no value", and types such as ``int | None`` reject it.
+    An input the user leaves blank is submitted as ``""``, which types such as
+    ``int | None`` reject. When a field that defaults to ``None`` rejects a
+    blank, it falls back to that default. A blank the field accepts, such as
+    one for ``str | None``, is a valid value and is kept.
     """
-    return {
-        name: value
-        for name, value in data.items()
-        if not (
-            value == ""
-            and name in model.model_fields
-            and model.model_fields[name].default is None
-        )
-    }
+    try:
+        return model.model_validate(data)
+    except pydantic.ValidationError as exc:
+        rejected = {error["loc"][0] for error in exc.errors() if error["loc"]}
+        blanks = {
+            name
+            for name, field_info in model.model_fields.items()
+            if name in rejected and data.get(name) == "" and field_info.default is None
+        }
+        if not blanks:
+            raise
+    return model.model_validate(
+        {name: value for name, value in data.items() if name not in blanks}
+    )
 
 
 class FormInput(FastMCPApp):
@@ -172,9 +179,8 @@ class FormInput(FastMCPApp):
             """Validate and process form submission."""
             if data is None:
                 data = {}
-            data = _drop_blank_optionals(model, data)
             data = _backfill_boolean_defaults(model, data)
-            validated = model.model_validate(data)
+            validated = _validate_submission(model, data)
             if provider._on_submit is not None:
                 return provider._on_submit(validated)
             return json.dumps(validated.model_dump(mode="json"))
