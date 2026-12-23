@@ -272,7 +272,8 @@ def test_deploy_installs_the_locked_versions(stack):
     for deployment in registered["deployments"]:
         variables = deployment["work_pool"]["job_variables"]
         assert variables["pip_packages"] == flows
-        assert variables["image"] == "prefecthq/prefect:3.9.8-python3.12"
+        # Cloud's managed pool refuses exact versions such as 3.9.8-python3.12.
+        assert variables["image"] == "prefecthq/prefect:3-python3.12"
     calls = map(json.loads, (state / "calls.jsonl").read_text().splitlines())
     declared = [
         tomllib.loads(
