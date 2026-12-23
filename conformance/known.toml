@@ -49,6 +49,21 @@ why = "Answers with a JSON-RPC error, which most clients don't show the model. h
 
 [[known]]
 in = "typescript"
+case = "bad-choice"
+why = "Same as tool-bad-arguments."
+
+[[known]]
+in = "typescript"
+case = "bad-nested"
+why = "Same as tool-bad-arguments."
+
+[[known]]
+in = "typescript"
+case = "json-string-arguments"
+why = "Same as tool-bad-arguments."
+
+[[known]]
+in = "typescript"
 case = "tool-coercion"
 why = "Validates with the author's schema as written, and Zod doesn't convert strings."
 

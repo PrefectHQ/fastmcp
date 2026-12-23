@@ -40,6 +40,10 @@ tools."$anyOrder" = [
   { name = "ask" },
   { name = "slow" },
   { name = "kit_ping" },
+  { name = "search" },
+  { name = "links" },
+  { name = "chart" },
+  { name = "build" },
 ]
 
 [[case]]
@@ -124,6 +128,10 @@ method = "resources/list"
 resources."$anyOrder" = [
   { uri = "fixture://greeting", mimeType = "text/plain" },
   { uri = "fixture://pixel", mimeType = "image/png" },
+  { uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app" },
+  { uri = "skill://release-notes/SKILL.md", mimeType = "text/markdown" },
+  { uri = "skill://release-notes/template.md" },
+  { uri = "skill://release-notes/_manifest" },
 ]
 
 [[case]]
@@ -823,3 +831,272 @@ method = "tools/call"
 params = { name = "count" }
 server."tools/call".result = { content = [{ type = "text", text = "[1,2]" }], structuredContent = [1, 2] }
 expect.result.structuredContent = [1, 2]
+
+# ---------------------------------------------------------------- what published servers use
+
+[[case]]
+id = "instructions"
+pairs = false
+name = "instructions"
+feature = "http"
+title = "The server's instructions reach the client"
+method = "server/discover"
+lanes = ["http", "stdio"]
+expect.result.instructions = "Call echo first."
+
+[[case]]
+id = "schema-shapes"
+name = "real-world schema"
+feature = "tools"
+kind = "spec"
+title = "Choices, ranges, nested objects, descriptions and defaults survive into the tool's input schema"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = { name = "search", inputSchema = { type = "object", required = ["query"], properties = { query = { type = "string", description = "Text to look for." }, state = { enum = ["open", "closed", "all"], default = "open" }, labels = { type = "array", items = { type = "string" }, default = [] }, filters = { type = "array", items = { type = "object", required = ["field", "value"], properties = { field = { type = "string" }, value = { type = "string" } } }, default = [] }, limit = { type = "integer", minimum = 1, maximum = 100, default = 20 } } } }
+
+[[case]]
+id = "nested-arguments"
+name = "nested arguments"
+feature = "tools"
+title = "A list of objects reaches the tool, next to the defaults of what was left out"
+method = "tools/call"
+params = { name = "search", arguments = { query = "é", filters = [{ field = "author", value = "ada" }] } }
+expect.result.structuredContent = { query = "é", state = "open", labels = [], filters = [{ field = "author", value = "ada" }], limit = 20 }
+
+[[case]]
+id = "tool-links"
+name = "links and files"
+feature = "tools"
+kind = "spec"
+title = "One result can carry text, a link to a resource, and a resource"
+method = "tools/call"
+params = { name = "links" }
+expect.result.content = [
+  { type = "text", text = "two files" },
+  { type = "resource_link", uri = "fixture://greeting", name = "greeting" },
+  { type = "resource", resource = { uri = "fixture://files/a.txt", mimeType = "text/plain", text = "a.txt" } },
+]
+
+[[case]]
+id = "bad-choice"
+name = "value outside the choices"
+feature = "tools"
+kind = "spec"
+group = "edge"
+title = "A value outside a parameter's choices is a result with isError, and the tool doesn't run"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", state = "merged" } }
+expect.result = { isError = true }
+
+[[case]]
+id = "bad-nested"
+name = "bad nested object"
+feature = "tools"
+kind = "spec"
+group = "edge"
+title = "A nested object without a required field is a result with isError that names the field"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", filters = [{ field = "author" }] } }
+expect.result = { isError = true, content = [{ type = "text", text."$includes" = "value" }] }
+
+[[case]]
+id = "json-string-arguments"
+name = "list sent as JSON text"
+feature = "lax-coercion"
+group = "edge"
+title = "JSON text is not parsed into a list, so a string never changes meaning by what it contains"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", labels = '["bug"]' } }
+expect.result = { isError = true }
+
+# ---------------------------------------------------------------- extensions
+
+[[case]]
+id = "app-tool"
+name = "app tool"
+feature = "apps"
+kind = "spec"
+title = "A tool with a page names it, for a host that renders apps"
+method = "tools/list"
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/ui" = { mimeTypes = ["text/html;profile=mcp-app"] }
+[case.expect.result]
+tools."$includesItem" = { name = "chart", _meta = { ui = { resourceUri = "ui://fixture/chart.html" } } }
+
+[[case]]
+id = "app-page"
+name = "app page"
+feature = "apps"
+kind = "spec"
+title = "The page is a resource with the MCP Apps media type"
+method = "resources/read"
+params = { uri = "ui://fixture/chart.html" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/ui" = { mimeTypes = ["text/html;profile=mcp-app"] }
+expect.result.contents = [{ uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app", text = "<h1>chart</h1>" }]
+
+[[case]]
+id = "skills-list"
+name = "list skills"
+feature = "skills"
+kind = "spec"
+title = "skills/list returns each skill's frontmatter and files with their sizes and digests"
+method = "skills/list"
+lanes = ["http", "stdio"]
+pairs = false
+expect.result.skills = [{ uri = "skill://release-notes/SKILL.md", frontmatter = { name = "release-notes", description = "Write release notes." } }]
+
+[[case]]
+id = "skills-get"
+name = "get skill"
+feature = "skills"
+kind = "spec"
+title = "skills/get returns one skill by its URI"
+method = "skills/get"
+params = { uri = "skill://release-notes/SKILL.md" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.result.skill = { uri = "skill://release-notes/SKILL.md", frontmatter = { name = "release-notes" } }
+
+[[case]]
+id = "skill-file"
+name = "read skill file"
+feature = "skills"
+kind = "spec"
+title = "A skill's supporting file is read as a resource"
+method = "resources/read"
+params = { uri = "skill://release-notes/template.md" }
+expect.result.contents = [{ uri = "skill://release-notes/template.md", mimeType = "text/markdown", text = "# Release" }]
+
+[[case]]
+id = "skill-unknown"
+name = "unknown skill"
+feature = "skills"
+kind = "spec"
+group = "edge"
+title = "Getting a skill the server doesn't have is an invalid-params error"
+method = "skills/get"
+params = { uri = "skill://nope/SKILL.md" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.error.code = -32602
+
+[[case]]
+id = "task-run"
+name = "background task"
+feature = "tasks"
+kind = "spec"
+title = "A client that supports tasks gets a task, and polling it ends with the tool's result"
+method = "tools/call"
+params = { name = "build", arguments = { target = "docs" } }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/tasks" = {}
+expect.result = { status = "completed", result = { content = [{ type = "text", text = "built docs" }] } }
+
+[[case]]
+id = "task-inline"
+name = "task tool, plain client"
+feature = "tasks"
+kind = "spec"
+title = "A client that doesn't support tasks gets the same tool's result right away"
+method = "tools/call"
+params = { name = "build", arguments = { target = "docs" } }
+expect.result.content = [{ type = "text", text = "built docs" }]
+
+[[case]]
+id = "task-unknown"
+name = "unknown task"
+feature = "tasks"
+kind = "spec"
+group = "edge"
+title = "Polling a task the server doesn't have is an invalid-params error"
+method = "tasks/get"
+params = { taskId = "nope" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/tasks" = {}
+expect.error.code = -32602
+
+[[case]]
+id = "task-undeclared"
+name = "tasks not declared"
+feature = "tasks"
+kind = "spec"
+group = "edge"
+title = "Polling a task without declaring the extension is a missing-capability error"
+method = "tasks/get"
+params = { taskId = "nope" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.error.code = -32021
+
+[[case]]
+id = "events-list"
+name = "list events"
+feature = "events"
+kind = "spec"
+title = "events/list returns each event with its payload schema and how it is delivered"
+method = "events/list"
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result.events = [{ name = "alert.fired", payloadSchema = { type = "object", required = ["project"] } }]
+
+[[case]]
+id = "events-start"
+name = "start polling"
+feature = "events"
+kind = "spec"
+title = "A first poll returns no events and the position to continue from"
+method = "events/poll"
+params = { name = "alert.fired" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result = { events = [], cursor = "3", hasMore = false }
+
+[[case]]
+id = "events-poll"
+name = "poll events"
+feature = "events"
+kind = "spec"
+title = "A poll returns what happened after its cursor, up to the limit, and says there is more"
+method = "events/poll"
+params = { name = "alert.fired", cursor = "0", maxEvents = 2 }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result = { cursor = "2", hasMore = true, events = [{ eventId = "alert-1", name = "alert.fired", data = { project = "api" } }, { eventId = "alert-2", data = { project = "web" } }] }
+
+[[case]]
+id = "event-unknown"
+name = "unknown event"
+feature = "events"
+kind = "spec"
+group = "edge"
+title = "Polling an event the server doesn't have is a not-found error"
+method = "events/poll"
+params = { name = "nope" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.error.code = -32023
+
+# ---------------------------------------------------------------- the process itself
+
+[[case]]
+id = "stops-on-sigterm"
+name = "stops when told to"
+feature = "http"
+group = "edge"
+title = "An HTTP server exits within five seconds of SIGTERM and gives its port back"
+method = "process/terminate"
+lanes = ["http"]
+expect = { exited = true, port = "free" }
+
+[[case]]
+id = "stops-with-its-client"
+name = "stops with its client"
+feature = "stdio"
+kind = "spec"
+group = "edge"
+title = "A stdio server exits within five seconds of its input closing"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio"
+method = "process/eof"
+lanes = ["stdio", "stdio-legacy"]
+expect = { exited = true }

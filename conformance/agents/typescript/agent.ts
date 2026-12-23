@@ -6,7 +6,15 @@
  */
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
-import { FastMCP, Image, PromptResult, inputRequired, staticTokenVerifier } from '../../../ts/src/server/index.js'
+import {
+  FastMCP,
+  Image,
+  PromptResult,
+  Skill,
+  ToolResult,
+  inputRequired,
+  staticTokenVerifier,
+} from '../../../ts/src/server/index.js'
 import { Client } from '../../../ts/src/client/index.js'
 
 const PIXEL = Buffer.from(
@@ -15,10 +23,11 @@ const PIXEL = Buffer.from(
 )
 const LANGUAGES = ['python', 'pytorch', 'typescript']
 
-function buildServer(auth = false): FastMCP {
+async function buildServer(auth = false): Promise<FastMCP> {
   const server = new FastMCP({
     name: 'conformance-fixture',
     version: '1.0.0',
+    instructions: 'Call echo first.',
     logLevel: 'error',
     ...(auth ? { auth: staticTokenVerifier({ good: { clientId: 'conformance', scopes: [] } }) } : {}),
   })
@@ -51,6 +60,59 @@ function buildServer(auth = false): FastMCP {
     },
     (args) => args,
   )
+  server.tool(
+    {
+      name: 'search',
+      description: 'Take the kinds of arguments that published servers take.',
+      input: z.object({
+        query: z.string().describe('Text to look for.'),
+        state: z.enum(['open', 'closed', 'all']).default('open'),
+        labels: z.array(z.string()).default([]),
+        filters: z.array(z.object({ field: z.string(), value: z.string() })).default([]),
+        limit: z.int().min(1).max(100).default(20),
+      }),
+    },
+    (args) => args,
+  )
+  server.tool(
+    { name: 'links', description: 'Return text, a link to a resource, and a resource.' },
+    () =>
+      new ToolResult({
+        content: [
+          { type: 'text', text: 'two files' },
+          { type: 'resource_link', uri: 'fixture://greeting', name: 'greeting' },
+          { type: 'resource', resource: { uri: 'fixture://files/a.txt', mimeType: 'text/plain', text: 'a.txt' } },
+        ],
+      }),
+  )
+  server.tool(
+    {
+      name: 'chart',
+      description: 'Show a chart to a host that renders apps.',
+      ui: { resourceUri: 'ui://fixture/chart.html' },
+    },
+    () => 'chart',
+  )
+  server.resource(
+    { uri: 'ui://fixture/chart.html', name: 'chart_page', mimeType: 'text/html;profile=mcp-app' },
+    () => '<h1>chart</h1>',
+  )
+  server.tool(
+    {
+      name: 'build',
+      description: 'Run as a background task for a client that supports them.',
+      input: z.object({ target: z.string() }),
+    },
+    ({ target }) => `built ${target}`,
+  )
+  server.skills([
+    await Skill.create({
+      name: 'release-notes',
+      description: 'Write release notes.',
+      instructions: 'List what changed.',
+      files: { 'template.md': '# Release' },
+    }),
+  ])
   server.tool(
     {
       name: 'report',
@@ -217,8 +279,8 @@ if (command === 'drive') {
   await drive()
 } else if (command === 'serve') {
   const port = rest.indexOf('--port')
-  if (port === -1) await buildServer().run({ transport: 'stdio' })
-  else await buildServer(rest.includes('--auth')).run({ transport: 'http', port: Number(rest[port + 1]) })
+  if (port === -1) await (await buildServer()).run({ transport: 'stdio' })
+  else await (await buildServer(rest.includes('--auth'))).run({ transport: 'http', port: Number(rest[port + 1]) })
 } else {
   process.stderr.write('usage: agent.ts serve [--port P] [--auth] | drive\n')
   process.exit(2)

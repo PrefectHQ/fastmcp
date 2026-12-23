@@ -25,7 +25,7 @@ import time
 import tomllib
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -71,6 +71,8 @@ class Case:
     meta: dict[str, Any] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
     answers: dict[str, Any] = field(default_factory=dict)
+    # Protocol extensions the client declares, by identifier.
+    extensions: dict[str, Any] = field(default_factory=dict)
     version: str = MODERN
     auth: bool = False
     # False when no ordinary client would send this request.
@@ -83,6 +85,11 @@ class Case:
     @property
     def role(self) -> str:
         return "client" if self.server else "server"
+
+    @property
+    def ends_process(self) -> bool:
+        """Whether this case stops the server, so it runs after every other."""
+        return self.method.startswith("process/")
 
     @property
     def call(self) -> str:
@@ -99,8 +106,10 @@ class Case:
             or self.auth
             or self.headers
             or self.meta
+            or self.extensions
             or self.version != MODERN
             or not self.pairs
+            or self.ends_process
             or "http" not in self.lanes
         )
 
@@ -170,6 +179,8 @@ def request_params(case: Case, extra: dict[str, Any], modern: bool) -> dict[str,
             method.split("/")[0]: {"form": {}} if "elicit" in method else {}
             for method in case.answers
         }
+        if case.extensions:
+            capabilities["extensions"] = case.extensions
         meta = {
             f"{META}protocolVersion": case.version,
             f"{META}clientInfo": {"name": "conformance", "version": "1"},
@@ -250,8 +261,8 @@ class HttpWire:
         headers: dict[str, str] = {}
         if self.modern:
             headers = {"mcp-protocol-version": case.version, "mcp-method": case.method}
-            if case.method in ("tools/call", "prompts/get", "resources/read"):
-                name = case.params.get("name") or case.params.get("uri")
+            named = (case.params.get(key) for key in ("name", "uri", "taskId"))
+            if name := next(filter(None, named), None):
                 headers["mcp-name"] = str(name)
         response = self._post(self.connection, body, {**headers, **case.headers})
         answer: dict[str, Any] = {
@@ -337,6 +348,11 @@ class Lines:
             raise RuntimeError(f"process exited, see {self.log.name}")
         return json.loads(line)
 
+    def end_input(self) -> dict[str, Any]:
+        assert self.process.stdin
+        self.process.stdin.close()
+        return {"exited": exits(self.process)}
+
     def close(self) -> None:
         stop(self.process)
         self.log.close()
@@ -415,7 +431,29 @@ def ask(wire: Wire, case: Case) -> dict[str, Any]:
         if "requestState" in result:
             extra["requestState"] = result["requestState"]
         answer = wire.exchange(case, extra)
+    elif isinstance(result, dict) and result.get("resultType") == "task":
+        answer = finish_task(wire, case, result["taskId"])
     return answer
+
+
+def exits(process: subprocess.Popen[bytes]) -> bool:
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
+def finish_task(wire: Wire, case: Case, task_id: str) -> dict[str, Any]:
+    """Poll a background task until it ends, and return its last state."""
+    poll = replace(case, method="tasks/get", params={"taskId": task_id})
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        answer = wire.exchange(poll)
+        if answer.get("result", {}).get("status") != "working":
+            return answer
+        time.sleep(0.01)
+    raise TimeoutError(f"task still working after {TIMEOUT:.0f}s")
 
 
 # ---------------------------------------------------------------- processes
@@ -440,6 +478,7 @@ class Server:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}/mcp"
+        self.log = log
         with log.open("wb") as out:
             self.process = subprocess.Popen(
                 [*impl.agent, "serve", "--port", str(self.port), *flags],
@@ -453,13 +492,24 @@ class Server:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                raise RuntimeError(f"server exited with {self.process.returncode}")
+                said = self.log.read_text(errors="replace").strip().splitlines()
+                raise RuntimeError(f"{self.log.stem} exited: {' '.join(said[-1:])}")
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.5).close()
                 return self.url
             except OSError:
                 time.sleep(0.02)
         raise RuntimeError("server never listened")
+
+    def terminate(self) -> dict[str, Any]:
+        """Signal only the process that was started, as a supervisor would."""
+        self.process.terminate()
+        exited = exits(self.process)
+        try:
+            socket.create_connection(("127.0.0.1", self.port), 0.5).close()
+        except OSError:
+            return {"exited": exited, "port": "free"}
+        return {"exited": exited, "port": "still in use"}
 
 
 class ScriptedServer:
@@ -761,7 +811,7 @@ def site_report(
     cases: list[Case],
     graded: dict[str, dict[str, dict[str, Outcome]]],
     pairs: dict[tuple[str, str], dict[str, str]],
-    pair_total: int,
+    pair_totals: dict[tuple[str, str], int],
 ) -> dict[str, Any]:
     features = load("features.toml")["feature"]
     return {
@@ -786,8 +836,8 @@ def site_report(
             {
                 "server": server,
                 "client": client,
-                "passed": pair_total - len(problems),
-                "total": pair_total,
+                "passed": pair_totals[server, client] - len(problems),
+                "total": pair_totals[server, client],
                 "problems": problems,
             }
             for (server, client), problems in pairs.items()
@@ -872,6 +922,7 @@ def main() -> int:
 
     graded: dict[str, dict[str, dict[str, Outcome]]] = {}
     pairs: dict[tuple[str, str], dict[str, str]] = {}
+    pair_totals: dict[tuple[str, str], int] = {}
     pair_cases = [case for case in cases if case.plain]
     remote = dict(entry.split("=", 1) for entry in args.url)
     children: list[Any] = []
@@ -912,16 +963,34 @@ def main() -> int:
                 else wires[key, lane]
             )
             mine = [
-                c for c in cases if c.role == "server" and not c.auth and lane in c.lanes
+                c
+                for c in cases_for(key)
+                if c.role == "server"
+                and not c.auth
+                and not c.ends_process
+                and lane in c.lanes
             ]
             return key, run_server_lane(wire, lane, mine)
 
+        def cases_for(key: str) -> list[Case]:
+            excluded = impls[key].excluded if key in impls else {}
+            return [case for case in cases if case.feature not in excluded]
+
+        def ending_job(key: str, lane: str, case: Case) -> None:
+            answer = (
+                servers[key].terminate()
+                if case.method == "process/terminate"
+                else wires[key, lane].child.end_input()
+            )
+            problem = mismatch(case.expect, answer)
+            graded[key].setdefault(case.id, {})[lane] = Outcome(problem, answer)
+
         def auth_job(key: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
             wire = HttpWire(guarded[key].wait(), modern=True)
-            return key, run_server_lane(wire, "http", [c for c in cases if c.auth])
+            return key, run_server_lane(wire, "http", [c for c in cases_for(key) if c.auth])
 
         def client_job(key: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
-            scripted = [case for case in cases if case.role == "client"]
+            scripted = [case for case in cases_for(key) if case.role == "client"]
             return key, run_scripted(clients[key], scripted)
 
         with ThreadPoolExecutor(max_workers=32) as pool:
@@ -938,14 +1007,30 @@ def main() -> int:
 
             def pair_job(client: str) -> None:
                 for server in chosen:
-                    truth = {c.id: graded[server][c.id]["http"] for c in pair_cases}
+                    shared = [c for c in pair_cases if c.id in graded[server]]
+                    truth = {c.id: graded[server][c.id]["http"] for c in shared}
+                    pair_totals[server, client] = len(shared)
                     pairs[server, client] = run_pair(
-                        clients[client], urls[server], pair_cases, truth
+                        clients[client], urls[server], shared, truth
                     )
 
             with ThreadPoolExecutor() as pool:
                 list(pool.map(pair_job, chosen))
         broken, split = compare_generated(urls, args.generate, args.seed)
+        if not remote:
+            with ThreadPoolExecutor(max_workers=32) as pool:
+                list(
+                    pool.map(
+                        lambda job: ending_job(*job),
+                        [
+                            (key, lane, case)
+                            for key in chosen
+                            for case in cases_for(key)
+                            if case.ends_process
+                            for lane in case.lanes
+                        ],
+                    )
+                )
         finished = time.monotonic()
     finally:
         with ThreadPoolExecutor(max_workers=32) as pool:
@@ -979,7 +1064,7 @@ def main() -> int:
                     f"      {lanes[lane].problem}"
                 )
     for (server, client), problems in pairs.items():
-        checks += len(pair_cases)
+        checks += pair_totals[server, client]
         unexpected += [
             f"{client} client with {server} server, {case_id}: {problem}"
             for case_id, problem in problems.items()
@@ -997,7 +1082,7 @@ def main() -> int:
         for line in split:
             print(f"  · differs: {line}")
     if args.out and not remote:
-        report = site_report(impls, cases, graded, pairs, len(pair_cases))
+        report = site_report(impls, cases, graded, pairs, pair_totals)
         (args.out / "conformance.json").write_text(
             json.dumps(report, indent=2, ensure_ascii=False) + "\n"
         )

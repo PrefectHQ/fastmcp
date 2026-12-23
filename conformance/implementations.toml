@@ -7,8 +7,8 @@
 # it will go, and the driver skips it. Turn it on once its code and agent are
 # in this repository.
 #
-# excluded names features an implementation leaves out on purpose, with the
-# reason. Those cells show as excluded instead of failed.
+# excluded names features an implementation doesn't have, with the reason. The
+# driver skips their cases, and those cells show as excluded instead of failed.
 
 reference = "python"
 
@@ -25,6 +25,10 @@ package = "@prefecthq/fastmcp-ts (npm)"
 path = "ts/"
 available = true
 agent = ["node", "--import", "tsx", "conformance/agents/typescript/agent.ts"]
+
+[implementations.typescript.excluded]
+tasks = "The TypeScript library has no background tasks yet."
+events = "The TypeScript library has no events yet."
 
 [implementations.rust]
 name = "Rust"

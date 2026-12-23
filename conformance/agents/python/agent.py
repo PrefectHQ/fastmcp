@@ -9,18 +9,25 @@ import asyncio
 import base64
 import json
 import sys
-from dataclasses import asdict, dataclass
-from typing import Any
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 import mcp_types
 from mcp.shared.exceptions import MCPError
+from pydantic import BaseModel, Field
 
-from fastmcp import Client, Context, FastMCP
+from fastmcp import Client, Context, FastMCP, Skill
+from fastmcp.apps import AppConfig
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from fastmcp.prompts import Message
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from fastmcp.skills.provider import SkillCatalogProvider
+from fastmcp.tools import ToolResult
 from fastmcp.utilities.types import Image
+from fastmcp_events import Event, EventBatch, EventPoll, EventsExtension
+from fastmcp_tasks import TasksExtension
 
 PIXEL = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4"
@@ -36,11 +43,36 @@ class Report:
     conditions: list[str]
 
 
+class Filter(BaseModel):
+    field: str
+    value: str
+
+
+class AlertFired(BaseModel):
+    """An alert fired."""
+
+    project: str
+
+
+ALERTS = [
+    Event(
+        event_id=f"alert-{number}",
+        timestamp=datetime(2026, 1, number, tzinfo=UTC),
+        data={"project": project},
+    )
+    for number, project in enumerate(["api", "web", "api"], start=1)
+]
+
+
 def build_server(auth: bool = False) -> FastMCP:
     verifier = StaticTokenVerifier(
         {"good": {"client_id": "conformance", "scopes": []}}
     )
-    mcp = FastMCP("conformance-fixture", auth=verifier if auth else None)
+    mcp = FastMCP(
+        "conformance-fixture",
+        instructions="Call echo first.",
+        auth=verifier if auth else None,
+    )
 
     @mcp.tool
     def echo(text: str) -> str:
@@ -78,6 +110,82 @@ def build_server(auth: bool = False) -> FastMCP:
             "ratio": ratio,
             "note": note,
         }
+
+    @mcp.tool
+    def search(
+        query: Annotated[str, Field(description="Text to look for.")],
+        state: Literal["open", "closed", "all"] = "open",
+        labels: list[str] = [],
+        filters: list[Filter] = [],
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    ) -> dict[str, Any]:
+        """Take the kinds of arguments that published servers take."""
+        return {
+            "query": query,
+            "state": state,
+            "labels": labels,
+            "filters": [item.model_dump() for item in filters],
+            "limit": limit,
+        }
+
+    @mcp.tool
+    def links() -> ToolResult:
+        """Return text, a link to a resource, and a resource."""
+        return ToolResult(
+            content=[
+                mcp_types.TextContent(type="text", text="two files"),
+                mcp_types.ResourceLink(
+                    type="resource_link", uri="fixture://greeting", name="greeting"
+                ),
+                mcp_types.EmbeddedResource(
+                    type="resource",
+                    resource=mcp_types.TextResourceContents(
+                        uri="fixture://files/a.txt", mime_type="text/plain", text="a.txt"
+                    ),
+                ),
+            ]
+        )
+
+    @mcp.tool(app=AppConfig(resource_uri="ui://fixture/chart.html"))
+    def chart() -> str:
+        """Show a chart to a host that renders apps."""
+        return "chart"
+
+    @mcp.resource("ui://fixture/chart.html")
+    def chart_page() -> str:
+        return "<h1>chart</h1>"
+
+    @mcp.tool(task=True)
+    async def build(target: str) -> str:
+        """Run as a background task for a client that supports them."""
+        return f"built {target}"
+
+    mcp.add_extension(TasksExtension())
+    events = EventsExtension(poll_interval_ms=1000)
+    mcp.add_extension(events)
+    events.event("alert.fired")(AlertFired)
+
+    @events.reader(AlertFired)
+    def read_alerts(poll: EventPoll) -> EventBatch:
+        """Serve a fixed history, where the cursor is a position in it."""
+        start = len(ALERTS) if poll.cursor is None else int(poll.cursor)
+        end = min(len(ALERTS), start + (poll.max_events or len(ALERTS)))
+        return EventBatch(
+            events=ALERTS[start:end], cursor=str(end), has_more=end < len(ALERTS)
+        )
+
+    mcp.add_provider(
+        SkillCatalogProvider(
+            [
+                Skill(
+                    name="release-notes",
+                    description="Write release notes.",
+                    instructions="List what changed.",
+                    files={"template.md": "# Release"},
+                )
+            ]
+        )
+    )
 
     @mcp.tool(title="City report", annotations={"readOnlyHint": True})
     def report(city: str) -> Report:
