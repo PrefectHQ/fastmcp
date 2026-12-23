@@ -23,7 +23,7 @@ from fastmcp.server.transforms.search.base import (
     serialize_tools_for_output_json,
     serialize_tools_for_output_markdown,
 )
-from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, Tool, ToolResult
 from fastmcp.utilities.async_utils import is_coroutine_function
 from fastmcp.utilities.versions import VersionSpec
 
@@ -795,6 +795,21 @@ class CodeMode(CatalogTransform):
                     result = await ctx.fastmcp.call_tool(tool.name, params)
                 except (ToolError, ValidationError) as exc:
                     raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                # An input-required leg is not a result the sandbox can
+                # use: its content is empty by contract, so unwrapping it
+                # would hand the script a fabricated empty success and the
+                # client would never be asked. Fail loudly instead; the ask
+                # can only be served by calling the tool outside execute().
+                if isinstance(result, InputRequiredToolResult):
+                    raise ToolError(
+                        _legible_call_error(
+                            tool_name,
+                            tool,
+                            "the tool asked the client for input "
+                            "(input_required), which execute() cannot carry; "
+                            "call the tool directly so the client can answer",
+                        )
+                    )
                 if result.is_error:
                     raise ToolError(
                         _legible_call_error(tool_name, tool, _error_detail(result))

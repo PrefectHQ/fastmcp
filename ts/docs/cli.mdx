@@ -92,11 +92,13 @@ fastmcp call add --file server.ts a=1 b=2
 fastmcp call config://settings --url http://localhost:3000
 ```
 
-For nested or complex inputs, pass `--input-json` with a JSON object instead of `key=value` pairs — it is unambiguous where positional parsing is fragile. When a tool name doesn't match, the CLI suggests the closest registered name by fuzzy match, so a typo points you at what you meant.
+Use `--input-json` to pass nested objects or choose between several allowed types. For example, if a parameter accepts both strings and integers, `{"code":"007"}` preserves the leading zeros and `{"code":7}` sends a number.
 
 ```bash
 fastmcp call analyze --file server.ts --input-json '{"filters": {"status": "open"}}'
 ```
+
+When a tool name doesn't match, the CLI suggests the closest registered name by fuzzy match, so a typo points you at what you meant.
 
 ## Protocol era
 

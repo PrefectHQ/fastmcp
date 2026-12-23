@@ -118,15 +118,27 @@ describe('AnthropicSamplingAdapter', () => {
       }))
     })
 
-    it('omits tools entirely when toolChoice.mode is "none"', async () => {
+    it('keeps tools and sends tool_choice { type: "none" } when toolChoice.mode is "none"', async () => {
       const mock = makeMockClient(makeAnthropicMessage())
       const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
       const tools = [{ name: 't', inputSchema: { type: 'object' as const, properties: {} } }]
 
-      await adapter.asHandler()(makeParams({ tools, toolChoice: { mode: 'none' } }))
+      // A follow-up after a tool loop: Anthropic rejects tool_use/tool_result
+      // history unless `tools` is sent too.
+      await adapter.asHandler()(makeParams({
+        tools,
+        toolChoice: { mode: 'none' },
+        messages: [
+          { role: 'user', content: { type: 'text', text: 'run t' } },
+          { role: 'assistant', content: { type: 'tool_use', id: 'tu1', name: 't', input: {} } },
+          { role: 'user', content: { type: 'tool_result', toolUseId: 'tu1', content: [{ type: 'text', text: 'ok' }] } },
+        ],
+      }))
 
-      const call = mock.messages.stream.mock.calls[0][0] as Record<string, unknown>
-      expect(call.tools).toBeUndefined()
+      expect(mock.messages.stream).toHaveBeenCalledWith(expect.objectContaining({
+        tools: [expect.objectContaining({ name: 't' })],
+        tool_choice: { type: 'none' },
+      }))
     })
 
     it('maps toolChoice "required" → Anthropic { type: "any" }', async () => {

@@ -100,6 +100,13 @@ MUTANTS: dict[str, list[dict[str, str]]] = {
             "new": 'separator = "?"',
             "test": "tests/pbt/test_uri_template.py",
         },
+        {
+            "name": "linear matcher wants a value one character longer",
+            "file": TEMPLATE,
+            "old": "if best[ends[pos]] >= pos + min_length:",
+            "new": "if best[ends[pos]] >= pos + min_length + 1:",
+            "test": "tests/pbt/test_uri_template.py",
+        },
     ],
     "resource_read": [
         {

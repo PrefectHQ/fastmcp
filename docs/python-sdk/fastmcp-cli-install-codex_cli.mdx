@@ -1,0 +1,57 @@
+---
+title: fastmcp.cli.install.codex_cli
+sidebarTitle: codex_cli
+description: "Codex CLI integration for FastMCP install using Cyclopts."
+---
+
+
+Codex CLI integration for FastMCP install using Cyclopts.
+
+## Functions
+
+### `find_codex_command` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/cli/install/codex_cli.py#L18" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+find_codex_command() -> str | None
+```
+
+
+Find the Codex CLI command.
+
+
+### `install_codex_cli` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/cli/install/codex_cli.py#L23" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+install_codex_cli(file: Path, server_object: str | None, name: str) -> bool
+```
+
+
+Install FastMCP server in Codex CLI.
+
+**Args:**
+- `file`: Path to the server file
+- `server_object`: Optional server object name (for \:object suffix)
+- `name`: Name for the server in Codex CLI
+- `with_editable`: Optional list of directories to install in editable mode
+- `with_packages`: Optional list of additional packages to install
+- `env_vars`: Optional dictionary of environment variables
+- `python_version`: Optional Python version to use
+- `with_requirements`: Optional requirements file to install from
+- `project`: Optional project directory to run within
+
+**Returns:**
+- True if installation was successful, False otherwise
+
+
+### `codex_cli_command` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/cli/install/codex_cli.py#L110" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+codex_cli_command(server_spec: str) -> None
+```
+
+
+Install an MCP server in Codex CLI.
+
+**Args:**
+- `server_spec`: Python file to install, optionally with \:object suffix
+

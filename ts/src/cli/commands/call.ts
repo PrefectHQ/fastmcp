@@ -30,9 +30,12 @@ function parseKvArgs(rawArgs: string[]): Record<string, unknown> {
 
 type JsonSchema = { properties?: Record<string, { type?: string | string[] }>; [k: string]: unknown }
 
-// Coerce kv-parsed values to match the declared schema types.
-// JSON.parse turns bare "1" into a number; if the schema says string, convert it back.
-function coerceToSchema(input: Record<string, unknown>, schema: JsonSchema): Record<string, unknown> {
+// Coerce parsed arguments to match the declared schema types.
+function coerceToSchema(
+  input: Record<string, unknown>,
+  schema: JsonSchema,
+  fromJson: boolean,
+): Record<string, unknown> {
   const props = schema.properties
   if (!props) return input
   const out: Record<string, unknown> = { ...input }
@@ -40,6 +43,13 @@ function coerceToSchema(input: Record<string, unknown>, schema: JsonSchema): Rec
     const prop = props[key]
     if (!prop) continue
     const types = ([] as string[]).concat(prop.type ?? [])
+    // With --input-json the caller can explicitly choose between e.g. 42 and "42".
+    if (fromJson && types.length > 1 && types.includes('string')) {
+      const kind = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
+      if (types.includes(kind) || (kind === 'number' && Number.isInteger(value) && types.includes('integer'))) {
+        continue
+      }
+    }
     if (types.includes('string') && typeof value !== 'string') {
       out[key] = String(value)
     } else if (types.includes('number') && typeof value === 'string' && value !== '' && !isNaN(Number(value))) {
@@ -134,7 +144,7 @@ export default defineCommand({
       ? (JSON.parse(args['input-json']) as Record<string, unknown>)
       : parseKvArgs(kvRaw)
     if (matchedTool?.inputSchema) {
-      input = coerceToSchema(input, matchedTool.inputSchema as JsonSchema)
+      input = coerceToSchema(input, matchedTool.inputSchema as JsonSchema, Boolean(args['input-json']))
     }
 
     try {

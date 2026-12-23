@@ -88,6 +88,7 @@ def test_list_shows_a_property_whose_type_is_not_a_string(
         name="tick",
         delivery=["poll"],
         input_schema={"type": "object", "properties": {"x": {"type": None}}},
+        payload_schema={},
     )
     _describe(event_type)
     assert "x: None" in capsys.readouterr().out

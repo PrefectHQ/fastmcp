@@ -60,18 +60,25 @@ def test_deliver_refuses_a_decision_outside_the_schema():
         digest.deliver({"post": True, "text": "x"})
 
 
-def test_waiting_reads_the_triage_queue_and_drops_pull_requests():
-    paths = []
+def test_waiting_drops_pull_requests_and_the_issues_they_fix():
+    queued = {"labels": [{"name": "needs:triage"}]}
+    waits, fixed = {"number": 1, **queued}, {"number": 3, **queued}
+    fix = {"number": 2, "pull_request": {}, "body": "Fixes #3", **queued}
+    assert digest.waiting([waits, fix, fixed, {"number": 4}]) == [waits]
 
-    def pages(path):
-        paths.append(path)
-        return [{"number": 1}, {"number": 2, "pull_request": {}}]
 
-    assert digest.waiting(pages) == [{"number": 1}]
-    assert paths == [
-        "repos/PrefectHQ/fastmcp/issues?state=open&labels=needs%3Atriage"
-        "&sort=created&direction=asc"
-    ]
+def test_the_batch_opens_the_morning_post_word_for_word(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post", sent.append)
+    context = {
+        "context": {"mode": "morning", "batch": {"text": "*Fix batch: 2 ready*"}}
+    }
+    says = {"post": True, "text": "Review #1", "why": "it waits"}
+    digest.deliver(says, context)
+    # A quiet day for the agent doesn't hold the batch back.
+    quiet = {"post": False, "text": "", "why": "quiet day"}
+    assert digest.deliver(quiet, context)["delivery"]["posted"] is True
+    assert sent == ["*Fix batch: 2 ready*\n\nReview #1", "*Fix batch: 2 ready*"]
 
 
 def test_queue_entry_carries_the_recorded_next_step(monkeypatch):

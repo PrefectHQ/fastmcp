@@ -279,6 +279,19 @@ class TestParseToolArguments:
         schema = {"type": "object", "properties": {"v": prop}, "required": ["v"]}
         assert parse_tool_arguments(("v=hello",), None, schema) == {"v": "hello"}
 
+    def test_unconstrained_boolean_property(self):
+        schema = {"type": "object", "properties": {"value": True}}
+        assert parse_tool_arguments(("value=hello",), None, schema) == {
+            "value": "hello"
+        }
+
+    def test_union_with_false_branch_and_integer(self):
+        schema = {
+            "type": "object",
+            "properties": {"value": {"anyOf": [False, {"type": "integer"}]}},
+        }
+        assert parse_tool_arguments(("value=42",), None, schema) == {"value": 42}
+
     def test_input_json_only(self):
         result = parse_tool_arguments((), '{"query": "hello", "limit": 5}', self.SCHEMA)
         assert result == {"query": "hello", "limit": 5}
@@ -394,11 +407,13 @@ class TestParseToolArguments:
         with pytest.raises(SystemExit):
             parse_tool_arguments((), "[1,2,3]", self.SCHEMA)
 
-    def test_single_json_object_as_positional(self):
+    @pytest.mark.parametrize("prefix", ["", " ", "\t", "\r\n", " \n\t"])
+    def test_single_json_object_as_positional(self, prefix: str) -> None:
         result = parse_tool_arguments(
-            ('{"query": "hello", "limit": 5}',), None, self.SCHEMA
+            (prefix + '{"query": "  hello  ", "limit": 5}',), None, self.SCHEMA
         )
-        assert result == {"query": "hello", "limit": 5}
+        assert result == {"query": "  hello  ", "limit": 5}
+        assert type(result["limit"]) is int
 
     def test_json_positional_ignored_when_input_json_set(self):
         """When --input-json is already provided, a JSON positional arg is not special."""
@@ -446,6 +461,16 @@ class TestFormatToolSignature:
             required=["query"],
         )
         assert format_tool_signature(tool) == "my_tool(query: str)"
+
+    def test_boolean_properties(self):
+        tool = self._make_tool(
+            properties={"value": True, "unused": False, "limit": {"type": "integer"}},
+            required=["value", "limit"],
+        )
+        assert (
+            format_tool_signature(tool)
+            == "my_tool(value: any, unused: any = ..., limit: int)"
+        )
 
     def test_optional_param_with_default(self):
         tool = self._make_tool(
@@ -497,6 +522,55 @@ class TestFormatToolSignature:
             required=["value"],
         )
         assert format_tool_signature(tool) == "my_tool(value: str | int)"
+
+    def test_oneof_type(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": [{"type": "string"}, {"type": "integer"}]}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: str | int)"
+
+    def test_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+            lives: int = 9
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+            good: bool = True
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")]
+            name: str
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict, name: str)"
+
+    def test_optional_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")] | None = None
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = ...)"
+
+    def test_empty_oneof_falls_back_to_any(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": []}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: any)"
 
 
 # ---------------------------------------------------------------------------
@@ -1287,6 +1361,25 @@ class TestCallCommandParsing:
     """`fastmcp call` driven through the real argument parser."""
 
     STDIO_COMMAND = "npx -y @mcp/server"
+
+    @pytest.mark.parametrize(
+        "server_arguments",
+        [["http://localhost:9/mcp"], ["--command", STDIO_COMMAND]],
+    )
+    async def test_positional_json_whitespace(
+        self, server_arguments: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        name = "  World  "
+        await _run_call(
+            *server_arguments,
+            "greet",
+            " \r\n" + json.dumps({"name": name}),
+            "--json",
+        )
+
+        result = json.loads(capsys.readouterr().out)
+        assert result["is_error"] is False
+        assert result["structured_content"] == {"result": f"Hello, {name}!"}
 
     @pytest.mark.parametrize(
         "argv",

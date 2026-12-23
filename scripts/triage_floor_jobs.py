@@ -21,7 +21,7 @@ JOBS = {
     "health": ("fastmcp-triage-health", 60),
     "memory-sync": ("triage-memory-sync", 30),
     "backlog": ("fastmcp-stack-backlog", 60),
-    "sweep": ("fastmcp-triage-sweep", 1440),
+    "fix-batch": ("fastmcp-fix-batch", None),
     "digest": ("fastmcp-stack-digest", None),
     "pr-review": ("fastmcp-pr-review", None),
 }

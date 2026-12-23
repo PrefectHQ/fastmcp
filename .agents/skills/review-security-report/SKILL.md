@@ -94,6 +94,16 @@ A patch can block the proof of concept and still be wrong. Verify that it:
 Treat a change to the supported product contract as an enhancement requiring maintainer agreement,
 independently of the security report.
 
+## Decide whether it needs an advisory and a CVE
+
+An advisory asks everyone downstream to act, so weigh whether this one is worth their time. It
+usually is when a realistic attacker gains something in a setup people actually run. It usually
+isn't when the attack needs a protection turned off or access that already grants as much; fix those
+as ordinary bugs and describe them in the release notes.
+
+A flaw worth an advisory is generally worth a CVE too, even at low severity, because some scanners
+only track CVEs. A flaw in a dependency keeps the dependency's own CVE.
+
 ## Classification checkpoint
 
 Before any GitHub mutation, state the decisive configuration and affected versions, boundary owner,

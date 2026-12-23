@@ -217,17 +217,34 @@ class Repo:
         body = response.json()
         return body["value"], body["cid"]
 
-    def records(self, collection: str, limit: int = 100) -> list[tuple[str, dict, str]]:
-        """The newest `limit` records, as (rkey, value, cid), newest first."""
-        response = self._client.get(
-            self.base + "com.atproto.repo.listRecords",
-            params={"repo": self.did, "collection": collection, "limit": limit},
-        )
-        _check(response, "listRecords")
-        rows = [
-            (row["uri"].rsplit("/", 1)[-1], row["value"], row["cid"])
-            for row in response.json().get("records", [])
-        ]
+    def records(
+        self, collection: str, limit: int | None = 100
+    ) -> list[tuple[str, dict, str]]:
+        """The highest-keyed `limit` records (None: all), as (rkey, value, cid),
+        highest key first. A log's keys are TIDs, so there that is newest first."""
+        rows: list[tuple[str, dict, str]] = []
+        cursor = None
+        while limit is None or len(rows) < limit:
+            size = 100 if limit is None else min(100, limit - len(rows))
+            response = self._client.get(
+                self.base + "com.atproto.repo.listRecords",
+                params={
+                    "repo": self.did,
+                    "collection": collection,
+                    "limit": size,
+                    **({"cursor": cursor} if cursor else {}),
+                },
+            )
+            _check(response, "listRecords")
+            body = response.json()
+            page = body.get("records", [])
+            rows += [
+                (row["uri"].rsplit("/", 1)[-1], row["value"], row["cid"])
+                for row in page
+            ]
+            cursor = body.get("cursor")
+            if not page or not cursor:
+                break
         return sorted(rows, key=lambda row: row[0], reverse=True)
 
     # ---- writes ----
@@ -393,7 +410,7 @@ class Board:
         """Live claims, after marking any lapsed ones expired."""
         now = self.clock()
         live = []
-        for _, value, cid in self.repo.records(CLAIM):
+        for _, value, cid in self.repo.records(CLAIM, limit=None):
             if value.get("repo") != REPO:
                 continue
             claim = Claim.of(value, cid)
@@ -960,6 +977,11 @@ def windows(text: str) -> list[str]:
     return chunks
 
 
+def join_windows(chunks: list[str]) -> str:
+    """The text `windows` cut into `chunks`."""
+    return chunks[0] + "".join(chunk[OVERLAP:] for chunk in chunks[1:])
+
+
 def documents(
     item: dict, comments: Iterable[dict], outcome: dict | None = None
 ) -> list[dict]:
@@ -1115,6 +1137,26 @@ class Index:
             attributes.remove("outcome")
             response = run()
         return [row.to_dict() for row in response.results[0].rows or []]
+
+    def item(self, number: int) -> dict | None:
+        """An item as last indexed, its text put back together from its chunks."""
+        response = self.namespace.query(
+            filters=("number", "Eq", number),
+            rank_by=("id", "asc"),
+            limit=1000,
+            include_attributes=["text", "kind", "state"],
+        )
+        rows: list[dict[str, Any]] = [row.to_dict() for row in response.rows or []]
+        if not rows:
+            return None
+        rows.sort(key=lambda row: int(row["id"].split(":")[1]))
+        # Drop the prefix naming the item from each chunk.
+        chunks = [row["text"].split("\n\n", 1)[1] for row in rows]
+        return {
+            "kind": rows[0]["kind"],
+            "state": rows[0]["state"],
+            "text": join_windows(chunks),
+        }
 
     def outcome(self, number: int) -> str:
         """What triage last settled on for an item, as last indexed, or ""."""

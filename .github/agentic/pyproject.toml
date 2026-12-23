@@ -3,7 +3,7 @@ name = "fastmcp-agentic-maintenance"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "prefect==3.9.5",
+    "prefect==3.9.8",
     "httpx>=0.29,<0.30",
     "pyjwt[crypto]>=2.10,<3",
     "turbopuffer>=3.2.2,<4",
@@ -22,7 +22,7 @@ memory-server = [
 
 [tool.uv]
 package = false
-constraint-dependencies = ["fastapi==0.141.1"]
+constraint-dependencies = ["fastapi>=0.165,<0.166"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

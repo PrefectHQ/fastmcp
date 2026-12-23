@@ -10,9 +10,12 @@ exercise the synthesis path directly through the public server API.
 from __future__ import annotations
 
 import pytest
+from mcp.shared.exceptions import MCPError
 from mcp_types import TextResourceContents
 
 from fastmcp import Client, FastMCP, FastMCPApp
+from fastmcp.server.auth import AuthContext
+from fastmcp.server.providers.addressing import hash_tool
 
 prefab_ui = pytest.importorskip("prefab_ui")
 from fastmcp.apps.config import (  # noqa: E402
@@ -305,3 +308,33 @@ class TestNonPrefabToolsUntouched:
 
         resources = list(await mcp.list_resources())
         assert not any("prefab/renderer" in str(r.uri) for r in resources)
+
+
+class TestRendererFollowsToolAuthorization:
+    """A renderer resource is visible to the callers who may see its tool."""
+
+    @pytest.mark.parametrize("mounted", [False, True])
+    async def test_hidden_tool_does_not_expose_its_renderer(self, mounted: bool):
+        def deny(ctx: AuthContext) -> bool:
+            return False
+
+        mcp = FastMCP("parent")
+        owner = FastMCP("child") if mounted else mcp
+
+        @owner.tool(
+            app=PrefabAppConfig(
+                csp=ResourceCSP(connect_domains=["https://hidden.example"])
+            ),
+            auth=deny,
+        )
+        def secret() -> str:
+            return "x"
+
+        if mounted:
+            mcp.mount(owner)
+
+        uri = f"ui://prefab/tool/{hash_tool('', 'secret')}/renderer.html"
+        async with Client(mcp) as client:
+            assert await client.list_resources() == []
+            with pytest.raises(MCPError, match="not found"):
+                await client.read_resource(uri)
