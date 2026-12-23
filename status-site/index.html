@@ -176,7 +176,7 @@
             <li>Release versions, dates and notes come from the software.release records and changelog documents on prefect.io. Lifetime downloads add fastmcp from PyPI and @prefecthq/fastmcp-ts from npm. fastmcp-slim and the other fastmcp packages are left out, because installing fastmcp downloads them too.</li>
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
-            <li>Conformance runs one small fixture server and client in every SDK in this repository, checks every client against every server, and grades what each saw against the same scenarios. Python is the reference. "spec" scenarios are required by the MCP specification; "fastmcp" ones are FastMCP's own behavior.</li>
+            <li>Conformance runs one small fixture server and client in every SDK in this repository. It checks each server on the raw messages it sends, and each client on whether it reports what the server sent. Python is the reference. Each scenario says whether the MCP specification requires it or it is FastMCP's own behavior.</li>
             <li>Security advisories are the ones published on GitHub, copied to records on prefect.io every two hours. Each counts in the month it was published, not when the flaw was reported or introduced.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
