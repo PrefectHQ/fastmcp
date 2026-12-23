@@ -166,8 +166,12 @@ export function matchTemplate(
   const uriNoFragment = hIdx >= 0 ? uri.slice(0, hIdx) : uri
   // A template that writes '?' as literal text (search://items?q={q}) carries
   // its query in the pattern, so the URI's query is matched, not split off.
+  // Only text before the template's fragment counts: a '?' after '#' is
+  // part of the fragment.
+  const templateNoFragment = uriTemplate.split('#')[0]
   const hasLiteralQuery =
-    (uriTemplate.match(/\?/g) ?? []).length > (uriTemplate.match(/\{\?/g) ?? []).length
+    (templateNoFragment.match(/\?/g) ?? []).length >
+    (templateNoFragment.match(/\{\?/g) ?? []).length
   const qIdx = hasLiteralQuery ? -1 : uriNoFragment.indexOf('?')
   const baseUri = (qIdx >= 0 ? uriNoFragment.slice(0, qIdx) : uriNoFragment) + fragment
   let queryString = qIdx >= 0 ? uriNoFragment.slice(qIdx + 1) : ''
@@ -203,7 +207,7 @@ export function matchTemplate(
         pattern += `((?:&(?:${keys.join('|')})=[^&#]*)*)`
       } else if (inner.endsWith('*')) {
         names.push(inner.slice(0, -1))
-        pattern += '(.+)'
+        pattern += inQuery ? '([^&#]*)' : '(.+)'
       } else {
         names.push(inner)
         // Past a literal '?', a value may be empty and ends at '&' or '#'
@@ -212,7 +216,8 @@ export function matchTemplate(
     } else if (seg) {
       // Escape regex metacharacters in literal parts
       pattern += escape(seg)
-      if (hasLiteralQuery && seg.includes('?')) inQuery = true
+      if (seg.includes('#')) inQuery = false
+      else if (hasLiteralQuery && seg.includes('?')) inQuery = true
     }
   }
   pattern += '$'

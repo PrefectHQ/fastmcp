@@ -368,6 +368,41 @@ describeEachEra('Server — Resources', (combo) => {
         await close()
       }
     })
+
+    it('a ? inside the fragment is not a literal query', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}{?page}#details?view=full' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'demo://items/a?page=2#details?view=full' })
+        expect(received).toEqual({ id: 'a', page: '2' })
+      } finally {
+        await close()
+      }
+    })
+
+    it('a wildcard literal-query value stops at the next query pair', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'search://items?q={q*}{&page}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'search://items?q=abc&page=2' })
+        expect(received).toEqual({ q: 'abc', page: '2' })
+        await expect(
+          client.readResource({ uri: 'search://items?q=abc&other=1' }),
+        ).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
   })
 
   // ---------------------------------------------------------------------------
