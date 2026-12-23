@@ -22,7 +22,7 @@ memory-server = [
 
 [tool.uv]
 package = false
-constraint-dependencies = ["fastapi==0.141.1"]
+constraint-dependencies = ["fastapi>=0.165,<0.166"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
