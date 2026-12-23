@@ -526,6 +526,23 @@ class TestBM25Index:
         assert index.query("portfolio", 5) == [0]
         assert index.query("café", 5) == [0]
 
+    def test_camel_case_words(self):
+        index = _BM25Index()
+        index.build(
+            [
+                "sendEmail to one address, with a subject, a body, any number of "
+                "attachments, a reply address and the time when it should go out",
+                "sendEmailTemplate",
+                "getHTTPStatus",
+                "listUserIDs",
+            ]
+        )
+        assert set(index.query("send email", 5)) == {0, 1}
+        assert index.query("http status", 5) == [2]
+        assert index.query("ids", 5) == [3]
+        # An exact name still ranks first when another tool shares its words.
+        assert index.query("sendEmail", 5)[0] == 0
+
 
 # ---------------------------------------------------------------------------
 # call_tool self-reference guard
