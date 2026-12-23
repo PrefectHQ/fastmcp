@@ -17,10 +17,19 @@ from fastmcp.server.transforms.search.base import (
 from fastmcp.tools.base import Tool
 
 
+_CAMEL_BOUNDARY_RE = re.compile(
+    r"(?<=[a-z])(?=[A-Z])"
+    r"|(?<=[A-Z])(?=[A-Z][a-z])"
+    r"|(?<=[a-zA-Z])(?=[0-9])"
+    r"|(?<=[0-9])(?=[a-zA-Z])"
+)
+
+
 def _tokenize(text: str) -> list[str]:
-    """Normalize and extract Unicode alphanumeric tokens."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.findall(r"[^\W_]{2,}", normalized)
+    """Normalize and extract alphanumeric tokens, splitting camelCase words."""
+    normalized = unicodedata.normalize("NFKC", text)
+    split = _CAMEL_BOUNDARY_RE.sub(" ", normalized).casefold()
+    return re.findall(r"[^\W_]{2,}", split)
 
 
 class _BM25Index:

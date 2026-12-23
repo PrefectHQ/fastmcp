@@ -18,6 +18,7 @@ from fastmcp.server.transforms.search.bm25 import (
     BM25SearchTransform,
     _BM25Index,
     _catalog_hash,
+    _tokenize,
 )
 from fastmcp.server.transforms.search.regex import RegexSearchTransform
 from fastmcp.tools.base import Tool, ToolResult
@@ -485,6 +486,48 @@ class TestBM25Search:
         assert "inputSchema" in add_tool
         assert "properties" in add_tool["inputSchema"]
 
+    async def test_search_finds_camelcase_and_pascalcase_tools(self):
+        mcp = FastMCP("test", transforms=[BM25SearchTransform()])
+
+        @mcp.tool
+        def sendEmail(to: str) -> str:
+            return to
+
+        @mcp.tool
+        def create_invoice(amount: int) -> int:
+            return amount
+
+        @mcp.tool
+        def getHTTPResponse(url: str) -> str:
+            return url
+
+        @mcp.tool
+        def SendNotification(message: str) -> str:
+            return message
+
+        @mcp.tool
+        def parseJSON2XML(payload: str) -> str:
+            return payload
+
+        async with Client(mcp) as client:
+            for query, expected in [
+                ("email", "sendEmail"),
+                ("send email", "sendEmail"),
+                ("sendEmail", "sendEmail"),
+                ("invoice", "create_invoice"),
+                ("create_invoice", "create_invoice"),
+                ("http response", "getHTTPResponse"),
+                ("getHTTPResponse", "getHTTPResponse"),
+                ("notification", "SendNotification"),
+                ("SendNotification", "SendNotification"),
+                ("json xml", "parseJSON2XML"),
+            ]:
+                result = await client.call_tool("search_tools", {"query": query})
+                names = [tool["name"] for tool in _parse_tool_result(result)]
+                assert expected in names, (
+                    f"Expected {expected!r} for query {query!r}, got {names!r}"
+                )
+
 
 # ---------------------------------------------------------------------------
 # BM25 index unit tests
@@ -525,6 +568,25 @@ class TestBM25Index:
         assert index.query("STRASSE", 5) == [0]
         assert index.query("portfolio", 5) == [0]
         assert index.query("café", 5) == [0]
+
+    def test_camelcase_and_identifier_tokenization(self):
+        assert _tokenize("sendEmail") == ["send", "email"]
+        assert _tokenize("SendEmail") == ["send", "email"]
+        assert _tokenize("getHTTPResponse") == ["get", "http", "response"]
+        assert _tokenize("parseJSON2XML") == ["parse", "json", "xml"]
+        assert _tokenize("send_email") == ["send", "email"]
+        assert _tokenize("create-invoice") == ["create", "invoice"]
+
+    def test_camelcase_index_matching(self):
+        index = _BM25Index()
+        index.build(["sendEmail to", "create_invoice amount", "getHTTPResponse url"])
+        assert index.query("email", 5) == [0]
+        assert index.query("send email", 5) == [0]
+        assert index.query("sendEmail", 5) == [0]
+        assert index.query("invoice", 5) == [1]
+        assert index.query("create_invoice", 5) == [1]
+        assert index.query("http response", 5) == [2]
+        assert index.query("getHTTPResponse", 5) == [2]
 
 
 # ---------------------------------------------------------------------------
