@@ -139,7 +139,6 @@ def run_pair(
     client: Lines, url: str, cases: list[Case], truth: dict[str, Outcome]
 ) -> dict[str, str]:
     """Drive a client against a real server and compare it with the raw wire."""
-    cases = [case for case in cases if truth[case.id].answer]
     try:
         client.write({"do": "connect", "url": url})
         connected = client.read()
@@ -150,13 +149,21 @@ def run_pair(
     if connected["result"].get("era") != "modern":
         return {case.id: f"connected with {brief(connected)}" for case in cases}
     problems: dict[str, str] = {}
+    broken = ""
     for case in cases:
-        wire = truth[case.id].answer
+        wire = truth[case.id].answer or {}
+        if broken:
+            problems[case.id] = broken
+            continue
+        if "result" not in wire and "error" not in wire:
+            problems[case.id] = "not sent, because the server gave no JSON-RPC answer"
+            continue
         try:
             got = drive(client, case)
         except (OSError, RuntimeError) as exc:
             problems[case.id] = f"client stopped answering: {exc}"
-            break
+            broken = f"not sent, because the client stopped on {case.id}"
+            continue
         if "error" in wire:
             if got.get("error", {}).get("code") != wire["error"]["code"]:
                 problems[case.id] = f"got {brief(got)} for {brief(wire['error'])}"
@@ -173,12 +180,21 @@ def run_scripted(client: Lines, cases: list[Case]) -> dict[str, dict[str, Outcom
     """Drive a client against the scripted server."""
     out: dict[str, dict[str, Outcome]] = {}
     server = ScriptedServer()
+    broken = ""
     for case in cases:
+        if broken:
+            out[case.id] = {"client": Outcome(broken)}
+            continue
         server.script, server.seen = case.server, []
-        client.write({"do": "connect", "url": server.url})
-        got = client.read()
-        if "result" in got and case.method != "connect":
-            got = drive(client, case)
+        try:
+            client.write({"do": "connect", "url": server.url})
+            got = client.read()
+            if "result" in got and case.method != "connect":
+                got = drive(client, case)
+        except (OSError, RuntimeError) as exc:
+            out[case.id] = {"client": Outcome(f"client stopped answering: {exc}")}
+            broken = f"not sent, because the client stopped on {case.id}"
+            continue
         requests = [
             seen for seen in server.seen if seen["body"]["method"] == case.method
         ]
