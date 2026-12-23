@@ -31,7 +31,6 @@ CLOUD = {
     "sys_platform": "linux",
 }
 PINS = "__LOCKED_REQUIREMENTS__"
-PREFECT = "__LOCKED_PREFECT_VERSION__"
 
 
 def requirements(*groups: str) -> list[str]:
@@ -58,17 +57,15 @@ def requirements(*groups: str) -> list[str]:
 
 
 def prefect_file() -> dict:
-    """prefect.yaml with the image and packages of every deployment filled in.
+    """prefect.yaml with the packages of every deployment filled in.
 
     A commit from before the placeholders existed (a rollback) passes through as is.
     """
     config = yaml.safe_load(Path("prefect.yaml").read_text())
     config.pop("definitions", None)
     pins = requirements()
-    (version,) = [pin.partition("==")[2] for pin in pins if pin.startswith("prefect==")]
     for deployment in config["deployments"]:
         variables = deployment["work_pool"]["job_variables"]
-        variables["image"] = variables["image"].replace(PREFECT, version)
         if variables["pip_packages"] == PINS:
             variables["pip_packages"] = pins
     return config

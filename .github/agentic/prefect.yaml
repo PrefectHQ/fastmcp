@@ -9,10 +9,12 @@ pull:
   - prefect.deployments.steps.set_working_directory:
       directory: "{{ source.directory }}/.github/agentic"
 definitions:
-  # The deploy fills these in from uv.lock (scripts/locked.py), so runs use the
-  # versions the tests ran against.
+  # Cloud's managed pool accepts only tags like this one, never an exact version: it
+  # crashes the run before it starts. The packages below replace the image's Prefect.
   locked: &locked
-    image: prefecthq/prefect:__LOCKED_PREFECT_VERSION__-python3.12
+    image: prefecthq/prefect:3-python3.12
+    # The deploy fills these in from uv.lock (scripts/locked.py), so runs use the
+    # versions the tests ran against.
     pip_packages: __LOCKED_REQUIREMENTS__
 deployments:
   - name: cloud-triage-intake
