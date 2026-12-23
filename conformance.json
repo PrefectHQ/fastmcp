@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-23T12:44:45+00:00",
-  "source_commit": "786a4db83ead68a0009074cebddda29b7309b131",
+  "generated_at": "2026-12-23T15:08:08+00:00",
+  "source_commit": "d37548b7f673f564aaa6387ddb7b22bf25891004",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -1116,7 +1116,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+786a4db"
+                  "version": "0.0.1.dev1+d37548b"
                 }
               }
             }
@@ -1176,7 +1176,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+786a4db"
+                  "version": "0.0.1.dev1+d37548b"
                 }
               }
             }
@@ -1216,22 +1216,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
-            "problem": "result is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "error": {
-              "code": -32602,
-              "message": "Validation failed: Invalid input: expected number, received string; Invalid input: expected number, received undefined"
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1269,7 +1254,7 @@
           "state": "fail",
           "observed": {
             "why": "Validates with the author's schema as written, and Zod doesn't convert strings.",
-            "problem": "result is null, not an object",
+            "problem": "result.structuredContent is null, not an object",
             "lanes": [
               "http",
               "http-legacy",
@@ -1277,9 +1262,21 @@
               "stdio-legacy"
             ],
             "status": 200,
-            "error": {
-              "code": -32602,
-              "message": "Validation failed: Invalid input: expected number, received string"
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Validation failed: count: Invalid input: expected number, received string"
+                }
+              ],
+              "isError": true,
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "1.0.0"
+                }
+              }
             }
           }
         },
@@ -1905,7 +1902,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+786a4db"
+                  "version": "0.0.1.dev1+d37548b"
                 }
               }
             }
@@ -2129,22 +2126,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
-            "problem": "result is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "error": {
-              "code": -32602,
-              "message": "Validation failed: Invalid option: expected one of \"open\"|\"closed\"|\"all\""
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2185,22 +2167,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
-            "problem": "result is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "error": {
-              "code": -32602,
-              "message": "Validation failed: Invalid input: expected string, received undefined"
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2233,22 +2200,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
-            "problem": "result is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "error": {
-              "code": -32602,
-              "message": "Validation failed: Invalid input: expected array, received string"
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2573,7 +2525,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+786a4db"
+                  "version": "0.0.1.dev1+d37548b"
                 }
               }
             }
@@ -4449,16 +4401,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "The challenge leaves out invalid_token unless remoteAuth is used.",
-            "problem": "headers.www-authenticate is \"Bearer realm=\\\"mcp\\\"\", without 'invalid_token'",
-            "lanes": [
-              "http"
-            ],
-            "status": 401,
-            "error": "Unknown token"
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -5058,7 +5001,7 @@
           "state": "partial"
         },
         "typescript": {
-          "state": "partial"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -5223,7 +5166,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail"
+          "state": "partial"
         },
         "rust": {
           "state": "unavailable"
@@ -5512,7 +5455,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+786a4db"
+                  "version": "0.0.1.dev1+d37548b"
                 }
               }
             }
@@ -5859,7 +5802,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "partial"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
