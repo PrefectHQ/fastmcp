@@ -639,6 +639,13 @@ class OAuth(OAuthClientProvider):
                     f"http://{self._callback_host}:{self.redirect_port}; "
                     "is the port already in use?"
                 ) from exc
+            # If the server stopped (e.g. it took a signal) before a callback
+            # arrived, nothing can set `result_ready` any more; stop waiting.
+            if not result_ready.is_set():
+                result.error = RuntimeError(
+                    "OAuth callback server stopped before the callback"
+                )
+                result_ready.set()
 
         # Run server until response is received with timeout logic
         async with anyio.create_task_group() as tg:
