@@ -136,12 +136,16 @@
         <p id="conformance-freshness" class="status-line" role="status"></p>
         <p id="conformance-notice" class="notice" hidden></p>
         <div id="conformance-summary" class="cf-summary"></div>
-        <div id="conformance-grid" class="cf-grid-host"></div>
-        <div id="conformance-legend" class="legend"></div>
-        <div id="conformance-detail" class="cf-detail" aria-live="polite"></div>
+        <p id="conformance-waiting" class="cf-dim" hidden></p>
+        <div class="cf-key">
+          <div id="conformance-legend" class="legend"></div>
+          <button id="conformance-all" type="button">show all names</button>
+        </div>
+        <div id="conformance-grid" class="cf-sections"></div>
+        <p class="cf-dim">Pick a square or a name to see the request, what was expected, and what each SDK returned.</p>
         <details>
-          <summary>every scenario by name</summary>
-          <div id="conformance-names" class="cf-table"></div>
+          <summary>every Python feature, and which SDKs match it</summary>
+          <div id="conformance-features" class="cf-sections"></div>
         </details>
         <details>
           <summary>which client works with which server</summary>
@@ -151,7 +155,6 @@
           <summary>machine-readable results</summary>
           <p class="status-line">
             <a id="conformance-data-inline" href="conformance.json">conformance.json</a>
-            · <a href="https://github.com/PrefectHQ/fastmcp/blob/main/conformance/RESULTS.md">RESULTS.md</a>
             · <a href="https://github.com/PrefectHQ/fastmcp/tree/main/conformance">how it runs</a>
             · <span id="conformance-coverage"></span>
           </p>
@@ -173,7 +176,7 @@
             <li>Release versions, dates and notes come from the software.release records and changelog documents on prefect.io. Lifetime downloads add fastmcp from PyPI and @prefecthq/fastmcp-ts from npm. fastmcp-slim and the other fastmcp packages are left out, because installing fastmcp downloads them too.</li>
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
-            <li>Conformance runs one small fixture server and client in every SDK in this repository, checks every client against every server, and grades what each saw against the same scenarios. Python is the reference. "spec" scenarios are required by the MCP specification; "fastmcp" ones are FastMCP's own behavior.</li>
+            <li>Conformance runs one small fixture server and client in every SDK in this repository. It checks each server on the raw messages it sends, and each client on whether it reports what the server sent. Python is the reference. Each scenario says whether the MCP specification requires it or it is FastMCP's own behavior.</li>
             <li>Security advisories are the ones published on GitHub, copied to records on prefect.io every two hours. Each counts in the month it was published, not when the flaw was reported or introduced.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
