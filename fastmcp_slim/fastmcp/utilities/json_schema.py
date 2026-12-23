@@ -513,7 +513,9 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         # Pydantic puts description, default, examples as siblings to $ref
         needs_merge = _needs_ref_merge(schema)
         if needs_merge:
-            dereferenced = _merge_ref_siblings(schema, dereferenced, schema)
+            dereferenced = _merge_ref_siblings(
+                schema, dereferenced, schema, is_root=True
+            )
             if not isinstance(dereferenced, dict):
                 return resolve_root_ref(schema)
 
@@ -549,6 +551,44 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         return resolve_root_ref(schema)
 
 
+def _combine_ref_target_and_siblings(
+    target: Any,
+    siblings: dict[str, Any],
+    ref: str,
+    *,
+    preserve_object_type: bool = False,
+) -> dict[str, Any]:
+    """Combine a resolved `$ref` target with its sibling keywords.
+
+    Pure annotation siblings (such as `description` or `default`) do not affect
+    validation and can be merged directly onto an object schema. Any assertion
+    or applicator sibling — or a boolean ref target — is combined conjunctively
+    via `allOf` so referenced assertions and keyword scopes are preserved.
+    """
+    if isinstance(target, dict) and siblings.keys() <= _ANNOTATION_KEYS:
+        return {**target, **siblings}
+    if not isinstance(target, dict | bool):
+        raise _CannotInline(f"Cannot merge siblings into non-schema ref target: {ref}")
+    combined = dict(siblings)
+    if "allOf" in combined:
+        existing = combined["allOf"]
+        if not isinstance(existing, list):
+            raise _CannotInline(
+                f"Cannot combine non-list allOf sibling with ref target: {ref}"
+            )
+        combined["allOf"] = [target, *existing]
+    else:
+        combined["allOf"] = [target]
+    if (
+        preserve_object_type
+        and isinstance(target, dict)
+        and target.get("type") == "object"
+        and "type" not in combined
+    ):
+        combined["type"] = "object"
+    return combined
+
+
 def _inline_sibling_refs(
     node: Any,
     schema: dict[str, Any],
@@ -561,26 +601,18 @@ def _inline_sibling_refs(
     unresolved `$ref` pointers after `$defs` is removed.
     """
     if isinstance(node, dict):
-        if "$ref" in node:
-            ref = node["$ref"]
-            if isinstance(ref, str) and ref.startswith("#"):
-                normalized_ref = _normalize_local_ref(ref)
-                if normalized_ref in visited:
-                    raise _CannotInline(f"Circular reference in sibling: {ref}")
-                target = _resolve_local_ref(schema, normalized_ref, normalize=True)
-                resolved = _inline_sibling_refs(
-                    target, schema, visited | {normalized_ref}
-                )
-                siblings = {k: v for k, v in node.items() if k not in ("$ref", "$defs")}
-                if siblings:
-                    if not isinstance(resolved, dict):
-                        raise _CannotInline(
-                            f"Cannot merge siblings into non-object ref target: {ref}"
-                        )
-                    merged = dict(resolved)
-                    merged.update(_inline_sibling_refs(siblings, schema, visited))
-                    return merged
-                return resolved
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#"):
+            normalized_ref = _normalize_local_ref(ref)
+            if normalized_ref in visited:
+                raise _CannotInline(f"Circular reference in sibling: {ref}")
+            target = _resolve_local_ref(schema, normalized_ref, normalize=True)
+            resolved = _inline_sibling_refs(target, schema, visited | {normalized_ref})
+            siblings = {k: v for k, v in node.items() if k not in ("$ref", "$defs")}
+            if siblings:
+                inlined_siblings = _inline_sibling_refs(siblings, schema, visited)
+                return _combine_ref_target_and_siblings(resolved, inlined_siblings, ref)
+            return resolved
         return {k: _inline_sibling_refs(v, schema, visited) for k, v in node.items()}
     if isinstance(node, list):
         return [_inline_sibling_refs(item, schema, visited) for item in node]
@@ -592,6 +624,8 @@ def _merge_ref_siblings(
     dereferenced: Any,
     schema: dict[str, Any],
     visited: set[str] | None = None,
+    *,
+    is_root: bool = False,
 ) -> Any:
     """Merge sibling keywords from original $ref nodes into dereferenced schema.
 
@@ -604,6 +638,7 @@ def _merge_ref_siblings(
         dereferenced: The schema after jsonref processing
         schema: The original root schema, for looking up referenced definitions
         visited: Set of references already being processed (prevents cycles)
+        is_root: Whether this node is the root schema (preserves root `type: object`)
 
     Returns:
         The dereferenced schema with sibling keywords restored
@@ -611,34 +646,39 @@ def _merge_ref_siblings(
     if visited is None:
         visited = set()
 
-    if isinstance(original, dict) and isinstance(dereferenced, dict):
-        # Check if original had a $ref
-        if "$ref" in original:
-            ref = original["$ref"]
+    if isinstance(original, dict) and isinstance(dereferenced, dict | bool):
+        # Check if original had a local $ref
+        ref = original.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#"):
             siblings = {k: v for k, v in original.items() if k not in ("$ref", "$defs")}
 
             # Process the definition jsonref inlined here for its nested siblings.
             # Normalize the pointer the same way jsonref does so we walk the
             # target jsonref actually selected, and prevent infinite recursion
             # on circular references.
-            if isinstance(ref, str) and ref.startswith("#"):
-                normalized_ref = _normalize_local_ref(ref)
-                if normalized_ref not in visited:
-                    dereferenced = _merge_ref_siblings(
-                        _resolve_local_ref(schema, normalized_ref, normalize=True),
-                        dereferenced,
-                        schema,
-                        visited | {normalized_ref},
-                    )
+            normalized_ref = _normalize_local_ref(ref)
+            if normalized_ref not in visited:
+                dereferenced = _merge_ref_siblings(
+                    _resolve_local_ref(schema, normalized_ref, normalize=True),
+                    dereferenced,
+                    schema,
+                    visited | {normalized_ref},
+                    is_root=is_root,
+                )
 
             if siblings:
                 # Merge local siblings (with any nested $refs resolved),
-                # which take precedence over the referenced definition.
-                merged = dict(dereferenced)
-                merged.update(_inline_sibling_refs(siblings, schema, visited))
-                return merged
+                # preserving conjunctive assertion semantics when needed.
+                inlined_siblings = _inline_sibling_refs(siblings, schema, visited)
+                return _combine_ref_target_and_siblings(
+                    dereferenced,
+                    inlined_siblings,
+                    ref,
+                    preserve_object_type=is_root,
+                )
             return dereferenced
 
+    if isinstance(original, dict) and isinstance(dereferenced, dict):
         # Recurse into nested structures
         result = {}
         for key, value in dereferenced.items():
@@ -778,6 +818,10 @@ _METADATA_KEYS = frozenset(
         "writeOnly",
     }
 )
+
+# Pure JSON Schema / OpenAPI annotation keywords that never affect validation
+# and can safely merge directly onto an inlined object `$ref` target.
+_ANNOTATION_KEYS = _METADATA_KEYS | {"default", "examples", "example", "$comment"}
 
 # Keywords whose values are literal user data, not sub-schemas. Skipping
 # recursion here prevents `default: {"title": "X"}` from losing the "title"

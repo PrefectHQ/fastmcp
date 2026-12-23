@@ -494,15 +494,14 @@ class TestDereferenceRefs:
 
         assert "$defs" not in result
         assert result["properties"]["item"] == {
-            "type": "object",
-            "properties": {"id": {"type": "string"}},
             "additionalProperties": {"type": "string", "enum": ["a", "b"]},
             "allOf": [
+                {"type": "object", "properties": {"id": {"type": "string"}}},
                 {
                     "type": "object",
                     "required": ["id"],
                     "description": "must have id",
-                }
+                },
             ],
         }
 
@@ -524,12 +523,13 @@ class TestDereferenceRefs:
 
         assert "$defs" not in result
         assert result["properties"]["root"] == {
-            "type": "object",
-            "properties": {"id": {"type": "string"}},
             "additionalProperties": {
                 "type": "object",
                 "properties": {"id": {"type": "string"}},
             },
+            "allOf": [
+                {"type": "object", "properties": {"id": {"type": "string"}}},
+            ],
         }
 
     def test_resolves_boolean_schema_ref_inside_sibling_keyword(self):
@@ -623,9 +623,9 @@ class TestDereferenceRefs:
 
         assert "$defs" not in result
         assert result["properties"]["item"] == {
-            "type": "object",
             "default": literal,
             "additionalProperties": {"type": "string"},
+            "allOf": [{"type": "object"}],
         }
 
     @pytest.mark.parametrize(
@@ -716,8 +716,8 @@ class TestDereferenceRefs:
 
         assert result["properties"]["via_alias"] == {"type": "integer"}
         assert result["properties"]["via_sibling"] == {
-            "type": "object",
             "additionalProperties": {"type": "integer"},
+            "allOf": [{"type": "object"}],
         }
         assert Draft202012Validator(result).is_valid(
             {"via_alias": 11, "via_sibling": {"k": 11}}
@@ -736,6 +736,120 @@ class TestDereferenceRefs:
         }
 
         assert dereference_refs(schema) == schema
+
+    @pytest.mark.parametrize(
+        ("defs_key", "pointer"),
+        [
+            pytest.param("definitions", "#/definitions/{}", id="definitions"),
+            pytest.param("$defs", "#/$defs/{}", id="defs"),
+        ],
+    )
+    def test_sibling_ref_preserves_conjunctive_minimum_constraints(
+        self, defs_key: str, pointer: str
+    ):
+        """A nested sibling minimum must combine conjunctively with the target's minimum."""
+        schema = {
+            defs_key: {
+                "Base": {"type": "object"},
+                "AtLeastTen": {"type": "integer", "minimum": 10},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": pointer.format("Base"),
+                    "additionalProperties": {
+                        "$ref": pointer.format("AtLeastTen"),
+                        "minimum": 0,
+                    },
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        if defs_key == "$defs":
+            assert "$defs" not in result
+        assert "$ref" not in str(result)
+        validator = Draft202012Validator(result)
+        assert not validator.is_valid({"item": {"k": 0}})
+        assert not validator.is_valid({"item": {"k": 9}})
+        assert validator.is_valid({"item": {"k": 10}})
+
+    @pytest.mark.parametrize(
+        ("defs_key", "pointer"),
+        [
+            pytest.param("definitions", "#/definitions/{}", id="definitions"),
+            pytest.param("$defs", "#/$defs/{}", id="defs"),
+        ],
+    )
+    def test_nested_wrapper_preserves_conjunctive_minimum_constraints(
+        self, defs_key: str, pointer: str
+    ):
+        """A wrapper definition with a weaker sibling minimum must not weaken the target."""
+        schema = {
+            defs_key: {
+                "AtLeastTen": {"type": "integer", "minimum": 10},
+                "Wrapper": {
+                    "$ref": pointer.format("AtLeastTen"),
+                    "minimum": 0,
+                },
+            },
+            "type": "object",
+            "properties": {"x": {"$ref": pointer.format("Wrapper")}},
+        }
+        result = dereference_refs(schema)
+
+        if defs_key == "$defs":
+            assert "$defs" not in result
+        assert "$ref" not in str(result)
+        validator = Draft202012Validator(result)
+        assert not validator.is_valid({"x": 0})
+        assert not validator.is_valid({"x": 9})
+        assert validator.is_valid({"x": 10})
+
+    def test_sibling_ref_preserves_applicator_keyword_scopes(self):
+        """Inlining sibling assertions preserves Draft 2020-12 additional/unevaluatedProperties scope."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object"},
+                "WithId": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                },
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "properties": {
+                        "strict_extra": {
+                            "$ref": "#/$defs/WithId",
+                            "additionalProperties": False,
+                        },
+                        "uneval_extra": {
+                            "$ref": "#/$defs/WithId",
+                            "unevaluatedProperties": False,
+                        },
+                    },
+                }
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert "$ref" not in str(result)
+        orig = Draft202012Validator(schema)
+        deref = Draft202012Validator(result)
+        for sample in [
+            {"item": {"strict_extra": {}, "uneval_extra": {"id": "a"}}},
+            {"item": {"strict_extra": {"id": "a"}, "uneval_extra": {"id": "a"}}},
+            {
+                "item": {
+                    "strict_extra": {},
+                    "uneval_extra": {"id": "a", "other": 1},
+                }
+            },
+        ]:
+            assert deref.is_valid(sample) == orig.is_valid(sample)
 
 
 class TestCompressSchema:

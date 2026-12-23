@@ -3,8 +3,11 @@
 from enum import Enum
 
 import pydantic
+import pytest
+from jsonschema import Draft202012Validator
 
 from fastmcp import Client, FastMCP
+from fastmcp.tools import Tool
 
 
 class Color(Enum):
@@ -173,3 +176,46 @@ class TestDereferenceRefsMiddleware:
         # original $ref and $defs rather than crashing the listing.
         anything = tools[0].input_schema
         assert anything["type"] == "object"
+
+    @pytest.mark.parametrize(
+        ("defs_key", "pointer"),
+        [
+            pytest.param("definitions", "#/definitions/{}", id="definitions"),
+            pytest.param("$defs", "#/$defs/{}", id="defs"),
+        ],
+    )
+    async def test_list_tools_preserves_conflicting_minimum_on_nested_sibling_ref(
+        self, defs_key: str, pointer: str
+    ):
+        """Default list_tools output must reject values violating a referenced minimum."""
+
+        class SchemaTool(Tool):
+            async def run(self, arguments):
+                return "ok"
+
+        schema = {
+            defs_key: {
+                "Base": {"type": "object"},
+                "AtLeastTen": {"type": "integer", "minimum": 10},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": pointer.format("Base"),
+                    "additionalProperties": {
+                        "$ref": pointer.format("AtLeastTen"),
+                        "minimum": 0,
+                    },
+                }
+            },
+        }
+        mcp = FastMCP("test")
+        mcp.add_tool(SchemaTool(name="check", parameters=schema))
+
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+
+        advertised = tools[0].input_schema
+        validator = Draft202012Validator(advertised)
+        assert not validator.is_valid({"item": {"k": 0}})
+        assert validator.is_valid({"item": {"k": 10}})
