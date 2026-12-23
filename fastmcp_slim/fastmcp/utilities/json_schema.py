@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import suppress
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urldefrag, urljoin
 
 
 def replace_refs(*args: Any, **kwargs: Any) -> Any:
@@ -61,15 +61,26 @@ class _CannotInline(Exception):
     """A schema's local references can't be inlined within the limits."""
 
 
+def _normalize_local_ref(ref: str) -> str:
+    """Normalize a local `$ref` the way `jsonref` parses its URI fragment."""
+    _, fragment = urldefrag(urljoin("", ref))
+    return f"#{fragment}"
+
+
 def _resolve_local_ref(
-    schema: dict[str, Any], ref: str, _hops: list[int] | None = None
+    schema: dict[str, Any],
+    ref: str,
+    _hops: list[int] | None = None,
+    *,
+    normalize: bool = False,
 ) -> Any:
     """Resolve a local `$ref` (`#...`) by walking its JSON pointer through *schema*.
 
-    This uses the same pointer syntax as `jsonref` but doesn't normalize the
-    reference as a URL, so it can pick a different target than `jsonref` for
-    unusual pointers. `dereference_refs` therefore measures the result
-    `jsonref` actually built as well.
+    By default this uses the same pointer syntax as `jsonref` without normalizing
+    the reference as a URL, so pre-checks can pick a different target than
+    `jsonref` for unusual pointers and `dereference_refs` measures what `jsonref`
+    actually built as well. Pass `normalize=True` to match `jsonref`'s URL
+    fragment normalization (for example stripping ASCII tabs and newlines).
 
     Like `jsonref`, a pointer that reaches a node that is itself a local
     `$ref` continues through that reference's target, so
@@ -79,6 +90,8 @@ def _resolve_local_ref(
     followed, so a root-level `$ref` doesn't redirect its own pointers.
     """
     hops = _hops if _hops is not None else [0]
+    if normalize:
+        ref = _normalize_local_ref(ref)
     fragment = ref[1:]
     parts = unquote(fragment.lstrip("/")).split("/") if fragment else []
     node: Any = schema
@@ -90,7 +103,7 @@ def _resolve_local_ref(
             hops[0] += 1
             if hops[0] > _MAX_ROOT_REF_HOPS:
                 raise _CannotInline(f"Too many references in pointer: {ref}")
-            node = _resolve_local_ref(schema, inner, hops)
+            node = _resolve_local_ref(schema, inner, hops, normalize=normalize)
         key: str | int = part.replace("~1", "/").replace("~0", "~")
         if isinstance(node, Sequence):
             with suppress(ValueError):
@@ -480,12 +493,6 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         # proxies=False returns plain dicts (not proxy objects)
         # lazy_load=False resolves immediately
         dereferenced = replace_refs(schema, proxies=False, lazy_load=False)
-
-        # Merge sibling keywords that were lost during dereferencing
-        # Pydantic puts description, default, examples as siblings to $ref
-        needs_merge = _needs_ref_merge(schema)
-        if needs_merge:
-            dereferenced = _merge_ref_siblings(schema, dereferenced, schema)
         # A boolean schema is valid JSON Schema (`true` accepts every
         # instance, `false` rejects every instance), so a root $ref can
         # resolve to a non-dict value. jsonref then replaces the whole
@@ -495,14 +502,28 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(dereferenced, dict):
             return resolve_root_ref(schema)
 
+        # jsonref can resolve some pointers to different targets than the
+        # check above (for example after URL-normalizing tabs/newlines), so
+        # measure what it built (shared containers, not yet copied) before
+        # sibling restoration or the discriminator pass walks the tree.
+        if not _within_inline_limits(dereferenced, follow_refs=False):
+            return resolve_root_ref(schema)
+
+        # Merge sibling keywords that were lost during dereferencing
+        # Pydantic puts description, default, examples as siblings to $ref
+        needs_merge = _needs_ref_merge(schema)
+        if needs_merge:
+            dereferenced = _merge_ref_siblings(schema, dereferenced, schema)
+            if not isinstance(dereferenced, dict):
+                return resolve_root_ref(schema)
+
         # Remove $defs since all references have been resolved
         if "$defs" in dereferenced:
             dereferenced = {k: v for k, v in dereferenced.items() if k != "$defs"}
 
-        # jsonref can resolve some pointers to different targets than the
-        # check above, so measure what it built (shared containers, not yet
-        # copied) before the discriminator pass copies the whole tree.
-        if not _within_inline_limits(dereferenced, follow_refs=False):
+        # Sibling inlining can expand additional refs that jsonref dropped, so
+        # re-measure the merged tree before the discriminator pass copies it.
+        if needs_merge and not _within_inline_limits(dereferenced, follow_refs=False):
             return resolve_root_ref(schema)
 
         # Strip `discriminator` keys — they contain `mapping` values that
@@ -543,10 +564,13 @@ def _inline_sibling_refs(
         if "$ref" in node:
             ref = node["$ref"]
             if isinstance(ref, str) and ref.startswith("#"):
-                if ref in visited:
+                normalized_ref = _normalize_local_ref(ref)
+                if normalized_ref in visited:
                     raise _CannotInline(f"Circular reference in sibling: {ref}")
-                target = _resolve_local_ref(schema, ref)
-                resolved = _inline_sibling_refs(target, schema, visited | {ref})
+                target = _resolve_local_ref(schema, normalized_ref, normalize=True)
+                resolved = _inline_sibling_refs(
+                    target, schema, visited | {normalized_ref}
+                )
                 siblings = {k: v for k, v in node.items() if k not in ("$ref", "$defs")}
                 if siblings:
                     if not isinstance(resolved, dict):
@@ -594,14 +618,18 @@ def _merge_ref_siblings(
             siblings = {k: v for k, v in original.items() if k not in ("$ref", "$defs")}
 
             # Process the definition jsonref inlined here for its nested siblings.
-            # Prevent infinite recursion on circular references.
-            if isinstance(ref, str) and ref.startswith("#") and ref not in visited:
-                dereferenced = _merge_ref_siblings(
-                    _resolve_local_ref(schema, ref),
-                    dereferenced,
-                    schema,
-                    visited | {ref},
-                )
+            # Normalize the pointer the same way jsonref does so we walk the
+            # target jsonref actually selected, and prevent infinite recursion
+            # on circular references.
+            if isinstance(ref, str) and ref.startswith("#"):
+                normalized_ref = _normalize_local_ref(ref)
+                if normalized_ref not in visited:
+                    dereferenced = _merge_ref_siblings(
+                        _resolve_local_ref(schema, normalized_ref, normalize=True),
+                        dereferenced,
+                        schema,
+                        visited | {normalized_ref},
+                    )
 
             if siblings:
                 # Merge local siblings (with any nested $refs resolved),

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from jsonref import replace_refs
+from jsonschema import Draft202012Validator
 
 from fastmcp.utilities.json_schema import (
     _prune_param,
@@ -626,6 +627,115 @@ class TestDereferenceRefs:
             "default": literal,
             "additionalProperties": {"type": "string"},
         }
+
+    @pytest.mark.parametrize(
+        ("defs_key", "pointer"),
+        [
+            pytest.param("definitions", "#/definitions/{}", id="definitions"),
+            pytest.param("$defs", "#/$defs/{}", id="defs"),
+        ],
+    )
+    def test_normalized_ref_does_not_import_constraints_from_raw_target(
+        self, defs_key: str, pointer: str
+    ):
+        """A ref with whitespace normalized by jsonref must not import constraints from the raw-named target."""
+        schema = {
+            defs_key: {
+                "B": {"type": "integer"},
+                "B\t": {"$ref": pointer.format("B"), "maximum": 10},
+            },
+            "type": "object",
+            "properties": {"x": {"$ref": pointer.format("B\t")}},
+        }
+        result = dereference_refs(schema)
+
+        assert result["properties"]["x"] == {"type": "integer"}
+        assert "maximum" not in result["properties"]["x"]
+        assert Draft202012Validator(result).is_valid({"x": 11})
+
+    def test_normalized_ref_restores_siblings_from_selected_target(self):
+        """Nested siblings are restored from the normalized target jsonref selected, not the raw key."""
+        schema = {
+            "definitions": {
+                "Leaf": {"type": "integer"},
+                "B": {
+                    "type": "object",
+                    "properties": {
+                        "count": {
+                            "$ref": "#/definitions/Leaf",
+                            "description": "from B",
+                        }
+                    },
+                },
+                "B\t": {
+                    "$ref": "#/definitions/Leaf",
+                    "maximum": 10,
+                },
+            },
+            "type": "object",
+            "properties": {"x": {"$ref": "#/definitions/B\t"}},
+        }
+        result = dereference_refs(schema)
+
+        assert result["properties"]["x"] == {
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer", "description": "from B"},
+            },
+        }
+
+    def test_normalized_ref_in_alias_and_sibling_does_not_import_raw_target(self):
+        """Intermediate alias hops and sibling $refs match jsonref's normalized target."""
+        schema = {
+            "definitions": {
+                "Base": {"type": "object"},
+                "B": {"type": "integer"},
+                "B\t": {"$ref": "#/definitions/B", "maximum": 10},
+                "Holder": {
+                    "type": "object",
+                    "properties": {"value": {"type": "integer"}},
+                },
+                "Holder\t": {
+                    "type": "object",
+                    "properties": {
+                        "value": {"$ref": "#/definitions/B", "maximum": 10},
+                    },
+                },
+                "Alias": {"$ref": "#/definitions/Holder\t"},
+            },
+            "type": "object",
+            "properties": {
+                "via_alias": {"$ref": "#/definitions/Alias/properties/value"},
+                "via_sibling": {
+                    "$ref": "#/definitions/Base",
+                    "additionalProperties": {"$ref": "#/definitions/B\t"},
+                },
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert result["properties"]["via_alias"] == {"type": "integer"}
+        assert result["properties"]["via_sibling"] == {
+            "type": "object",
+            "additionalProperties": {"type": "integer"},
+        }
+        assert Draft202012Validator(result).is_valid(
+            {"via_alias": 11, "via_sibling": {"k": 11}}
+        )
+
+    def test_large_dict_schema_with_tab_pointers_keeps_defs(self):
+        """A tab-normalized dict DAG that exceeds inline limits falls back before sibling merging."""
+        defs: dict[str, Any] = {"D0": {"type": "string"}}
+        for i in range(1, 15):
+            defs[f"D{i}"] = {"anyOf": [{"$ref": f"#/$defs/D\t{i - 1}"}] * 3}
+            defs[f"D\t{i - 1}"] = {"type": "string"}
+        schema = {
+            "type": "object",
+            "properties": {"x": {"$ref": "#/$defs/D14"}},
+            "$defs": defs,
+        }
+
+        assert dereference_refs(schema) == schema
 
 
 class TestCompressSchema:
