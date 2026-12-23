@@ -60,6 +60,8 @@ class Case:
     version: str = MODERN
     # Send it to the server that requires a token.
     auth: bool = False
+    # Only holds for a server on localhost, so `--url` skips it.
+    localhost: bool = False
     # False when no ordinary client would send this request.
     pairs: bool = True
     # Set on client cases: what the scripted server answers, by method, and

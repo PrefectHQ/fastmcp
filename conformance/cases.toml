@@ -613,6 +613,7 @@ spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transport
 method = "tools/list"
 headers = { origin = "https://evil.example" }
 lanes = ["http"]
+localhost = true
 expect = { status = 403 }
 
 # ---------------------------------------------------------------- auth

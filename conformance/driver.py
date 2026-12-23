@@ -475,6 +475,7 @@ def main() -> int:
                 if c.role == "server"
                 and not c.auth
                 and not c.ends_process
+                and not (remote and c.localhost)
                 and lane in c.lanes
             ]
             return key, run_server_lane(wire, lane, mine)
