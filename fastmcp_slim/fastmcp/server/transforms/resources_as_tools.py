@@ -31,9 +31,14 @@ from fastmcp.resources.base import InputRequiredResourceResult
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools.base import Tool
+from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.versions import VersionSpec, dedupe_with_versions
 
 _DEFAULT_ANNOTATIONS = ToolAnnotations(read_only_hint=True)
+
+logger = get_logger(__name__)
+
+_GENERATED_TOOL_NAMES = frozenset({"list_resources", "read_resource"})
 
 if TYPE_CHECKING:
     from fastmcp.server.providers.base import Provider
@@ -52,6 +57,13 @@ class ResourcesAsTools(Transform):
     This transform should be applied to a FastMCP server instance, not
     a raw Provider, because the generated tools need the server's
     middleware chain for auth and visibility filtering.
+
+    If a tool named `list_resources` or `read_resource` already exists, the
+    generated tool takes precedence: the existing tool is no longer
+    listed, and calls resolve to the generated tool (matched by name
+    alone; a requested version is ignored). A warning is logged when
+    this shadowing happens. Rename the existing tool to keep it
+    reachable.
 
     Example:
         ```python
@@ -72,14 +84,34 @@ class ResourcesAsTools(Transform):
                 " visibility. Pass your FastMCP server: ResourcesAsTools(mcp)"
             )
         self._provider = provider
+        self._warned_collisions: set[str] = set()
 
     def __repr__(self) -> str:
         return f"ResourcesAsTools({self._provider!r})"
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
-        """Add resource tools to the tool list."""
+        """Add resource tools to the tool list.
+
+        Existing tools whose names collide with the generated tools are
+        dropped so that listing agrees with `get_tool`, which resolves
+        those names to the generated tools.
+        """
+        kept: list[Tool] = []
+        for tool in tools:
+            if tool.name in _GENERATED_TOOL_NAMES:
+                if tool.name not in self._warned_collisions:
+                    self._warned_collisions.add(tool.name)
+                    logger.warning(
+                        "A tool named %r already exists and is shadowed by "
+                        "the generated ResourcesAsTools tool of the same name; "
+                        "the existing tool will not be listed or callable. "
+                        "Rename the existing tool to keep it reachable.",
+                        tool.name,
+                    )
+            else:
+                kept.append(tool)
         return [
-            *tools,
+            *kept,
             self._make_list_resources_tool(),
             self._make_read_resource_tool(),
         ]
