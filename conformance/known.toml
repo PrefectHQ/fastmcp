@@ -49,26 +49,6 @@ why = "Doesn't wrap lists as structured content."
 
 [[known]]
 in = "typescript"
-case = "tool-bad-arguments"
-why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
-
-[[known]]
-in = "typescript"
-case = "bad-choice"
-why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
-
-[[known]]
-in = "typescript"
-case = "bad-nested"
-why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
-
-[[known]]
-in = "typescript"
-case = "json-string-arguments"
-why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
-
-[[known]]
-in = "typescript"
 case = "tool-coercion"
 why = "Validates with the author's schema as written, and Zod doesn't convert strings."
 

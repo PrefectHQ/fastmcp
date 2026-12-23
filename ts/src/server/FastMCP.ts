@@ -41,7 +41,7 @@ import { runMiddlewareChain, LoggingMiddleware } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
-import { AUTO_STRUCTURED_OUTPUT, convertResult, toJsonSchema, validateInput, ToolResult } from './tool'
+import { AUTO_STRUCTURED_OUTPUT, convertResult, toJsonSchema, validateValue, ToolResult } from './tool'
 import { isInputRequiredResult } from './mrtr'
 import {
   attachResourceUiMeta,
@@ -953,7 +953,7 @@ export class FastMCP {
         const result = await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
             const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
-              ? await validateInput(resolvedTool.config.input, rawArgs, true)
+              ? await validateValue(resolvedTool.config.input, rawArgs)
               : rawArgs
 
             let executePromise: Promise<unknown> = Promise.resolve(resolvedTool.handler(args))
@@ -978,7 +978,7 @@ export class FastMCP {
               !resolvedTool.delegatesValidation &&
               !isInputRequiredResult(resultValue)
             ) {
-              resultValue = await validateInput(resolvedTool.config.output, resultValue)
+              resultValue = await validateValue(resolvedTool.config.output, resultValue)
             }
             const callResult = convertResult(resultValue, opts?.stateless, this._logger, declaredOutput)
             automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
@@ -1717,7 +1717,7 @@ export class FastMCP {
       const result = await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
           const args = tool.config.input && !tool.delegatesValidation
-            ? await validateInput(tool.config.input, rawArgs, true)
+            ? await validateValue(tool.config.input, rawArgs)
             : rawArgs
 
           let executePromise: Promise<unknown> = Promise.resolve(tool.handler(args))
@@ -1741,7 +1741,7 @@ export class FastMCP {
             !tool.delegatesValidation &&
             !isInputRequiredResult(resultValue)
           ) {
-            resultValue = await validateInput(tool.config.output, resultValue)
+            resultValue = await validateValue(tool.config.output, resultValue)
           }
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
