@@ -1,4 +1,4 @@
-"""Multipart string arrays arrive as repeated form fields."""
+"""Multipart scalar arrays arrive as repeated form fields."""
 
 import io
 from email.parser import BytesParser
@@ -106,7 +106,217 @@ async def test_multipart_string_array_defaults(
     }
 
 
-def test_only_empty_array_preserves_multipart_content_type() -> None:
+def _parse_multipart_parts(request: httpx2.Request) -> list[tuple[str, str, str]]:
+    """Parse a multipart request into (name, content_type, decoded_text) tuples."""
+    message = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode()
+        + request.read()
+    )
+    assert message.get_content_type() == "multipart/form-data"
+    result: list[tuple[str, str, str]] = []
+    for part in message.iter_parts():
+        name = str(part.get_param("name", header="content-disposition"))
+        payload = part.get_payload(decode=True)
+        assert isinstance(payload, bytes)
+        result.append((name, part.get_content_type(), payload.decode()))
+    return result
+
+
+@pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize(
+    "item_type,values,expected_repeated",
+    [
+        ("integer", [1, 2], ["1", "2"]),
+        ("integer", [0, -5], ["0", "-5"]),
+        ("integer", [], []),
+        ("number", [1.5, 2.5], ["1.5", "2.5"]),
+        ("boolean", [True, False], ["true", "false"]),
+        ("boolean", [], []),
+    ],
+)
+@pytest.mark.parametrize(
+    "encoding,repeat",
+    [
+        (None, True),
+        ({}, True),
+        ({"explode": True}, True),
+        ({"style": "form"}, True),
+        ({"contentType": "text/plain"}, True),
+        (
+            {
+                "style": "form",
+                "explode": True,
+                "contentType": "text/plain",
+                "allowReserved": False,
+                "headers": {},
+            },
+            True,
+        ),
+        ({"explode": False}, False),
+        ({"contentType": "application/json"}, False),
+        ({"contentType": "text/plain; charset=iso-8859-1"}, False),
+        ({"headers": {"X-Part": {"schema": {"type": "string"}}}}, False),
+    ],
+)
+async def test_multipart_scalar_array_defaults(
+    openapi_version: str,
+    item_type: str,
+    values: list[Any],
+    expected_repeated: list[str],
+    encoding: dict[str, Any] | None,
+    repeat: bool,
+) -> None:
+    captured: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(200, json={})
+
+    media: dict[str, Any] = {
+        "schema": {
+            "type": "object",
+            "properties": {
+                "items": {"type": "array", "items": {"type": item_type}},
+            },
+            "required": ["items"],
+        }
+    }
+    if encoding is not None:
+        media["encoding"] = {"items": encoding}
+    spec = {
+        "openapi": openapi_version,
+        "info": {"title": "Multipart Scalars", "version": "1"},
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "submit",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"multipart/form-data": media},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {"schema": {"type": "object"}}
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    }
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            await client.call_tool("submit", {"items": values})
+
+    assert len(captured) == 1
+    parts = _parse_multipart_parts(captured[0])
+    expected_values = expected_repeated if values and repeat else [str(values)]
+    assert parts == [("items", "text/plain", text) for text in expected_values]
+
+
+async def test_multipart_multiple_typed_and_mixed_scalar_arrays() -> None:
+    captured: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(200, json={})
+
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Multipart Multi", "version": "1"},
+        "components": {"schemas": {"ItemId": {"type": "integer"}}},
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "submit",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ids": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/ItemId"
+                                            },
+                                        },
+                                        "weights": {
+                                            "type": "array",
+                                            "items": {"type": "number"},
+                                        },
+                                        "flags": {
+                                            "type": "array",
+                                            "items": {"type": "boolean"},
+                                        },
+                                        "mixed": {
+                                            "type": "array",
+                                            "items": {
+                                                "anyOf": [
+                                                    {"type": "string"},
+                                                    {"type": "integer"},
+                                                    {"type": "boolean"},
+                                                ]
+                                            },
+                                        },
+                                    },
+                                    "required": ["ids", "weights", "flags", "mixed"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {"schema": {"type": "object"}}
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    }
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            await client.call_tool(
+                "submit",
+                {
+                    "ids": [1, 2],
+                    "weights": [1.5, 2.5],
+                    "flags": [True, False],
+                    "mixed": ["a", 2, True, 0, False],
+                },
+            )
+
+    assert len(captured) == 1
+    parts = _parse_multipart_parts(captured[0])
+    assert parts == [
+        ("ids", "text/plain", "1"),
+        ("ids", "text/plain", "2"),
+        ("weights", "text/plain", "1.5"),
+        ("weights", "text/plain", "2.5"),
+        ("flags", "text/plain", "true"),
+        ("flags", "text/plain", "false"),
+        ("mixed", "text/plain", "a"),
+        ("mixed", "text/plain", "2"),
+        ("mixed", "text/plain", "true"),
+        ("mixed", "text/plain", "0"),
+        ("mixed", "text/plain", "false"),
+    ]
+
+
+@pytest.mark.parametrize("item_type", ["string", "integer", "number", "boolean"])
+def test_only_empty_array_preserves_multipart_content_type(item_type: str) -> None:
     route = HTTPRoute(
         path="/items",
         method="POST",
@@ -115,7 +325,7 @@ def test_only_empty_array_preserves_multipart_content_type() -> None:
                 "multipart/form-data": {
                     "type": "object",
                     "properties": {
-                        "tags": {"type": "array", "items": {"type": "string"}}
+                        "tags": {"type": "array", "items": {"type": item_type}}
                     },
                 }
             }
@@ -137,7 +347,7 @@ def test_only_empty_array_preserves_multipart_content_type() -> None:
 
 @pytest.mark.parametrize(
     "kind",
-    ["tuple", "bytes", "stream", "object", "nested", "integers", "mixed", "boolean"],
+    ["tuple", "bytes", "stream", "object", "nested", "null_item", "boolean"],
 )
 def test_multipart_arrays_preserve_other_parts(kind: str) -> None:
     values = {
@@ -146,8 +356,7 @@ def test_multipart_arrays_preserve_other_parts(kind: str) -> None:
         "stream": io.BytesIO(b"payload"),
         "object": {"name": "alice"},
         "nested": [["a"]],
-        "integers": [1, 2],
-        "mixed": ["a", 2],
+        "null_item": [1, None],
         "boolean": True,
     }
     route = HTTPRoute(

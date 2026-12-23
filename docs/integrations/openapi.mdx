@@ -555,15 +555,15 @@ Cookie: prefs=theme,dark
 
 ### Multipart Request Bodies
 
-For `multipart/form-data`, non-empty string arrays use one form field per element. Calling a tool with `{"tags": ["a", "b"]}` sends two `tags` fields, so a backend reading repeated fields receives `["a", "b"]`.
+For `multipart/form-data`, non-empty scalar arrays (strings, integers, numbers, and booleans) use one form field per element, with booleans serialized as `true`/`false`. Calling a tool with `{"tags": ["a", "b"], "ids": [1, 2], "flags": [True, False]}` sends repeated fields (`tags=a`, `tags=b`, `ids=1`, `ids=2`, `flags=true`, `flags=false`), so a backend reading repeated fields receives the individual elements.
 
 This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.
 
 Object properties are sent as a JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. Non-empty arrays of objects use one same-named JSON part per object. The property's schema decides this, so an empty array for an array-of-objects property is sent as the single JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
 
-Other arrays are sent as a single field holding the list's Python string representation. That covers other empty arrays (sent as `[]`), non-string arrays, and string arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
+Other arrays are sent as a single field holding the list's Python string representation. That covers other empty arrays (sent as `[]`), nested or non-scalar arrays, and scalar arrays whose property declares a custom encoding such as `explode: false`, a JSON part, or a charset override.
 
-If a backend depended on Python list strings for non-empty string arrays, adapt it to read repeated fields.
+If a backend depended on Python list strings for non-empty scalar arrays, adapt it to read repeated fields.
 
 ### JSON Request Bodies
 

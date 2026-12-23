@@ -609,10 +609,14 @@ class RequestDirector:
                     if (
                         isinstance(v, list)
                         and v
-                        and all(isinstance(item, str) for item in v)
+                        and all(
+                            isinstance(item, str | int | float | bool) for item in v
+                        )
                         and _uses_default_multipart_encoding(encoding.get(k, {}))
                     ):
-                        files.extend((k, (None, item)) for item in v)
+                        files.extend(
+                            (k, (None, _query_scalar_to_str(item))) for item in v
+                        )
                     elif isinstance(v, tuple):
                         files.append((k, v))
                     elif isinstance(v, bytes | io.IOBase):
