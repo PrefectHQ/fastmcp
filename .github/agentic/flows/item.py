@@ -65,7 +65,7 @@ from flows.github import (
     review_client,
     route_intake,
 )
-from flows.memory import work_claims
+from flows.memory import WorkClaims, work_claims
 from flows.plans import (
     REPAIR_PREFIX,
     Assessment,
@@ -263,6 +263,24 @@ def prepare(item: dict, settings: dict) -> dict:
             "held_by": held_by,
         }
         return finished(number, "decisions", policy_outcome(number, route), None)
+    try:
+        return routed(number, requested, branch, item, settings, claims)
+    except Exception:
+        # A claim left behind turns the intake retries into "another agent holds
+        # a live claim" records until it expires.
+        claims.release(number, "operational")
+        raise
+
+
+def routed(
+    number: int,
+    requested: Item,
+    branch: str,
+    item: dict,
+    settings: dict,
+    claims: WorkClaims,
+) -> dict:
+    """Prepare's work once this run holds the issue's claim."""
     github = _github()
     evidence = gather.collect(github.request, number, branch)
     route = route_intake(evidence)
