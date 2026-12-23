@@ -68,7 +68,7 @@ function color(key) {
 function selectedDaily() {
   return days === "all" ? data.daily : data.daily.slice(-days);
 }
-function chartFrame(id, label, height = 250) {
+function chartFrame(id, label, height = 250, marginRight = 12) {
   const host = $(id);
   host.replaceChildren();
   const width = Math.max(280, host.clientWidth);
@@ -85,7 +85,7 @@ function chartFrame(id, label, height = 250) {
     width,
     height,
     left: 42,
-    right: width - 12,
+    right: width - marginRight,
     top: 16,
     bottom: height - 30,
   };
@@ -168,6 +168,7 @@ function backlog() {
     "backlog-chart",
     "Open issues and pull requests over time. Use left and right arrow keys to inspect snapshots.",
     270,
+    64,
   );
   const max = Math.max(
     10,
@@ -216,6 +217,26 @@ function backlog() {
       );
     }
   }
+  // each line is named where it ends, nudged apart when the two are close
+  const ends = [
+    ["issues", y(rows.at(-1).issues.open), "var(--issue)"],
+    ["PRs", y(rows.at(-1).prs.open), "var(--pr)"],
+  ].sort((a, b) => a[1] - b[1]);
+  const nudge = Math.max(0, 16 - (ends[1][1] - ends[0][1])) / 2;
+  ends.forEach(([name, at, fill], i) =>
+    graph.append(
+      svg(
+        "text",
+        {
+          x: right + 10,
+          y: at + 4 + (i ? nudge : -nudge),
+          class: "series-label",
+          style: `fill: ${fill}`,
+        },
+        name,
+      ),
+    ),
+  );
   const tickCount = width < 500 ? 3 : 5;
   const ticks = Array.from({ length: tickCount }, (_, i) => ({
     at: new Date(start + ((end - start) * i) / (tickCount - 1)).toISOString(),
@@ -274,16 +295,6 @@ function backlog() {
     });
   }
   $("backlog-legend").replaceChildren();
-  for (const [label, colorVar] of [
-    ["issues", "--issue"],
-    ["pull requests", "--pr"],
-  ]) {
-    const item = node("span"),
-      chip = node("span", null, "key");
-    chip.style.background = `var(${colorVar})`;
-    item.append(chip, label);
-    $("backlog-legend").append(item);
-  }
   if (rows.some((row) => row.source !== "live")) {
     const item = node("span");
     item.append(node("span", null, "key line"), "rebuilt from history");

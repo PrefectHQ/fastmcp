@@ -8,6 +8,8 @@
       content="FastMCP's public status: the latest release, open issues and pull requests over time, downloads, daily activity, PRs waiting on review, property-based test coverage, how each FastMCP SDK conforms and published security advisories."
     />
     <title>FastMCP / status</title>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&display=swap" />
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js" defer></script>
@@ -136,7 +138,6 @@
         <p id="conformance-freshness" class="status-line" role="status"></p>
         <p id="conformance-notice" class="notice" hidden></p>
         <div id="conformance-summary" class="cf-summary"></div>
-        <p id="conformance-waiting" class="cf-dim" hidden></p>
         <div class="cf-key">
           <div id="conformance-legend" class="legend"></div>
           <button id="conformance-all" type="button">show all names</button>
@@ -180,22 +181,22 @@
             <li>Security advisories are the ones published on GitHub, copied to records on prefect.io every two hours. Each counts in the month it was published, not when the flaw was reported or introduced.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
+          <p class="raw-files">
+            <a id="data-link" href="backlog.json">backlog.json</a>
+            <a id="triage-data" href="triage.json">triage.json</a>
+            <a id="downloads-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/downloads.json">downloads.json</a>
+            <a id="lifetime-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/stats.json">stats.json</a>
+            <a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a>
+            <a id="conformance-data" href="conformance.json">conformance.json</a>
+            <a href="https://pdsls.dev/at://did:plc:lw3xovv4fu42jcxe4vt7glsg">release records</a>
+            <button id="export">open counts as CSV</button>
+          </p>
         </details>
       </section>
 
       <footer>
-        <a id="data-link" href="backlog.json">backlog.json</a
-        ><a id="lifetime-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/stats.json">stats.json</a
-        ><a id="downloads-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/downloads.json">downloads.json</a
-        ><a href="https://pdsls.dev/at://did:plc:lw3xovv4fu42jcxe4vt7glsg">records</a
-        ><a id="triage-data" href="triage.json">triage.json</a
-        ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
-        ><a id="conformance-data" href="conformance.json">conformance.json</a
-        ><button id="export">counts as CSV</button
-        ><a href="operations.html">automation health</a
-        ><a href="https://github.com/PrefectHQ/fastmcp/tree/main/status-site"
-          >source</a
-        >
+        <a href="https://github.com/PrefectHQ/fastmcp/tree/main/status-site">source</a>
+        <a href="operations.html">automation health</a>
       </footer>
     </main>
   </body>
