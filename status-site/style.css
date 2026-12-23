@@ -548,7 +548,9 @@ footer button {
   font-size: 12px;
 }
 .cf-grid-host {
-  overflow-x: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 28px;
 }
 .cf-grid {
   display: grid;
@@ -556,6 +558,7 @@ footer button {
   align-items: center;
 }
 .cf-group {
+  grid-column: 1 / -1;
   font-size: 11px;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
@@ -569,13 +572,6 @@ footer button {
   font-size: 12px;
   color: var(--text);
   white-space: nowrap;
-}
-.cf-count {
-  font-size: 11px;
-  color: var(--muted);
-  padding-left: 8px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 .cf-cell {
   width: var(--cf-cell, 14px);

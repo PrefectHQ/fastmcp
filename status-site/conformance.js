@@ -22,7 +22,7 @@
     pass: { glyph: "✓", label: "passes" },
     partial: { glyph: "◐", label: "partly passes" },
     fail: { glyph: "✗", label: "fails" },
-    excluded: { glyph: "", label: "left out on purpose" },
+    excluded: { glyph: "", label: "doesn’t have it yet" },
     unchecked: { glyph: "", label: "no scenario yet" },
     unavailable: { glyph: "", label: "not run" },
   };
@@ -140,45 +140,28 @@
     }
   }
 
-  // One row per SDK, one cell per scenario, basics then errors and edge cases.
+  // One block per group: a row per SDK and a cell per scenario. Blocks sit side
+  // by side and wrap, so more scenarios make the section taller, never wider.
   function drawGrid() {
     const host = el("conformance-grid");
     const gs = groups();
-    const total = report.scenarios.length;
     const width = host.clientWidth || 800;
-    const labelWidth = narrow() ? 30 : 96;
-    const countWidth = narrow() ? 44 : 56;
-    const gaps = 8 * (gs.length - 1) + 2 * (total + gs.length + 1);
+    const labelWidth = narrow() ? 30 : 84;
+    const longest = Math.max(...gs.map((g) => g.items.length));
     const size = Math.max(
-      10,
-      Math.min(30, Math.floor((width - labelWidth - countWidth - gaps) / total)),
+      8,
+      Math.min(20, Math.floor((width - labelWidth) / longest) - 2),
     );
-    const grid = make("div", null, "cf-grid");
-    grid.style.setProperty("--cf-cell", `${size}px`);
-    const template = [`${labelWidth}px`];
-    gs.forEach((g, i) => {
-      if (i) template.push("8px");
-      template.push(`repeat(${g.items.length}, ${size}px)`);
-    });
-    template.push(`${countWidth}px`);
-    grid.style.gridTemplateColumns = template.join(" ");
-    if (size < 16) grid.classList.add("cf-tiny");
-
-    grid.append(make("span"));
-    gs.forEach((g, i) => {
-      if (i) grid.append(make("span"));
-      const head = make("span", g.label, "cf-group");
-      head.style.gridColumn = `span ${g.items.length}`;
-      grid.append(head);
-    });
-    grid.append(make("span"));
-
-    for (const impl of rows()) {
-      const label = make("span", sdkLabel(impl), "cf-sdk");
-      label.title = impl.name;
-      grid.append(label);
-      gs.forEach((g, i) => {
-        if (i) grid.append(make("span"));
+    const blocks = gs.map((g) => {
+      const grid = make("div", null, "cf-grid");
+      grid.style.setProperty("--cf-cell", `${size}px`);
+      grid.style.gridTemplateColumns = `${labelWidth}px repeat(${g.items.length}, ${size}px)`;
+      if (size < 16) grid.classList.add("cf-tiny");
+      grid.append(make("span", g.label, "cf-group"));
+      for (const impl of rows()) {
+        const label = make("span", sdkLabel(impl), "cf-sdk");
+        label.title = impl.name;
+        grid.append(label);
         for (const s of g.items) {
           const node = cell(
             s.results[impl.key],
@@ -189,11 +172,10 @@
             node.classList.add(selected.key === impl.key ? "cf-sel" : "cf-col");
           grid.append(node);
         }
-      });
-      const [passed, all] = counts(impl.key);
-      grid.append(make("span", `${passed}/${all}`, "cf-count"));
-    }
-    host.replaceChildren(grid);
+      }
+      return grid;
+    });
+    host.replaceChildren(...blocks);
   }
 
   // The same cells, one row per scenario with its name, for reading by name.
@@ -282,7 +264,7 @@
   function legend() {
     const host = el("conformance-legend");
     host.replaceChildren();
-    for (const key of ["pass", "fail", "excluded", "unchecked"]) {
+    for (const key of ["pass", "partial", "fail", "excluded"]) {
       const item = make("span");
       item.append(cell({ state: key }), STATES[key].label);
       host.append(item);
@@ -322,7 +304,7 @@
         s.kind === "spec" ? "required by the MCP spec" : "FastMCP behavior",
         "cf-tag",
       ),
-      ` · checks each ${s.role} with the ${report.reference} ${s.role === "server" ? "client" : "server"}`,
+      ` · checks each ${s.role}`,
     );
     if (s.spec) {
       const link = make("a", "spec section");

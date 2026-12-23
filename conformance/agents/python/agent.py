@@ -1,7 +1,7 @@
 """The Python side of the cross-language conformance suite.
 
 `serve` runs the fixture server and `drive` runs FastMCP's client. The contract
-both follow is in conformance/README.md.
+both follow is in conformance/docs/agent.md.
 """
 
 import argparse
@@ -65,9 +65,7 @@ ALERTS = [
 
 
 def build_server(auth: bool = False) -> FastMCP:
-    verifier = StaticTokenVerifier(
-        {"good": {"client_id": "conformance", "scopes": []}}
-    )
+    verifier = StaticTokenVerifier({"good": {"client_id": "conformance", "scopes": []}})
     mcp = FastMCP(
         "conformance-fixture",
         instructions="Call echo first.",
@@ -140,7 +138,9 @@ def build_server(auth: bool = False) -> FastMCP:
                 mcp_types.EmbeddedResource(
                     type="resource",
                     resource=mcp_types.TextResourceContents(
-                        uri="fixture://files/a.txt", mime_type="text/plain", text="a.txt"
+                        uri="fixture://files/a.txt",
+                        mime_type="text/plain",
+                        text="a.txt",
                     ),
                 ),
             ]
@@ -293,9 +293,9 @@ def build_server(auth: bool = False) -> FastMCP:
         argument: mcp_types.CompletionArgument,
         context: mcp_types.CompletionContext | None,
     ) -> list[str]:
-        if (
-            isinstance(ref, mcp_types.PromptReference)
-            and (ref.name, argument.name) == ("review", "language")
+        if isinstance(ref, mcp_types.PromptReference) and (ref.name, argument.name) == (
+            "review",
+            "language",
         ):
             return [name for name in LANGUAGES if name.startswith(argument.value)]
         return []

@@ -10,7 +10,7 @@ why = "Answers with an isError result. Kept on purpose to match version 1 of the
 [[known]]
 in = "python"
 case = "tool-disabled"
-why = "Same answer as tool-unknown."
+why = "Answers with an isError result. Kept on purpose to match version 1 of the Python MCP SDK."
 
 [[known]]
 in = "python"
@@ -50,17 +50,17 @@ why = "Answers with a JSON-RPC error, which most clients don't show the model. h
 [[known]]
 in = "typescript"
 case = "bad-choice"
-why = "Same as tool-bad-arguments."
+why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
 
 [[known]]
 in = "typescript"
 case = "bad-nested"
-why = "Same as tool-bad-arguments."
+why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
 
 [[known]]
 in = "typescript"
 case = "json-string-arguments"
-why = "Same as tool-bad-arguments."
+why = "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471"
 
 [[known]]
 in = "typescript"

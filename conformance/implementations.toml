@@ -1,7 +1,7 @@
 # Every FastMCP implementation the driver knows about. `agent` is the command
 # that starts the implementation's agent, run from the repository root. It
-# follows the contract in README.md. Name a built program or an interpreter, not
-# a tool that builds or resolves first, because each run starts it six times.
+# follows the contract in docs/agent.md. Name a built program or an interpreter, not
+# a tool that builds or resolves first, because each run starts it several times.
 #
 # An implementation with available = false is listed so the tables show where
 # it will go, and the driver skips it. Turn it on once its code and agent are

@@ -2,7 +2,7 @@
  * The TypeScript side of the cross-language conformance suite.
  *
  * `serve` runs the fixture server and `drive` runs FastMCP's client. The
- * contract both follow is in conformance/README.md.
+ * contract both follow is in conformance/docs/agent.md.
  */
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
