@@ -85,6 +85,26 @@ def _backfill_boolean_defaults(
     return data
 
 
+def _drop_blank_optionals(
+    model: type[pydantic.BaseModel],
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    """Remove empty strings submitted for fields that default to ``None``.
+
+    An input the user leaves blank is submitted as ``""``. For an optional
+    field that means "no value", and types such as ``int | None`` reject it.
+    """
+    return {
+        name: value
+        for name, value in data.items()
+        if not (
+            value == ""
+            and name in model.model_fields
+            and model.model_fields[name].default is None
+        )
+    }
+
+
 class FormInput(FastMCPApp):
     """A Provider that collects structured input via a Pydantic model.
 
@@ -152,6 +172,7 @@ class FormInput(FastMCPApp):
             """Validate and process form submission."""
             if data is None:
                 data = {}
+            data = _drop_blank_optionals(model, data)
             data = _backfill_boolean_defaults(model, data)
             validated = model.model_validate(data)
             if provider._on_submit is not None:
@@ -208,12 +229,12 @@ class FormInput(FastMCPApp):
 
                     from_model_kwargs: dict[str, Any] = {
                         "submit_label": _submit,
-                        "on_submit": [
-                            CallTool(
-                                "submit_form",
-                                on_success=on_success_actions,
-                            ),
-                        ],
+                        # Not a list: from_model only fills in the form's
+                        # field values as arguments for a single CallTool.
+                        "on_submit": CallTool(
+                            "submit_form",
+                            on_success=on_success_actions,
+                        ),
                     }
                     if default and _FORM_SUPPORTS_DEFAULTS:
                         from_model_kwargs["defaults"] = default
