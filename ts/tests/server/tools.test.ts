@@ -376,9 +376,8 @@ describeEachEra('Server — Tools', (combo) => {
 
       const { client, close } = await setup(combo, mcp)
       try {
-        await expect(
-          client.callTool({ name: 'typed', arguments: { x: 'not-a-number' } }),
-        ).rejects.toThrow()
+        const result = await client.callTool({ name: 'typed', arguments: { x: 'not-a-number' } })
+        expect(result.isError).toBe(true)
         expect(handlerSpy).not.toHaveBeenCalled()
       } finally {
         await close()
@@ -392,27 +391,34 @@ describeEachEra('Server — Tools', (combo) => {
 
       const { client, close } = await setup(combo, mcp)
       try {
-        await expect(
-          client.callTool({ name: 'greet', arguments: {} }),
-        ).rejects.toThrow()
+        const result = await client.callTool({ name: 'greet', arguments: {} })
+        expect(result.isError).toBe(true)
         expect(handlerSpy).not.toHaveBeenCalled()
       } finally {
         await close()
       }
     })
 
-    it('invalid arguments produce an InvalidParams protocol error, not an isError tool result', async () => {
+    it('invalid arguments produce an isError result that names every bad field', async () => {
       const mcp = new FastMCP({ name: 'test' })
-      mcp.tool({ name: 'typed', description: 'test tool', input: z.object({ x: z.string() }) }, ({ x }) => x)
+      const filter = z.object({ field: z.string(), value: z.string() })
+      mcp.tool(
+        { name: 'search', description: 'test tool', input: z.object({ limit: z.number().max(5), filters: z.array(filter) }) },
+        () => 'ok',
+      )
+      const parent = new FastMCP({ name: 'parent' })
+      parent.mount(mcp, 'child')
 
-      const { client, close } = await setup(combo, mcp)
-      try {
-        const err = await client.callTool({ name: 'typed', arguments: { x: 42 } }).catch((e: unknown) => e)
-        expect(err).toBeInstanceOf(ProtocolError)
-        expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
-        expect((err as ProtocolError).message).toMatch(/Validation failed/)
-      } finally {
-        await close()
+      for (const [server, name] of [[mcp, 'search'], [parent, 'child_search']] as const) {
+        const { client, close } = await setup(combo, server)
+        try {
+          const result = await client.callTool({ name, arguments: { limit: 6, filters: [{ field: 'author' }] } })
+          expect(result.isError).toBe(true)
+          const [block] = result.content as { text: string }[]
+          expect(block.text).toMatch(/^Validation failed: limit: .*<=5; filters\[0\]\.value: .*string/)
+        } finally {
+          await close()
+        }
       }
     })
 
