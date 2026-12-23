@@ -1,6 +1,7 @@
 """Tests for PromptsAsTools transform."""
 
 import json
+import logging
 
 import pytest
 
@@ -233,3 +234,44 @@ class TestPromptsAsToolsRepr:
         mcp = FastMCP("Test")
         transform = PromptsAsTools(mcp)
         assert "PromptsAsTools" in repr(transform)
+
+
+class TestPromptsAsToolsNameCollision:
+    """A real tool colliding with a generated name is shadowed consistently."""
+
+    async def test_colliding_tool_listed_as_synthetic_and_called_as_synthetic(
+        self, caplog
+    ):
+        """tools/list and tools/call agree when a real list_prompts exists."""
+        mcp = FastMCP("Test")
+
+        @mcp.tool
+        def list_prompts(prefix: str) -> str:
+            """REAL tool: list prompts matching prefix."""
+            return f"real:{prefix}"
+
+        @mcp.prompt
+        def greeting(name: str) -> str:
+            return f"Hello {name}"
+
+        mcp.add_transform(PromptsAsTools(mcp))
+
+        with caplog.at_level(
+            logging.WARNING, logger="fastmcp.server.transforms.prompts_as_tools"
+        ):
+            async with Client(mcp) as client:
+                tools = await client.list_tools()
+                listed = [t for t in tools if t.name == "list_prompts"]
+                assert len(listed) == 1
+                # Listed schema is the synthetic one: no required `prefix`.
+                assert "prefix" not in listed[0].input_schema.get("properties", {})
+                assert "REAL tool" not in (listed[0].description or "")
+
+                result = await client.call_tool("list_prompts", {})
+                prompts = json.loads(result.data)
+                assert [p["name"] for p in prompts] == ["greeting"]
+
+        assert any(
+            "list_prompts" in record.message and record.levelno == logging.WARNING
+            for record in caplog.records
+        )
