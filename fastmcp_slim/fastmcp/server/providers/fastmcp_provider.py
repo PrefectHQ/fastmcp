@@ -60,7 +60,7 @@ class FastMCPProviderTool(Tool):
     @classmethod
     def wrap(cls, server: Any, tool: Tool) -> FastMCPProviderTool:
         """Wrap a Tool to delegate execution to the server's middleware."""
-        return cls(
+        wrapped = cls(
             server=server,
             original_name=tool.name,
             name=tool.name,
@@ -76,6 +76,8 @@ class FastMCPProviderTool(Tool):
             title=tool.title,
             icons=tool.icons,
         )
+        wrapped._provider_path = tool._provider_path
+        return wrapped
 
     async def _run(self, arguments: dict[str, Any]) -> ToolResult:
         """Delegate to the child server's call_tool().
@@ -167,6 +169,7 @@ class FastMCPProviderResource(Resource):
             title=resource.title,
             icons=resource.icons,
         )
+        wrapped._provider_path = resource._provider_path
         # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
         # namespace can't reverse. Put the listed string back for that form only.
         listed = urlsplit(uri)
@@ -220,7 +223,7 @@ class FastMCPProviderPrompt(Prompt):
     @classmethod
     def wrap(cls, server: Any, prompt: Prompt) -> FastMCPProviderPrompt:
         """Wrap a Prompt to delegate rendering to the server's middleware."""
-        return cls(
+        wrapped = cls(
             server=server,
             original_name=prompt.name,
             name=prompt.name,
@@ -233,6 +236,8 @@ class FastMCPProviderPrompt(Prompt):
             title=prompt.title,
             icons=prompt.icons,
         )
+        wrapped._provider_path = prompt._provider_path
+        return wrapped
 
     async def _render(self, arguments: dict[str, Any] | None = None) -> PromptResult:
         """Delegate to the child server's render_prompt().
@@ -315,6 +320,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
             icons=template.icons,
             security=template.security,
         )
+        wrapped._provider_path = template._provider_path
         # Mounts wrap every template on every list, so share the source's
         # compiled pattern instead of rebuilding it per wrapper.
         template._compiled_pattern()

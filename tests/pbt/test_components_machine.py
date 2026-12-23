@@ -34,6 +34,7 @@ from hypothesis.stateful import (
 )
 
 from fastmcp import Client, FastMCP
+from fastmcp.server.middleware.caching import ResponseCachingMiddleware
 from fastmcp.server.providers import AggregateProvider
 from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
 from fastmcp.tools import Tool
@@ -151,17 +152,32 @@ class ComponentMachine(RuleBasedStateMachine):
         page_size=st.sampled_from([None, 1, 2, 3]),
         namespace=st.sampled_from(["c", None]),
         via=st.sampled_from(["direct", "proxy"]),
+        cache_results=st.booleans(),
         data=st.data(),
     )
     def start(
-        self, page_size: int | None, namespace: str | None, via: str, data
+        self,
+        page_size: int | None,
+        namespace: str | None,
+        via: str,
+        cache_results: bool,
+        data,
     ) -> None:
         event(f"page_size={page_size}")
         event(f"namespace={namespace}")
         event(f"via={via}")
+        event(f"cache_results={cache_results}")
         self.page_size = page_size
         self.namespace = namespace
         self.parent = FastMCP("parent", list_page_size=page_size)
+        if cache_results:
+            self.parent.add_middleware(
+                ResponseCachingMiddleware(
+                    list_tools_settings={"enabled": False},
+                    list_resources_settings={"enabled": False},
+                    list_prompts_settings={"enabled": False},
+                )
+            )
         self.child = FastMCP("child")
         self.parent.mount(self.child, namespace=namespace)
         self.servers = {"parent": self.parent, "child": self.child}

@@ -775,6 +775,7 @@ class TransformedTool(Tool):
             execution=tool.execution,
         )
         transformed_tool._result_transforms = tool._result_transforms
+        transformed_tool._provider_path = tool._provider_path
 
         return transformed_tool
 

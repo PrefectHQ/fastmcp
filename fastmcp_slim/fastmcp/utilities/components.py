@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Annotated, Any, ClassVar, Self, TypedDict, cast
 
 from mcp_types import Icon
-from pydantic import BeforeValidator, Field
+from pydantic import BeforeValidator, Field, PrivateAttr
 from typing_extensions import TypeVar
 
 from fastmcp.utilities.tasks import TaskConfig
@@ -122,6 +122,11 @@ class FastMCPComponent(FastMCPBaseModel):
     """Base class for FastMCP tools, prompts, resources, and resource templates."""
 
     KEY_PREFIX: ClassVar[str] = ""
+
+    # A component key is unique within a provider. Aggregates prepend each
+    # provider's position to distinguish same-key components across mounts.
+    # Private state survives model_copy without changing public MCP identity.
+    _provider_path: tuple[int, ...] = PrivateAttr(default=())
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

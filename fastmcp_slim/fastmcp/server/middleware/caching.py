@@ -42,6 +42,7 @@ from fastmcp.tools.base import (
     Tool,
     ToolResult,
 )
+from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import CacheScope, FastMCPBaseModel
 
@@ -70,13 +71,18 @@ def _is_continuation_leg(context: MiddlewareContext[Any]) -> bool:
 
 
 # A cached answer is only valid while the component that produced it still
-# answers the request. Each entry stores the `key` of its producer, and a hit is
-# served only if the same lookup the core path makes, with the same visibility,
-# session transforms and component auth, still resolves to that key. A disabled
-# component, or another version taking over a versionless request, falls
+# answers the request. Each entry stores the key and provider path of its
+# producer. A hit is served only if the same lookup the core path makes, with
+# the same visibility, session transforms and component auth, still resolves
+# to that producer. A disabled component, or another version taking over a
+# versionless request, falls
 # through to `call_next`. Without a server there is nothing to resolve, so the
 # entry is served as before.
 _NO_SERVER_PRODUCER = "__no_server__"
+
+
+def _component_producer(component: FastMCPComponent) -> str:
+    return json.dumps([component._provider_path, component.key])
 
 
 async def _tool_producer(
@@ -92,7 +98,7 @@ async def _tool_producer(
     if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
-    return tool.key if tool is not None else None
+    return _component_producer(tool) if tool is not None else None
 
 
 async def _resource_producer(
@@ -106,13 +112,13 @@ async def _resource_producer(
     version = _requested_version(context.message.meta)
     resource, exists = await server._lookup_resource(uri, version=version)
     if resource is not None:
-        return resource.key
+        return _component_producer(resource)
     # A hidden concrete resource shadows templates for its URI, as in
     # `FastMCP.read_resource`.
     if exists:
         return None
     template = await server.get_resource_template(uri, version=version)
-    return template.key if template is not None else None
+    return _component_producer(template) if template is not None else None
 
 
 async def _prompt_producer(
@@ -123,7 +129,7 @@ async def _prompt_producer(
         return _NO_SERVER_PRODUCER
     version = _requested_version(context.message.meta)
     prompt = await fastmcp_ctx.fastmcp.get_prompt(context.message.name, version)
-    return prompt.key if prompt is not None else None
+    return _component_producer(prompt) if prompt is not None else None
 
 
 def _same_producer(cached: str | None, current: str | None) -> bool:
@@ -347,6 +353,8 @@ class ResponseCachingMiddleware(Middleware):
 
     Notes:
     - Caches `tools/call`, `resources/read`, `prompts/get`, `tools/list`, `resources/list`, and `prompts/list` requests.
+    - Cached call, read, and prompt results are reused only while the same
+      provider and component version answer the request, including through mounts.
     - Cache keys are derived from the method name, requested component version,
       arguments, and the caller's access token. Entries are partitioned per-token
       so that responses filtered by per-component authorization (e.g.

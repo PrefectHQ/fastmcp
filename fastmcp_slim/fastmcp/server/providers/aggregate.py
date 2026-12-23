@@ -45,7 +45,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+_ComponentT = TypeVar("_ComponentT", bound=FastMCPComponent)
 ProviderErrorStrategy = Literal["warn", "raise"]
+
+
+def _with_provider_path(component: _ComponentT, index: int) -> _ComponentT:
+    component = component.model_copy()
+    component._provider_path = (index, *component._provider_path)
+    return component
 
 
 @dataclass(eq=False)
@@ -260,6 +267,8 @@ class AggregateProvider(Provider):
                 )
                 continue
             for item in result:
+                if isinstance(item, FastMCPComponent):
+                    item = _with_provider_path(item, i)
                 key = getattr(item, "key", None)
                 if key is not None:
                     first = seen_keys.setdefault(key, i)
@@ -324,7 +333,7 @@ class AggregateProvider(Provider):
                     )
                 continue
             if result is not None:
-                valid.append(result)
+                valid.append(_with_provider_path(result, i))
         if not valid:
             return None
         return max(valid, key=version_sort_key)
@@ -360,13 +369,13 @@ class AggregateProvider(Provider):
             (p.get_app_tool(app_name, tool_name) for p in self.providers),
             return_exceptions=True,
         )
-        for r in results:
+        for i, r in enumerate(results):
             if isinstance(r, BaseException):
                 if self._raises_on_provider_error():
                     raise r
                 continue
             if r is not None:
-                return r
+                return _with_provider_path(r, i)
         return None
 
     async def _get_tool_by_hash(self, tool_hash: str, tool_name: str) -> Tool | None:
@@ -391,13 +400,13 @@ class AggregateProvider(Provider):
             return_exceptions=True,
         )
         matches: list[Tool] = []
-        for r in results:
+        for i, r in enumerate(results):
             if isinstance(r, BaseException):
                 if isinstance(r, ToolError) or self._raises_on_provider_error():
                     raise r
                 continue
             if r is not None:
-                matches.append(r)
+                matches.append(_with_provider_path(r, i))
 
         if not matches:
             return None
