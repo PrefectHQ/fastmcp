@@ -532,6 +532,16 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 
 ---
 
+## ClientGroup
+
+**Design:** `ClientGroup` (`src/client/client-group.ts`) is the TypeScript port of Python's `ClientGroup`. It takes `Client`s the caller built, so each keeps its own handlers, auth, and protocol era, and it implements `IToolsClient` over them. It covers tools and skills only, as in Python.
+
+**Routing:** `listTools()` names tools `{server}_{tool}`, throws on a duplicate name, and replaces the route map. Calls route from that map, never by splitting the name. An unknown name triggers discovery only while no catalog is loaded; concurrent first calls share one discovery. `resolveTool(name)` returns `{ serverName, client, upstreamName }`. A listing can come from a client's response cache, because `Client.listTools()` has no option to refresh it.
+
+**Lifecycle:** Each group `connect()` takes one hold on every client and each `close()` releases one, so `Client`'s ref-counting keeps a client open while its caller holds it. The group counts its own connects only so that an unmatched `close()` releases nothing. If a client fails to connect, the others are released and the error is rethrown. Routes survive the last `close()`, because calling a known tool needs only that tool's client.
+
+---
+
 ## CLI
 
 **Bundle:** The CLI is built as a self-contained CJS bundle (`dist/cli/index.cjs`) via tsup with `noExternal: /.*/`. This means all dependencies — including the v2 MCP SDK packages — are inlined, so users don't need to install anything beyond the package itself. The shebang (`#!/usr/bin/env node`) and compile-time constants `__FASTMCP_VERSION__` / `__MCP_SDK_VERSION__` are injected by tsup at build time; `__MCP_SDK_VERSION__` is read from `@modelcontextprotocol/server` (the v2 packages share one version). The v2 packages ship well-formed `exports` maps, so esbuild resolves their subpaths natively — the old custom `.js`-appending esbuild plugin (needed for the 1.x `@modelcontextprotocol/sdk` subpath imports) is gone.

@@ -1,0 +1,326 @@
+---
+title: "ClientGroup"
+---
+
+Defined in: [client/client-group.ts:20](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L20)
+
+Lists and calls tools across independent clients you configured yourself.
+
+Each client keeps its own connection, handlers, and protocol era. The group
+lists every tool as `{server}_{tool}` and routes each call to the client that
+advertised it.
+
+## Implements
+
+- [`IToolsClient`](/api/client/interfaces/IToolsClient)
+
+## Constructors
+
+### Constructor
+
+```ts
+new ClientGroup(clients): ClientGroup;
+```
+
+Defined in: [client/client-group.ts:28](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L28)
+
+#### Parameters
+
+##### clients
+
+`Record`&lt;`string`, [`Client`](/api/client/classes/Client)&gt;
+
+#### Returns
+
+`ClientGroup`
+
+## Properties
+
+### clients
+
+```ts
+readonly clients: ReadonlyMap<string, Client>;
+```
+
+Defined in: [client/client-group.ts:22](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L22)
+
+The group's clients, keyed by server name.
+
+## Methods
+
+### \[asyncDispose\]()
+
+```ts
+[asyncDispose](): Promise<void>;
+```
+
+Defined in: [client/client-group.ts:65](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L65)
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### callTool()
+
+```ts
+callTool<TData>(
+   name, 
+   args?, 
+   options?
+): Promise<CallToolResult<TData>>;
+```
+
+Defined in: [client/client-group.ts:120](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L120)
+
+#### Type Parameters
+
+##### TData
+
+`TData` = `unknown`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `unknown`&gt;
+
+##### options?
+
+[`CallToolOptions`](/api/client/interfaces/CallToolOptions)
+
+#### Returns
+
+`Promise`&lt;[`CallToolResult`](/api/client/type-aliases/CallToolResult)&lt;`TData`&gt;&gt;
+
+#### Implementation of
+
+[`IToolsClient`](/api/client/interfaces/IToolsClient).[`callTool`](/api/client/interfaces/IToolsClient#calltool)
+
+***
+
+### callToolRaw()
+
+```ts
+callToolRaw<TData>(
+   name, 
+   args?, 
+   options?
+): Promise<CallToolResult<TData>>;
+```
+
+Defined in: [client/client-group.ts:130](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L130)
+
+Returns the full result including isError without throwing.
+
+#### Type Parameters
+
+##### TData
+
+`TData` = `unknown`
+
+#### Parameters
+
+##### name
+
+`string`
+
+##### args?
+
+`Record`&lt;`string`, `unknown`&gt;
+
+##### options?
+
+[`CallToolOptions`](/api/client/interfaces/CallToolOptions)
+
+#### Returns
+
+`Promise`&lt;[`CallToolResult`](/api/client/type-aliases/CallToolResult)&lt;`TData`&gt;&gt;
+
+***
+
+### close()
+
+```ts
+close(): Promise<void>;
+```
+
+Defined in: [client/client-group.ts:54](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L54)
+
+Releases the group's connections. A client its caller also connected stays open.
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### connect()
+
+```ts
+connect(): Promise<void>;
+```
+
+Defined in: [client/client-group.ts:41](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L41)
+
+Connects every client. If one fails, releases the others and rethrows.
+Ref-counted like `Client`: match each `connect()` with one `close()`.
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+***
+
+### getSkill()
+
+```ts
+getSkill(
+   serverName, 
+   uri, 
+   options?
+): Promise<{
+[key: string]: unknown;
+}>;
+```
+
+Defined in: [client/client-group.ts:158](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L158)
+
+Fetches one skill entry from the named server.
+
+#### Parameters
+
+##### serverName
+
+`string`
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\[`key`: `string`\]: `unknown`;
+\}&gt;
+
+***
+
+### listSkills()
+
+```ts
+listSkills(options?): Promise<Record<string, {
+[key: string]: unknown;
+}[]>>;
+```
+
+Defined in: [client/client-group.ts:147](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L147)
+
+Lists skills keyed by server name, since a skill URI is only unique within
+one server. Leaves out clients whose `supportsSkills()` is false.
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;`Record`&lt;`string`, \{
+\[`key`: `string`\]: `unknown`;
+\}[]&gt;&gt;
+
+***
+
+### listTools()
+
+```ts
+listTools(options?): Promise<{
+}[]>;
+```
+
+Defined in: [client/client-group.ts:74](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L74)
+
+Lists every client's tools as `{server}_{tool}` and refreshes the routes.
+
+#### Parameters
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;\{
+\}[]&gt;
+
+#### Implementation of
+
+[`IToolsClient`](/api/client/interfaces/IToolsClient).[`listTools`](/api/client/interfaces/IToolsClient#listtools)
+
+***
+
+### readSkill()
+
+```ts
+readSkill(
+   serverName, 
+   uri, 
+   options?
+): Promise<SkillContents>;
+```
+
+Defined in: [client/client-group.ts:163](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L163)
+
+Reads one skill's files from the named server. See `Client.readSkill()`.
+
+#### Parameters
+
+##### serverName
+
+`string`
+
+##### uri
+
+`string`
+
+##### options?
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+#### Returns
+
+`Promise`&lt;[`SkillContents`](/api/client/interfaces/SkillContents)&gt;
+
+***
+
+### resolveTool()
+
+```ts
+resolveTool(name): Promise<ToolRoute>;
+```
+
+Defined in: [client/client-group.ts:103](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L103)
+
+Finds the client and upstream name behind a listed tool name. The first
+call lists the tools if `listTools()` has not run.
+
+#### Parameters
+
+##### name
+
+`string`
+
+#### Returns
+
+`Promise`&lt;[`ToolRoute`](/api/client/interfaces/ToolRoute)&gt;

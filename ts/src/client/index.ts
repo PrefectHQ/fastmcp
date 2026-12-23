@@ -103,6 +103,9 @@ export { EVENTS_EXTENSION_ID, EventsError } from '@modelcontextprotocol/client/e
 export type { MultiServerOptions } from './multi-server.js'
 export { MultiServerClient } from './multi-server.js'
 
+export type { ToolRoute } from './client-group.js'
+export { ClientGroup } from './client-group.js'
+
 export type { Result } from './utils.js'
 export { toResult } from './utils.js'
 

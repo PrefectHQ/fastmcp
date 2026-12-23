@@ -45,6 +45,12 @@
             "isDeprecated": false
           },
           {
+            "title": "ClientGroup",
+            "kind": 128,
+            "path": "client/classes/ClientGroup.mdx",
+            "isDeprecated": false
+          },
+          {
             "title": "EnterpriseManagedAuth",
             "kind": 128,
             "path": "client/classes/EnterpriseManagedAuth.mdx",
@@ -257,6 +263,12 @@
             "title": "SkillContents",
             "kind": 256,
             "path": "client/interfaces/SkillContents.mdx",
+            "isDeprecated": false
+          },
+          {
+            "title": "ToolRoute",
+            "kind": 256,
+            "path": "client/interfaces/ToolRoute.mdx",
             "isDeprecated": false
           }
         ]

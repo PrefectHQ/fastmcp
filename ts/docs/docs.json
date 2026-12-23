@@ -85,7 +85,8 @@
               "clients/auth",
               "clients/sampling",
               "clients/handlers",
-              "clients/multi-server"
+              "clients/multi-server",
+              "clients/client-groups"
             ]
           },
           {
@@ -280,6 +281,7 @@
                   "api/client/classes/BrowserOAuth",
                   "api/client/classes/Client",
                   "api/client/classes/ClientCredentials",
+                  "api/client/classes/ClientGroup",
                   "api/client/classes/EnterpriseManagedAuth",
                   "api/client/classes/FileTokenStorage",
                   "api/client/classes/GenericSamplingAdapter",
@@ -319,7 +321,8 @@
                   "api/client/interfaces/RequestOptions",
                   "api/client/interfaces/SamplingAdapter",
                   "api/client/interfaces/SamplingAdapterOptions",
-                  "api/client/interfaces/SkillContents"
+                  "api/client/interfaces/SkillContents",
+                  "api/client/interfaces/ToolRoute"
                 ]
               },
               {
