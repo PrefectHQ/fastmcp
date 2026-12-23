@@ -118,8 +118,8 @@ commit, the report says so and every module reads as unreached.
 ## SDK conformance
 
 The `#sdk-conformance` panel is the cross-language conformance grid:
-one row of cells per SDK and one cell per scenario, grouped by feature, errors
-and edge cases. Selecting a cell shows the request, what was expected and what
+one row of cells per SDK and one cell per scenario, grouped by feature.
+Selecting a cell shows the request, what was expected and what
 each SDK returned; collapsed panels below list every scenario by name, the
 client × server pass counts and the raw data. It reads `conformance.json`
 (`fastmcp-conformance/1`), which `conformance/driver.py` writes from a real
