@@ -145,7 +145,7 @@ def test_a_contribution_moving_before_review_is_delivered_as_stale(steps, monkey
 def test_no_assessment_at_all_is_operational(steps):
     result = item.settle(state())
     assert result["done"]["destination"] == "operational"
-    assert "usable decision" in result["done"]["result"]["reason"]
+    assert "step before this one failed" in result["done"]["result"]["reason"]
 
 
 def test_reproduction_is_binned_with_its_assessment(steps):

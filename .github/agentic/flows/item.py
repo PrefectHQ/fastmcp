@@ -486,7 +486,7 @@ def settle(
     destination = "operational"
     result: dict = {
         "issue_number": number,
-        "reason": "Assessment did not produce a usable decision",
+        "reason": "A step before this one failed, so there was no outcome to settle",
     }
     try:
         if checked is not None:
