@@ -1,11 +1,15 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-23T03:41:38+00:00",
-  "source_commit": "aee2ccbb8aa40d6e7ee3512ebe15c5c6deaa03da",
+  "generated_at": "2026-12-23T07:38:13+00:00",
+  "source_commit": "cfb20563e08d9b56ed0ae37cb70df352a00b747e",
   "reference": "python",
   "groups": {
-    "basics": "Basics",
-    "edge": "Errors and edge cases"
+    "tools": "Tools",
+    "context": "Context",
+    "resources": "Resources and prompts",
+    "extensions": "Extensions",
+    "transport": "HTTP, stdio and auth",
+    "client": "Client"
   },
   "implementations": [
     {
@@ -30,7 +34,7 @@
       "key": "rust",
       "name": "Rust",
       "package": "unreleased",
-      "path": "rs/",
+      "path": "rust/",
       "available": false,
       "ran": false,
       "note": "Not in this repository yet."
@@ -58,41 +62,104 @@
     {
       "server": "python",
       "client": "python",
-      "passed": 19,
-      "total": 20
+      "passed": 50,
+      "total": 50,
+      "problems": {}
     },
     {
       "server": "python",
       "client": "typescript",
-      "passed": 19,
-      "total": 20
+      "passed": 50,
+      "total": 50,
+      "problems": {}
     },
     {
       "server": "typescript",
       "client": "python",
-      "passed": 17,
-      "total": 20
+      "passed": 49,
+      "total": 49,
+      "problems": {}
     },
     {
       "server": "typescript",
       "client": "typescript",
-      "passed": 17,
-      "total": 20
+      "passed": 49,
+      "total": 49,
+      "problems": {}
     }
   ],
   "scenarios": [
     {
-      "id": "handshake",
-      "title": "A default client and server agree on the 2026-07-28 revision",
-      "name": "handshake",
-      "call": "initialize (default options)",
+      "id": "tools-list",
+      "title": "tools/list returns every enabled tool, in a stable order, and no disabled one",
+      "name": "list tools",
+      "call": "tools/list",
       "kind": "spec",
       "role": "server",
-      "feature": "http",
+      "feature": "tools",
       "spec": "",
-      "group": "basics",
+      "group": "tools",
       "expect": {
-        "era": "modern"
+        "result": {
+          "tools": {
+            "$anyOrder": [
+              {
+                "name": "echo"
+              },
+              {
+                "name": "add"
+              },
+              {
+                "name": "fail"
+              },
+              {
+                "name": "crash"
+              },
+              {
+                "name": "typed"
+              },
+              {
+                "name": "report"
+              },
+              {
+                "name": "numbers"
+              },
+              {
+                "name": "nothing"
+              },
+              {
+                "name": "picture"
+              },
+              {
+                "name": "progress"
+              },
+              {
+                "name": "logs"
+              },
+              {
+                "name": "ask"
+              },
+              {
+                "name": "slow"
+              },
+              {
+                "name": "kit_ping"
+              },
+              {
+                "name": "search"
+              },
+              {
+                "name": "links"
+              },
+              {
+                "name": "chart"
+              },
+              {
+                "name": "build"
+              }
+            ]
+          }
+        }
       },
       "results": {
         "python": {
@@ -113,21 +180,28 @@
       }
     },
     {
-      "id": "tools-list",
-      "title": "tools/list returns every fixture tool",
-      "name": "list tools",
+      "id": "tool-metadata",
+      "title": "A tool's title, description and annotations reach the client",
+      "name": "tool metadata",
       "call": "tools/list",
       "kind": "spec",
       "role": "server",
-      "feature": "tools",
+      "feature": "metadata",
       "spec": "",
-      "group": "basics",
+      "group": "tools",
       "expect": {
-        "names": [
-          "add",
-          "echo",
-          "fail"
-        ]
+        "result": {
+          "tools": {
+            "$includesItem": {
+              "name": "report",
+              "title": "City report",
+              "description": "Return an object with a declared output schema.",
+              "annotations": {
+                "readOnlyHint": true
+              }
+            }
+          }
+        }
       },
       "results": {
         "python": {
@@ -151,37 +225,175 @@
       "id": "tool-schemas",
       "title": "Each tool lists an object input schema with its parameters' types and required names",
       "name": "tool input schemas",
-      "call": "tools/list (input schemas)",
+      "call": "tools/list",
       "kind": "spec",
       "role": "server",
       "feature": "tools",
       "spec": "",
-      "group": "basics",
+      "group": "tools",
       "expect": {
-        "echo": {
-          "type": "object",
-          "properties": {
-            "text": "string"
-          },
-          "required": [
-            "text"
-          ]
+        "result": {
+          "tools": {
+            "$includesItem": [
+              {
+                "name": "echo",
+                "inputSchema": {
+                  "type": "object",
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "add",
+                "inputSchema": {
+                  "type": "object",
+                  "required": [
+                    "a",
+                    "b"
+                  ],
+                  "properties": {
+                    "a": {
+                      "type": "number"
+                    },
+                    "b": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "fail",
+                "inputSchema": {
+                  "type": "object",
+                  "required": {
+                    "$absent": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
         },
-        "add": {
-          "type": "object",
-          "properties": {
-            "a": "number",
-            "b": "number"
-          },
-          "required": [
-            "a",
-            "b"
-          ]
+        "typescript": {
+          "state": "pass"
         },
-        "fail": {
-          "type": "object",
-          "properties": {},
-          "required": []
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "input-schema",
+      "title": "Language types become JSON Schema types, and only parameters without a default are required",
+      "name": "input schema",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "tools": {
+            "$includesItem": {
+              "name": "typed",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "count",
+                  "flag",
+                  "tags"
+                ],
+                "properties": {
+                  "count": {
+                    "type": "integer"
+                  },
+                  "flag": {
+                    "type": "boolean"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "default": 0.5
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "output-schema",
+      "title": "A declared return type is listed as the tool's output schema",
+      "name": "output schema",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "tools": {
+            "$includesItem": {
+              "name": "report",
+              "outputSchema": {
+                "type": "object",
+                "required": [
+                  "city",
+                  "celsius",
+                  "conditions"
+                ],
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  },
+                  "celsius": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "results": {
@@ -211,12 +423,16 @@
       "role": "server",
       "feature": "tools",
       "spec": "",
-      "group": "basics",
+      "group": "tools",
       "expect": {
-        "outcome": "ok",
-        "text": [
-          "hi"
-        ]
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
       },
       "results": {
         "python": {
@@ -245,10 +461,18 @@
       "role": "server",
       "feature": "tools",
       "spec": "",
-      "group": "basics",
+      "group": "tools",
       "expect": {
-        "outcome": "ok",
-        "value": 5
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": {
+                "$json": 5
+              }
+            }
+          ]
+        }
       },
       "results": {
         "python": {
@@ -269,18 +493,1958 @@
       }
     },
     {
-      "id": "resources-list",
-      "title": "resources/list returns the static resource",
-      "name": "list resources",
-      "call": "resources/list",
+      "id": "tool-object",
+      "title": "An object result is structured content, with the same JSON as text",
+      "name": "object result",
+      "call": "tools/call report {\"city\": \"Chicago\"}",
       "kind": "spec",
       "role": "server",
-      "feature": "resources",
-      "spec": "",
-      "group": "basics",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content",
+      "group": "tools",
       "expect": {
-        "uris": [
-          "fixture://greeting"
+        "result": {
+          "structuredContent": {
+            "city": "Chicago",
+            "celsius": 21.5,
+            "conditions": [
+              "clear",
+              "dry"
+            ]
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"city\":\"Chicago\",\"celsius\":21.5,\"conditions\":[\"clear\",\"dry\"]}"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-defaults",
+      "title": "Arguments the caller leaves out take the declared defaults",
+      "name": "default arguments",
+      "call": "tools/call typed {\"count\": 3, \"flag\": false, \"tags\": []}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "count": 3,
+            "flag": false,
+            "tags": [],
+            "ratio": 0.5
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-image",
+      "title": "An image result is base64 image content with its MIME type",
+      "name": "image result",
+      "call": "tools/call picture",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "image",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg=="
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "mount-tool",
+      "title": "A mounted server's tool is called by its prefixed name",
+      "name": "mounted tool",
+      "call": "tools/call kit_ping",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "mount",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "pong"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "mount-prompt",
+      "title": "A mounted server's prompt is fetched by its prefixed name",
+      "name": "mounted prompt",
+      "call": "prompts/get kit_hello",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "mount",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "messages": [
+            {
+              "role": "user",
+              "content": {
+                "type": "text",
+                "text": "Hello from the kit."
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-string",
+      "title": "A tool that returns a bare string also returns it as structured content under `result`",
+      "name": "wrap bare string",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "result": "hi"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Doesn't wrap bare values as structured content.",
+            "problem": "result.structuredContent is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ],
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-number",
+      "title": "A tool that returns a bare number also returns it as structured content under `result`",
+      "name": "wrap bare number",
+      "call": "tools/call add {\"a\": 2, \"b\": 3}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "result": 5
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Doesn't wrap bare values as structured content.",
+            "problem": "result.structuredContent is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "5"
+                }
+              ],
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-list",
+      "title": "A tool that returns a list also returns it as structured content under `result`",
+      "name": "wrap list",
+      "call": "tools/call numbers",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "result": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Doesn't wrap lists as structured content.",
+            "problem": "result.structuredContent is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "[1,2,3]"
+                }
+              ],
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-add-floats",
+      "title": "Floats survive the round trip as IEEE 754 doubles",
+      "name": "float round trip",
+      "call": "tools/call add {\"a\": 0.1, \"b\": 0.2}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "0.30000000000000004"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-nothing",
+      "title": "A tool that returns nothing has empty content and is not an error",
+      "name": "no result",
+      "call": "tools/call nothing",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "content": [],
+          "structuredContent": {
+            "$absent": true
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-error",
+      "title": "A tool's error is a result with isError, carrying its message",
+      "name": "tool raises",
+      "call": "tools/call fail",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": "boom"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-crashes",
+      "title": "An exception nobody planned for is still a result with isError",
+      "name": "tool crashes",
+      "call": "tools/call crash",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": {
+                "$includes": "kaboom"
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-timeout",
+      "title": "A tool that runs past its timeout is a result with isError that says so",
+      "name": "tool timeout",
+      "call": "tools/call slow",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "tool-timeouts",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": {
+                "$includes": "timed out"
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-unknown",
+      "title": "Calling a tool the server doesn't have is a JSON-RPC error",
+      "name": "unknown tool",
+      "call": "tools/call no_such_tool",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
+      "group": "tools",
+      "expect": {
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with an isError result. Kept on purpose to match version 1 of the Python MCP SDK.",
+            "problem": "error is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "text": "Unknown tool: 'no_such_tool'",
+                  "type": "text"
+                }
+              ],
+              "isError": true,
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "0.0.1.dev1+cfb2056"
+                }
+              }
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-disabled",
+      "title": "A disabled tool answers exactly like one that doesn't exist, without running",
+      "name": "disabled tool",
+      "call": "tools/call hidden",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "visibility",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with an isError result. Kept on purpose to match version 1 of the Python MCP SDK.",
+            "problem": "error is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "text": "Unknown tool: 'hidden'",
+                  "type": "text"
+                }
+              ],
+              "isError": true,
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "0.0.1.dev1+cfb2056"
+                }
+              }
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-bad-arguments",
+      "title": "Arguments that fail the input schema are a result with isError, so the model can retry",
+      "name": "bad arguments",
+      "call": "tools/call add {\"a\": \"two\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Validation failed: Invalid input: expected number, received string; Invalid input: expected number, received undefined"
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-coercion",
+      "title": "A number sent as a string is accepted where the tool declares a number",
+      "name": "lax coercion",
+      "call": "tools/call typed {\"count\": \"3\", \"flag\": true, \"tags\": []}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "lax-coercion",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "count": 3
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Validates with the author's schema as written, and Zod doesn't convert strings.",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Validation failed: Invalid input: expected number, received string"
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "bad-cursor",
+      "title": "A made-up pagination cursor is an invalid-params error",
+      "name": "bad cursor",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling",
+      "group": "tools",
+      "expect": {
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "With pagination off, which is the default, the cursor is ignored and the first page comes back.",
+            "problem": "error is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "cacheScope": "private",
+              "resultType": "complete",
+              "tools": [
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return the text unchanged.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ]
+                  },
+                  "name": "echo",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Echo"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Add two numbers.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "a": {
+                        "type": "number"
+                      },
+                      "b": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "a",
+                      "b"
+                    ]
+                  },
+                  "name": "add",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Add"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Fail with a message meant for the caller.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "fail",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Fail"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Fail with an exception nobody planned for.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "crash",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Crash"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return the arguments as the tool received them.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "type": "integer"
+                      },
+                      "flag": {
+                        "type": "boolean"
+                      },
+                      "tags": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "ratio": {
+                        "default": 0.5,
+                        "type": "number"
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "flag",
+                      "tags"
+                    ]
+                  },
+                  "name": "typed",
+                  "outputSchema": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Typed"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Take the kinds of arguments that published servers take.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "query": {
+                        "description": "Text to look for.",
+                        "type": "string"
+                      },
+                      "state": {
+                        "default": "open",
+                        "enum": [
+                          "open",
+                          "closed",
+                          "all"
+                        ],
+                        "type": "string"
+                      },
+                      "labels": {
+                        "default": [],
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "filters": {
+                        "default": [],
+                        "items": {
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "limit": {
+                        "default": 20,
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ]
+                  },
+                  "name": "search",
+                  "outputSchema": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Search"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return text, a link to a resource, and a resource.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "links",
+                  "title": "Links"
+                },
+                {
+                  "_meta": {
+                    "ui": {
+                      "resourceUri": "ui://fixture/chart.html"
+                    },
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Show a chart to a host that renders apps.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "chart",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Chart"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Run as a background task for a client that supports them.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "target"
+                    ]
+                  },
+                  "name": "build",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Build"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "annotations": {
+                    "readOnlyHint": true
+                  },
+                  "description": "Return an object with a declared output schema.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "name": "report",
+                  "outputSchema": {
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      },
+                      "celsius": {
+                        "type": "number"
+                      },
+                      "conditions": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "city",
+                      "celsius",
+                      "conditions"
+                    ],
+                    "type": "object"
+                  },
+                  "title": "City report"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return a list.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "numbers",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "items": {
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Numbers"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return nothing.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "nothing",
+                  "title": "Nothing"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Return an image.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "picture",
+                  "title": "Picture"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Report progress once per step.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "steps": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "steps"
+                    ]
+                  },
+                  "name": "progress",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Progress"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Send one info and one warning message.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "logs",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Logs"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Ask the client for a name, then greet it.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "ask",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Ask"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Run past its own timeout.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "slow",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Slow"
+                },
+                {
+                  "_meta": {
+                    "fastmcp": {
+                      "tags": []
+                    }
+                  },
+                  "description": "Answer from the mounted server.",
+                  "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {}
+                  },
+                  "name": "kit_ping",
+                  "outputSchema": {
+                    "properties": {
+                      "result": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ],
+                    "type": "object",
+                    "x-fastmcp-wrap-result": true
+                  },
+                  "title": "Kit Ping"
+                }
+              ],
+              "ttlMs": 0,
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "0.0.1.dev1+cfb2056"
+                }
+              }
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "schema-shapes",
+      "title": "Choices, ranges, nested objects, descriptions and defaults survive into the tool's input schema",
+      "name": "real-world schema",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "tools": {
+            "$includesItem": {
+              "name": "search",
+              "inputSchema": {
+                "type": "object",
+                "required": [
+                  "query"
+                ],
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "description": "Text to look for."
+                  },
+                  "state": {
+                    "enum": [
+                      "open",
+                      "closed",
+                      "all"
+                    ],
+                    "default": "open"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "default": []
+                  },
+                  "filters": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "field",
+                        "value"
+                      ],
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "default": []
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100,
+                    "default": 20
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "nested-arguments",
+      "title": "A list of objects reaches the tool, next to the defaults of what was left out",
+      "name": "nested arguments",
+      "call": "tools/call search {\"query\": \"é\", \"filters\": [{\"field\": \"author\", \"value\": \"ada\"}]}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "query": "é",
+            "state": "open",
+            "labels": [],
+            "filters": [
+              {
+                "field": "author",
+                "value": "ada"
+              }
+            ],
+            "limit": 20
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "tool-links",
+      "title": "One result can carry text, a link to a resource, and a resource",
+      "name": "links and files",
+      "call": "tools/call links",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "two files"
+            },
+            {
+              "type": "resource_link",
+              "uri": "fixture://greeting",
+              "name": "greeting"
+            },
+            {
+              "type": "resource",
+              "resource": {
+                "uri": "fixture://files/a.txt",
+                "mimeType": "text/plain",
+                "text": "a.txt"
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "bad-choice",
+      "title": "A value outside a parameter's choices is a result with isError, and the tool doesn't run",
+      "name": "value outside the choices",
+      "call": "tools/call search {\"query\": \"x\", \"state\": \"merged\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Validation failed: Invalid option: expected one of \"open\"|\"closed\"|\"all\""
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "bad-nested",
+      "title": "A nested object without a required field is a result with isError that names the field",
+      "name": "bad nested object",
+      "call": "tools/call search {\"query\": \"x\", \"filters\": [{\"field\": \"author\"}]}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tools",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true,
+          "content": [
+            {
+              "type": "text",
+              "text": {
+                "$includes": "value"
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Validation failed: Invalid input: expected string, received undefined"
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "json-string-arguments",
+      "title": "JSON text is not parsed into a list, so a string never changes meaning by what it contains",
+      "name": "list sent as JSON text",
+      "call": "tools/call search {\"query\": \"x\", \"labels\": \"[\\\"bug\\\"]\"}",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "lax-coercion",
+      "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "isError": true
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "Answers with a JSON-RPC error, which most clients don't show the model. https://github.com/PrefectHQ/fastmcp/issues/7471",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Validation failed: Invalid input: expected array, received string"
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "progress",
+      "title": "A tool's progress reaches a caller that sent a progress token, before the result",
+      "name": "progress",
+      "call": "tools/call progress {\"steps\": 2}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "context",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress",
+      "group": "context",
+      "expect": {
+        "notifications": [
+          {
+            "method": "notifications/progress",
+            "params": {
+              "progressToken": "p1",
+              "progress": 1,
+              "total": 2,
+              "message": "step 1"
+            }
+          },
+          {
+            "method": "notifications/progress",
+            "params": {
+              "progressToken": "p1",
+              "progress": 2,
+              "total": 2,
+              "message": "step 2"
+            }
+          }
+        ],
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "done"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "input-required",
+      "title": "A tool can ask the client a question and use the answer",
+      "name": "ask the client",
+      "call": "tools/call ask",
+      "kind": "spec",
+      "role": "server",
+      "feature": "input-requests",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr",
+      "group": "context",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello, Ada!"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "progress-not-asked",
+      "title": "Without a progress token the server sends no progress",
+      "name": "progress not asked for",
+      "call": "tools/call progress {\"steps\": 2}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "context",
+      "spec": "",
+      "group": "context",
+      "expect": {
+        "notifications": [],
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "done"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "logs-not-asked",
+      "title": "Without a log level in the request the server sends no log messages",
+      "name": "logs not asked for",
+      "call": "tools/call logs",
+      "kind": "spec",
+      "role": "server",
+      "feature": "context",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging",
+      "group": "context",
+      "expect": {
+        "notifications": []
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "logs-level",
+      "title": "The server sends only log messages at or above the level the request asked for",
+      "name": "log level",
+      "call": "tools/call logs",
+      "kind": "spec",
+      "role": "server",
+      "feature": "context",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging",
+      "group": "context",
+      "expect": {
+        "notifications": [
+          {
+            "method": "notifications/message",
+            "params": {
+              "level": "warning"
+            }
+          }
         ]
       },
       "results": {
@@ -302,18 +2466,172 @@
       }
     },
     {
-      "id": "resource-read",
-      "title": "A static resource reads back with its text and MIME type",
-      "name": "read resource",
-      "call": "resources/read fixture://greeting",
+      "id": "input-legacy",
+      "title": "The same tool can ask a client that only speaks an older protocol revision",
+      "name": "ask a legacy client",
+      "call": "tools/call ask",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "input-requests",
+      "spec": "",
+      "group": "context",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello, Ada!"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "A tool that returns InputRequiredResult refuses older clients, so authors need a second path with ctx.elicit().",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "http-legacy",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "error": {
+              "code": -32602,
+              "message": "Tool 'ask' returned an InputRequiredResult to request client input, but the multi-round-trip result type (SEP-2322) only exists at MCP 2026-07-28; this connection negotiated '2025-11-25'. Use ctx.elicit() for server-initiated input on handshake-era connections."
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "input-not-supported",
+      "title": "A tool that asks a client without elicitation gets a missing-capability error, not a request the client can't answer",
+      "name": "client can't be asked",
+      "call": "tools/call ask",
+      "kind": "spec",
+      "role": "server",
+      "feature": "input-requests",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr#server-requirements-basic-workflow",
+      "group": "context",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32021,
+          "data": {
+            "requiredCapabilities": {
+              "elicitation": {}
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "Sends the question to a client that never said it could answer one.",
+            "problem": "status is 200, not 400",
+            "lanes": [
+              "http",
+              "stdio"
+            ],
+            "status": 200,
+            "result": {
+              "inputRequests": {
+                "name": {
+                  "method": "elicitation/create",
+                  "params": {
+                    "message": "What is your name?",
+                    "mode": "form",
+                    "requestedSchema": {
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "type": "object"
+                    }
+                  }
+                }
+              },
+              "resultType": "input_required",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "0.0.1.dev1+cfb2056"
+                }
+              }
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resources-list",
+      "title": "resources/list returns the static resources and leaves out templates",
+      "name": "list resources",
+      "call": "resources/list",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
       "spec": "",
-      "group": "basics",
+      "group": "resources",
       "expect": {
-        "mime_type": "text/plain",
-        "text": "hello"
+        "result": {
+          "resources": {
+            "$anyOrder": [
+              {
+                "uri": "fixture://greeting",
+                "mimeType": "text/plain"
+              },
+              {
+                "uri": "fixture://pixel",
+                "mimeType": "image/png"
+              },
+              {
+                "uri": "ui://fixture/chart.html",
+                "mimeType": "text/html;profile=mcp-app"
+              },
+              {
+                "uri": "skill://release-notes/SKILL.md",
+                "mimeType": "text/markdown"
+              },
+              {
+                "uri": "skill://release-notes/template.md"
+              },
+              {
+                "uri": "skill://release-notes/_manifest"
+              }
+            ]
+          }
+        }
       },
       "results": {
         "python": {
@@ -335,18 +2653,106 @@
     },
     {
       "id": "templates-list",
-      "title": "resources/templates/list returns the template with its URI template",
+      "title": "resources/templates/list returns each template with its URI template",
       "name": "list templates",
       "call": "resources/templates/list",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
       "spec": "",
-      "group": "basics",
+      "group": "resources",
       "expect": {
-        "uri_templates": [
-          "fixture://users/{user_id}/profile"
-        ]
+        "result": {
+          "resourceTemplates": {
+            "$anyOrder": [
+              {
+                "uriTemplate": "fixture://users/{user_id}/profile",
+                "mimeType": "application/json"
+              },
+              {
+                "uriTemplate": "fixture://files/{path*}",
+                "mimeType": "text/plain"
+              }
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resource-read",
+      "title": "A text resource reads back with its URI, text and MIME type",
+      "name": "read text",
+      "call": "resources/read fixture://greeting",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "resources",
+      "expect": {
+        "result": {
+          "contents": [
+            {
+              "uri": "fixture://greeting",
+              "mimeType": "text/plain",
+              "text": "hello"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "resource-blob",
+      "title": "A bytes resource reads back as a base64 blob",
+      "name": "read bytes",
+      "call": "resources/read fixture://pixel",
+      "kind": "spec",
+      "role": "server",
+      "feature": "resources",
+      "spec": "",
+      "group": "resources",
+      "expect": {
+        "result": {
+          "contents": [
+            {
+              "mimeType": "image/png",
+              "blob": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg=="
+            }
+          ]
+        }
       },
       "results": {
         "python": {
@@ -368,19 +2774,28 @@
     },
     {
       "id": "resource-template",
-      "title": "A resource template fills its URI parameter and returns JSON",
+      "title": "A template fills its URI parameter",
       "name": "read template",
       "call": "resources/read fixture://users/42/profile",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
       "spec": "",
-      "group": "basics",
+      "group": "resources",
       "expect": {
-        "mime_type": "application/json",
-        "json": {
-          "id": "42",
-          "name": "user-42"
+        "result": {
+          "contents": [
+            {
+              "uri": "fixture://users/42/profile",
+              "mimeType": "application/json",
+              "text": {
+                "$json": {
+                  "id": "42",
+                  "name": "user-42"
+                }
+              }
+            }
+          ]
         }
       },
       "results": {
@@ -403,25 +2818,46 @@
     },
     {
       "id": "prompts-list",
-      "title": "prompts/list returns the prompt with its required argument",
+      "title": "prompts/list returns each prompt with its arguments and which are required",
       "name": "list prompts",
       "call": "prompts/list",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
       "spec": "",
-      "group": "basics",
+      "group": "resources",
       "expect": {
-        "names": [
-          "greet"
-        ],
-        "arguments": {
-          "greet": [
-            {
-              "name": "name",
-              "required": true
-            }
-          ]
+        "result": {
+          "prompts": {
+            "$anyOrder": [
+              {
+                "name": "greet",
+                "description": "Greet someone.",
+                "arguments": [
+                  {
+                    "name": "name",
+                    "required": true
+                  }
+                ]
+              },
+              {
+                "name": "review",
+                "arguments": [
+                  {
+                    "name": "code",
+                    "required": true
+                  },
+                  {
+                    "name": "language",
+                    "required": false
+                  }
+                ]
+              },
+              {
+                "name": "kit_hello"
+              }
+            ]
+          }
         }
       },
       "results": {
@@ -451,14 +2887,19 @@
       "role": "server",
       "feature": "prompts",
       "spec": "",
-      "group": "basics",
+      "group": "resources",
       "expect": {
-        "messages": [
-          {
-            "role": "user",
-            "text": "Say hello to Ada."
-          }
-        ]
+        "result": {
+          "messages": [
+            {
+              "role": "user",
+              "content": {
+                "type": "text",
+                "text": "Say hello to Ada."
+              }
+            }
+          ]
+        }
       },
       "results": {
         "python": {
@@ -479,18 +2920,34 @@
       }
     },
     {
-      "id": "tool-add-floats",
-      "title": "Floats survive the round trip as IEEE 754 doubles",
-      "name": "float round trip",
-      "call": "tools/call add {\"a\": 0.1, \"b\": 0.2}",
+      "id": "prompt-conversation",
+      "title": "A prompt can return several messages, and an optional argument has its default",
+      "name": "multi-message prompt",
+      "call": "prompts/get review {\"code\": \"x = 1\"}",
       "kind": "spec",
       "role": "server",
-      "feature": "tools",
+      "feature": "prompts",
       "spec": "",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "outcome": "ok",
-        "value": 0.30000000000000004
+        "result": {
+          "messages": [
+            {
+              "role": "user",
+              "content": {
+                "type": "text",
+                "text": "Review this python: x = 1"
+              }
+            },
+            {
+              "role": "assistant",
+              "content": {
+                "type": "text",
+                "text": "On it."
+              }
+            }
+          ]
+        }
       },
       "results": {
         "python": {
@@ -511,101 +2968,31 @@
       }
     },
     {
-      "id": "tool-error",
-      "title": "An error raised by a tool is a result with isError, carrying its message",
-      "name": "tool raises",
-      "call": "tools/call fail {}",
+      "id": "completion",
+      "title": "completion/complete returns the values that match what was typed",
+      "name": "completion",
+      "call": "completion/complete",
       "kind": "spec",
       "role": "server",
-      "feature": "tools",
+      "feature": "completion",
       "spec": "",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "outcome": "tool_error",
-        "text": [
-          "boom"
-        ]
-      },
-      "results": {
-        "python": {
-          "state": "pass"
-        },
-        "typescript": {
-          "state": "pass"
-        },
-        "rust": {
-          "state": "unavailable"
-        },
-        "go": {
-          "state": "unavailable"
-        },
-        "zig": {
-          "state": "unavailable"
-        }
-      }
-    },
-    {
-      "id": "tool-unknown",
-      "title": "Calling a tool the server doesn't have is a JSON-RPC error",
-      "name": "unknown tool",
-      "call": "tools/call no_such_tool {}",
-      "kind": "spec",
-      "role": "server",
-      "feature": "tools",
-      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
-      "group": "edge",
-      "expect": {
-        "outcome": "protocol_error"
-      },
-      "results": {
-        "python": {
-          "state": "fail",
-          "observed": {
-            "outcome": "tool_error",
-            "text": [
-              "Unknown tool: 'no_such_tool'"
-            ],
-            "value": null,
-            "structured": null
+        "result": {
+          "completion": {
+            "values": [
+              "python",
+              "pytorch"
+            ]
           }
-        },
-        "typescript": {
-          "state": "pass"
-        },
-        "rust": {
-          "state": "unavailable"
-        },
-        "go": {
-          "state": "unavailable"
-        },
-        "zig": {
-          "state": "unavailable"
         }
-      }
-    },
-    {
-      "id": "tool-bad-arguments",
-      "title": "Arguments that fail the input schema are a result with isError, so the model can retry",
-      "name": "bad arguments",
-      "call": "tools/call add {\"a\": \"two\"}",
-      "kind": "spec",
-      "role": "server",
-      "feature": "tools",
-      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling",
-      "group": "edge",
-      "expect": {
-        "outcome": "tool_error"
       },
       "results": {
         "python": {
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "outcome": "protocol_error",
-            "code": -32602
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -619,18 +3006,22 @@
       }
     },
     {
-      "id": "result-wrapping-string",
-      "title": "A tool that returns a bare string also returns it as structured content under `result`",
-      "name": "wrap bare string",
-      "call": "tools/call echo {\"text\": \"hi\"}",
+      "id": "resource-wildcard",
+      "title": "A `{path*}` template parameter matches across slashes",
+      "name": "wildcard template",
+      "call": "resources/read fixture://files/a/b.txt",
       "kind": "fastmcp",
       "role": "server",
-      "feature": "result-wrapping",
+      "feature": "resources",
       "spec": "",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "structured": {
-          "result": "hi"
+        "result": {
+          "contents": [
+            {
+              "text": "a/b.txt"
+            }
+          ]
         }
       },
       "results": {
@@ -638,15 +3029,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "outcome": "ok",
-            "text": [
-              "hi"
-            ],
-            "value": null,
-            "structured": null
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -660,18 +3043,24 @@
       }
     },
     {
-      "id": "result-wrapping-number",
-      "title": "A tool that returns a bare number also returns it as structured content under `result`",
-      "name": "wrap bare number",
-      "call": "tools/call add {\"a\": 2, \"b\": 3}",
+      "id": "resource-encoded",
+      "title": "Percent-encoded characters in a template parameter are decoded for the handler",
+      "name": "encoded URI",
+      "call": "resources/read fixture://users/a%20b/profile",
       "kind": "fastmcp",
       "role": "server",
-      "feature": "result-wrapping",
+      "feature": "resources",
       "spec": "",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "structured": {
-          "result": 5
+        "result": {
+          "contents": [
+            {
+              "text": {
+                "$includes": "\"user-a b\""
+              }
+            }
+          ]
         }
       },
       "results": {
@@ -679,15 +3068,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "outcome": "ok",
-            "text": [
-              "5"
-            ],
-            "value": 5.0,
-            "structured": null
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -702,16 +3083,18 @@
     },
     {
       "id": "resource-missing",
-      "title": "Reading a resource the server doesn't have is a JSON-RPC error",
+      "title": "Reading a resource the server doesn't have is an invalid-params error",
       "name": "missing resource",
       "call": "resources/read fixture://missing",
       "kind": "spec",
       "role": "server",
       "feature": "resources",
-      "spec": "",
-      "group": "edge",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling",
+      "group": "resources",
       "expect": {
-        "outcome": "protocol_error"
+        "error": {
+          "code": -32602
+        }
       },
       "results": {
         "python": {
@@ -733,16 +3116,18 @@
     },
     {
       "id": "prompt-unknown",
-      "title": "Getting a prompt the server doesn't have is a JSON-RPC error",
+      "title": "Getting a prompt the server doesn't have is an invalid-params error",
       "name": "unknown prompt",
-      "call": "prompts/get no_such_prompt {}",
+      "call": "prompts/get no_such_prompt",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
       "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "outcome": "protocol_error"
+        "error": {
+          "code": -32602
+        }
       },
       "results": {
         "python": {
@@ -764,16 +3149,1862 @@
     },
     {
       "id": "prompt-missing-argument",
-      "title": "Getting a prompt without its required argument is a JSON-RPC error",
+      "title": "Getting a prompt without its required argument is an invalid-params error",
       "name": "missing prompt argument",
-      "call": "prompts/get greet {}",
+      "call": "prompts/get greet",
       "kind": "spec",
       "role": "server",
       "feature": "prompts",
       "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling",
-      "group": "edge",
+      "group": "resources",
       "expect": {
-        "outcome": "protocol_error"
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "completion-unknown",
+      "title": "Completing an argument with no suggestions returns an empty list",
+      "name": "nothing to complete",
+      "call": "completion/complete",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "completion",
+      "spec": "",
+      "group": "resources",
+      "expect": {
+        "result": {
+          "completion": {
+            "values": []
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "app-tool",
+      "title": "A tool with a page names it, for a host that renders apps",
+      "name": "app tool",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "apps",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "tools": {
+            "$includesItem": {
+              "name": "chart",
+              "_meta": {
+                "ui": {
+                  "resourceUri": "ui://fixture/chart.html"
+                }
+              }
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "app-page",
+      "title": "The page is a resource with the MCP Apps media type",
+      "name": "app page",
+      "call": "resources/read ui://fixture/chart.html",
+      "kind": "spec",
+      "role": "server",
+      "feature": "apps",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "contents": [
+            {
+              "uri": "ui://fixture/chart.html",
+              "mimeType": "text/html;profile=mcp-app",
+              "text": "<h1>chart</h1>"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "skills-list",
+      "title": "skills/list returns each skill's frontmatter and files with their sizes and digests",
+      "name": "list skills",
+      "call": "skills/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "skills",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "skills": [
+            {
+              "uri": "skill://release-notes/SKILL.md",
+              "frontmatter": {
+                "name": "release-notes",
+                "description": "Write release notes."
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "skills-get",
+      "title": "skills/get returns one skill by its URI",
+      "name": "get skill",
+      "call": "skills/get skill://release-notes/SKILL.md",
+      "kind": "spec",
+      "role": "server",
+      "feature": "skills",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "skill": {
+            "uri": "skill://release-notes/SKILL.md",
+            "frontmatter": {
+              "name": "release-notes"
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "skill-file",
+      "title": "A skill's supporting file is read as a resource",
+      "name": "read skill file",
+      "call": "resources/read skill://release-notes/template.md",
+      "kind": "spec",
+      "role": "server",
+      "feature": "skills",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "contents": [
+            {
+              "uri": "skill://release-notes/template.md",
+              "mimeType": "text/markdown",
+              "text": "# Release"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "skill-unknown",
+      "title": "Getting a skill the server doesn't have is an invalid-params error",
+      "name": "unknown skill",
+      "call": "skills/get skill://nope/SKILL.md",
+      "kind": "spec",
+      "role": "server",
+      "feature": "skills",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "task-run",
+      "title": "A client that supports tasks gets a task, and polling it ends with the tool's result",
+      "name": "background task",
+      "call": "tools/call build {\"target\": \"docs\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tasks",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "status": "completed",
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "built docs"
+              }
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no background tasks yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "task-inline",
+      "title": "A client that doesn't support tasks gets the same tool's result right away",
+      "name": "task tool, plain client",
+      "call": "tools/call build {\"target\": \"docs\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tasks",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "built docs"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no background tasks yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "task-unknown",
+      "title": "Polling a task the server doesn't have is an invalid-params error",
+      "name": "unknown task",
+      "call": "tasks/get",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tasks",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no background tasks yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "task-undeclared",
+      "title": "Polling a task without declaring the extension is a missing-capability error",
+      "name": "tasks not declared",
+      "call": "tasks/get",
+      "kind": "spec",
+      "role": "server",
+      "feature": "tasks",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "error": {
+          "code": -32021
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no background tasks yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "events-list",
+      "title": "events/list returns each event with its payload schema and how it is delivered",
+      "name": "list events",
+      "call": "events/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "events",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "events": [
+            {
+              "name": "alert.fired",
+              "payloadSchema": {
+                "type": "object",
+                "required": [
+                  "project"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no events yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "events-start",
+      "title": "A first poll returns no events and the position to continue from",
+      "name": "start polling",
+      "call": "events/poll alert.fired",
+      "kind": "spec",
+      "role": "server",
+      "feature": "events",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "events": [],
+          "cursor": "3",
+          "hasMore": false
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no events yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "events-poll",
+      "title": "A poll returns what happened after its cursor, up to the limit, and says there is more",
+      "name": "poll events",
+      "call": "events/poll alert.fired",
+      "kind": "spec",
+      "role": "server",
+      "feature": "events",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "result": {
+          "cursor": "2",
+          "hasMore": true,
+          "events": [
+            {
+              "eventId": "alert-1",
+              "name": "alert.fired",
+              "data": {
+                "project": "api"
+              }
+            },
+            {
+              "eventId": "alert-2",
+              "data": {
+                "project": "web"
+              }
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no events yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "event-unknown",
+      "title": "Polling an event the server doesn't have is a not-found error",
+      "name": "unknown event",
+      "call": "events/poll nope",
+      "kind": "spec",
+      "role": "server",
+      "feature": "events",
+      "spec": "",
+      "group": "extensions",
+      "expect": {
+        "error": {
+          "code": -32023
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "excluded",
+          "reason": "The TypeScript library has no events yet."
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "discover",
+      "title": "server/discover lists the 2026-07-28 revision and the fixture's capabilities",
+      "name": "discover",
+      "call": "server/discover",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/discover",
+      "group": "transport",
+      "expect": {
+        "result": {
+          "supportedVersions": [
+            "2026-07-28"
+          ],
+          "capabilities": {
+            "tools": {},
+            "resources": {},
+            "prompts": {},
+            "completions": {}
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "unknown-method",
+      "title": "A method the server doesn't have is a 404 with method-not-found",
+      "name": "unknown method",
+      "call": "bogus/method",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#protocol-version-header",
+      "group": "transport",
+      "expect": {
+        "status": 404,
+        "error": {
+          "code": -32601
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "unknown-version",
+      "title": "A protocol version the server doesn't have is a 400 that lists the ones it does",
+      "name": "unknown version",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning#protocol-version-negotiation",
+      "group": "transport",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32022,
+          "data": {
+            "requested": "1900-01-01",
+            "supported": {
+              "$present": true
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "partial",
+          "observed": {
+            "why": "Checks the version on the first message of a connection and not on later ones.",
+            "problem": "error is null, not an object",
+            "lanes": [
+              "stdio"
+            ],
+            "result": {
+              "tools": [
+                {
+                  "name": "echo",
+                  "description": "Return the text unchanged.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ]
+                  }
+                },
+                {
+                  "name": "add",
+                  "description": "Add two numbers.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "a": {
+                        "type": "number"
+                      },
+                      "b": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "a",
+                      "b"
+                    ]
+                  }
+                },
+                {
+                  "name": "fail",
+                  "description": "Fail with a message meant for the caller.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "crash",
+                  "description": "Fail with an exception nobody planned for.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "typed",
+                  "description": "Return the arguments as the tool received them.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "flag": {
+                        "type": "boolean"
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "ratio": {
+                        "default": 0.5,
+                        "type": "number"
+                      },
+                      "note": {
+                        "default": null,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "flag",
+                      "tags"
+                    ]
+                  }
+                },
+                {
+                  "name": "search",
+                  "description": "Take the kinds of arguments that published servers take.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "query": {
+                        "type": "string",
+                        "description": "Text to look for."
+                      },
+                      "state": {
+                        "default": "open",
+                        "type": "string",
+                        "enum": [
+                          "open",
+                          "closed",
+                          "all"
+                        ]
+                      },
+                      "labels": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "filters": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "value"
+                          ]
+                        }
+                      },
+                      "limit": {
+                        "default": 20,
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [
+                      "query"
+                    ]
+                  }
+                },
+                {
+                  "name": "links",
+                  "description": "Return text, a link to a resource, and a resource.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "chart",
+                  "description": "Show a chart to a host that renders apps.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "build",
+                  "description": "Run as a background task for a client that supports them.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "target"
+                    ]
+                  }
+                },
+                {
+                  "name": "report",
+                  "title": "City report",
+                  "description": "Return an object with a declared output schema.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  },
+                  "outputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      },
+                      "celsius": {
+                        "type": "number"
+                      },
+                      "conditions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "city",
+                      "celsius",
+                      "conditions"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "annotations": {
+                    "readOnlyHint": true
+                  }
+                },
+                {
+                  "name": "numbers",
+                  "description": "Return a list.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "nothing",
+                  "description": "Return nothing.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "picture",
+                  "description": "Return an image.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "progress",
+                  "description": "Report progress once per step.",
+                  "inputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                      "steps": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "steps"
+                    ]
+                  }
+                },
+                {
+                  "name": "logs",
+                  "description": "Send one info and one warning message.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "ask",
+                  "description": "Ask the client for a name, then greet it.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "slow",
+                  "description": "Run past its own timeout.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "kit_ping",
+                  "description": "Answer from the mounted server.",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                }
+              ],
+              "resultType": "complete",
+              "ttlMs": 0,
+              "cacheScope": "private",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "missing-capabilities",
+      "title": "A request without its client capabilities is a 400 with invalid params",
+      "name": "malformed _meta",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta",
+      "group": "transport",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32602
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "header-method",
+      "title": "An Mcp-Method header that differs from the body is a header mismatch",
+      "name": "wrong method header",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation",
+      "group": "transport",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32020
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "header-name",
+      "title": "An Mcp-Name header that differs from the body is a header mismatch, and the tool doesn't run",
+      "name": "wrong name header",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation",
+      "group": "transport",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32020
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "header-name-missing",
+      "title": "A tool call without its Mcp-Name header is a header mismatch",
+      "name": "no name header",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation",
+      "group": "transport",
+      "expect": {
+        "status": 400,
+        "error": {
+          "code": -32020
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "header-name-encoded",
+      "title": "A base64-encoded Mcp-Name header is decoded before it is compared",
+      "name": "encoded name header",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#value-encoding",
+      "group": "transport",
+      "expect": {
+        "status": 200,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "foreign-origin",
+      "title": "A browser page on another site can't reach a server on localhost",
+      "name": "foreign origin",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "http",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#security-warning",
+      "group": "transport",
+      "expect": {
+        "status": 403
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "auth-missing",
+      "title": "A server with a token verifier answers a request without a token with 401 and a Bearer challenge",
+      "name": "no token",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "token-verification",
+      "spec": "",
+      "group": "transport",
+      "expect": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": {
+            "$includes": "Bearer"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "auth-wrong",
+      "title": "A token the verifier rejects is a 401 marked invalid_token",
+      "name": "wrong token",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "server",
+      "feature": "token-verification",
+      "spec": "",
+      "group": "transport",
+      "expect": {
+        "status": 401,
+        "headers": {
+          "www-authenticate": {
+            "$includes": "invalid_token"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "fail",
+          "observed": {
+            "why": "The challenge leaves out invalid_token unless remoteAuth is used.",
+            "problem": "headers.www-authenticate is \"Bearer realm=\\\"mcp\\\"\", without 'invalid_token'",
+            "lanes": [
+              "http"
+            ],
+            "status": 401,
+            "error": "Unknown token"
+          }
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "auth-right",
+      "title": "A token the verifier accepts gets a normal answer",
+      "name": "right token",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "token-verification",
+      "spec": "",
+      "group": "transport",
+      "expect": {
+        "status": 200,
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "instructions",
+      "title": "The server's instructions reach the client",
+      "name": "instructions",
+      "call": "server/discover",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "http",
+      "spec": "",
+      "group": "transport",
+      "expect": {
+        "result": {
+          "instructions": "Call echo first."
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "stops-on-sigterm",
+      "title": "An HTTP server exits within five seconds of SIGTERM and gives its port back",
+      "name": "stops when told to",
+      "call": "process/terminate",
+      "kind": "fastmcp",
+      "role": "server",
+      "feature": "http",
+      "spec": "",
+      "group": "transport",
+      "expect": {
+        "exited": true,
+        "port": "free"
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "stops-with-its-client",
+      "title": "A stdio server exits within five seconds of its input closing",
+      "name": "stops with its client",
+      "call": "process/eof",
+      "kind": "spec",
+      "role": "server",
+      "feature": "stdio",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio",
+      "group": "transport",
+      "expect": {
+        "exited": true
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "handshake",
+      "title": "A client with default options agrees on the 2026-07-28 revision",
+      "name": "handshake",
+      "call": "connect",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "era": "modern"
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-headers",
+      "title": "The client mirrors the method and tool name into headers and declares its capabilities",
+      "name": "client request headers",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#request-metadata",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": []
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-encodes-name",
+      "title": "A tool name that isn't ASCII is base64-encoded in the Mcp-Name header",
+      "name": "client encodes names",
+      "call": "tools/call café",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#value-encoding",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": []
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-pages",
+      "title": "Listing tools follows every page, including an empty one",
+      "name": "client follows pages",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination",
+      "group": "client",
+      "expect": {
+        "result": {
+          "tools": [
+            {
+              "name": "a"
+            },
+            {
+              "name": "b"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-progress",
+      "title": "Progress sent before the result reaches the caller's handler",
+      "name": "client reports progress",
+      "call": "tools/call work",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "progress": [
+            {
+              "progress": 1,
+              "total": 2,
+              "message": "half"
+            }
+          ],
+          "content": [
+            {
+              "type": "text",
+              "text": "done"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-answers",
+      "title": "Asked for input, the client retries with the answer and echoes requestState unchanged",
+      "name": "client answers input",
+      "call": "tools/call ask",
+      "kind": "spec",
+      "role": "client",
+      "feature": "input-requests",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "thanks"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-error",
+      "title": "A JSON-RPC error on a 400 reaches the caller with its code",
+      "name": "client surfaces errors",
+      "call": "tools/call nope",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "error": {
+          "code": -32602,
+          "message": {
+            "$includes": "Unknown tool"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-list-fails",
+      "title": "A tool's result still reaches the caller when the server fails to list its tools",
+      "name": "client without a tool list",
+      "call": "tools/call echo",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "The MCP SDK lists tools after the first call to check the result, and a failure there discards a result the tool already produced.",
+            "problem": "result is null, not an object",
+            "lanes": [
+              "client"
+            ],
+            "error": {
+              "code": -32603,
+              "message": "no list today"
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-unknown-fields",
+      "title": "Fields the client doesn't know in a tool and its result don't break it",
+      "name": "client ignores extras",
+      "call": "tools/call echo",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-bad-header-tool",
+      "title": "A tool with an invalid x-mcp-header is left out of the list and the others stay",
+      "name": "client drops bad tools",
+      "call": "tools/list",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#x-mcp-header",
+      "group": "client",
+      "expect": {
+        "result": {
+          "tools": [
+            {
+              "name": "good"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-structured-value",
+      "title": "Structured content that isn't an object reaches the caller unchanged",
+      "name": "client keeps any JSON",
+      "call": "tools/call count",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client",
+      "spec": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content",
+      "group": "client",
+      "expect": {
+        "result": {
+          "structuredContent": [
+            1,
+            2
+          ]
+        }
       },
       "results": {
         "python": {
@@ -802,12 +5033,25 @@
       "scenarios": [
         "tools-list",
         "tool-schemas",
+        "input-schema",
+        "output-schema",
         "tool-echo",
         "tool-add-integers",
+        "tool-object",
+        "tool-defaults",
+        "tool-image",
         "tool-add-floats",
+        "tool-nothing",
         "tool-error",
+        "tool-crashes",
         "tool-unknown",
-        "tool-bad-arguments"
+        "tool-bad-arguments",
+        "bad-cursor",
+        "schema-shapes",
+        "nested-arguments",
+        "tool-links",
+        "bad-choice",
+        "bad-nested"
       ],
       "results": {
         "python": {
@@ -833,7 +5077,8 @@
       "name": "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`",
       "scenarios": [
         "result-wrapping-string",
-        "result-wrapping-number"
+        "result-wrapping-number",
+        "result-wrapping-list"
       ],
       "results": {
         "python": {
@@ -859,9 +5104,12 @@
       "name": "Resources and resource templates",
       "scenarios": [
         "resources-list",
-        "resource-read",
         "templates-list",
+        "resource-read",
+        "resource-blob",
         "resource-template",
+        "resource-wildcard",
+        "resource-encoded",
         "resource-missing"
       ],
       "results": {
@@ -889,6 +5137,7 @@
       "scenarios": [
         "prompts-list",
         "prompt-get",
+        "prompt-conversation",
         "prompt-unknown",
         "prompt-missing-argument"
       ],
@@ -914,13 +5163,16 @@
       "id": "completion",
       "area": "Core components",
       "name": "Completion for prompt arguments and template variables",
-      "scenarios": [],
+      "scenarios": [
+        "completion",
+        "completion-unknown"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -937,13 +5189,15 @@
       "id": "metadata",
       "area": "Core components",
       "name": "Component metadata (tags, `_meta`, icons, annotations, titles)",
-      "scenarios": [],
+      "scenarios": [
+        "tool-metadata"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -960,13 +5214,16 @@
       "id": "lax-coercion",
       "area": "Core components",
       "name": "Lenient input coercion by default (`strict_input_validation=False`)",
-      "scenarios": [],
+      "scenarios": [
+        "tool-coercion",
+        "json-string-arguments"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "fail"
         },
         "rust": {
           "state": "unavailable"
@@ -983,13 +5240,15 @@
       "id": "tool-timeouts",
       "area": "Core components",
       "name": "Per-tool timeouts",
-      "scenarios": [],
+      "scenarios": [
+        "tool-timeout"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1006,13 +5265,18 @@
       "id": "context",
       "area": "Context and input",
       "name": "Request context (logging, progress, request info, in-process calls)",
-      "scenarios": [],
+      "scenarios": [
+        "progress",
+        "progress-not-asked",
+        "logs-not-asked",
+        "logs-level"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1052,13 +5316,18 @@
       "id": "input-requests",
       "area": "Context and input",
       "name": "Input requests: form and URL elicitation over multi round-trip requests",
-      "scenarios": [],
+      "scenarios": [
+        "input-required",
+        "input-legacy",
+        "input-not-supported",
+        "client-answers"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "partial"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1144,13 +5413,16 @@
       "id": "mount",
       "area": "Composition",
       "name": "`mount` with namespaces",
-      "scenarios": [],
+      "scenarios": [
+        "mount-tool",
+        "mount-prompt"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1213,13 +5485,41 @@
       "id": "visibility",
       "area": "Composition",
       "name": "Enable and disable components at runtime",
-      "scenarios": [],
+      "scenarios": [
+        "tool-disabled"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "fail",
+          "observed": {
+            "problem": "error is null, not an object",
+            "lanes": [
+              "http",
+              "http-legacy",
+              "stdio",
+              "stdio-legacy"
+            ],
+            "status": 200,
+            "result": {
+              "content": [
+                {
+                  "text": "Unknown tool: 'hidden'",
+                  "type": "text"
+                }
+              ],
+              "isError": true,
+              "resultType": "complete",
+              "_meta": {
+                "io.modelcontextprotocol/serverInfo": {
+                  "name": "conformance-fixture",
+                  "version": "0.0.1.dev1+cfb2056"
+                }
+              }
+            }
+          }
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1420,13 +5720,15 @@
       "id": "stdio",
       "area": "Serving",
       "name": "stdio transport",
-      "scenarios": [],
+      "scenarios": [
+        "stops-with-its-client"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1444,14 +5746,24 @@
       "area": "Serving",
       "name": "Streamable HTTP, stateless 2026-07-28",
       "scenarios": [
-        "handshake"
+        "discover",
+        "unknown-method",
+        "unknown-version",
+        "missing-capabilities",
+        "header-method",
+        "header-name",
+        "header-name-missing",
+        "header-name-encoded",
+        "foreign-origin",
+        "instructions",
+        "stops-on-sigterm"
       ],
       "results": {
         "python": {
           "state": "pass"
         },
         "typescript": {
-          "state": "pass"
+          "state": "partial"
         },
         "rust": {
           "state": "unavailable"
@@ -1537,13 +5849,17 @@
       "id": "token-verification",
       "area": "Auth",
       "name": "Token verification (JWT, introspection, static), bearer auth, protected resource metadata",
-      "scenarios": [],
+      "scenarios": [
+        "auth-missing",
+        "auth-wrong",
+        "auth-right"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "partial"
         },
         "rust": {
           "state": "unavailable"
@@ -1698,13 +6014,18 @@
       "id": "skills",
       "area": "Extensions",
       "name": "Skills (SEP-2640) and skills directory providers",
-      "scenarios": [],
+      "scenarios": [
+        "skills-list",
+        "skills-get",
+        "skill-file",
+        "skill-unknown"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1721,13 +6042,19 @@
       "id": "tasks",
       "area": "Extensions",
       "name": "Background tasks (`io.modelcontextprotocol/tasks`)",
-      "scenarios": [],
+      "scenarios": [
+        "task-run",
+        "task-inline",
+        "task-unknown",
+        "task-undeclared"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "excluded",
+          "reason": "The TypeScript library has no background tasks yet."
         },
         "rust": {
           "state": "unavailable"
@@ -1767,13 +6094,19 @@
       "id": "events",
       "area": "Extensions",
       "name": "Events extension (streams, Redis log, webhooks)",
-      "scenarios": [],
+      "scenarios": [
+        "events-list",
+        "events-start",
+        "events-poll",
+        "event-unknown"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "excluded",
+          "reason": "The TypeScript library has no events yet."
         },
         "rust": {
           "state": "unavailable"
@@ -1790,13 +6123,16 @@
       "id": "apps",
       "area": "Extensions",
       "name": "Apps: `FastMCPApp`, Prefab, generative UI",
-      "scenarios": [],
+      "scenarios": [
+        "app-tool",
+        "app-page"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1928,13 +6264,24 @@
       "id": "client",
       "area": "Client",
       "name": "Client for 2026-07-28 (tools, resources, prompts, input rounds, listen)",
-      "scenarios": [],
+      "scenarios": [
+        "handshake",
+        "client-headers",
+        "client-encodes-name",
+        "client-pages",
+        "client-progress",
+        "client-error",
+        "client-list-fails",
+        "client-unknown-fields",
+        "client-bad-header-tool",
+        "client-structured-value"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "partial"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
