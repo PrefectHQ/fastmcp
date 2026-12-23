@@ -117,18 +117,18 @@ commit, the report says so and every module reads as unreached.
 
 ## SDK conformance
 
-The `#sdk-conformance` panel is the cross-language conformance grid:
-one row of cells per SDK and one cell per scenario, grouped by feature.
-Selecting a cell shows the request, what was expected and what
-each SDK returned; collapsed panels below list every scenario by name, every
-Python feature and which SDKs match it, the
+The `#sdk-conformance` panel shows a score per SDK, then a section per group of
+scenarios with one square per scenario and SDK. Opening a section lists its
+scenarios by name. Picking a square or a name shows the request, what was
+expected and what each SDK returned. Collapsed panels below list every Python
+feature and which SDKs match it, the
 client × server pass counts and the raw data. It reads `conformance.json`
 (`fastmcp-conformance/1`), which `conformance/driver.py` writes from a real
 run: every SDK in this repository serves the same fixture server, every SDK's
 client calls every server, and the driver checks each against one list of cases.
 `conformance.yml` runs it on pushes to main that touch an SDK or the scenarios,
-plus once a day, and publishes the file to the `status` branch. An SDK gets a
-row as soon as the driver runs it. `#sdk-conformance/<scenario>` links to one
+plus once a day, and publishes the file to the `status` branch. An SDK shows
+up as soon as the driver runs it. `#sdk-conformance/<scenario>` links to one
 scenario and `#sdk-conformance/<scenario>/<sdk>` to one cell.
 
 ```sh

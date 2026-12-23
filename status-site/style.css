@@ -528,92 +528,172 @@ footer button {
   color: var(--text);
 }
 
-/* SDK conformance: one row of cells per SDK that ran, one cell per scenario. */
+/* SDK conformance: a score card per SDK, then a section per group of scenarios. */
 .cf-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  font-size: 12px;
-  color: var(--muted);
-  margin: 4px 0 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 12px 0 10px;
 }
-.cf-summary b {
-  color: var(--bright);
+.cf-score,
+.cf-section {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.cf-score {
+  padding: 12px 14px;
+}
+.cf-score-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text);
+}
+.cf-score-number {
+  font-size: 13px;
+  color: var(--muted);
+}
+.cf-score-number b {
+  font-size: 26px;
   font-weight: 500;
-  font-size: 15px;
+  color: var(--bright);
   font-variant-numeric: tabular-nums;
 }
+.cf-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  margin: 6px 0 8px;
+}
+.cf-bar span {
+  flex: 0 1 0;
+  min-width: 4px;
+  border-radius: 3px;
+}
+.cf-bar .cf-pass {
+  background: var(--up);
+}
 .cf-dim {
-  color: var(--dim);
+  color: var(--muted);
   font-size: 12px;
 }
-.cf-grid-host {
+.cf-key {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px 28px;
-}
-.cf-grid {
-  display: grid;
-  gap: 2px;
+  gap: 8px 16px;
   align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 10px;
 }
-.cf-group {
-  grid-column: 1 / -1;
-  font-size: 11px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 2px;
-  margin-bottom: 2px;
-  white-space: nowrap;
+.cf-key .legend {
+  margin: 0;
+}
+.cf-sections {
+  display: grid;
+  gap: 10px;
+}
+.cf-section {
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+}
+.cf-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px 6px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+}
+.cf-toggle:hover {
+  background: none;
+}
+.cf-toggle:hover span {
+  color: var(--bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cf-section b {
+  font-weight: 500;
+  color: var(--bright);
+  font-size: 13px;
+}
+.cf-toggle:focus-visible,
+.cf-name:focus-visible {
+  outline-offset: -3px;
+}
+.cf-strip {
+  display: grid;
+  gap: 3px;
+  align-items: center;
+  padding: 0 14px 12px;
 }
 .cf-sdk {
+  grid-column: 1;
   font-size: 12px;
-  color: var(--text);
+  color: var(--muted);
   white-space: nowrap;
 }
 .cf-count {
-  font-size: 11px;
-  color: var(--muted);
-  padding-left: 8px;
+  grid-column: -2;
+  font-size: 12px;
+  color: var(--text);
+  text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.cf-count-all {
+  color: var(--up);
 }
 .cf-cell {
   width: var(--cf-cell, 14px);
   height: var(--cf-cell, 14px);
-  border-radius: 4px;
+  border-radius: 28%;
   border: 0;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font: inherit;
-  font-size: calc(var(--cf-cell, 14px) * 0.46);
+  font-size: calc(var(--cf-cell, 14px) * 0.6);
   line-height: 1;
-  color: #fff;
+  color: var(--panel);
   vertical-align: middle;
 }
 button.cf-cell {
   cursor: pointer;
 }
 button.cf-cell:hover {
-  filter: brightness(1.12);
+  outline: 2px solid var(--muted);
+  outline-offset: 1px;
 }
-.cf-tiny .cf-cell {
-  font-size: 0;
-}
+/* Passing is quiet, so what doesn't pass is what you see first. */
 .cf-pass {
-  background: var(--up);
+  background: color-mix(in srgb, var(--up) 26%, var(--panel));
 }
-.cf-partial {
+.cf-cell.cf-pass {
+  color: var(--up);
+}
+button.cf-pass:hover {
+  background: color-mix(in srgb, var(--up) 40%, var(--panel));
+}
+.cf-partial,
+button.cf-partial:hover {
   background: var(--not-planned);
 }
-.cf-fail {
+.cf-fail,
+button.cf-fail:hover {
   background: var(--down);
 }
-.cf-excluded {
+.cf-partial:hover,
+.cf-fail:hover {
+  color: var(--panel);
+}
+.cf-excluded,
+button.cf-excluded:hover {
   background: repeating-linear-gradient(45deg, var(--surface) 0 3px, var(--line) 3px 6px);
 }
 .cf-unchecked,
@@ -621,7 +701,8 @@ button.cf-cell:hover {
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--line);
 }
-.cf-sel {
+button.cf-sel,
+button.cf-sel:hover {
   outline: 2px solid var(--bright);
   outline-offset: 1px;
 }
@@ -630,42 +711,112 @@ button.cf-cell:hover {
   outline-offset: 1px;
 }
 .legend .cf-cell {
-  --cf-cell: 12px;
+  --cf-cell: 14px;
   margin-right: 6px;
-  font-size: 8px;
-  vertical-align: -1px;
+  vertical-align: -2px;
+}
+.cf-row {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-right: 14px;
+}
+.cf-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.cf-row > .cf-cell {
+  --cf-cell: 20px;
+  margin: 0 28px;
+  flex: none;
+}
+.cf-heads {
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--muted);
+}
+.cf-heads > span {
+  padding: 4px 0;
+  white-space: nowrap;
+}
+.cf-heads > :first-child {
+  padding-left: 14px;
+}
+.cf-heads > :not(:first-child) {
+  width: 76px;
+  display: flex;
+  justify-content: center;
+}
+.cf-name,
+.cf-feature {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 8px 10px 8px 14px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text);
+}
+.cf-name:hover {
+  background: none;
+}
+.cf-row:has(.cf-name:hover),
+.cf-row-sel {
+  background: var(--surface);
+}
+.cf-sentence {
+  color: var(--muted);
+}
+.cf-section code {
+  font-family: inherit;
+  background: var(--surface);
+  border-radius: 3px;
+  padding: 0 3px;
 }
 .cf-detail {
-  margin-top: 10px;
-  padding-top: 10px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--line);
   font-size: 12px;
 }
 .cf-detail h3 {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--bright);
 }
 .cf-meta {
-  color: var(--dim);
+  color: var(--muted);
   margin-bottom: 10px;
 }
+.cf-meta .anchor {
+  opacity: 1;
+}
 .cf-tag {
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  padding: 1px 8px;
+  margin-right: 4px;
   font-size: 11px;
 }
 .cf-boxes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 8px;
+  align-items: start;
+}
+.cf-asked {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 .cf-box {
   background: var(--surface);
-  border-radius: 6px;
-  padding: 8px 10px;
+  border-radius: 8px;
+  padding: 10px 12px;
   min-width: 0;
 }
 .cf-box-sel {
@@ -679,9 +830,16 @@ button.cf-cell:hover {
   font-size: 11px;
   margin-bottom: 4px;
 }
-.cf-box-head .cf-cell {
+.cf-box-head .cf-cell,
+.cf-matching .cf-cell {
   --cf-cell: 14px;
-  font-size: 9px;
+}
+.cf-box p {
+  margin: 0 0 6px;
+  color: var(--bright);
+}
+.cf-box .cf-problem {
+  color: var(--muted);
 }
 .cf-box pre {
   margin: 0;
@@ -691,53 +849,12 @@ button.cf-cell:hover {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.cf-detail code {
-  font-family: inherit;
-  background: var(--surface);
-  border-radius: 3px;
-  padding: 0 3px;
-}
-.cf-table {
-  overflow-x: auto;
-}
-.cf-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-.cf-table th,
-.cf-table td {
-  padding: 3px 10px 3px 0;
-  text-align: left;
-  font-weight: 400;
-  border-bottom: 1px solid var(--line);
-}
-.cf-table th {
+.cf-matching {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
   color: var(--muted);
-}
-.cf-table .cf-col-head {
-  width: 1%;
-  min-width: 56px;
-  text-align: center;
-  white-space: nowrap;
-}
-.cf-table .cf-cell {
-  --cf-cell: 18px;
-}
-.cf-table .cf-area th {
-  padding-top: 12px;
-  color: var(--dim);
-}
-.cf-name {
-  border: 0;
-  padding: 0;
-  background: none;
-  font: inherit;
-  color: var(--text);
-  text-align: left;
-}
-.cf-row-sel td {
-  background: var(--surface);
 }
 .cf-pairs {
   display: grid;
@@ -767,8 +884,29 @@ button.cf-cell:hover {
   white-space: nowrap;
 }
 @media (max-width: 600px) {
-  .cf-boxes {
+  .cf-boxes,
+  .cf-summary {
     grid-template-columns: 1fr;
+  }
+  .cf-toggle,
+  .cf-strip,
+  .cf-detail {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .cf-row {
+    padding-right: 6px;
+  }
+  .cf-row > .cf-cell {
+    margin: 0 8px;
+  }
+  .cf-heads > :not(:first-child) {
+    width: 36px;
+  }
+  .cf-name,
+  .cf-feature,
+  .cf-heads > :first-child {
+    padding-left: 10px;
   }
 }
 

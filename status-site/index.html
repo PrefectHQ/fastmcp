@@ -136,16 +136,16 @@
         <p id="conformance-freshness" class="status-line" role="status"></p>
         <p id="conformance-notice" class="notice" hidden></p>
         <div id="conformance-summary" class="cf-summary"></div>
-        <div id="conformance-grid" class="cf-grid-host"></div>
-        <div id="conformance-legend" class="legend"></div>
-        <div id="conformance-detail" class="cf-detail" aria-live="polite"></div>
-        <details>
-          <summary>every scenario by name</summary>
-          <div id="conformance-names" class="cf-table"></div>
-        </details>
+        <p id="conformance-waiting" class="cf-dim" hidden></p>
+        <div class="cf-key">
+          <div id="conformance-legend" class="legend"></div>
+          <button id="conformance-all" type="button">show all names</button>
+        </div>
+        <div id="conformance-grid" class="cf-sections"></div>
+        <p class="cf-dim">Pick a square or a name to see the request, what was expected, and what each SDK returned.</p>
         <details>
           <summary>every Python feature, and which SDKs match it</summary>
-          <div id="conformance-features" class="cf-table"></div>
+          <div id="conformance-features" class="cf-sections"></div>
         </details>
         <details>
           <summary>which client works with which server</summary>
