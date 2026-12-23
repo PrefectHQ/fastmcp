@@ -160,17 +160,6 @@
       );
       host.append(card);
     }
-    const waiting = report.implementations.filter((i) => !i.ran);
-    const note = el("conformance-waiting");
-    note.hidden = !waiting.length;
-    if (waiting.length) {
-      const names = waiting.map((i) => i.name.toLowerCase());
-      const list =
-        names.length === 1
-          ? names[0]
-          : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-      note.textContent = `${list} show up here once they're in this repository`;
-    }
   }
 
   function scenarioCell(s, impl, place) {
