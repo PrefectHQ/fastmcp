@@ -384,7 +384,11 @@ async def drive() -> None:
                 await candidate.__aenter__()
                 client = candidate
                 reply: dict[str, Any] = {
-                    "result": {"protocolVersion": client.protocol_version}
+                    "result": {
+                        "era": "modern"
+                        if client.protocol_version == "2026-07-28"
+                        else "legacy"
+                    }
                 }
             else:
                 assert client is not None, "connect first"

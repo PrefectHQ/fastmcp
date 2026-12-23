@@ -147,6 +147,8 @@ def run_pair(
         return {case.id: f"connect: {exc}" for case in cases}
     if "result" not in connected:
         return {case.id: f"connect: {brief(connected)}" for case in cases}
+    if connected["result"].get("era") != "modern":
+        return {case.id: f"connected with {brief(connected)}" for case in cases}
     problems: dict[str, str] = {}
     for case in cases:
         wire = truth[case.id].answer
@@ -175,7 +177,7 @@ def run_scripted(client: Lines, cases: list[Case]) -> dict[str, dict[str, Outcom
         server.script, server.seen = case.server, []
         client.write({"do": "connect", "url": server.url})
         got = client.read()
-        if "result" in got:
+        if "result" in got and case.method != "connect":
             got = drive(client, case)
         requests = [
             seen for seen in server.seen if seen["body"]["method"] == case.method

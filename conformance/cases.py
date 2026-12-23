@@ -120,11 +120,21 @@ def mismatch(expected: Any, actual: Any, path: str = "") -> str | None:
         if rule == "$includes":
             ok = isinstance(actual, str) and value in actual
             return None if ok else f"{where} is {brief(actual)}, without {value!r}"
+        if rule == "$json":
+            # Languages write the same JSON or number in different ways.
+            try:
+                parsed = json.loads(actual)
+            except (TypeError, ValueError):
+                return f"{where} is {brief(actual)}, not {brief(value)}"
+            return mismatch(value, parsed, where)
         if rule == "$includesItem":
             items = actual if isinstance(actual, list) else []
-            name = value.get("name")
-            closest = next((i for i in items if i.get("name") == name), None)
-            return mismatch(value, closest, f"{where}[{name}]")
+            for item in value if isinstance(value, list) else [value]:
+                name = item.get("name")
+                closest = next((i for i in items if i.get("name") == name), None)
+                if problem := mismatch(item, closest, f"{where}[{name}]"):
+                    return problem
+            return None
         if rule == "$anyOrder":
             if not isinstance(actual, list) or len(actual) != len(value):
                 return f"{where} is {brief(actual)}, not {len(value)} items"

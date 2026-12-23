@@ -34,12 +34,17 @@ why = "The MCP SDK lists tools after the first call to check the result, and a f
 
 [[known]]
 in = "typescript"
-case = "wrap-string"
+case = "result-wrapping-string"
 why = "Doesn't wrap bare values as structured content."
 
 [[known]]
 in = "typescript"
-case = "wrap-list"
+case = "result-wrapping-number"
+why = "Doesn't wrap bare values as structured content."
+
+[[known]]
+in = "typescript"
+case = "result-wrapping-list"
 why = "Doesn't wrap lists as structured content."
 
 [[known]]

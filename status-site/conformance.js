@@ -141,36 +141,49 @@
   }
 
   // One block per group: a row per SDK and a cell per scenario. Blocks sit side
-  // by side and wrap, so more scenarios make the section taller, never wider.
+  // by side and wrap, and on a phone a long block continues on the next lines, so
+  // more scenarios make the section taller, never wider.
   function drawGrid() {
     const host = el("conformance-grid");
     const gs = groups();
     const width = host.clientWidth || 800;
     const labelWidth = narrow() ? 30 : 84;
+    const countWidth = narrow() ? 44 : 46;
     const longest = Math.max(...gs.map((g) => g.items.length));
+    const perLine = narrow() ? 16 : longest;
     const size = Math.max(
       8,
-      Math.min(20, Math.floor((width - labelWidth) / longest) - 2),
+      Math.min(20, Math.floor((width - labelWidth - countWidth) / perLine) - 2),
     );
     const blocks = gs.map((g) => {
       const grid = make("div", null, "cf-grid");
       grid.style.setProperty("--cf-cell", `${size}px`);
-      grid.style.gridTemplateColumns = `${labelWidth}px repeat(${g.items.length}, ${size}px)`;
+      grid.style.gridTemplateColumns = `${labelWidth}px repeat(${Math.min(g.items.length, perLine)}, ${size}px) ${countWidth}px`;
       if (size < 16) grid.classList.add("cf-tiny");
       grid.append(make("span", g.label, "cf-group"));
-      for (const impl of rows()) {
-        const label = make("span", sdkLabel(impl), "cf-sdk");
-        label.title = impl.name;
-        grid.append(label);
-        for (const s of g.items) {
-          const node = cell(
-            s.results[impl.key],
-            `${scenarioName(s)} · ${impl.name.toLowerCase()}`,
-            () => select(s.id, impl.key),
-          );
-          if (selected?.id === s.id)
-            node.classList.add(selected.key === impl.key ? "cf-sel" : "cf-col");
-          grid.append(node);
+      for (let start = 0; start < g.items.length; start += perLine) {
+        const line = g.items.slice(start, start + perLine);
+        for (const impl of rows()) {
+          const label = make("span", sdkLabel(impl), "cf-sdk");
+          label.title = impl.name;
+          grid.append(label);
+          for (const s of line) {
+            const node = cell(
+              s.results[impl.key],
+              `${scenarioName(s)} · ${impl.name.toLowerCase()}`,
+              () => select(s.id, impl.key),
+            );
+            if (selected?.id === s.id)
+              node.classList.add(
+                selected.key === impl.key ? "cf-sel" : "cf-col",
+              );
+            grid.append(node);
+          }
+          const [passed, all] = counts(impl.key, g.items);
+          const last = start + perLine >= g.items.length;
+          const count = make("span", last ? `${passed}/${all}` : "", "cf-count");
+          count.style.gridColumn = "-2";
+          grid.append(count);
         }
       }
       return grid;
@@ -223,6 +236,41 @@
     host.replaceChildren(table);
   }
 
+  // Every Python feature, including the ones no scenario covers yet.
+  function drawFeatures() {
+    const table = make("table");
+    const head = make("tr");
+    head.append(make("th", "feature"));
+    for (const impl of rows())
+      head.append(make("th", sdkLabel(impl), "cf-col-head"));
+    const thead = make("thead");
+    thead.append(head);
+    const body = make("tbody");
+    let area;
+    for (const f of report.features) {
+      if (f.area !== area) {
+        area = f.area;
+        const tr = make("tr", null, "cf-area");
+        const th = make("th", area.toLowerCase());
+        th.colSpan = rows().length + 1;
+        tr.append(th);
+        body.append(tr);
+      }
+      const row = make("tr");
+      const name = make("td");
+      name.append(rich(f.name));
+      row.append(name);
+      for (const impl of rows()) {
+        const td = make("td", null, "cf-col-head");
+        td.append(cell(f.results[impl.key], impl.name.toLowerCase()));
+        row.append(td);
+      }
+      body.append(row);
+    }
+    table.append(thead, body);
+    el("conformance-features").replaceChildren(table);
+  }
+
   // Which client works with which server, as pass counts.
   function drawPairs() {
     const host = el("conformance-pairs");
@@ -264,7 +312,7 @@
   function legend() {
     const host = el("conformance-legend");
     host.replaceChildren();
-    for (const key of ["pass", "partial", "fail", "excluded"]) {
+    for (const key of ["pass", "partial", "fail", "excluded", "unchecked"]) {
       const item = make("span");
       item.append(cell({ state: key }), STATES[key].label);
       host.append(item);
@@ -386,6 +434,7 @@
     drawGrid();
     drawNames();
     drawPairs();
+    drawFeatures();
     describe();
   }
 

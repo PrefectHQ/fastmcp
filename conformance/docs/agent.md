@@ -16,7 +16,7 @@ Runs FastMCP's client. It reads one JSON command per line and prints one JSON an
 
 | Command | What to do |
 | --- | --- |
-| `{"do": "connect", "url": ...}` | Close any open client and connect a new one with default options, and an elicitation handler that accepts with `{"name": "Ada"}`. |
+| `{"do": "connect", "url": ...}` | Close any open client and connect a new one with default options, and an elicitation handler that accepts with `{"name": "Ada"}`. The result is `{"era": "modern"}` when they agreed on the 2026-07-28 revision, and `{"era": "legacy"}` otherwise. |
 | `{"do": "send", "method": ..., "params": ...}` | Make the client call a user would write for that MCP method. |
 
 | Answer | When |

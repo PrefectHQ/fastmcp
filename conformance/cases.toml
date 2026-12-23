@@ -58,6 +58,20 @@ method = "tools/list"
 tools."$includesItem" = { name = "report", title = "City report", description = "Return an object with a declared output schema.", annotations = { readOnlyHint = true } }
 
 [[case]]
+id = "tool-schemas"
+name = "tool input schemas"
+feature = "tools"
+kind = "spec"
+title = "Each tool lists an object input schema with its parameters' types and required names"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = [
+  { name = "echo", inputSchema = { type = "object", required = ["text"], properties = { text = { type = "string" } } } },
+  { name = "add", inputSchema = { type = "object", required = ["a", "b"], properties = { a = { type = "number" }, b = { type = "number" } } } },
+  { name = "fail", inputSchema = { type = "object", required = { "$absent" = true } } },
+]
+
+[[case]]
 id = "input-schema"
 name = "input schema"
 feature = "tools"
@@ -78,7 +92,7 @@ method = "tools/list"
 tools."$includesItem" = { name = "report", outputSchema = { type = "object", required = ["city", "celsius", "conditions"], properties = { city = { type = "string" }, celsius = { type = "number" } } } }
 
 [[case]]
-id = "tool-string"
+id = "tool-echo"
 name = "string argument"
 feature = "tools"
 kind = "spec"
@@ -86,6 +100,16 @@ title = "A string argument comes back as text"
 method = "tools/call"
 params = { name = "echo", arguments = { text = "hi" } }
 expect.result.content = [{ type = "text", text = "hi" }]
+
+[[case]]
+id = "tool-add-integers"
+name = "number arguments"
+feature = "tools"
+kind = "spec"
+title = "Numeric arguments are passed as numbers"
+method = "tools/call"
+params = { name = "add", arguments = { a = 2, b = 3 } }
+expect.result.content = [{ type = "text", text = { "$json" = 5 } }]
 
 [[case]]
 id = "tool-object"
@@ -149,7 +173,7 @@ resourceTemplates."$anyOrder" = [
 ]
 
 [[case]]
-id = "resource-text"
+id = "resource-read"
 name = "read text"
 feature = "resources"
 kind = "spec"
@@ -176,7 +200,7 @@ kind = "spec"
 title = "A template fills its URI parameter"
 method = "resources/read"
 params = { uri = "fixture://users/42/profile" }
-expect.result.contents = [{ uri = "fixture://users/42/profile", mimeType = "application/json", text = { "$includes" = '"user-42"' } }]
+expect.result.contents = [{ uri = "fixture://users/42/profile", mimeType = "application/json", text = { "$json" = { id = "42", name = "user-42" } } }]
 
 [[case]]
 id = "prompts-list"
@@ -275,7 +299,7 @@ expect.result.messages = [{ role = "user", content = { type = "text", text = "He
 # ---------------------------------------------------------------- tool results and errors
 
 [[case]]
-id = "wrap-string"
+id = "result-wrapping-string"
 name = "wrap bare string"
 feature = "result-wrapping"
 title = "A tool that returns a bare string also returns it as structured content under `result`"
@@ -284,7 +308,16 @@ params = { name = "echo", arguments = { text = "hi" } }
 expect.result.structuredContent = { result = "hi" }
 
 [[case]]
-id = "wrap-list"
+id = "result-wrapping-number"
+name = "wrap bare number"
+feature = "result-wrapping"
+title = "A tool that returns a bare number also returns it as structured content under `result`"
+method = "tools/call"
+params = { name = "add", arguments = { a = 2, b = 3 } }
+expect.result.structuredContent = { result = 5 }
+
+[[case]]
+id = "result-wrapping-list"
 name = "wrap list"
 feature = "result-wrapping"
 title = "A tool that returns a list also returns it as structured content under `result`"
@@ -293,7 +326,7 @@ params = { name = "numbers" }
 expect.result.structuredContent = { result = [1, 2, 3] }
 
 [[case]]
-id = "tool-floats"
+id = "tool-add-floats"
 name = "float round trip"
 feature = "tools"
 kind = "spec"
@@ -312,7 +345,7 @@ params = { name = "nothing" }
 expect.result = { content = [], structuredContent = { "$absent" = true } }
 
 [[case]]
-id = "tool-raises"
+id = "tool-error"
 name = "tool raises"
 feature = "tools"
 kind = "spec"
@@ -658,6 +691,16 @@ expect = { status = 200, result = { content = [{ type = "text", text = "hi" }] }
 #
 # `server` is what a scripted server answers. The client makes the call, and
 # both what it returns and what it sent are checked.
+
+[[case]]
+id = "handshake"
+name = "handshake"
+feature = "client"
+kind = "spec"
+title = "A client with default options agrees on the 2026-07-28 revision"
+method = "connect"
+server."server/discover".result = { supportedVersions = ["2026-07-28"], capabilities = { tools = {} } }
+expect.result.era = "modern"
 
 [[case]]
 id = "client-headers"

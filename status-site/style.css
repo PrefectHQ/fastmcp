@@ -573,6 +573,13 @@ footer button {
   color: var(--text);
   white-space: nowrap;
 }
+.cf-count {
+  font-size: 11px;
+  color: var(--muted);
+  padding-left: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .cf-cell {
   width: var(--cf-cell, 14px);
   height: var(--cf-cell, 14px);
