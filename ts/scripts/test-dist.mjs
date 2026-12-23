@@ -14,6 +14,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { Server } from '@modelcontextprotocol/server'
 import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Readable, Writable } from 'node:stream'
@@ -109,6 +110,14 @@ const versionOutput = spawnSync(process.execPath, [fileURLToPath(new URL('../dis
 const reportedSdkVersion = versionOutput.match(/^mcp-sdk\s+(\S+)/m)?.[1]
 if (reportedSdkVersion !== installedSdkVersion) {
   throw new Error(`CLI reports MCP SDK ${reportedSdkVersion}, but ${installedSdkVersion} is installed`)
+}
+
+// A project without `"type": "module"` reaches the package through `require()`,
+// so every entrypoint has to resolve that way as well as through `import`.
+const require = createRequire(import.meta.url)
+for (const entrypoint of ['server', 'client']) {
+  require(`@prefecthq/fastmcp-ts/${entrypoint}`)
+  await import(`@prefecthq/fastmcp-ts/${entrypoint}`)
 }
 
 console.log('✓ dist exports, run transports, and proxy transports resolve')

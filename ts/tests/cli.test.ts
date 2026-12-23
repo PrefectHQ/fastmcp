@@ -29,6 +29,7 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 
 // Path to the built simple-server fixture
 const SIMPLE_SERVER = resolve(import.meta.dirname, 'fixtures/simple-server.mjs')
+const COMMONJS_PROJECT_SERVER = resolve(import.meta.dirname, 'fixtures/commonjs-project/server.ts')
 const ERROR_SERVER = resolve(import.meta.dirname, 'fixtures/error-server.mjs')
 const EMPTY_SERVER = resolve(import.meta.dirname, 'fixtures/empty-server.mjs')
 const HTTP_SERVER = resolve(import.meta.dirname, 'fixtures/http-server.mjs')
@@ -1297,6 +1298,15 @@ describe.sequential('CLI — entrypoint exports', () => {
     const { exitCode, stderr } = await runCli(['inspect', '--file', ENTRYPOINT_NAMED_SERVER])
     expect(exitCode).toBe(0)
     expect(stderr).toMatch(/echo/)
+  })
+
+  it('call loads a server from a project without "type": "module"', async () => {
+    const { exitCode, stdout, stderr } = await runCli([
+      'call', 'add', '--file', COMMONJS_PROJECT_SERVER, 'a=2', 'b=3',
+    ])
+    expect(stderr).not.toMatch(/ERR_PACKAGE_PATH_NOT_EXPORTED/)
+    expect(exitCode).toBe(0)
+    expect(stdout.trim()).toBe('5')
   })
 
   it('inspect resolves an explicit export via file:export colon syntax', async () => {
