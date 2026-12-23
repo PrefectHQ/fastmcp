@@ -1,9 +1,9 @@
+import { isDeepStrictEqual } from 'node:util'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import { ProtocolError } from '@modelcontextprotocol/client'
 import { Client } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/client";
 import { parseTemplate } from 'url-template'
-import { FastMCP } from './FastMCP'
+import { FastMCP, type ToolConfig } from './FastMCP'
 import { ToolResult } from './tool'
 import { ResourceResult } from './resource'
 import { PromptResult } from './prompt'
@@ -102,7 +102,7 @@ export async function buildProxyFromClient(
   }
 
   // Track which component identifiers were registered by this proxy so we can diff on resync.
-  const proxiedTools = new Set<string>()
+  const proxiedTools = new Map<string, ToolConfig>()
   const proxiedResources = new Set<string>()
   const proxiedPrompts = new Set<string>()
 
@@ -116,36 +116,30 @@ export async function buildProxyFromClient(
 
     const incoming = new Set(tools.map((t) => t.name))
 
-    for (const name of proxiedTools) {
+    for (const name of proxiedTools.keys()) {
       if (!incoming.has(name)) {
         proxy._removeTool(name)
         proxiedTools.delete(name)
       }
     }
 
-    for (const tool of tools) {
-      if (proxiedTools.has(tool.name)) {
-        // Update metadata if it changed
-        proxy._removeTool(tool.name)
-        proxiedTools.delete(tool.name)
+    for (const { name, title, description, inputSchema } of tools) {
+      const config = {
+        name,
+        ...(title !== undefined ? { title } : {}),
+        description: description ?? name,
+        inputSchema: inputSchema ?? {},
       }
-      proxy.tool(
-        {
-          name: tool.name,
-          ...(tool.title !== undefined ? { title: tool.title } : {}),
-          description: tool.description ?? tool.name,
-          inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
-        },
-        async (args: unknown) => {
-          const result = await client.callTool(
-            { name: tool.name, arguments: args as Record<string, unknown> }
-          )
-          // Zod infers _meta on content items as Record<string,unknown> but
-          // CallToolResult types it more specifically — identical at runtime.
-          return new ToolResult(result as unknown as CallToolResult)
-        },
-      )
-      proxiedTools.add(tool.name)
+      // Re-registering an unchanged tool would collide with its parent's mirror.
+      if (isDeepStrictEqual(proxiedTools.get(name), config)) continue
+
+      // tool() replaces in place. A mount callback can throw, so only cache successful registrations.
+      proxiedTools.delete(name)
+      proxy.tool(config, async (args) => {
+        const result = await client.callTool({ name, arguments: args })
+        return new ToolResult(result)
+      })
+      proxiedTools.set(name, config)
     }
 
     lastSync.tools = Date.now()

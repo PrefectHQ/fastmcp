@@ -100,24 +100,32 @@ describe('Proxy — buildProxyFromClient', () => {
 
   // ─── notification-driven resync ──────────────────────────────────────────
 
-  it('adds a tool when the backend sends tools/list_changed', async () => {
+  it.each([
+    { mode: 'standalone', seed: 'seed', newer: 'newer' },
+    { mode: 'mounted', seed: 'srv_seed', newer: 'srv_newer' },
+  ])('adds a tool through a $mode proxy on tools/list_changed', async ({ mode, seed, newer }) => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
-    backend.tool({ name: 'existing', description: 'already there' }, () => 'ok')
+    backend.tool({ name: 'seed', description: 'already there' }, () => 'original')
 
     const proxyClient = trackClient(await connectBackendToClient(backend))
     const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
-    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    const parent = mode === 'mounted' ? trackFastMCP(new FastMCP({ name: 'parent' })) : undefined
+    parent?.mount(proxy, 'srv')
+    const consumer = trackClient(await connectConsumerToProxy(parent ?? proxy))
+    const call = async (name: string) => (await consumer.callTool({ name, arguments: {} })).content
+    expect(await call(seed)).toEqual([{ type: 'text', text: 'original' }])
 
-    // Wait for the notification to propagate to the consumer, then list tools.
     const notified = new Promise<void>((resolve) => {
       consumer.setNotificationHandler('notifications/tools/list_changed', () => resolve())
     })
 
-    backend.tool({ name: 'new_tool', description: 'added later' }, () => 'new')
+    backend.tool({ name: 'newer', description: 'added later' }, () => 'new')
     await notified
 
     const { tools } = await consumer.listTools()
-    expect(tools.map((t) => t.name)).toContain('new_tool')
+    expect(tools.map((t) => t.name)).toEqual([seed, newer])
+    expect(await call(seed)).toEqual([{ type: 'text', text: 'original' }])
+    expect(await call(newer)).toEqual([{ type: 'text', text: 'new' }])
   })
 
   it('removes a tool when the backend sends tools/list_changed', async () => {
@@ -221,6 +229,23 @@ describe('Proxy — buildProxyFromClient', () => {
       vi.useFakeTimers()
     })
 
+    it('does not re-register unchanged tools on repeated refreshes', async () => {
+      const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+      backend.tool({ name: 'seed', description: 'original' }, () => 'ok')
+      const proxyClient = trackClient(await connectBackendToClient(backend))
+      const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 5_000 }))
+      const consumer = trackClient(await connectConsumerToProxy(proxy))
+      const list = vi.spyOn(proxyClient, 'listTools')
+      const register = vi.spyOn(proxy, 'tool')
+
+      for (let i = 0; i < 2; i++) {
+        vi.advanceTimersByTime(6_000)
+        await consumer.listTools()
+      }
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(register).not.toHaveBeenCalled()
+    })
+
     it('resyncs on list_tools when cacheTtl has elapsed', async () => {
       const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
       backend.tool({ name: 'original', description: 'original tool' }, () => 'ok')
@@ -280,9 +305,10 @@ describe('Proxy — buildProxyFromClient', () => {
 
   // ─── tool metadata refresh ────────────────────────────────────────────────
 
-  it('updates tool description when the backend replaces a tool with new metadata', async () => {
+  it('updates a tool description without changing registration order', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
     backend.tool({ name: 'versioned', description: 'v1' }, () => 'ok')
+    backend.tool({ name: 'other', description: 'unchanged' }, () => 'other')
 
     const proxyClient = trackClient(await connectBackendToClient(backend))
     const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
@@ -292,13 +318,14 @@ describe('Proxy — buildProxyFromClient', () => {
       consumer.setNotificationHandler('notifications/tools/list_changed', () => resolve())
     })
 
-    backend._removeTool('versioned')
     backend.tool({ name: 'versioned', description: 'v2' }, () => 'ok')
     await notified
 
     const { tools } = await consumer.listTools()
-    const tool = tools.find((t) => t.name === 'versioned')
-    expect(tool?.description).toBe('v2')
+    expect(tools).toMatchObject([
+      { name: 'versioned', description: 'v2' },
+      { name: 'other', description: 'unchanged' },
+    ])
   })
 
   // ─── probe-failure logging ───────────────────────────────────────────────
