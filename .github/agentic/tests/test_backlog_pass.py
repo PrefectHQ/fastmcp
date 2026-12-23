@@ -658,8 +658,9 @@ def test_backlog_code_nodes_install_the_client_work_claims_use():
     plans = build_code_plans(AGENTIC_DIR / "workflows")
     nodes = plans["backlog"]["plan"]["nodes"]
     for name in ("gather", "deliver"):
-        assert '"fastmcp[events]>=4.2.6,<5"' in nodes[name]["script"]
-    assert "fastmcp[" not in plans["digest"]["plan"]["nodes"]["gather"]["script"]
+        assert "__LOCKED_REQUIREMENTS_memory-server__" in nodes[name]["script"]
+    digest = plans["digest"]["plan"]["nodes"]["gather"]["script"]
+    assert "__LOCKED_REQUIREMENTS__" in digest
 
 
 def test_a_note_that_links_this_repo_is_posted_with_short_links():

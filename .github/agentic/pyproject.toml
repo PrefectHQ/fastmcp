@@ -3,8 +3,8 @@ name = "fastmcp-agentic-maintenance"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "prefect==3.9.8",
-    "httpx>=0.29,<0.30",
+    "prefect>=3.9.8,<4",
+    "httpx>=0.29,<1",
     "pyjwt[crypto]>=2.10,<3",
     "turbopuffer>=3.2.2,<4",
 ]
@@ -22,7 +22,11 @@ memory-server = [
 
 [tool.uv]
 package = false
-constraint-dependencies = ["fastapi>=0.165,<0.166"]
+# Ignore releases younger than a week: most malicious uploads are found and pulled
+# within days. FastMCP's own releases are exempt. To take another security fix sooner,
+# add its package here as `false` and remove it a week later.
+exclude-newer = "1 week"
+exclude-newer-package = { fastmcp = false, fastmcp-slim = false, fastmcp-events = false }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

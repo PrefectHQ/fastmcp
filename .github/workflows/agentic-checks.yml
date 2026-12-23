@@ -10,13 +10,31 @@ on:
     paths:
       - ".github/agentic/**"
       - ".github/workflows/agentic-checks.yml"
+  schedule:
+    # A vulnerability can be published against a version already in uv.lock.
+    - cron: "0 13 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  audit:
+    name: Known vulnerabilities in uv.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv audit --locked --preview-features audit-command
+        working-directory: .github/agentic
+
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:

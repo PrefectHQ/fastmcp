@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 # FASTMCP_AGENTIC_DIR lets a newer driver operate on an older checkout (rollback).
 cd "${FASTMCP_AGENTIC_DIR:-$(dirname "$0")/..}"
 : "${PREFECT_API_URL:?Set the Prefect Cloud workspace API URL}"
@@ -35,8 +36,20 @@ json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
 # Committed plans hold placeholders for the commit, this workspace's API URL and
 # the memory server URL (fastmcp_triage_config.memory_server.url), so no workspace
-# detail is committed. `fill FILTER FILE SHA` prints {plan} with them filled in.
+# detail is committed, and for the packages each code node installs, which come from
+# uv.lock. `fill FILTER FILE SHA` prints {plan} with them filled in.
 MEMORY_SERVER_URL=${MEMORY_SERVER_URL:-}
+LOCKED='{}'
+locked() { uv run --locked python "$SCRIPTS/locked.py" "$@"; }
+load_locked() {
+  local flows memory
+  # A plan from before the placeholders existed (a rollback) names its own packages.
+  [[ $LOCKED == '{}' ]] && grep -q __LOCKED_REQUIREMENTS "$1" || return 0
+  flows=$(locked requirements)
+  memory=$(locked requirements memory-server)
+  LOCKED=$(jq -nc --argjson flows "$flows" --argjson memory "$memory" \
+    '{"__LOCKED_REQUIREMENTS__": $flows, "__LOCKED_REQUIREMENTS_memory-server__": $memory}')
+}
 load_memory_url() {
   [[ -n $MEMORY_SERVER_URL ]] || MEMORY_SERVER_URL=$(
     api GET /variables/name/fastmcp_triage_config | jq -er '.value.memory_server.url'
@@ -44,8 +57,10 @@ load_memory_url() {
 }
 fill() {
   load_memory_url
-  jq --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
-    "{plan: ($1 | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
+  load_locked "$2"
+  jq --argjson locked "$LOCKED" --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
+    "def packages: reduce (\$locked | to_entries[]) as \$pin (.; gsub(\$pin.key; \$pin.value | tojson));
+     {plan: ($1 | walk(if type == \"string\" then packages else . end) | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
     "$2"
 }
 UNPINNED=__FASTMCP_SOURCE_SHA__
@@ -62,7 +77,7 @@ validate() {
 }
 
 register() {
-  local revision published name args=()
+  local revision published name scratch args=()
   [[ -z $(git status --porcelain) ]] || {
     echo 'Commit local changes before registration' >&2; exit 1;
   }
@@ -72,8 +87,11 @@ register() {
     echo 'Source commit must be available in PrefectHQ/fastmcp' >&2; exit 1;
   }
   for name in "${DEPLOYMENTS[@]}"; do args+=(--name "$name"); done
+  scratch=$(mktemp -d)
+  locked prefect-file "$scratch/prefect.json"
   FASTMCP_AGENTIC_REF=$revision uv run --locked prefect --no-prompt deploy \
-    --prefect-file prefect.yaml "${args[@]}"
+    --prefect-file "$scratch/prefect.json" "${args[@]}"
+  rm -rf "$scratch"
 }
 
 # Check every scheduled code-node plan (code-plans/*.json) before anything is
