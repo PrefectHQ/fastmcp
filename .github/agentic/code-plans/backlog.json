@@ -31,7 +31,7 @@
       "gather": {
         "kind": "CodeNode",
         "label": "gather",
-        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\", \"fastmcp[events]>=4.2.6,<5\"]\n# ///\n\"\"\"Runs flows.agentic_backlog_pass.gather_context from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    context: dict\n\n\ndef main(numbers) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_backlog_pass\")\n    return module.gather_context(numbers=numbers)\n",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\", \"fastmcp[events]>=4.2.6,<5\"]\n# ///\n\"\"\"Runs flows.backlog.gather_context from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    context: dict\n\n\ndef main(numbers: list) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.backlog\")\n    return module.gather_context(numbers=numbers)\n",
         "inputs": {
           "numbers": {
             "schema": {
@@ -52,7 +52,7 @@
         },
         "runtime": {
           "env": {
-            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_URL": "__PREFECT_API_URL__",
             "PREFECT_API_KEY": {
               "$ref": {
                 "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
@@ -252,7 +252,7 @@
           "mcpServers": {
             "triage_memory": {
               "type": "http",
-              "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+              "url": "__MEMORY_SERVER_URL__",
               "headers": {
                 "Authorization": {
                   "$ref": {
@@ -272,7 +272,7 @@
           "evaluate_when": "all_required_inputs_produced",
           "on_failure": {
             "retry": {
-              "max_attempts": 1
+              "max_attempts": 2
             }
           },
           "limits": {
@@ -515,7 +515,7 @@
           "mcpServers": {
             "triage_memory": {
               "type": "http",
-              "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+              "url": "__MEMORY_SERVER_URL__",
               "headers": {
                 "Authorization": {
                   "$ref": {
@@ -535,7 +535,7 @@
           "evaluate_when": "all_required_inputs_produced",
           "on_failure": {
             "retry": {
-              "max_attempts": 1
+              "max_attempts": 2
             }
           },
           "limits": {
@@ -547,7 +547,7 @@
       "deliver": {
         "kind": "CodeNode",
         "label": "deliver",
-        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\", \"fastmcp[events]>=4.2.6,<5\"]\n# ///\n\"\"\"Runs flows.agentic_backlog_pass.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(context, dispositions, challenges) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        members = [m for m in archive.getmembers() if \"/.github/agentic/\" in m.name]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.agentic_backlog_pass\")\n    return module.deliver(context=context, dispositions=dispositions, challenges=challenges)\n",
+        "script": "# /// script\n# requires-python = \"==3.12.*\"\n# dependencies = [\"prefect==3.9.5\", \"httpx>=0.29,<0.30\", \"pyjwt[crypto]>=2.10,<3\", \"turbopuffer>=3.2.2,<4\", \"fastmcp[events]>=4.2.6,<5\"]\n# ///\n\"\"\"Runs flows.backlog.deliver from PrefectHQ/fastmcp .github/agentic at a fixed commit.\"\"\"\n\nimport importlib\nimport io\nimport os\nimport sys\nimport tarfile\nimport tempfile\nimport urllib.request\nfrom typing import Any, TypedDict\n\nSOURCE_SHA = \"__FASTMCP_SOURCE_SHA__\"\n\n\nclass Outputs(TypedDict, total=False):\n    delivery: dict\n\n\ndef main(context: dict, dispositions: dict, challenges: dict) -> Outputs:\n    url = \"https://codeload.github.com/PrefectHQ/fastmcp/tar.gz/\" + SOURCE_SHA\n    with urllib.request.urlopen(url, timeout=120) as response:\n        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode=\"r:gz\")\n    root = tempfile.mkdtemp()\n    with archive:\n        # The flows read .github/languages.json too, so it travels with them.\n        members = [\n            m\n            for m in archive.getmembers()\n            if \"/.github/agentic/\" in m.name or m.name.endswith(\"/.github/languages.json\")\n        ]\n        archive.extractall(root, members=members, filter=\"data\")\n    (top,) = os.listdir(root)\n    sys.path.insert(0, os.path.join(root, top, \".github\", \"agentic\"))\n    module = importlib.import_module(\"flows.backlog\")\n    return module.deliver(context=context, dispositions=dispositions, challenges=challenges)\n",
         "inputs": {
           "context": {
             "schema": {
@@ -777,7 +777,7 @@
         },
         "runtime": {
           "env": {
-            "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+            "PREFECT_API_URL": "__PREFECT_API_URL__",
             "PREFECT_API_KEY": {
               "$ref": {
                 "block_document_id": "5ba21768-79e0-456f-bd8c-f27598e148be"

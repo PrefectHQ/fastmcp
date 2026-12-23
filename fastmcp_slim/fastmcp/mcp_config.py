@@ -25,6 +25,7 @@ Example configuration:
 from __future__ import annotations
 
 import datetime
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
@@ -42,6 +43,7 @@ from pydantic import (
 from typing_extensions import override
 
 from fastmcp import _install_hints
+from fastmcp.utilities.http import is_http_url
 
 if TYPE_CHECKING:
     from fastmcp.client.transports import (
@@ -60,7 +62,7 @@ def infer_transport_type_from_url(
     Infer the appropriate transport type from the given URL.
     """
     url = str(url)
-    if not url.startswith("http"):
+    if not is_http_url(url):
         raise ValueError(f"Invalid URL: {url}")
 
     parsed_url = urlparse(url)
@@ -408,7 +410,7 @@ class MCPConfig(BaseModel):
     def from_file(cls, file_path: Path) -> Self:
         """Load configuration from JSON file."""
         if file_path.exists() and (
-            content := file_path.read_text(encoding="utf-8").strip()
+            content := file_path.read_text(encoding="utf-8-sig").strip()
         ):
             return cls.model_validate_json(content)
 
@@ -440,10 +442,12 @@ def update_config_file(
     This is used for updating the mcpServer configurations of third-party tools so we do not
     worry about transforming server objects here. A missing or empty file is treated as a
     config with no servers, so it is created on write."""
-    if file_path.exists() and file_path.read_text(encoding="utf-8").strip():
-        config = MCPConfig.from_file(file_path)
-    else:
-        config = MCPConfig()
+    content = file_path.read_text(encoding="utf-8-sig") if file_path.exists() else ""
+    raw = json.loads(content) if content.strip() else {}
+    config = MCPConfig.from_dict(raw)
+    if config.mcpServers and "mcpServers" not in raw:
+        # Match the MCPConfig shorthand for servers defined at the root.
+        raw = {"mcpServers": raw}
 
     # If updating an existing server, merge with existing configuration
     # to preserve any unknown fields
@@ -459,10 +463,13 @@ def update_config_file(
             new_dict["env"] = {**existing_dict["env"], **new_dict["env"]}
 
         # Merge, with new values taking precedence
-        merged_config = server_config.model_validate({**existing_dict, **new_dict})
+        server_config = server_config.model_validate({**existing_dict, **new_dict})
 
-        config.add_server(server_name, merged_config)
-    else:
-        config.add_server(server_name, server_config)
-
-    config.write_to_file(file_path)
+    # Only serialize the target so defaults never leak into unrelated entries.
+    raw.setdefault("mcpServers", {})[server_name] = server_config.model_dump(
+        mode="json"
+    )
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_text(
+        json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8"
+    )

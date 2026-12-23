@@ -1,26 +1,8 @@
 name: TypeScript CI
 
+# Called by ci.yml when a change can affect the TypeScript package.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "ts/**"
-      - ".changeset/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/ts-ci.yml"
-  pull_request:
-    paths:
-      - "ts/**"
-      - ".changeset/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/ts-ci.yml"
-
-# Cancel in-progress runs for the same ref when a new commit is pushed.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  workflow_call:
 
 # Do not grant jobs any permissions by default
 permissions: {}
@@ -74,13 +56,31 @@ jobs:
           echo "Changed files vs $base:"
           echo "$changed"
           npm_visible=$(echo "$changed" | grep -E '^(ts/src/|ts/package\.json$|package-lock\.json$|ts/tsup\.config\.ts$|ts/tsconfig\.json$)' || true)
+          # A devDependencies-only bump (Renovate's test and build tooling
+          # updates) changes nothing a user installs. ts/package.json counts
+          # only if it changed outside devDependencies, and package-lock.json
+          # only if a non-dev package entry changed: the build embeds the
+          # installed MCP SDK version, so runtime lockfile moves still need a
+          # changeset.
+          runtime_pkg='del(.devDependencies)'
+          runtime_lock='.packages | with_entries(select(.value.dev != true)) | map_values(del(.devDependencies))'
+          if echo "$npm_visible" | grep -qx 'ts/package\.json' &&
+            [ "$(git show "$base:ts/package.json" | jq -S "$runtime_pkg")" = "$(jq -S "$runtime_pkg" ts/package.json)" ]; then
+            echo "ts/package.json changes only devDependencies."
+            npm_visible=$(echo "$npm_visible" | grep -vx 'ts/package\.json' || true)
+          fi
+          if echo "$npm_visible" | grep -qx 'package-lock\.json' &&
+            [ "$(git show "$base:package-lock.json" | jq -S "$runtime_lock")" = "$(jq -S "$runtime_lock" package-lock.json)" ]; then
+            echo "package-lock.json changes only dev packages."
+            npm_visible=$(echo "$npm_visible" | grep -vx 'package-lock\.json' || true)
+          fi
           if [ -z "$npm_visible" ]; then
             echo "No npm-visible changes; no changeset required."
             exit 0
           fi
           echo "npm-visible changes:"
           echo "$npm_visible"
-          # A Version Packages PR from the Release workflow consumes the
+          # A "Release fastmcp-ts" PR from the release workflow consumes the
           # changesets: it deletes them and touches only the changelog, the
           # version and the lockfile. Accept exactly that shape when the
           # version moved; anything else still needs a changeset.
@@ -89,7 +89,7 @@ jobs:
             old_version=$(git show "$base:ts/package.json" | jq -r .version)
             new_version=$(jq -r .version ts/package.json)
             if [ "$old_version" != "$new_version" ]; then
-              echo "Version Packages PR ($old_version -> $new_version); its changesets were consumed."
+              echo "Release PR ($old_version -> $new_version); its changesets were consumed."
               exit 0
             fi
           fi
@@ -176,7 +176,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["22.22", "24", "latest"]
+        # Stable release lines only. setup-node's `latest` resolves to the top
+        # of the Node release index, which now lists alpha builds first.
+        node: ["22.22", "24", "26"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

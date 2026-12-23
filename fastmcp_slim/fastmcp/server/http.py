@@ -41,6 +41,40 @@ HostOriginProtection = bool | Literal["auto"]
 HostOriginProtectionMode = Literal["auto", "strict"]
 
 
+def _current_principal() -> str | None:
+    # `sessions` imports this module through `dependencies`.
+    from fastmcp.server.sessions import current_principal
+
+    return current_principal()
+
+
+class _SessionOwners(dict[Any, Any]):
+    """The SDK's session-owner map, also bound to FastMCP's principal.
+
+    The SDK compares client, issuer, and subject, which can't tell two users of
+    one client apart when their tokens have no subject. `current_principal`
+    narrows those tokens to the token itself.
+    """
+
+    def __setitem__(self, session_id: Any, owner: Any) -> None:
+        super().__setitem__(session_id, (owner, _current_principal()))
+
+    def get(self, session_id: Any, default: Any = None) -> Any:
+        if session_id not in self:
+            return default
+        owner, principal = self[session_id]
+        # An empty mapping never equals a caller, authenticated or not.
+        return owner if principal == _current_principal() else {}
+
+
+class FastMCPSseServerTransport(SseServerTransport):
+    """SSE transport that binds each session to FastMCP's principal."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._session_owners = _SessionOwners()
+
+
 class FastMCPStreamableHTTPSessionManager(StreamableHTTPSessionManager):
     """Session manager that scopes resumability storage per transport session."""
 
@@ -70,6 +104,7 @@ class FastMCPStreamableHTTPSessionManager(StreamableHTTPSessionManager):
             retry_interval=retry_interval,
             **session_options,
         )
+        self._session_owners = _SessionOwners()
 
     @property
     def event_store(self) -> EventStore | None:
@@ -542,7 +577,7 @@ def create_sse_app(
 
     # FastMCP owns DNS-rebinding protection via HostOriginGuardMiddleware, as
     # for streamable HTTP, so the SDK's own check stays disabled.
-    sse = SseServerTransport(
+    sse = FastMCPSseServerTransport(
         message_path,
         security_settings=TransportSecuritySettings(
             enable_dns_rebinding_protection=False

@@ -1,0 +1,341 @@
+# Python FastMCP behaviors, one row each. Python is the reference: a
+# behavior is what fastmcp_slim/fastmcp/<python> does. The parity table in
+# RESULTS.md has one row per feature here, and its marks come only from
+# scenarios.toml runs, never from hand edits. A feature no scenario covers
+# yet shows as not checked.
+
+# ------------------------------------------------------------ Core components
+
+[[feature]]
+id = "tools"
+area = "Core components"
+name = "Tools from typed functions (input schema, output schema, structured content)"
+python = "tools/"
+
+[[feature]]
+id = "result-wrapping"
+area = "Core components"
+name = "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`"
+python = "tools/function_tool.py"
+
+[[feature]]
+id = "resources"
+area = "Core components"
+name = "Resources and resource templates"
+python = "resources/"
+
+[[feature]]
+id = "prompts"
+area = "Core components"
+name = "Prompts"
+python = "prompts/"
+
+[[feature]]
+id = "completion"
+area = "Core components"
+name = "Completion for prompt arguments and template variables"
+python = "server/server.py"
+
+[[feature]]
+id = "metadata"
+area = "Core components"
+name = "Component metadata (tags, `_meta`, icons, annotations, titles)"
+python = "utilities/components.py"
+
+[[feature]]
+id = "lax-coercion"
+area = "Core components"
+name = "Lenient input coercion by default (`strict_input_validation=False`)"
+python = "tools/function_parsing.py"
+
+[[feature]]
+id = "tool-timeouts"
+area = "Core components"
+name = "Per-tool timeouts"
+python = "tools/tool.py"
+
+# ------------------------------------------------------------ Context and input
+
+[[feature]]
+id = "context"
+area = "Context and input"
+name = "Request context (logging, progress, request info, in-process calls)"
+python = "server/context.py"
+
+[[feature]]
+id = "state"
+area = "Context and input"
+name = "Server-sealed request state across input rounds"
+python = "server/context.py"
+
+[[feature]]
+id = "input-requests"
+area = "Context and input"
+name = "Input requests: form and URL elicitation over multi round-trip requests"
+python = "server/elicitation.py"
+
+[[feature]]
+id = "list-changed"
+area = "Context and input"
+name = "Dynamic add/remove, list-changed and `subscriptions/listen`"
+python = "server/server.py"
+
+[[feature]]
+id = "sessions"
+area = "Context and input"
+name = "User sessions and per-caller visibility"
+python = "server/sessions/"
+
+# ------------------------------------------------------------ Composition
+
+[[feature]]
+id = "providers"
+area = "Composition"
+name = "Providers (custom component sources)"
+python = "server/providers/"
+
+[[feature]]
+id = "mount"
+area = "Composition"
+name = "`mount` with namespaces"
+python = "server/providers/fastmcp_provider.py"
+
+[[feature]]
+id = "proxy"
+area = "Composition"
+name = "`create_proxy` to a remote server"
+python = "server/providers/proxy.py"
+
+[[feature]]
+id = "transforms"
+area = "Composition"
+name = "Transforms (rename, filter, namespace, tool transforms, search, resources/prompts as tools)"
+python = "server/transforms/"
+
+[[feature]]
+id = "visibility"
+area = "Composition"
+name = "Enable and disable components at runtime"
+python = "server/transforms/visibility.py"
+
+[[feature]]
+id = "versioning"
+area = "Composition"
+name = "Component versions and version filters"
+python = "utilities/versions.py"
+
+[[feature]]
+id = "openapi"
+area = "Composition"
+name = "Components from an OpenAPI document"
+python = "server/providers/openapi/"
+
+[[feature]]
+id = "fastapi"
+area = "Composition"
+name = "Direct FastAPI conversion"
+python = "server/server.py (from_fastapi)"
+
+[[feature]]
+id = "fs-discovery"
+area = "Composition"
+name = "Filesystem component discovery"
+python = "server/providers/filesystem.py"
+
+# ------------------------------------------------------------ Middleware
+
+[[feature]]
+id = "middleware"
+area = "Middleware"
+name = "Middleware hooks and ordering"
+python = "server/middleware/middleware.py"
+
+[[feature]]
+id = "middleware-builtins"
+area = "Middleware"
+name = "Built-ins: logging, timing, retry, rate limiting, error handling, response limiting"
+python = "server/middleware/"
+
+[[feature]]
+id = "caching"
+area = "Middleware"
+name = "Response caching middleware"
+python = "server/middleware/caching.py"
+
+[[feature]]
+id = "ping-middleware"
+area = "Middleware"
+name = "`PingMiddleware`"
+python = "server/middleware/ping.py"
+
+# ------------------------------------------------------------ Serving
+
+[[feature]]
+id = "stdio"
+area = "Serving"
+name = "stdio transport"
+python = "server/server.py"
+
+[[feature]]
+id = "http"
+area = "Serving"
+name = "Streamable HTTP, stateless 2026-07-28"
+python = "server/http.py"
+
+[[feature]]
+id = "legacy-eras"
+area = "Serving"
+name = "Legacy revisions (2025-11-25 and older), transport sessions, standalone SSE"
+python = "server/http.py"
+
+[[feature]]
+id = "custom-routes"
+area = "Serving"
+name = "Custom HTTP routes"
+python = "server/server.py (custom_route)"
+
+[[feature]]
+id = "server-card"
+area = "Serving"
+name = "Server Cards"
+python = "server/server_card.py"
+
+# ------------------------------------------------------------ Auth
+
+[[feature]]
+id = "token-verification"
+area = "Auth"
+name = "Token verification (JWT, introspection, static), bearer auth, protected resource metadata"
+python = "server/auth/"
+
+[[feature]]
+id = "auth-checks"
+area = "Auth"
+name = "Per-component auth checks and `AuthMiddleware`"
+python = "server/auth/authorization.py"
+
+[[feature]]
+id = "oauth-server"
+area = "Auth"
+name = "OAuth authorization server (DCR, CIMD)"
+python = "server/auth/oauth_provider.py"
+
+[[feature]]
+id = "oauth-proxy"
+area = "Auth"
+name = "`OAuthProxy` and `OIDCProxy`"
+python = "server/auth/oauth_proxy/"
+
+[[feature]]
+id = "consent"
+area = "Auth"
+name = "Consent page and identity assertion (SEP-990)"
+python = "server/auth/oauth_proxy/consent.py"
+
+[[feature]]
+id = "named-providers"
+area = "Auth"
+name = "Named providers (GitHub, Google, Azure, WorkOS, ...)"
+python = "server/auth/providers/"
+
+[[feature]]
+id = "dpop"
+area = "Auth"
+name = "General DPoP support"
+python = "server/auth/"
+
+# ------------------------------------------------------------ Extensions
+
+[[feature]]
+id = "skills"
+area = "Extensions"
+name = "Skills (SEP-2640) and skills directory providers"
+python = "server/providers/skills/"
+
+[[feature]]
+id = "tasks"
+area = "Extensions"
+name = "Background tasks (`io.modelcontextprotocol/tasks`)"
+python = "fastmcp_tasks/"
+
+[[feature]]
+id = "distributed-tasks"
+area = "Extensions"
+name = "Distributed task execution (Docket workers)"
+python = "fastmcp_tasks/"
+
+[[feature]]
+id = "events"
+area = "Extensions"
+name = "Events extension (streams, Redis log, webhooks)"
+python = "fastmcp_events/"
+
+[[feature]]
+id = "apps"
+area = "Extensions"
+name = "Apps: `FastMCPApp`, Prefab, generative UI"
+python = "server/apps/"
+
+[[feature]]
+id = "code-mode"
+area = "Extensions"
+name = "CodeMode"
+python = "experimental/"
+
+# ------------------------------------------------------------ Operations
+
+[[feature]]
+id = "otel"
+area = "Operations"
+name = "OpenTelemetry spans and the usage metric"
+python = "telemetry.py"
+
+[[feature]]
+id = "manifest"
+area = "Operations"
+name = "Server manifest (`fastmcp inspect --format fastmcp`)"
+python = "utilities/inspect.py"
+
+[[feature]]
+id = "store"
+area = "Operations"
+name = "Pluggable store (memory, file, Redis, encrypted)"
+python = "utilities/storage/"
+
+[[feature]]
+id = "cli"
+area = "Operations"
+name = "CLI (`run`, `inspect`, `install`, `dev`, `call`)"
+python = "cli/"
+
+# ------------------------------------------------------------ Client
+
+[[feature]]
+id = "client"
+area = "Client"
+name = "Client for 2026-07-28 (tools, resources, prompts, input rounds, listen)"
+python = "client/"
+
+[[feature]]
+id = "client-tasks-events"
+area = "Client"
+name = "Client task results and events"
+python = "client/"
+
+[[feature]]
+id = "client-browser-oauth"
+area = "Client"
+name = "Browser OAuth flow"
+python = "client/auth/oauth.py"
+
+[[feature]]
+id = "client-mcpconfig"
+area = "Client"
+name = "Multi-server `MCPConfig`"
+python = "mcp_config.py"
+
+[[feature]]
+id = "client-sampling"
+area = "Client"
+name = "Sampling handler adapters (OpenAI, Anthropic, ...)"
+python = "client/sampling/"

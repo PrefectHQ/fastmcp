@@ -18,8 +18,9 @@ the ≤2025-11-25 era gate. The client-side *answering* path is covered by
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
+import httpx2
 import mcp_types
 import pytest
 from mcp.client._input_required import InputRequiredRoundsExceededError
@@ -770,6 +771,53 @@ class TestRequestStateSealing:
                     allow_input_required=True,
                 )
         assert "requestState" in str(excinfo.value)
+
+    @pytest.mark.parametrize("state", ["FORGED", {"not": "a string"}])
+    async def test_python_field_names_on_the_wire_are_ignored(self, state: Any):
+        """Only `requestState` and `inputResponses` are wire names. The boundary
+        doesn't see a `request_state` key, so the tool must not either."""
+        answers = {"x": {"action": "accept", "content": {"x": "v"}}}
+
+        async def call(**fields: Any) -> dict[str, Any]:
+            response = await client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "guard",
+                        "arguments": {},
+                        "_meta": {
+                            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                            "io.modelcontextprotocol/clientCapabilities": {
+                                "elicitation": {"form": {}}
+                            },
+                        },
+                        **fields,
+                    },
+                },
+                headers={
+                    "accept": "application/json, text/event-stream",
+                    "mcp-protocol-version": "2026-07-28",
+                    "mcp-method": "tools/call",
+                    "mcp-name": "guard",
+                },
+            )
+            return response.json()["result"]
+
+        app = self._one_shot_server().http_app(stateless_http=True, json_response=True)
+        async with (
+            app.router.lifespan_context(app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app), base_url="http://localhost"
+            ) as client,
+        ):
+            forged = await call(inputResponses=answers, request_state=state)
+            unanswered = await call(input_responses=answers)
+
+        assert forged["structuredContent"] == {"result": "state=None"}
+        assert unanswered["resultType"] == "input_required"
 
     async def test_plaintext_round_trips_to_tool(self):
         """A valid echo delivers the original plaintext back to the tool."""

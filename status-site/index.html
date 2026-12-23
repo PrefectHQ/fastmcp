@@ -5,13 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FastMCP's public status: open issues and pull requests over time, PyPI downloads with releases, daily activity, PRs waiting on review and property-based test coverage."
+      content="FastMCP's public status: the latest release, open issues and pull requests over time, downloads, daily activity, PRs waiting on review, property-based test coverage, how each FastMCP SDK conforms and published security advisories."
     />
     <title>FastMCP / status</title>
     <link rel="stylesheet" href="style.css" />
     <script src="app.js" defer></script>
-    <script src="downloads.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js" defer></script>
+    <script src="release-site.js" defer></script>
+    <script src="downloads-panel.js" defer></script>
+    <script src="advisories-panel.js" defer></script>
+    <script src="site-panels.js" defer></script>
     <script src="pbt.js" defer></script>
+    <script src="conformance.js" defer></script>
     <script src="anchors.js" defer></script>
   </head>
   <body>
@@ -30,6 +36,7 @@
         </nav>
       </header>
       <p id="notice" class="notice" hidden></p>
+      <div id="latest-slot"></div>
 
       <section id="issues-and-prs" aria-labelledby="backlog-title">
         <div class="panel-head">
@@ -51,30 +58,7 @@
         <div id="backlog-readout" class="readout" aria-live="polite"></div>
       </section>
 
-      <section id="downloads" aria-labelledby="downloads-title">
-        <div class="panel-head">
-          <h2 id="downloads-heading">
-            <span id="downloads-title">pypi downloads</span
-            ><small id="downloads-freshness"></small
-            ><a class="anchor" href="#downloads" aria-label="Link to this section">#</a>
-          </h2>
-          <div class="ranges" role="group" aria-label="Downloads time range">
-            <button data-dl-days="30">30d</button
-            ><button data-dl-days="90" aria-pressed="true">90d</button
-            ><button data-dl-days="365">1y</button
-            ><button data-dl-days="all">all</button
-            ><button id="downloads-prereleases" aria-pressed="false">prereleases</button>
-          </div>
-        </div>
-        <div id="downloads-totals" class="totals"></div>
-        <div id="downloads-chart" class="chart-container"></div>
-        <div id="downloads-legend" class="legend"></div>
-        <div id="downloads-readout" class="readout" aria-live="polite"></div>
-        <details>
-          <summary id="downloads-releases-title">releases in range</summary>
-          <div id="downloads-releases"></div>
-        </details>
-      </section>
+      <div id="downloads-slot"></div>
 
       <section id="yesterday-and-today" aria-labelledby="recent-title">
         <div class="panel-head">
@@ -142,6 +126,42 @@
         </details>
       </section>
 
+      <section id="sdk-conformance" aria-labelledby="conformance-title">
+        <div class="panel-head">
+          <h2 id="conformance-heading">
+            <span id="conformance-title">sdk conformance</span
+            ><a class="anchor" href="#sdk-conformance" aria-label="Link to this section">#</a>
+          </h2>
+        </div>
+        <p id="conformance-freshness" class="status-line" role="status"></p>
+        <p id="conformance-notice" class="notice" hidden></p>
+        <div id="conformance-summary" class="cf-summary"></div>
+        <div id="conformance-grid" class="cf-grid-host"></div>
+        <div id="conformance-legend" class="legend"></div>
+        <div id="conformance-detail" class="cf-detail" aria-live="polite"></div>
+        <details>
+          <summary>every scenario by name</summary>
+          <div id="conformance-names" class="cf-table"></div>
+        </details>
+        <details>
+          <summary>which client works with which server</summary>
+          <div id="conformance-pairs"></div>
+        </details>
+        <details>
+          <summary>machine-readable results</summary>
+          <p class="status-line">
+            <a id="conformance-data-inline" href="conformance.json">conformance.json</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/blob/main/conformance/RESULTS.md">RESULTS.md</a>
+            · <a href="https://github.com/PrefectHQ/fastmcp/tree/main/conformance">how it runs</a>
+            · <span id="conformance-coverage"></span>
+          </p>
+        </details>
+      </section>
+
+      <div id="advisories-slot"></div>
+
+      <div id="releases-slot"></div>
+
       <section id="method" class="method" aria-labelledby="method-title">
         <details>
           <summary id="method-title">about the data</summary>
@@ -150,8 +170,11 @@
             <li>Daily activity comes from each issue and PR record. A closure counts on the day of its latest close.</li>
             <li>"Completed" is GitHub's closing reason. It does not mean a fix shipped.</li>
             <li>Downloads come from the public PyPI download logs and include CI installs. One busy pipeline can move the daily total.</li>
+            <li>Release versions, dates and notes come from the software.release records and changelog documents on prefect.io. Lifetime downloads add fastmcp from PyPI and @prefecthq/fastmcp-ts from npm. fastmcp-slim and the other fastmcp packages are left out, because installing fastmcp downloads them too.</li>
             <li>The PR list is the oldest open contributor PRs that are not drafts. It is a reading list, not a merge recommendation.</li>
             <li>Coverage counts lines inside function bodies that ran during a test file that imports hypothesis. Lines that run on import never count.</li>
+            <li>Conformance runs one small fixture server and client in every SDK in this repository, checks every client against every server, and grades what each saw against the same scenarios. Python is the reference. "spec" scenarios are required by the MCP specification; "fastmcp" ones are FastMCP's own behavior.</li>
+            <li>Security advisories are the ones published on GitHub, copied to records on prefect.io every two hours. Each counts in the month it was published, not when the flaw was reported or introduced.</li>
             <li>Days use Chicago time, except downloads, which use UTC like PyPI.</li>
           </ul>
         </details>
@@ -159,9 +182,12 @@
 
       <footer>
         <a id="data-link" href="backlog.json">backlog.json</a
-        ><a id="downloads-data" href="downloads.json">downloads.json</a
+        ><a id="lifetime-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/stats.json">stats.json</a
+        ><a id="downloads-data" href="https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/downloads.json">downloads.json</a
+        ><a href="https://pdsls.dev/at://did:plc:lw3xovv4fu42jcxe4vt7glsg">records</a
         ><a id="triage-data" href="triage.json">triage.json</a
         ><a id="pbt-data" href="pbt-coverage.json">pbt-coverage.json</a
+        ><a id="conformance-data" href="conformance.json">conformance.json</a
         ><button id="export">counts as CSV</button
         ><a href="operations.html">automation health</a
         ><a href="https://github.com/PrefectHQ/fastmcp/tree/main/status-site"

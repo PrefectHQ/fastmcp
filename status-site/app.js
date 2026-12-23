@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const DATA_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/backlog.json"
     : new URL("backlog.json", window.location.href).href;
 const TRIAGE_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/triage.json"
     : new URL("triage.json", window.location.href).href;
 const TZ = "America/Chicago";
@@ -547,9 +547,7 @@ async function refreshTriage(generation) {
           facts.push(
             lead.activity.triage_app_review_on_snapshot_revision
               ? "triage review is on the current commit"
-              : lead.activity.triage_app_review_on_snapshot_revision === null
-                ? "triage review seen, commit unknown"
-                : "triage review is on an older commit",
+              : "triage review is on an older commit",
           );
       } else facts.push("discussion not read");
       for (const gap of lead.collection_diagnostics || [])

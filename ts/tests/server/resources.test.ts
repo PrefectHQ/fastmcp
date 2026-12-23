@@ -239,6 +239,94 @@ describeEachEra('Server — Resources', (combo) => {
         await close()
       }
     })
+
+    it('a URI fragment (#) is stripped before matching and does not appear in path parameters', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        // Plain value — no fragment
+        await client.readResource({ uri: 'demo://items/a' })
+        expect(received).toEqual({ id: 'a' })
+
+        // URI with an unencoded fragment: the fragment must be discarded, so
+        // only 'a' (not 'a#section') should land in the 'id' parameter.
+        await client.readResource({ uri: 'demo://items/a#section' })
+        expect(received).toEqual({ id: 'a' })
+
+        // A percent-encoded '#' (%23) is a literal character, not a fragment
+        // delimiter — it must survive as-is after decodeURIComponent.
+        await client.readResource({ uri: 'demo://items/a%23section' })
+        expect(received).toEqual({ id: 'a#section' })
+      } finally {
+        await close()
+      }
+    })
+
+    it('a template with a literal # fragment matches only URIs that carry that exact fragment', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}#details' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        // URI carrying the declared fragment: id should be extracted correctly.
+        await client.readResource({ uri: 'demo://items/a#details' })
+        expect(received).toEqual({ id: 'a' })
+
+        // URI with a different fragment does not match the template.
+        await expect(
+          client.readResource({ uri: 'demo://items/a#other' }),
+        ).rejects.toThrow()
+
+        // URI with no fragment does not match the template.
+        await expect(
+          client.readResource({ uri: 'demo://items/a' }),
+        ).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
+
+    it('a template can declare both a query and a fragment', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}{?page}#details' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'demo://items/a?page=2#details' })
+        expect(received).toEqual({ id: 'a', page: '2' })
+        await client.readResource({ uri: 'demo://items/a#details' })
+        expect(received).toEqual({ id: 'a' })
+      } finally {
+        await close()
+      }
+    })
+
+    it('query continuation expressions are extracted like query expressions', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'data://{id}{?x}{&y}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'data://7?x=1&y=2' })
+        expect(received).toEqual({ id: '7', x: '1', y: '2' })
+      } finally {
+        await close()
+      }
+    })
   })
 
   // ---------------------------------------------------------------------------

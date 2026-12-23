@@ -136,7 +136,7 @@ def _parse_mcp_servers(
 def _parse_mcp_config(path: Path, source: str) -> list[DiscoveredServer]:
     """Parse an mcpServers-style JSON file into discovered servers."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except OSError as exc:
         logger.debug("Could not read %s: %s", path, exc)
         return []
@@ -178,7 +178,7 @@ def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
     shared_results = _parse_mcp_config(start_dir.resolve() / ".mcp.json", "claude-code")
     path = Path.home() / ".claude.json"
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except OSError:
         return shared_results
 
@@ -296,18 +296,19 @@ def _scan_gemini(start_dir: Path) -> list[DiscoveredServer]:
     Checks both user-level ``~/.gemini/settings.json`` and project-level
     ``.gemini/settings.json``.
     """
-    results: list[DiscoveredServer] = []
-
-    # User-level
     user_path = Path.home() / ".gemini" / "settings.json"
-    results.extend(_parse_mcp_config(user_path, "gemini"))
+    user_results = _parse_mcp_config(user_path, "gemini")
 
-    # Project-level
     project_path = start_dir.resolve() / ".gemini" / "settings.json"
-    if project_path != user_path:
-        results.extend(_parse_mcp_config(project_path, "gemini"))
+    if project_path == user_path:
+        return user_results
 
-    return results
+    project_results = _parse_mcp_config(project_path, "gemini")
+    # Gemini's workspace settings override same-name user servers.
+    project_names = {server.name for server in project_results}
+    return [
+        server for server in user_results if server.name not in project_names
+    ] + project_results
 
 
 def _scan_goose() -> list[DiscoveredServer]:

@@ -42,13 +42,6 @@ function fixture() {
       conclusion: "failure",
       head_repository: { full_name: "contributor/fastmcp" },
     },
-    {
-      id: 11,
-      run_attempt: 1,
-      status: "completed",
-      conclusion: "success",
-      head_repository: { full_name: "contributor/fastmcp" },
-    },
   ];
   const jobs = [
     {
@@ -92,7 +85,7 @@ function fixture() {
         listWorkflowRuns: async ({ workflow_id }) => ({
           data: {
             total_count: 1,
-            workflow_runs: [runs[workflow_id === "run-tests.yml" ? 0 : 1]],
+            workflow_runs: [runs[workflow_id === "ci.yml" ? 0 : -1]],
           },
         }),
         listJobsForWorkflowRun: "jobs",
@@ -137,7 +130,7 @@ test("fork PR resolution does not depend on workflow_run.pull_requests", async (
   const plan = await prepare(f.github, f.context);
   assert.equal(plan.pr.number, 42);
   assert.equal(plan.jobs.length, 1);
-  assert.equal(plan.fingerprint, "42:head:10.1:11.1");
+  assert.equal(plan.fingerprint, "42:head:10.1");
 });
 for (const scenario of [
   "closed",
@@ -153,7 +146,7 @@ for (const scenario of [
     if (scenario === "closed") f.pr.state = "closed";
     if (scenario === "obsolete") f.pr.head.sha = "new-head";
     if (scenario === "wrong-repo") f.pr.head.repo.full_name = "another/fastmcp";
-    if (scenario === "pending") f.runs[1].status = "in_progress";
+    if (scenario === "pending") f.runs[0].status = "in_progress";
     if (scenario === "success") f.runs[0].conclusion = "success";
     if (scenario === "no-jobs") f.jobs.length = 0;
     if (scenario === "main") f.context.payload.workflow_run.event = "push";
@@ -162,22 +155,17 @@ for (const scenario of [
     assert.equal(f.summaries.length, 1);
   });
 }
-test("successful sibling completion diagnoses an earlier failure", async () => {
-  const f = fixture();
-  f.context.payload.workflow_run.conclusion = "success";
-  assert.equal((await prepare(f.github, f.context)).jobs.length, 1);
-});
 test("already-published CI state is not analyzed twice", async () => {
   const f = fixture();
   f.comments.push({
     user: { type: "Bot", login: "marvin-context-protocol[bot]" },
-    body: "<!-- marvin-ci-analysis:42:head:10.1:11.1 -->\nDiagnosis",
+    body: "<!-- marvin-ci-analysis:42:head:10.1 -->\nDiagnosis",
   });
   assert.match((await prepare(f.github, f.context)).skip, /already analyzed/);
   f.runs[0].run_attempt = 2;
   assert.equal(
     (await prepare(f.github, f.context)).fingerprint,
-    "42:head:10.2:11.1",
+    "42:head:10.2",
   );
 });
 test("human stop requests suppress diagnosis", async () => {

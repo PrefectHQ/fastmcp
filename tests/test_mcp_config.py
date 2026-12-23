@@ -484,7 +484,7 @@ def test_mcp_config_file_io_uses_utf8(
     original_write_text = Path.write_text
 
     def strict_read_text(self: Path, *args: Any, **kwargs: Any) -> str:
-        if kwargs.get("encoding") != "utf-8":
+        if kwargs.get("encoding") != "utf-8-sig":
             raise UnicodeDecodeError(
                 "charmap", b"\x9d", 0, 1, "simulated cp1252 default"
             )

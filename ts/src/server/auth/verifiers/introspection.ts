@@ -44,7 +44,18 @@ export function introspectionVerifier(options: IntrospectionVerifierOptions): To
         exp?: number
         [key: string]: unknown
       }
-      try {
+      // One deadline covers the request and the body read. The race does not
+      // depend on fetch honouring the abort, so a stalled body cannot outlive it.
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const timeout = new DOMException('Introspection timed out', 'TimeoutError')
+          controller.abort(timeout)
+          reject(timeout)
+        }, timeoutMs)
+      })
+      const introspect = async (): Promise<unknown> => {
         response = await fetch(options.endpoint, {
           method: 'POST',
           headers: {
@@ -52,13 +63,16 @@ export function introspectionVerifier(options: IntrospectionVerifierOptions): To
             Authorization: `Basic ${credentials}`,
           },
           body: new URLSearchParams({ token: rawToken }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: controller.signal,
           redirect: 'error',
         })
         if (!response.ok) {
           throw new VerificationUnavailableError({ retryAfter: response.headers.get('retry-after') })
         }
-        const answer = await response.json()
+        return response.json()
+      }
+      try {
+        const answer = await Promise.race([introspect(), deadline]) as typeof data
         if (!answer || typeof answer !== 'object' || Array.isArray(answer)
           || typeof answer.active !== 'boolean'
           || (answer.active && (
@@ -73,7 +87,9 @@ export function introspectionVerifier(options: IntrospectionVerifierOptions): To
         if (cause instanceof VerificationUnavailableError) throw cause
         throw new VerificationUnavailableError({ cause })
       } finally {
-        await response?.body?.cancel().catch(() => {})
+        clearTimeout(timer)
+        controller.abort()
+        await (response as Response | undefined)?.body?.cancel().catch(() => {})
       }
 
       if (!data.active) {

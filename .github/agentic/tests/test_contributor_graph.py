@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from contributor_graph import main as server
-from flows.agentic_vouch import VOUCH, Graph, MemoryStore, vouch_record
+from flows.vouch import VOUCH, Graph, MemoryStore, vouch_record
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 ALICE = {"id": 1, "login": "alice"}
@@ -93,6 +93,32 @@ def test_writes_need_the_header_and_a_session(running, monkeypatch):
     assert Graph(store.records()).standing("carol", now=NOW)["vouched_by"] == ["nate"]
 
 
+def test_a_maintainer_can_be_skeptical_of_someone_for_a_while(running, monkeypatch):
+    app, store, base = running
+    real_get = httpx.get
+
+    def fake_get(url, **kwargs):
+        if url.endswith("/users/carol"):
+            return httpx.Response(
+                200, json={"id": 3, "login": "carol"}, request=httpx.Request("GET", url)
+            )
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(server.httpx, "get", fake_get)
+    sid = app.sessions.create("nate", "token")
+    out = httpx.post(
+        f"{base}/api/vouch",
+        json={"login": "carol", "kind": "skeptical", "days": 30, "reason": "farming"},
+        headers={"X-Graph": "1"},
+        cookies={server.COOKIE: sid},
+    )
+    assert out.status_code == 200, out.text
+    assert out.json()["person"]["standing"] == "skeptical"
+    found = Graph(store.records()).standing("carol")
+    assert found["skeptical_by"] == ["nate"]
+    assert found["until"] is not None
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -100,6 +126,8 @@ def test_writes_need_the_header_and_a_session(running, monkeypatch):
         {"login": "carol", "kind": "vouch", "days": 3},
         {"login": "carol", "kind": "hold"},
         {"login": "carol", "kind": "denounce"},
+        {"login": "carol", "kind": "skeptical"},
+        {"login": "carol", "kind": "skeptical", "days": 3},
         {"login": "nate", "kind": "vouch"},
     ],
 )
@@ -162,7 +190,7 @@ def test_a_session_without_a_refresh_signs_out(monkeypatch):
 
 
 def test_the_space_signs_in_again_when_its_token_runs_out():
-    from flows.agentic_vouch import SpaceStore, VouchConfig
+    from flows.vouch import SpaceStore, VouchConfig
 
     calls = {"session": 0, "list": 0}
 

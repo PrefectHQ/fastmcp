@@ -465,11 +465,7 @@ class _SchemaCacheLocalProvider(LocalProvider):
         # Seed from the version dispatch serves, not necessarily the one just
         # added: registering an older version after a newer one must not
         # replace the newer version's schema in the cache.
-        same_name = [
-            component
-            for component in self._components.values()
-            if isinstance(component, Tool) and component.name == added.name
-        ]
+        same_name = self._named(Tool, added.name)
         self._seed_schema(added.name, same_name or [added])
         return added
 
@@ -482,11 +478,7 @@ class _SchemaCacheLocalProvider(LocalProvider):
         # no longer exists (or no longer has this schema) until the next
         # listing; a miss is fail-open, so dropping the entry is always the
         # safe direction.
-        surviving = [
-            component
-            for component in self._components.values()
-            if isinstance(component, Tool) and component.name == name
-        ]
+        surviving = self._named(Tool, name)
         if not surviving:
             self._schema_cache.pop(name, None)
             return
@@ -513,6 +505,7 @@ class FastMCP(
         instructions: str | None = None,
         *,
         version: str | int | float | None = None,
+        description: str | None = None,
         website_url: str | None = None,
         icons: list[mcp_types.Icon] | None = None,
         auth: AuthProvider | None = None,
@@ -654,6 +647,7 @@ class FastMCP(
             fastmcp=self,
             name=name or self.generate_name(),
             version=_coerce_version(version) or fastmcp.__version__,
+            description=description,
             instructions=instructions,
             website_url=website_url,
             icons=icons,
@@ -2120,7 +2114,7 @@ class FastMCP(
                 # enforcement lives here rather than in any decorator.
                 security = template.resolve_security(self._resource_security)
                 if security is not None:
-                    failed = security.validate(params)
+                    failed = security.validate(template.security_values(uri, params))
                     if failed is not None:
                         logger.debug(
                             "Rejected resource %r: parameter %r failed "
@@ -2918,6 +2912,7 @@ class FastMCP(
         tags: set[str] | None = None,
         validate_output: bool = True,
         forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2944,6 +2939,11 @@ class FastMCP(
                 are forwarded to the API. True (default) forwards all but
                 credential, connection and MCP transport headers; False
                 forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -2961,6 +2961,7 @@ class FastMCP(
             tags=tags,
             validate_output=validate_output,
             forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=name, providers=[provider], **settings)
 
@@ -2976,6 +2977,7 @@ class FastMCP(
         httpx_client_kwargs: dict[str, Any] | None = None,
         tags: set[str] | None = None,
         forward_client_headers: bool | Collection[str] = True,
+        allow_path_slashes: bool = False,
         **settings: Any,
     ) -> Self:
         """
@@ -2995,6 +2997,11 @@ class FastMCP(
                 are forwarded to the API. True (default) forwards all but
                 credential, connection and MCP transport headers; False
                 forwards none; a collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
             **settings: Additional settings passed to FastMCP
 
         Returns:
@@ -3022,6 +3029,7 @@ class FastMCP(
             mcp_names=mcp_names,
             tags=tags,
             forward_client_headers=forward_client_headers,
+            allow_path_slashes=allow_path_slashes,
         )
         return cls(name=server_name, providers=[provider], **settings)
 

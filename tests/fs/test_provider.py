@@ -265,6 +265,36 @@ def added() -> str:
         tools = await provider._list_tools()
         assert len(tools) == 2
 
+    async def test_reload_drops_removed_tool_from_lookup(self, tmp_path: Path):
+        """A tool removed from disk is no longer found by name after a reload."""
+        tool_file = tmp_path / "tool.py"
+        tool_file.write_text(
+            """\
+from fastmcp.tools import tool
+
+@tool
+def original() -> str:
+    return "original"
+"""
+        )
+        provider = FileSystemProvider(tmp_path, reload=True)
+        assert await provider._get_tool("original") is not None
+
+        tool_file.write_text(
+            """\
+from fastmcp.tools import tool
+
+@tool
+def renamed() -> str:
+    return "renamed"
+"""
+        )
+
+        assert await provider._get_tool("original") is None
+        renamed = await provider._get_tool("renamed")
+        assert renamed is not None
+        assert renamed.name == "renamed"
+
     async def test_warning_deduplication_same_file(self, tmp_path: Path, capsys):
         """Warnings for the same broken file should not repeat."""
         bad_file = tmp_path / "bad.py"
