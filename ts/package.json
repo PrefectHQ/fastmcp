@@ -79,7 +79,7 @@
     "@types/node": "^26.0.0",
     "@types/url-template": "^3.0.0",
     "@vitest/coverage-v8": "^4.1.12",
-    "arktype": "^2.2.0",
+    "arktype": "^3.0.0",
     "esbuild": "^0.28.1",
     "execa": "^10.0.0",
     "fake-indexeddb": "^6.2.5",
