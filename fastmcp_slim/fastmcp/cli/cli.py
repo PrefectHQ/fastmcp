@@ -798,6 +798,7 @@ async def run(
                 show_banner=not final_no_banner,
                 skip_source=skip_source,
                 stateless=stateless,
+                apply_runtime_settings=False,
             )
         except Exception as e:
             logger.exception(

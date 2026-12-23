@@ -121,11 +121,14 @@ def create_mcp_config_server(mcp_config_path: Path) -> FastMCP[None]:
     return server
 
 
-def load_mcp_server_config(config_path: Path) -> MCPServerConfig:
+def load_mcp_server_config(
+    config_path: Path, *, apply_runtime_settings: bool = True
+) -> MCPServerConfig:
     """Load a FastMCP configuration from a fastmcp.json file.
 
     Args:
         config_path: Path to fastmcp.json file
+        apply_runtime_settings: Whether to apply deployment env/cwd settings.
 
     Returns:
         MCPServerConfig object
@@ -133,7 +136,8 @@ def load_mcp_server_config(config_path: Path) -> MCPServerConfig:
     config = MCPServerConfig.from_file(config_path)
 
     # Apply runtime settings from deployment config
-    config.deployment.apply_runtime_settings(config_path)
+    if apply_runtime_settings:
+        config.deployment.apply_runtime_settings(config_path)
 
     return config
 
@@ -150,6 +154,8 @@ async def run_command(
     use_direct_import: bool = False,
     skip_source: bool = False,
     stateless: bool = False,
+    *,
+    apply_runtime_settings: bool = True,
 ) -> None:
     """Run a MCP server or connect to a remote one.
 
@@ -184,7 +190,9 @@ async def run_command(
             server = create_mcp_config_server(config_path)
         else:
             # It's a FastMCP config - load it properly
-            config = load_mcp_server_config(config_path)
+            config = load_mcp_server_config(
+                config_path, apply_runtime_settings=apply_runtime_settings
+            )
 
             # Merge deployment config with CLI arguments (CLI takes precedence)
             transport = (

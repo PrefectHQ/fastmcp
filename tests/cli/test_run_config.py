@@ -248,6 +248,51 @@ def test_load_config_with_various_log_levels(tmp_path):
         assert config.deployment.log_level == level
 
 
+async def test_run_command_expands_self_referencing_env_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`fastmcp run fastmcp.json` must not expand deployment.env twice."""
+    import subprocess
+    import sys
+
+    server_file = tmp_path / "server.py"
+    server_file.write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "from fastmcp import FastMCP\n"
+        "Path('value.txt').write_text(os.environ['DEMO_LABEL'], encoding='utf-8')\n"
+        "mcp = FastMCP('demo')\n",
+        encoding="utf-8",
+    )
+    config_file = tmp_path / "fastmcp.json"
+    config_file.write_text(
+        json.dumps(
+            {
+                "source": {"path": "server.py"},
+                "deployment": {"env": {"DEMO_LABEL": "prefix-${DEMO_LABEL}"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    env = dict(os.environ, DEMO_LABEL="base")
+    result = subprocess.run(
+        [
+            str(Path(sys.executable).parent / "fastmcp"),
+            "run",
+            str(config_file),
+            "--no-banner",
+        ],
+        cwd=tmp_path,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "value.txt").read_text(encoding="utf-8") == "prefix-base"
+
+
 def test_config_subset_independence(tmp_path):
     """Test that config subsets can be used independently."""
     config_data = {
