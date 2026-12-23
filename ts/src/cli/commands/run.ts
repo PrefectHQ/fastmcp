@@ -48,7 +48,9 @@ function stopServer(child: ChildProcess): Promise<void> {
 }
 
 // One Ctrl-C can arrive twice: once from the terminal and once from npm when
-// this CLI runs under npx. Only a later signal means "stop waiting".
+// this CLI runs under npx. Only a later signal is a second request to stop, and
+// it goes to the server like the first: SIGKILL would end a tsx or npx launcher
+// without the server it started.
 const REPEAT_SIGNAL_MS = 1_000
 
 export default defineCommand({
@@ -125,7 +127,7 @@ export default defineCommand({
           stoppingSince = Date.now()
           void stopServer(child).then(() => process.exit(0))
         } else if (Date.now() - stoppingSince > REPEAT_SIGNAL_MS) {
-          child.kill('SIGKILL')
+          child.kill()
         }
       }
       process.on('SIGINT', shutdown)

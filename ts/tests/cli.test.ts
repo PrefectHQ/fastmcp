@@ -1225,6 +1225,21 @@ describe.sequential('CLI — run stops its server', () => {
     expect(stderr).toContain('cleanup finished')
   })
 
+  it('passes a second signal on to a server that is stuck in cleanup', async () => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', SLOW_SHUTDOWN_SERVER, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000, env: { CLEANUP_MS: '60000' } },
+    )
+    const port = await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    subprocess.kill('SIGTERM')
+    expect((await subprocess).exitCode).toBe(0)
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
   it('--reload restarts a TypeScript server on the same port', async () => {
     // Inside the package so the copy resolves its imports like the fixtures do.
     const dir = await mkdtemp(join(import.meta.dirname, 'fixtures/reload-'))

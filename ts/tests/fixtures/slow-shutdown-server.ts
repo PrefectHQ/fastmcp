@@ -5,7 +5,7 @@ process.once('SIGTERM', () => {
   setTimeout(() => {
     console.error('cleanup finished')
     process.exit(0)
-  }, 300)
+  }, Number(process.env['CLEANUP_MS'] ?? 300))
 })
 
 export const server = new FastMCP({ name: 'slow-shutdown-fixture', version: '1.0.0' })
