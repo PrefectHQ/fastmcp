@@ -194,3 +194,74 @@ def test_multipart_arrays_preserve_other_parts(kind: str) -> None:
             assert parts[2].get_filename() == "sample.txt"
     finally:
         values["stream"].close()
+
+
+@pytest.mark.parametrize(
+    "item_type, value, expected",
+    [
+        ("integer", [1, 2], [b"1", b"2"]),
+        ("number", [1.5, 2], [b"1.5", b"2"]),
+        ("boolean", [True, False], [b"true", b"false"]),
+        ("string", ["a", "b"], [b"a", b"b"]),
+    ],
+)
+def test_multipart_typed_scalar_arrays_repeat_parts(
+    item_type: str, value: list[Any], expected: list[bytes]
+) -> None:
+    route = HTTPRoute(
+        path="/items",
+        method="POST",
+        request_body=RequestBodyInfo(
+            content_schema={
+                "multipart/form-data": {
+                    "type": "object",
+                    "properties": {
+                        "values": {"type": "array", "items": {"type": item_type}},
+                    },
+                    "required": ["values"],
+                }
+            }
+        ),
+        parameter_map={"values": {"location": "body", "openapi_name": "values"}},
+    )
+    request = RequestDirector(SchemaPath.from_dict({})).build(
+        route, {"values": value}, "http://test"
+    )
+    raw = request.read()
+    message = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode() + raw
+    )
+    parts = list(message.iter_parts())
+    assert [part.get_param("name", header="content-disposition") for part in parts] == [
+        "values"
+    ] * len(expected)
+    assert [part.get_payload(decode=True) for part in parts] == expected
+
+
+def test_multipart_typed_scalar_array_respects_explode_false() -> None:
+    route = HTTPRoute(
+        path="/items",
+        method="POST",
+        request_body=RequestBodyInfo(
+            content_schema={
+                "multipart/form-data": {
+                    "type": "object",
+                    "properties": {
+                        "ids": {"type": "array", "items": {"type": "integer"}},
+                    },
+                }
+            },
+            encoding={"multipart/form-data": {"ids": {"explode": False}}},
+        ),
+        parameter_map={"ids": {"location": "body", "openapi_name": "ids"}},
+    )
+    request = RequestDirector(SchemaPath.from_dict({})).build(
+        route, {"ids": [1, 2]}, "http://test"
+    )
+    raw = request.read()
+    message = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode() + raw
+    )
+    parts = list(message.iter_parts())
+    assert len(parts) == 1
+    assert parts[0].get_payload(decode=True) == b"[1, 2]"

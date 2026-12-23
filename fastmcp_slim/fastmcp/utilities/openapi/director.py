@@ -277,6 +277,38 @@ def _parameter_base_name(name: str) -> str:
     return name.split("[", 1)[0].casefold()
 
 
+def _schema_is_scalar_array(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema explicitly describes an array of JSON scalars."""
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return False
+    if _schema_type_includes(schema, "array"):
+        items = schema.get("items")
+        if not isinstance(items, dict):
+            return False
+        resolved_items, _ = _resolve_schema_ref(items, definitions, active_refs)
+        if not resolved_items:
+            return False
+        scalar_types = ("string", "integer", "number", "boolean")
+        if any(_schema_type_includes(resolved_items, t) for t in scalar_types):
+            return not _schema_type_includes(
+                resolved_items, "object"
+            ) and not _schema_type_includes(resolved_items, "array")
+        return False
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        members = schema.get(keyword)
+        if isinstance(members, list) and any(
+            _schema_is_scalar_array(member, definitions, active_refs)
+            for member in members
+        ):
+            return True
+    return False
+
+
 def _schema_is_array_of_objects(
     schema: Any,
     definitions: dict[str, Any],
@@ -609,10 +641,21 @@ class RequestDirector:
                     if (
                         isinstance(v, list)
                         and v
-                        and all(isinstance(item, str) for item in v)
+                        and (
+                            all(isinstance(item, str) for item in v)
+                            or (
+                                _schema_is_scalar_array(prop_schema, definitions)
+                                and all(
+                                    isinstance(item, (str, int, float, bool))
+                                    for item in v
+                                )
+                            )
+                        )
                         and _uses_default_multipart_encoding(encoding.get(k, {}))
                     ):
-                        files.extend((k, (None, item)) for item in v)
+                        files.extend(
+                            (k, (None, _query_scalar_to_str(item))) for item in v
+                        )
                     elif isinstance(v, tuple):
                         files.append((k, v))
                     elif isinstance(v, bytes | io.IOBase):
