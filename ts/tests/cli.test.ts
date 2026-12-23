@@ -41,6 +41,7 @@ const ENTRYPOINT_FACTORY_SERVER = resolve(import.meta.dirname, 'fixtures/entrypo
 const ENTRYPOINT_ALREADY_RUNNING_SERVER = resolve(import.meta.dirname, 'fixtures/entrypoint-already-running-server.ts')
 const ENTRYPOINT_INVALID_EXPORT = resolve(import.meta.dirname, 'fixtures/entrypoint-invalid-export.ts')
 const ENTRYPOINT_AUTODETECT_SKIP = resolve(import.meta.dirname, 'fixtures/entrypoint-autodetect-skip-fixture.ts')
+const KILLED_SERVER = resolve(import.meta.dirname, 'fixtures/killed-server.ts')
 const SLOW_SHUTDOWN_SERVER = resolve(import.meta.dirname, 'fixtures/slow-shutdown-server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
@@ -1238,6 +1239,11 @@ describe.sequential('CLI — run stops its server', () => {
     subprocess.kill('SIGTERM')
     expect((await subprocess).exitCode).toBe(0)
     await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
+  it('exits with a failure when the server is killed by a signal', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER])
+    expect(exitCode).toBe(137)
   })
 
   it('--reload restarts a TypeScript server on the same port', async () => {

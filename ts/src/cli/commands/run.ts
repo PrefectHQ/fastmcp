@@ -1,5 +1,6 @@
 import { defineCommand } from 'citty'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { constants } from 'node:os'
 import { parseFileSpec, type FileSpec } from '../utils/file-spec.js'
 import { resolveEntrypointCommand, buildEntrypointEnv } from '../utils/entrypoint-bootstrap.js'
 import { cliError, formatError } from '../utils/error.js'
@@ -92,11 +93,13 @@ export default defineCommand({
         reporter.onStderr(chunk.toString())
       })
 
-      proc.on('exit', (code) => {
+      proc.on('exit', (code, signal) => {
         if (!reporter.done) reporter.fail()
-        if (code !== null && code !== 0 && !args.reload && stoppingSince === undefined) {
-          process.exit(code)
-        }
+        if (args.reload || stoppingSince !== undefined) return
+        // A crash by signal (out of memory, abort) has no exit code. Report it
+        // the way a shell does, so a supervisor sees a failure and restarts.
+        const status = signal ? 128 + constants.signals[signal] : code
+        if (status) process.exit(status)
       })
     }
 
