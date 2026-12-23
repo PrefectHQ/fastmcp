@@ -85,22 +85,31 @@ describe('ClientGroup', () => {
       await expect(group.listTools()).rejects.toThrow('Tool name collision: "team_docs_search"')
     })
 
-    it('discovers tools once for concurrent first calls', async () => {
-      const a = new Client(makeServer('a', 'ping'))
-      const b = new Client(makeServer('b', 'ping'))
-      const listA = vi.spyOn(a, 'listTools')
-      const listB = vi.spyOn(b, 'listTools')
-      await using group = new ClientGroup({ a, b })
+    it('honors a call timeout or signal while tools are still being listed', async () => {
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      const slow = makeServer('slow').use({
+        onListTools: async (_ctx, next) => {
+          await held
+          return next()
+        },
+      })
+      await using group = new ClientGroup({
+        a: new Client(makeServer('a', 'ping')),
+        slow: new Client(slow),
+      })
       await group.connect()
 
-      const results = await Promise.all([group.callTool('a_ping'), group.callTool('b_ping')])
+      const patient = group.callTool('a_ping')
+      await expect(group.callTool('a_ping', {}, { timeout: 0.05 })).rejects.toThrow(
+        'Request timed out',
+      )
+      await expect(
+        group.callToolRaw('a_ping', {}, { signal: AbortSignal.timeout(50) }),
+      ).rejects.toThrow('aborted due to timeout')
 
-      expect(results.map((result) => result.content)).toEqual([
-        text('ping from a'),
-        text('ping from b'),
-      ])
-      expect(listA).toHaveBeenCalledTimes(1)
-      expect(listB).toHaveBeenCalledTimes(1)
+      release()
+      expect((await patient).content).toEqual(text('ping from a'))
     })
 
     it('fails unknown names locally until listTools() refreshes the catalog', async () => {

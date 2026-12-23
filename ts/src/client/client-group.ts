@@ -23,7 +23,6 @@ export class ClientGroup implements IToolsClient {
   private _refCount = 0
   private _toolRoutes = new Map<string, ToolRoute>()
   private _catalogLoaded = false
-  private _discovery: Promise<unknown> | null = null
 
   constructor(clients: Record<string, Client>) {
     this.clients = new Map(Object.entries(clients))
@@ -98,15 +97,10 @@ export class ClientGroup implements IToolsClient {
 
   /**
    * Finds the client and upstream name behind a listed tool name. The first
-   * call lists the tools if `listTools()` has not run.
+   * call lists the tools, under the same `options`, if `listTools()` has not run.
    */
-  async resolveTool(name: string): Promise<ToolRoute> {
-    if (!this._toolRoutes.has(name) && !this._catalogLoaded) {
-      this._discovery ??= this.listTools().finally(() => {
-        this._discovery = null
-      })
-      await this._discovery
-    }
+  async resolveTool(name: string, options?: RequestOptions): Promise<ToolRoute> {
+    if (!this._toolRoutes.has(name) && !this._catalogLoaded) await this.listTools(options)
     const route = this._toolRoutes.get(name)
     if (!route) {
       throw new Error(
@@ -122,7 +116,7 @@ export class ClientGroup implements IToolsClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
-    const { client, upstreamName } = await this.resolveTool(name)
+    const { client, upstreamName } = await this.resolveTool(name, options)
     return client.callTool<TData>(upstreamName, args, options)
   }
 
@@ -132,7 +126,7 @@ export class ClientGroup implements IToolsClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
-    const { client, upstreamName } = await this.resolveTool(name)
+    const { client, upstreamName } = await this.resolveTool(name, options)
     return client.callToolRaw<TData>(upstreamName, args, options)
   }
 
