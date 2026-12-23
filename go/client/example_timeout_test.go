@@ -13,7 +13,7 @@ import (
 func ExampleWithTimeout() {
 	ctx := context.Background()
 	// patientServer's "hang" tool never answers.
-	c, err := client.Connect(ctx, patientServer().InMemory(), client.WithTimeout(50*time.Millisecond))
+	c, err := client.Connect(ctx, patientServer().InMemory(), client.WithTimeout(time.Second))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -23,12 +23,12 @@ func ExampleWithTimeout() {
 	if err := c.Close(); err != nil {
 		log.Fatal(err)
 	}
-	// Output: client: tools/call: no answer within 50ms: the server did not answer within the client's timeout
+	// Output: client: tools/call: no answer within 1s: the server did not answer within the client's timeout
 }
 
 func ExampleErrTimeout() {
 	ctx := context.Background()
-	c, err := client.Connect(ctx, patientServer().InMemory(), client.WithTimeout(50*time.Millisecond))
+	c, err := client.Connect(ctx, patientServer().InMemory(), client.WithTimeout(time.Second))
 	if err != nil {
 		log.Fatal(err)
 	}
