@@ -404,39 +404,39 @@ class TestResourcesAsToolsVisibilityOnServer:
 
 
 class TestResourcesAsToolsNameCollision:
-    """A real tool colliding with a generated name is shadowed consistently."""
+        """A real tool colliding with a generated name is shadowed consistently."""
 
         async def test_colliding_tool_listed_as_synthetic_and_called_as_synthetic(
-                self, caplog
-        ):
-                """tools/list and tools/call agree when a real list_resources exists."""
-                mcp = FastMCP("Test")
+            self, caplog
+            ):
+            """tools/list and tools/call agree when a real list_resources exists."""
+            mcp = FastMCP("Test")
 
-                @mcp.tool
-                def list_resources(prefix: str) -> str:
-            """REAL tool: list things matching prefix."""
-            return f"real:{prefix}"
+            @mcp.tool
+            def list_resources(prefix: str) -> str:
+                """REAL tool: list things matching prefix."""
+                return f"real:{prefix}"
 
-        @mcp.resource("config://app")
-        def app_config() -> str:
-            return "config data"
+                @mcp.resource("config://app")
+                def app_config() -> str:
+                    return "config data"
 
-        mcp.add_transform(ResourcesAsTools(mcp))
+                mcp.add_transform(ResourcesAsTools(mcp))
 
-            with caplog.at_level(
-                    logging.WARNING, logger="fastmcp.server.transforms.resources_as_tools"
+                with caplog.at_level(
+                    logging.WARNING, logger="fastmcp.server.transforms.resources_as_tools"                    
                     ):
                     async with Client(mcp) as client:
-                    tools = await client.list_tools()
-                    listed = [t for t in tools if t.name == "list_resources"]
-                    assert len(listed) == 1
-                    # Listed schema is the synthetic one: no required `prefix`.
-                    assert "prefix" not in listed[0].input_schema.get("properties", {})
-                    assert "REAL tool" not in (listed[0].description or "")
-
-                    result = await client.call_tool("list_resources", {})
-                    items = json.loads(result.data)
-                    assert [item["uri"] for item in items] == ["config://app"]
+                            tools = await client.list_tools()
+                            listed = [t for t in tools if t.name == "list_resources"]
+                            assert len(listed) == 1
+                            # Listed schema is the synthetic one: no required `prefix`.
+                            assert "prefix" not in listed[0].input_schema.get("properties", {})
+                            assert "REAL tool" not in (listed[0].description or "")
+        
+                            result = await client.call_tool("list_resources", {})
+                            items = json.loads(result.data)
+                            assert [item["uri"] for item in items] == ["config://app"]
 
             assert any(
                 "list_resources" in record.message and record.levelno == logging.WARNING
