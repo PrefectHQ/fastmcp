@@ -5,11 +5,13 @@ from .client_credentials import (
     SignedJWTParameters,
     static_assertion_provider,
 )
+from .jwt_bearer import JWTBearerOAuthProvider
 from .oauth import OAuth
 
 __all__ = [
     "BearerAuth",
     "ClientCredentialsOAuthProvider",
+    "JWTBearerOAuthProvider",
     "OAuth",
     "PrivateKeyJWTOAuthProvider",
     "SignedJWTParameters",

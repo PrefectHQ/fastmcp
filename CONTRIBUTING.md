@@ -4,6 +4,8 @@ Identifying a real problem is often the most valuable contribution you can make 
 
 Read the [contributing guide](docs/development/contributing.mdx) for accepted contributions, issue assignment, development setup, tests, and review expectations. The same guide is [published on gofastmcp.com](https://gofastmcp.com/development/contributing).
 
+Docs changes follow [What the docs are for](docs/development/contributing.mdx#what-the-docs-are-for).
+
 ## Issue and PR format
 
 FastMCP holds more than one library (Python at the root, TypeScript in `ts/`), so every issue and pull request says which one it is about and what it is for.

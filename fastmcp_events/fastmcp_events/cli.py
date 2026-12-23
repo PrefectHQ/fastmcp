@@ -76,7 +76,7 @@ def _describe(event_type: EventType) -> None:
     console.print(f"  [cyan]{_safe(event_type.name)}[/cyan] [dim]({delivery})[/dim]")
     if event_type.description:
         console.print(f"    {_safe(event_type.description)}")
-    properties = (event_type.input_schema or {}).get("properties") or {}
+    properties = event_type.input_schema.get("properties") or {}
     for name, schema in properties.items():
         kind = client_cli._json_schema_type_to_str(schema)
         console.print(f"    [dim]{_safe(name)}: {_safe(str(kind))}[/dim]")
@@ -231,7 +231,7 @@ async def watch_command(
                 )
                 return
             subscription_args = client_cli.parse_tool_arguments(
-                arguments, input_json, event_type.input_schema or {}
+                arguments, input_json, event_type.input_schema
             )
             subscription = subscribe_events(
                 client,

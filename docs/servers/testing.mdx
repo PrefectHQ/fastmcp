@@ -19,7 +19,7 @@ This differs from the other transports:
 
 Use the in-process approach for tests of your own server's behavior. Use a stdio or HTTP transport when you want to check how the server runs as a deployed process, such as its command line, environment variables or authentication over HTTP. The [MCP Inspector](https://github.com/modelcontextprotocol/inspector) is an interactive tool for exploring a running server by hand, which is useful for manual debugging and complements automated tests.
 
-The examples on this page use the following server, which has a tool that can fail, a resource, a resource template and a prompt. They were run against FastMCP 4.2.
+The examples on this page use the following server, which has a tool that can fail, a resource, a resource template and a prompt.
 
 ```python server.py
 from fastmcp import FastMCP

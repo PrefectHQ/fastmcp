@@ -16,7 +16,7 @@
       "dark": "#475569",
       "light": "#1e3a5f"
     },
-    "content": "FastMCP 4 is here \u2014 built for the new MCP protocol. [See what's new](/getting-started/whats-new)."
+    "content": "FastMCP 4.2 serves skills over MCP. [See what's new](/getting-started/whats-new)."
   },
   "colors": {
     "dark": "#f72585",
@@ -293,7 +293,6 @@
                     "group": "Auth",
                     "icon": "key",
                     "pages": [
-                      "integrations/arcade",
                       "integrations/auth0",
                       "integrations/authkit",
                       "integrations/authplane",
@@ -332,7 +331,6 @@
                       "integrations/claude-code",
                       "integrations/claude-desktop",
                       "integrations/codex-cli",
-                      "integrations/copilot-studio",
                       "integrations/cursor",
                       "integrations/gemini-cli",
                       "integrations/goose"
@@ -622,6 +620,22 @@
     {
       "source": "/quickstart",
       "destination": "/getting-started/quickstart"
+    },
+    {
+      "source": "/servers/http",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/server/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/servers/auth/authorization",
+      "destination": "/servers/authorization"
     }
   ],
   "search": {

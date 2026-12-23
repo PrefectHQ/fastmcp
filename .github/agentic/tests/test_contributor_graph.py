@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from contributor_graph import main as server
-from flows.agentic_vouch import VOUCH, Graph, MemoryStore, vouch_record
+from flows.vouch import VOUCH, Graph, MemoryStore, vouch_record
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 ALICE = {"id": 1, "login": "alice"}
@@ -190,7 +190,7 @@ def test_a_session_without_a_refresh_signs_out(monkeypatch):
 
 
 def test_the_space_signs_in_again_when_its_token_runs_out():
-    from flows.agentic_vouch import SpaceStore, VouchConfig
+    from flows.vouch import SpaceStore, VouchConfig
 
     calls = {"session": 0, "list": 0}
 

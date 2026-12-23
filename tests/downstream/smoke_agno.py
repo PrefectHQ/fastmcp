@@ -17,7 +17,6 @@ from importlib.metadata import version
 from typing import Any
 
 from _harness import (
-    PROXY_GAPS,
     TOOLS,
     Report,
     quiet,
@@ -92,10 +91,7 @@ class ScriptedModel(Model):
         return response
 
 
-async def exercise(
-    report: Report, make_tools: Any, gaps: dict[str, str] | None = None
-) -> None:
-    gaps = gaps or {}
+async def exercise(report: Report, make_tools: Any) -> None:
     async with make_tools() as mcp:
 
         async def call(name: str, **kwargs: Any) -> Any:
@@ -159,7 +155,7 @@ async def exercise(
             liveness,
         ):
             name = check.__name__.replace("_", " ")
-            await report.check(name, check, known_gap=gaps.get(name))
+            await report.check(name, check)
 
     async def call_after_timeout() -> None:
         # agno's timeout also bounds the handshake, and a stdio server can take
@@ -172,11 +168,7 @@ async def exercise(
             result = await short.functions["add"].entrypoint(a=1, b=1)
             assert result.content == "2", result.content
 
-    await report.check(
-        "call after timeout",
-        call_after_timeout,
-        known_gap=gaps.get("call after timeout"),
-    )
+    await report.check("call after timeout", call_after_timeout)
 
 
 async def main() -> None:
@@ -252,7 +244,6 @@ async def main() -> None:
                 lambda kind=kind, server=server, **kw: MCPTools(
                     url=server.url, transport=kind, headers=server.headers, **kw
                 ),
-                gaps=PROXY_GAPS if transport == "proxy" else None,
             )
 
     report.finish()

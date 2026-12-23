@@ -273,3 +273,71 @@ async def test_json_or_file_alternatives_both_return(
     (resource,) = [c for c in file_result.content if isinstance(c, EmbeddedResource)]
     assert resource.resource.mime_type == "application/zip"
     assert base64.b64decode(resource.resource.blob) == ZIP_BYTES
+
+
+async def test_bodiless_success_is_not_returned_as_a_blob():
+    """FastAPI labels an empty 204 as JSON; the tool must not wrap it in a blob."""
+    app = FastAPI()
+
+    @app.delete("/items/{item_id}", status_code=204, operation_id="delete_item")
+    def delete_item(item_id: int) -> None:
+        return None
+
+    async with Client(FastMCP.from_fastapi(app)) as client:
+        result = await client.call_tool("delete_item", {"item_id": 1})
+
+    assert not [c for c in result.content if isinstance(c, EmbeddedResource)]
+
+
+async def _call_text_route(body: str, media_type: str = "text/plain") -> Any:
+    """Call a tool whose route is declared as text and served as `media_type`."""
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Text", "version": "1"},
+        "paths": {
+            "/value": {
+                "get": {
+                    "operationId": "get_value",
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"text/plain": {"schema": {"type": "string"}}},
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=body, headers={"content-type": media_type})
+
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.MockTransport(handler)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            return await client.call_tool("get_value", {})
+
+
+@pytest.mark.parametrize(
+    "body", ["1.10", "20261216", "1e3", "true", "null", '"quoted"', "NaN"]
+)
+async def test_text_body_that_is_a_json_scalar_is_returned_unchanged(body: str):
+    result = await _call_text_route(body)
+
+    assert [c.text for c in result.content if isinstance(c, TextContent)] == [body]
+    assert result.structured_content is None
+
+
+async def test_json_object_served_as_text_keeps_structured_content():
+    result = await _call_text_route('{"name": "a"}')
+
+    assert result.structured_content == {"name": "a"}
+
+
+@pytest.mark.parametrize("media_type", ["text/json", "text/vnd.api+json"])
+async def test_json_scalar_served_as_text_json_stays_structured(media_type: str):
+    result = await _call_text_route("true", media_type)
+
+    assert result.data is True

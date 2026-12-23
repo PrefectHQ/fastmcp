@@ -132,6 +132,17 @@ class ElicitationJsonSchema(GenerateJsonSchema):
             json_schema.pop("default", None)
         return json_schema
 
+    def literal_schema(self, schema: core_schema.LiteralSchema) -> JsonSchemaValue:
+        """Render a one-option `Literal` as a one-item `enum`, not `const`.
+
+        `const` is not one of the MCP elicitation property shapes, so spec
+        clients read `{"type": "string", "const": "a"}` as free text.
+        """
+        json_schema = super().literal_schema(schema)
+        if "const" in json_schema:
+            json_schema["enum"] = [json_schema.pop("const")]
+        return json_schema
+
     def enum_schema(self, schema: core_schema.EnumSchema) -> JsonSchemaValue:
         """Generate inline enum schema.
 

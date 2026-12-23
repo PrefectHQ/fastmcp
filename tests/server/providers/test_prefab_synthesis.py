@@ -9,10 +9,15 @@ exercise the synthesis path directly through the public server API.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+from mcp.shared.exceptions import MCPError
 from mcp_types import TextResourceContents
 
 from fastmcp import Client, FastMCP, FastMCPApp
+from fastmcp.server.auth import AuthContext
+from fastmcp.server.providers.addressing import hash_tool
 
 prefab_ui = pytest.importorskip("prefab_ui")
 from fastmcp.apps.config import (  # noqa: E402
@@ -305,3 +310,153 @@ class TestNonPrefabToolsUntouched:
 
         resources = list(await mcp.list_resources())
         assert not any("prefab/renderer" in str(r.uri) for r in resources)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"title": "Sales"},
+        {"icon": "data:image/png;base64,AAAA"},
+        {"display_modes": ["inline", "fullscreen"]},
+    ],
+    ids=["title", "icon", "display-modes"],
+)
+async def test_renderer_options(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+) -> None:
+    rendered_with: list[dict[str, Any]] = []
+
+    def renderer_html(
+        mode: str | None = None,
+        *,
+        title: str | None = None,
+        icon: str | None = None,
+        display_modes: list[str] | None = None,
+    ) -> str:
+        rendered_with.append(
+            {
+                key: value
+                for key, value in {
+                    "title": title,
+                    "icon": icon,
+                    "display_modes": display_modes,
+                }.items()
+                if value is not None
+            }
+        )
+        return "<!doctype html><html>renderer</html>"
+
+    # Exercise FastMCP's renderer boundary with the current dependency lock.
+    monkeypatch.setattr("prefab_ui.renderer.get_renderer_html", renderer_html)
+    config = PrefabAppConfig(**options)
+    mcp = FastMCP("test")
+
+    @mcp.tool(app=config)
+    def sales() -> str:
+        return "sales"
+
+    @mcp.tool(app=PrefabAppConfig(**options))
+    def summary() -> str:
+        return "summary"
+
+    @mcp.tool(app=True)
+    def other() -> str:
+        return "other"
+
+    async with Client(mcp) as client:
+        ui = {t.name: (t.meta or {})["ui"] for t in await client.list_tools()}
+        uri = ui["sales"]["resourceUri"]
+        assert ui["sales"] == ui["summary"] == {"resourceUri": uri}
+        assert uri != ui["other"]["resourceUri"]
+        assert {str(r.uri) for r in await client.list_resources()} == {
+            uri,
+            ui["other"]["resourceUri"],
+        }
+        assert rendered_with == []
+
+        content = (await client.read_resource(uri))[0]
+        assert isinstance(content, TextResourceContents)
+        assert content.text == "<!doctype html><html>renderer</html>"
+        assert rendered_with == [options]
+
+
+def test_renderer_options_require_updated_prefab(monkeypatch: pytest.MonkeyPatch):
+    def old_renderer_html(mode: str | None = None) -> str:
+        return "<!doctype html><html>renderer</html>"
+
+    monkeypatch.setattr("prefab_ui.renderer.get_renderer_html", old_renderer_html)
+    with pytest.raises(ValueError, match="Upgrade prefab-ui"):
+        PrefabAppConfig(title="Sales")
+
+
+def test_renderer_options_require_builtin_resource() -> None:
+    with pytest.raises(ValueError, match="require the built-in Prefab renderer"):
+        PrefabAppConfig(resource_uri="ui://my-app/custom.html", title="Sales")
+
+
+async def test_renderer_options_with_installed_prefab() -> None:
+    mcp = FastMCP("test")
+    icon = "data:image/svg+xml,%3Csvg%2F%3E"
+    config = PrefabAppConfig(
+        title="Sales & Returns", icon=icon, display_modes=["inline", "fullscreen"]
+    )
+
+    @mcp.tool(app=config)
+    def sales() -> str:
+        return "sales"
+
+    async with Client(mcp) as client:
+        (tool,) = await client.list_tools()
+        uri = (tool.meta or {})["ui"]["resourceUri"]
+        content = (await client.read_resource(uri))[0]
+        assert isinstance(content, TextResourceContents)
+        assert "<title>Sales &amp; Returns</title>" in content.text
+        assert f'<link rel="icon" href="{icon}">' in content.text
+        assert 'name="prefab-display-modes" content="inline,fullscreen"' in content.text
+
+
+class TestRendererFollowsToolAuthorization:
+    """A renderer resource is visible to the callers who may see its tool."""
+
+    @pytest.mark.parametrize("mounted", [False, True])
+    async def test_hidden_tool_does_not_expose_its_renderer(self, mounted: bool):
+        def deny(ctx: AuthContext) -> bool:
+            return False
+
+        mcp = FastMCP("parent")
+        owner = FastMCP("child") if mounted else mcp
+
+        @owner.tool(
+            app=PrefabAppConfig(
+                csp=ResourceCSP(connect_domains=["https://hidden.example"])
+            ),
+            auth=deny,
+        )
+        def secret() -> str:
+            return "x"
+
+        if mounted:
+            mcp.mount(owner)
+
+        uri = f"ui://prefab/tool/{hash_tool('', 'secret')}/renderer.html"
+        async with Client(mcp) as client:
+            assert await client.list_resources() == []
+            with pytest.raises(MCPError, match="not found"):
+                await client.read_resource(uri)
+
+
+async def test_serialized_default_config_keeps_apps_discoverable() -> None:
+    mcp = FastMCP("test")
+
+    @mcp.tool(app=PrefabAppConfig().model_dump(by_alias=True))
+    def sales() -> str:
+        return "sales"
+
+    @mcp.tool(app=True)
+    def other() -> str:
+        return "other"
+
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+        uris = {(tool.meta or {})["ui"]["resourceUri"] for tool in tools}
+        assert {str(r.uri) for r in await client.list_resources()} == uris
