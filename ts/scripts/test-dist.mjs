@@ -26,9 +26,19 @@ if (missing.length) {
   process.exit(1)
 }
 
-const { version: packageVersion } = JSON.parse(
+const { version: packageVersion, peerDependenciesMeta } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 )
+
+// Published types can't import a package the consumer may not have installed:
+// `tsc` would fail for them unless they set skipLibCheck.
+const optionalPeers = Object.keys(peerDependenciesMeta).filter((name) => peerDependenciesMeta[name].optional)
+for (const file of ['server.d.ts', 'client.d.ts']) {
+  const types = readFileSync(new URL(`../dist/${file}`, import.meta.url), 'utf8')
+  const imported = optionalPeers.filter((name) => new RegExp(`['"]${name}(/[^'"]*)?['"]`).test(types))
+  if (imported.length) throw new Error(`dist/${file} imports optional packages: ${imported.join(', ')}`)
+}
+
 const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
 const identityServer = new Server({ name: 'identity-smoke', version: '1.0.0' })
 await identityServer.connect(serverTransport)
