@@ -12,11 +12,12 @@ import inspect
 import json
 import time
 import warnings
+import weakref
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast
 from urllib.parse import unquote, unquote_plus, urlsplit
 
@@ -356,7 +357,7 @@ def _stash_proxy_request_context(client: Client, ctx: Context) -> None:
     and would resolve stale values in the receive loop.
     """
     if isinstance(client, ProxyClient):
-        client._proxy_rc_ref[0] = (
+        client._relay.rc_ref[0] = (
             ctx.request_context,
             ctx._fastmcp,  # weakref to FastMCP, not the Context
         )
@@ -389,7 +390,7 @@ class ProxyInitializeMiddleware(Middleware):
             if isinstance(client, ProxyClient):
                 ctx = context.fastmcp_context
                 if ctx is not None:
-                    client._proxy_rc_ref[0] = (
+                    client._relay.rc_ref[0] = (
                         ctx.request_context,
                         ctx._fastmcp,
                     )
@@ -2045,8 +2046,6 @@ def _restore_request_context(
     it is set directly rather than via ``Context.__aenter__`` to avoid
     opening a context-manager lifecycle on an unscoped path.
     """
-    import weakref
-
     from fastmcp.server.context import Context, _current_context
     from fastmcp.server.dependencies import _current_server
 
@@ -2066,27 +2065,88 @@ def _restore_request_context(
         _current_server.set(weakref.ref(fastmcp))
 
 
+@dataclass(eq=False)
+class _ProxyRelay:
+    """Where one proxy client relays the callbacks its backend sends.
+
+    The backend session's callbacks hold this rather than the client. A session
+    that kept its client alive would keep the client's transport alive too, and
+    a stdio transport stops its subprocess when it is garbage collected.
+    """
+
+    # The stashed (RequestContext, weakref[FastMCP]) of the front request.
+    rc_ref: list[Any] = field(default_factory=lambda: [None])
+    # Logs still being forwarded.
+    pending_logs: set[anyio.Event] = field(default_factory=set)
+    # The relays of every client with a call open on the same backend session.
+    active: list[_ProxyRelay] = field(default_factory=list)
+
+    @property
+    def front_connection(self) -> int | None:
+        """Identify the front connection this relay is serving."""
+        if self.rc_ref[0] is None:
+            return None
+        session = self.rc_ref[0][0].session
+        return id(getattr(session, "_connection", session))
+
+    def current(self) -> _ProxyRelay:
+        """Return the relay of the latest call on this session."""
+        return self.active[-1] if self.active else self
+
+    def only_caller(self) -> _ProxyRelay | None:
+        """Return the relay of the front connection calling through this session.
+
+        The backend doesn't say which call a callback belongs to, so there is no
+        answer while calls from different front connections overlap. Guessing
+        could show one caller's data to another.
+        """
+        if len({relay.front_connection for relay in self.active}) > 1:
+            return None
+        return self.current()
+
+
+# A kept-alive transport reuses one session for every client that connects
+# through it, but the session's callbacks stay bound to the client that opened it.
+_active_relays: weakref.WeakKeyDictionary[ClientSession, list[_ProxyRelay]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def _make_restoring_handler(
     handler: Callable,
-    rc_ref: list[Any],
-    pending: set[anyio.Event] | None = None,
+    recipient: Callable[[], _ProxyRelay | None],
+    *,
+    is_log: bool = False,
 ) -> Callable:
     """Wrap a proxy handler to restore request_ctx before delegating.
 
-    When ``pending`` is given, each in-flight call is tracked in it so the
-    proxy client can let started forwards finish before it disconnects.
+    ``recipient`` names the relay whose front request gets the callback. When it
+    can't tell, a log message is dropped and a request is refused. Logs being
+    forwarded are recorded on their relay so its client can let them finish
+    before it disconnects.
     """
 
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        _restore_request_context(rc_ref)
-        if pending is None:
+        relay = recipient()
+        if relay is None:
+            reason = (
+                "Calls from different clients are sharing this backend session, so "
+                "the proxy can't tell which client its callback is for. Give each "
+                "client its own backend session to relay callbacks concurrently."
+            )
+            if is_log:
+                logger.debug("Dropped a backend log message. %s", reason)
+                return None
+            raise RuntimeError(reason)
+        _restore_request_context(relay.rc_ref)
+        if not is_log:
             return await handler(*args, **kwargs)
         done = anyio.Event()
-        pending.add(done)
+        relay.pending_logs.add(done)
         try:
             return await handler(*args, **kwargs)
         finally:
-            pending.discard(done)
+            relay.pending_logs.discard(done)
             done.set()
 
     return wrapper
@@ -2109,7 +2169,7 @@ class ProxyClient(Client[ClientTransportT]):
     so a naive ``get_context()`` inside a handler can resolve to the backend's
     context and forward the request straight back to the backend — an infinite
     loop. To avoid that, ``ProxyTool.run`` (and the other proxy components) stash
-    the proxy-side ``RequestContext`` in ``_proxy_rc_ref`` before each backend
+    the proxy-side ``RequestContext`` in ``_relay`` before each backend
     call, and the handlers are wrapped to restore it before forwarding.
     """
 
@@ -2119,8 +2179,7 @@ class ProxyClient(Client[ClientTransportT]):
     # request_ctx before forwarding. Stores a (RequestContext, weakref[FastMCP])
     # tuple — never a Context instance — because Context properties are
     # ContextVar-dependent and would resolve stale values in the receive loop.
-    _proxy_rc_ref: list[Any]
-    _pending_proxy_logs: set[anyio.Event]
+    _relay: _ProxyRelay
     _proxy_restoring_handler_keys: set[str]
 
     # A proxy forwards calls; it must not advertise task support to its backend.
@@ -2164,8 +2223,7 @@ class ProxyClient(Client[ClientTransportT]):
         kwargs.setdefault("mode", "legacy")
         # Install context-restoring handler wrappers BEFORE super().__init__
         # registers them with the Client's session kwargs.
-        self._proxy_rc_ref = [None]
-        self._pending_proxy_logs = set()
+        self._relay = _ProxyRelay()
         self._proxy_restoring_handler_keys = set()
         for key, default_fn in (
             ("roots", default_proxy_roots_handler),
@@ -2178,8 +2236,8 @@ class ProxyClient(Client[ClientTransportT]):
             if key not in kwargs:
                 kwargs[key] = _make_restoring_handler(
                     default_fn,
-                    self._proxy_rc_ref,
-                    self._pending_proxy_logs if key == "log_handler" else None,
+                    self._recipient(key),
+                    is_log=key == "log_handler",
                 )
                 self._proxy_restoring_handler_keys.add(key)
         super().__init__(transport=transport, **kwargs)  # ty: ignore[no-matching-overload]
@@ -2196,6 +2254,23 @@ class ProxyClient(Client[ClientTransportT]):
         self._mirror_front_capabilities()
         async with super()._context_manager():
             yield
+
+    async def _enter_context(self):
+        session_task = await super()._enter_context()
+        self._relay.active = _active_relays.setdefault(self.session, [])
+        self._relay.active.append(self._relay)
+        return session_task
+
+    def _recipient(self, key: str) -> Callable[[], _ProxyRelay | None]:
+        """Resolve which front request a callback of this client's session is for."""
+        relay = self._relay
+        if key == "progress_handler":
+            # Progress is matched to the call that asked for it.
+            return lambda: relay
+        if key == "message_handler":
+            # List changes hold nothing about the call that caused them.
+            return relay.current
+        return relay.only_caller
 
     def _mirror_front_capabilities(self) -> None:
         """Declare to the backend only the relayed features the front client declared.
@@ -2227,35 +2302,38 @@ class ProxyClient(Client[ClientTransportT]):
     def _bind_restoring_handlers(self) -> None:
         if "roots" in self._proxy_restoring_handler_keys:
             self._session_kwargs["list_roots_callback"] = create_roots_callback(
-                _make_restoring_handler(default_proxy_roots_handler, self._proxy_rc_ref)
+                _make_restoring_handler(
+                    default_proxy_roots_handler, self._recipient("roots")
+                )
             )
         if "sampling_handler" in self._proxy_restoring_handler_keys:
             self._session_kwargs["sampling_callback"] = create_sampling_callback(
                 _make_restoring_handler(
-                    default_proxy_sampling_handler, self._proxy_rc_ref
+                    default_proxy_sampling_handler, self._recipient("sampling_handler")
                 )
             )
         if "elicitation_handler" in self._proxy_restoring_handler_keys:
             self._session_kwargs["elicitation_callback"] = create_elicitation_callback(
                 _make_restoring_handler(
-                    default_proxy_elicitation_handler, self._proxy_rc_ref
+                    default_proxy_elicitation_handler,
+                    self._recipient("elicitation_handler"),
                 )
             )
         if "log_handler" in self._proxy_restoring_handler_keys:
             self._session_kwargs["logging_callback"] = create_log_callback(
                 _make_restoring_handler(
                     default_proxy_log_handler,
-                    self._proxy_rc_ref,
-                    self._pending_proxy_logs,
+                    self._recipient("log_handler"),
+                    is_log=True,
                 )
             )
         if "progress_handler" in self._proxy_restoring_handler_keys:
             self._progress_handler = _make_restoring_handler(
-                default_proxy_progress_handler, self._proxy_rc_ref
+                default_proxy_progress_handler, self._recipient("progress_handler")
             )
         if "message_handler" in self._proxy_restoring_handler_keys:
             message_handler = _make_restoring_handler(
-                default_proxy_message_handler, self._proxy_rc_ref
+                default_proxy_message_handler, self._recipient("message_handler")
             )
             self._base_message_handler = message_handler
             self._session_kwargs["message_handler"] = (
@@ -2269,17 +2347,21 @@ class ProxyClient(Client[ClientTransportT]):
         # so a backend's logs can still be forwarding when its result arrives.
         # Let them finish before disconnecting cancels them.
         try:
-            if exc_type is None and self._pending_proxy_logs:
+            if exc_type is None and self._relay.pending_logs:
                 with anyio.move_on_after(self._disconnect_timeout):
-                    while self._pending_proxy_logs:
-                        await next(iter(self._pending_proxy_logs)).wait()
+                    while self._relay.pending_logs:
+                        await next(iter(self._relay.pending_logs)).wait()
         finally:
+            self._release_relay()
             await super().__aexit__(exc_type, exc_val, exc_tb)
+
+    def _release_relay(self) -> None:
+        if self._relay in self._relay.active:
+            self._relay.active.remove(self._relay)
 
     def new(self) -> ProxyClient[ClientTransportT]:
         new_client = cast(ProxyClient[ClientTransportT], super().new())
-        new_client._proxy_rc_ref = [None]
-        new_client._pending_proxy_logs = set()
+        new_client._relay = _ProxyRelay()
         new_client._proxy_restoring_handler_keys = set(
             self._proxy_restoring_handler_keys
         )
@@ -2313,6 +2395,7 @@ class StatefulProxyClient(ProxyClient[ClientTransportT]):
 
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:  # type: ignore[override]
         """Release this context without disconnecting the persistent session."""
+        self._release_relay()
         with anyio.CancelScope(shield=True):
             async with self._session_state.lock:
                 self._session_state.nesting_counter = max(
