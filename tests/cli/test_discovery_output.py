@@ -67,3 +67,56 @@ async def test_discovery_keeps_servers_from_one_file_together(
     assert text.count("Source:") == 1
     assert text.count(str(path)) == 1
     assert "one" in text and "two" in text
+
+
+async def test_discovery_preserves_square_brackets_in_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / ".gemini" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "demo[v1]": {
+                        "command": "uv",
+                        "args": ["run", "--with", "mcp[cli]", "mcp", "run", "s.py"],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    output = io.StringIO()
+    monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+
+    await client_module.discover_command(source=["gemini"])
+
+    text = output.getvalue()
+    assert "demo[v1]" in text
+    assert "mcp[cli]" in text
+
+
+def test_print_schema_preserves_square_brackets_and_closing_tags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output = io.StringIO()
+    monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+    schema = {
+        "type": "object",
+        "properties": {
+            "slug": {
+                "type": "string",
+                "pattern": "^[a-z]+$",
+                "description": "Use literal [/b] tag",
+            }
+        },
+    }
+
+    client_module._print_schema("Input", schema)
+
+    text = output.getvalue()
+    assert "^[a-z]+$" in text
+    assert "[/b]" in text
