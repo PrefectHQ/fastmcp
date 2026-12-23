@@ -129,9 +129,12 @@ class MCPOperationsMixin:
         with bind_request_context(ctx):
             logger.debug(f"[{self.name}] Handler called: list_tools")
 
-            tools = dedupe_with_versions(
-                list(await self.list_tools()), lambda t: t.name
-            )
+            try:
+                tools = dedupe_with_versions(
+                    list(await self.list_tools()), lambda t: t.name
+                )
+            except FastMCPError as e:
+                raise to_mcp_error(e) from e
             sdk_tools = []
             for tool in tools:
                 output_schema = tool.output_schema
@@ -203,9 +206,12 @@ class MCPOperationsMixin:
         with bind_request_context(ctx):
             logger.debug(f"[{self.name}] Handler called: list_resources")
 
-            resources = dedupe_with_versions(
-                list(await self.list_resources()), lambda r: str(r.uri)
-            )
+            try:
+                resources = dedupe_with_versions(
+                    list(await self.list_resources()), lambda r: str(r.uri)
+                )
+            except FastMCPError as e:
+                raise to_mcp_error(e) from e
             sdk_resources = [
                 resource.to_mcp_resource(uri=str(resource.uri))
                 for resource in resources
@@ -227,9 +233,12 @@ class MCPOperationsMixin:
         with bind_request_context(ctx):
             logger.debug(f"[{self.name}] Handler called: list_resource_templates")
 
-            templates = dedupe_with_versions(
-                list(await self.list_resource_templates()), lambda t: t.uri_template
-            )
+            try:
+                templates = dedupe_with_versions(
+                    list(await self.list_resource_templates()), lambda t: t.uri_template
+                )
+            except FastMCPError as e:
+                raise to_mcp_error(e) from e
             sdk_templates = [
                 template.to_mcp_template(uri_template=template.uri_template)
                 for template in templates
@@ -251,9 +260,12 @@ class MCPOperationsMixin:
         with bind_request_context(ctx):
             logger.debug(f"[{self.name}] Handler called: list_prompts")
 
-            prompts = dedupe_with_versions(
-                list(await self.list_prompts()), lambda p: p.name
-            )
+            try:
+                prompts = dedupe_with_versions(
+                    list(await self.list_prompts()), lambda p: p.name
+                )
+            except FastMCPError as e:
+                raise to_mcp_error(e) from e
             sdk_prompts = [prompt.to_mcp_prompt(name=prompt.name) for prompt in prompts]
             cursor = params.cursor if params else None
             page, next_cursor = paginate_request(
