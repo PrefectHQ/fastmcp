@@ -13,6 +13,7 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    Tool,
     ToolChoice,
     ToolResultContent,
     ToolUseContent,
@@ -459,6 +460,49 @@ def test_chat_completion_to_create_message_result_maps_stop_reason(
 )
 def test_convert_tool_choice_to_openai(tool_choice: ToolChoice, expected: str):
     assert OpenAISamplingHandler._convert_tool_choice_to_openai(tool_choice) == expected
+
+
+@pytest.mark.parametrize("mode", ["auto", "none", "required"])
+@pytest.mark.parametrize(
+    ("tools", "sent"),
+    [(None, False), ([], False), ([Tool(name="add", input_schema={})], True)],
+    ids=["omitted", "empty", "offered"],
+)
+async def test_handler_sends_tool_choice_only_with_tools(
+    tools: list[Tool] | None, sent: bool, mode: Any
+):
+    """OpenAI rejects a request that specifies tool_choice without tools."""
+    mock_client = MagicMock(spec=AsyncOpenAI)
+    mock_client.chat.completions.create = AsyncMock(
+        return_value=ChatCompletion(
+            id="123",
+            created=123,
+            model="gpt-4o-mini",
+            object="chat.completion",
+            choices=[
+                Choice(
+                    message=ChatCompletionMessage(content="hi", role="assistant"),
+                    finish_reason="stop",
+                    index=0,
+                )
+            ],
+        )
+    )
+    handler = OpenAISamplingHandler(default_model="gpt-4o-mini", client=mock_client)
+    messages = [
+        SamplingMessage(role="user", content=TextContent(type="text", text="hello"))
+    ]
+    params = CreateMessageRequestParams(
+        messages=messages,
+        max_tokens=300,
+        tools=tools,
+        tool_choice=ToolChoice(mode=mode),
+    )
+    await handler(messages, params, context=None)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+
+    call_kwargs = mock_client.chat.completions.create.call_args.kwargs
+    assert ("tools" in call_kwargs) is sent
+    assert call_kwargs.get("tool_choice") == (mode if sent else None)
 
 
 def test_convert_messages_raises_on_unsupported_content_type():
