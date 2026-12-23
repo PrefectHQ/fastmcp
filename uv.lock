@@ -1063,7 +1063,7 @@ requires-dist = [
     { name = "packaging", marker = "extra == 'client'", specifier = ">=24.0" },
     { name = "packaging", marker = "extra == 'server'", specifier = ">=24.0" },
     { name = "platformdirs", specifier = ">=4.0.0" },
-    { name = "prefab-ui", marker = "extra == 'apps'", specifier = ">=0.18.0" },
+    { name = "prefab-ui", marker = "extra == 'apps'", specifier = ">=0.22.0" },
     { name = "py-key-value-aio", extras = ["filetree", "memory"], marker = "extra == 'client'", specifier = ">=0.4.6,<0.6.0" },
     { name = "py-key-value-aio", extras = ["filetree", "memory"], marker = "extra == 'server'", specifier = ">=0.4.6,<0.6.0" },
     { name = "pydantic", specifier = ">=2.12.0" },
@@ -2010,16 +2010,16 @@ wheels = [
 
 [[package]]
 name = "prefab-ui"
-version = "0.20.2"
+version = "0.22.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cyclopts" },
     { name = "pydantic" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/41/99/4e61eb3d3f8b09bdaa28bda3c99971264555f486a485333cb8e6f56c7d8c/prefab_ui-0.20.2.tar.gz", hash = "sha256:4ac17ebf8ec1c5a918a188625837fc608157907430a59c4feb8adac80e01262b", size = 4118979, upload-time = "2026-06-03T02:13:49.312Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/67/61/dbd75317ea7a3db5b308f543fe2b3891bcdc3eafcc66b7561b3f31a99bc6/prefab_ui-0.22.0.tar.gz", hash = "sha256:d8a2e8331f167155f4f3d7edd111458c80bd7393e7afdd056b122203fafa8ffe", size = 4533901, upload-time = "2026-12-14T17:14:40.966Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4a/d0/59b697dd5a44e632fcc4aba42ff5f88224df672ffea1f5e9a5a9e9e50698/prefab_ui-0.20.2-py3-none-any.whl", hash = "sha256:861d4914e4d9120996b4d5c6753788beeca433754d7bb3cfbd13f9dba7ea8e85", size = 1852274, upload-time = "2026-06-03T02:13:47.539Z" },
+    { url = "https://files.pythonhosted.org/packages/54/70/89284bbe0d5c7ae928d93bd05b3a2c07120ad07afc7186072081f0903ff1/prefab_ui-0.22.0-py3-none-any.whl", hash = "sha256:5526c4bd1d50b36745cf5f5500467da3d91eb1a86587297df4cf97ad8d435c24", size = 2072321, upload-time = "2026-12-14T17:14:39.627Z" },
 ]
 
 [[package]]
