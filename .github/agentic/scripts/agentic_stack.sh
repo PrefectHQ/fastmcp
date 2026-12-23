@@ -17,12 +17,12 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
 # Deployments that no longer exist (replaced by code-node plans, or folded into
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification)
-# Runs that must finish before a deploy. The sweep, memory sync and health check are short and
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
+# Runs that must finish before a deploy. Memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 # Plan files of roles whose flows were deleted. An older commit still has them, so a
 # rollback skips them instead of refusing for want of a pinned flow.
@@ -244,10 +244,9 @@ case "${1:-}" in
     }
     register
     publish_code_plans "$revision"
-    # A batch refuses to run an agent plan that isn't its flow's active version, and
-    # flows refuse to run while their deployment version differs from the pinned
-    # source_sha, so activate changed plans and repin both automations right after
-    # registration.
+    # A PR review refuses to run an agent plan that isn't its flow's active version,
+    # so repin changed plans right after activating them. Intake uses the commit it
+    # was deployed from, so an event that arrives before the repin still runs.
     if [[ -s $scratch/changed-plans ]]; then
       publish_plans "$scratch/changed-plans" "$scratch/pins.json" "$scratch" > "$scratch/new-pins.json"
       if jq -e '.pr_review' "$scratch/new-pins.json" >/dev/null; then

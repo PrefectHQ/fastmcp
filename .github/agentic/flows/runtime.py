@@ -166,8 +166,10 @@ def revisions(pr: dict, read: Read) -> dict:
         if sha and sha not in references:
             references.append(sha)
     compared = [comparison(read, sha, head, 12000) for sha in references[:4]]
+    # Only a new head invalidates these diffs. updated_at also moves on comments,
+    # labels, CI and our own reviewer's review, which land while an item runs.
     latest = read(f"{REPOSITORY}/pulls/{pr['number']}")
-    if latest["head"]["sha"] != head or latest["updated_at"] != pr["updated_at"]:
+    if latest["head"]["sha"] != head:
         raise EvidenceChanged("Contribution changed while collecting revision evidence")
     return {
         "current_diff": current,

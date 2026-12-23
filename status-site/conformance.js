@@ -7,7 +7,7 @@
 (() => {
   const el = (id) => document.getElementById(id);
   const DATA_URL =
-    window.location.origin === "https://prefecthq.github.io"
+    window.location.hostname !== "localhost"
       ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/conformance.json"
       : new URL("conformance.json", window.location.href).href;
   const REPO = "https://github.com/PrefectHQ/fastmcp";

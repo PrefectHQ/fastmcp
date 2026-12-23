@@ -72,6 +72,9 @@ function toAnthropicToolChoice(
 ): Anthropic.MessageCreateParams['tool_choice'] {
   if (!choice) return undefined
   if (choice.mode === 'required') return { type: 'any' }
+  // Keep the tools and send `none`: Anthropic rejects a request whose
+  // messages hold tool_use/tool_result blocks when `tools` is missing.
+  if (choice.mode === 'none') return { type: 'none' }
   return { type: 'auto' }
 }
 
@@ -134,8 +137,7 @@ export class AnthropicSamplingAdapter implements SamplingAdapter {
         this._options.defaultModel ?? 'claude-opus-4-5',
       )
 
-      const omitTools = params.toolChoice?.mode === 'none'
-      const tools = !omitTools && params.tools?.length
+      const tools = params.tools?.length
         ? toAnthropicTools(params.tools)
         : undefined
       const toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined

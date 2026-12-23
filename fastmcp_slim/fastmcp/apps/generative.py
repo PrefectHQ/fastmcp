@@ -26,12 +26,14 @@ except ImportError as _exc:
         "GenerativeUI requires prefab-ui. Install with: pip install 'fastmcp[apps]'"
     ) from _exc
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastmcp.apps.config import AppConfig, ResourceCSP, app_config_to_meta_dict
+from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
 from fastmcp.server.providers.local_provider import LocalProvider
 from fastmcp.tools.base import Tool
@@ -48,6 +50,51 @@ def _build_csp() -> ResourceCSP:
         resource_domains=csp.get("resource_domains"),
         connect_domains=csp.get("connect_domains"),
     )
+
+
+#: Seconds one `generate_ui` call may take, including starting its sandbox.
+EXECUTION_TIMEOUT = 60.0
+
+
+async def _execute_isolated(code: str, data: dict[str, Any] | None) -> Any:
+    """Run model-written code in a sandbox process used for this call only.
+
+    A shared process would let one caller's code leave state for the next, and
+    code that never returns would block every caller.
+    """
+    from prefab_ui.sandbox import Sandbox
+
+    sandbox = Sandbox()
+
+    def stop(_: Any = None) -> None:
+        # Kill first: a reader thread may still hold the process's stdout, and
+        # `_stop` would wait for it when closing the pipe.
+        if (process := sandbox._process) is not None:
+            process.kill()
+        sandbox._stop()
+
+    # The sandbox exposes its process only once it is ready. Cancelling the start
+    # would lose the process and leave it running, so let the start finish.
+    starting = asyncio.ensure_future(sandbox._start())
+    try:
+        async with asyncio.timeout(EXECUTION_TIMEOUT):
+            await asyncio.shield(starting)
+            return await _gen.execute(code, data=data, sandbox=sandbox)
+    except TimeoutError as exc:
+        raise ToolError(
+            f"Generated code did not finish within {EXECUTION_TIMEOUT:g} seconds"
+        ) from exc
+    finally:
+        if starting.done():
+            stop()
+        else:
+            _abandoned_starts.add(starting)
+            starting.add_done_callback(_abandoned_starts.discard)
+            starting.add_done_callback(stop)
+
+
+#: Sandbox starts whose call has ended, held until their process is killed.
+_abandoned_starts: set[asyncio.Future[None]] = set()
 
 
 class GenerativeUI(Provider):
@@ -82,19 +129,17 @@ class GenerativeUI(Provider):
         self._components_tool_name = components_tool_name
         self._include_components_tool = include_components_tool
         self._local = LocalProvider(on_duplicate="error")
-        self._sandbox: Any = None
         self._setup_done = False
 
     def __repr__(self) -> str:
         return f"GenerativeUI(tool_name={self._tool_name!r})"
 
     def _get_sandbox(self) -> Any:
-        """Lazily create the Pyodide sandbox."""
-        if self._sandbox is None:
-            from prefab_ui.sandbox import Sandbox
+        """Override to run every call in a sandbox you manage.
 
-            self._sandbox = Sandbox()
-        return self._sandbox
+        `None` runs each call in its own process.
+        """
+        return None
 
     def _ensure_setup(self) -> None:
         """Lazily register tools and resources on first access."""
@@ -110,8 +155,6 @@ class GenerativeUI(Provider):
 
         from prefab_ui.app import PrefabApp
 
-        sandbox_ref = self  # capture for closure
-
         async def generate_ui(
             code: str,
             data: str | dict[str, Any] | None = None,
@@ -121,11 +164,10 @@ class GenerativeUI(Provider):
                 parsed_data = json.loads(data) if data.strip() else None
             else:
                 parsed_data = data
-            return await _gen.execute(
-                code,
-                data=parsed_data,
-                sandbox=sandbox_ref._get_sandbox(),
-            )
+            sandbox = self._get_sandbox()
+            if sandbox is not None:
+                return await _gen.execute(code, data=parsed_data, sandbox=sandbox)
+            return await _execute_isolated(code, parsed_data)
 
         tool = Tool.from_function(
             generate_ui,

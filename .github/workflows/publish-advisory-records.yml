@@ -1,0 +1,49 @@
+# Records every security advisory published on this repository as an
+# io.prefect.security.advisory record on the prefect.io atproto account. The
+# status page charts those records.
+#
+# SECURITY: the script reads GitHub signed out, so it can only see what anyone
+# can: published advisories. Keep it that way. No step after checkout gets a
+# GitHub token.
+name: Publish advisory records
+
+on:
+  schedule:
+    # GitHub Actions has no event for a published advisory
+    - cron: "23 */2 * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-advisory-records.yml"
+      - "scripts/advisory_records.py"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: advisory-records
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # signed-out calls share the runner's rate limit, which can take an hour to reset
+    timeout-minutes: 140
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/advisory_records.py
+            scripts/release_records.py
+          sparse-checkout-cone-mode: false
+      - name: Publish
+        env:
+          # the same prefect.io account that publishes the release records
+          ATPROTO_HANDLE: ${{ vars.RELEASE_RECORDS_ATPROTO_HANDLE }}
+          ATPROTO_PDS: ${{ vars.RELEASE_RECORDS_ATPROTO_PDS }}
+          ATPROTO_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
+        run: python3 scripts/advisory_records.py --write

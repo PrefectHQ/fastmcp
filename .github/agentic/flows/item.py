@@ -15,12 +15,14 @@ with the code-node service account. deliver is the only step that writes.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -88,7 +90,11 @@ RECORDED = {
     "skip": "unchanged",
     "environment_failure": "operational",
 }
-MICROMAMBA = "https://micro.mamba.pm/api/micromamba/linux-64/latest"
+# Pinned: "latest" redirects to a release before the conda-forge CDN serves it.
+MICROMAMBA = (
+    "https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.10.0-1.tar.bz2"
+)
+MICROMAMBA_SHA256 = "ac4e93e4e20c41525042e7c789efc6a3a615a954dfed52afebe83ddafe4199ad"
 
 
 def _github() -> GitHub:
@@ -308,13 +314,28 @@ def prepare(item: dict, settings: dict) -> dict:
     }
 
 
+def micromamba() -> bytes:
+    """The pinned micromamba archive, checked against its conda-forge hash."""
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(MICROMAMBA, timeout=120) as response:
+                data = response.read()
+            break
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
+    if hashlib.sha256(data).hexdigest() != MICROMAMBA_SHA256:
+        raise RuntimeError("micromamba archive does not match its pinned hash")
+    return data
+
+
 def install_git(directory: Path) -> str:
     """git from conda-forge, for a code node that has none and no root."""
     if found := shutil.which("git"):
         return found
     directory.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(MICROMAMBA, timeout=120) as response:
-        archive = tarfile.open(fileobj=io.BytesIO(response.read()), mode="r:bz2")
+    archive = tarfile.open(fileobj=io.BytesIO(micromamba()), mode="r:bz2")
     with archive:
         archive.extractall(directory, filter="data")
     prefix = directory / "git"
@@ -540,15 +561,27 @@ def settle(
         }
         if isinstance(error, EvidenceChanged):
             result["status"] = "stale"
+    context = None
+    if requires_review(destination):
+        try:
+            context = assessment_context(item)
+        except EvidenceChanged as error:
+            destination = "operational"
+            result = {
+                "issue_number": number,
+                "error": type(error).__name__,
+                "detail": str(error)[:1000],
+                "status": "stale",
+            }
     announce(number, stage, outcome, destination)
     pending = {**state, "destination": destination, "result": result}
-    if not requires_review(destination):
+    if context is None:
         return deliver(pending)
     bundles = instructions.load(_github().request, base)
     return {
         "review_request": {
             "instructions": bundles["triage_review_instructions"],
-            "context": {**assessment_context(item), "outcome": result},
+            "context": {**context, "outcome": result},
         },
         "pending": pending,
     }

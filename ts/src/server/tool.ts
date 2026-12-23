@@ -24,10 +24,15 @@ export class ToolResult {
   constructor(readonly result: CallToolResult) {}
 }
 
+// Mounted tools also return ToolResult, so the wrapper alone cannot
+// distinguish an automatic object from an explicitly authored result.
+export const AUTO_STRUCTURED_OUTPUT = Symbol('autoStructuredOutput')
+
 export function convertResult(
   value: unknown,
   stateless?: boolean,
   logger?: ResolvedLogger,
+  hasOutputSchema = false,
 ): CallToolResult | InputRequiredResult {
   // Multi-round-trip escape hatch (protocol revision 2026-07-28): a handler that
   // needs more input from the client returns inputRequired({ ... }) — passed through
@@ -72,10 +77,10 @@ export function convertResult(
       ],
     }
   }
-  if (value === undefined || value === null) {
+  if (value === undefined || (value === null && !hasOutputSchema)) {
     return { content: [] }
   }
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && !hasOutputSchema) {
     if (logger) {
       logger.warn(
         'Tool returned an array; structuredContent will not be set (MCP spec requires a plain object). Wrap in an object or use ToolResult to suppress this warning.',
@@ -86,27 +91,34 @@ export function convertResult(
         '[fastmcp] Tool returned an array — structuredContent will not be set (MCP spec requires a plain object). Wrap in an object or use ToolResult to suppress this warning.',
       )
     }
-    return {
-      content: [{ type: 'text', text: JSON.stringify(value) }],
+  }
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+  const content = [{ type: 'text' as const, text }]
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const result = {
+      content,
+      structuredContent: value,
+      ...(hasOutputSchema ? { [AUTO_STRUCTURED_OUTPUT]: true } : {}),
     }
+    return result
   }
-  if (typeof value === 'object') {
-    const json = JSON.stringify(value)
-    return {
-      content: [{ type: 'text', text: json }],
-      structuredContent: value as Record<string, unknown>,
-    }
+  const isJsonValue =
+    value === null || Array.isArray(value) || typeof value === 'string' ||
+    typeof value === 'boolean' || Number.isFinite(value)
+  if (hasOutputSchema && isJsonValue) {
+    return { content, structuredContent: value }
   }
-  // string, number, boolean
-  return {
-    content: [{ type: 'text', text: String(value) }],
-  }
+  return { content }
 }
 
 export async function toJsonSchema(
   schema: StandardSchemaV1,
   context?: string,
   logger?: ResolvedLogger,
+  // Which side of the schema to describe. A tool's `input` is what the client
+  // sends, so fields with a `.default()` are optional and a `.transform()` is
+  // described by its input type; `output` describes the parsed value.
+  io: 'input' | 'output' = 'output',
 ): Promise<Record<string, unknown>> {
   // Strategy 1: schema-native .toJsonSchema() method (ArkType and any library following this convention)
   const maybeNative = schema as { toJsonSchema?: () => unknown }
@@ -125,9 +137,20 @@ export async function toJsonSchema(
   // Strategy 2: Zod v4 z.toJSONSchema()
   try {
     const { z } = await import('zod')
-    return (z as unknown as { toJSONSchema: (s: unknown) => Record<string, unknown> }).toJSONSchema(
-      schema,
-    )
+    const zodToJsonSchema = (z as unknown as {
+      toJSONSchema: (s: unknown, o: { io: 'input' | 'output' }) => Record<string, unknown>
+    }).toJSONSchema
+    const result = zodToJsonSchema(schema, { io })
+    // A tool's inputSchema must have an object root, or clients reject the whole
+    // tools/list page. The input side of a schema such as `z.unknown().pipe(z.object(...))`
+    // has none, so describe the output side there. When that has none either, or cannot
+    // be converted, the `{ type: 'object' }` fallback below applies.
+    if (io === 'input' && result.type !== 'object') {
+      const output = zodToJsonSchema(schema, { io: 'output' })
+      if (output.type !== 'object') throw new Error('Tool input schema has no object root')
+      return output
+    }
+    return result
   } catch (err) {
     logger?.debug('toJsonSchema strategy failed', { component: 'tool', strategy: 'zod-v4', error: err })
     // fall through

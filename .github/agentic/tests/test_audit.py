@@ -117,13 +117,13 @@ def test_clocks_list_open_issues_by_label():
     def pages(path):
         if "needs%20MRE" in path:
             return [{"number": 3}, {"number": 1, "pull_request": {}}]
-        if "sweep%3Aclose" in path:
+        if "potential-duplicate" in path:
             return [{"number": 3}, {"number": 2}]
         return []
 
     assert audit.clocks(pages) == [
-        {"number": 2, "labels": ["sweep:close"]},
-        {"number": 3, "labels": ["needs MRE", "sweep:close"]},
+        {"number": 2, "labels": ["potential-duplicate"]},
+        {"number": 3, "labels": ["needs MRE", "potential-duplicate"]},
     ]
 
 
