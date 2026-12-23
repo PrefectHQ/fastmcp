@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-maintenance/1",
   "publisher": "fastmcp-actions",
-  "as_of": "2026-12-23T07:39:12Z",
+  "as_of": "2026-12-23T07:56:27Z",
   "automations": [
     {
       "id": "issue-link-gate",
@@ -14,7 +14,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml",
       "window": "7d",
       "counts": {
-        "passed": 302,
+        "passed": 304,
         "blocked": 55
       },
       "daily": [
@@ -56,7 +56,7 @@
         },
         {
           "day": "2026-12-23",
-          "succeeded": 27,
+          "succeeded": 29,
           "failed": 0,
           "blocked": 5
         }
@@ -132,7 +132,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 376,
+        "succeeded": 378,
         "failed": 0
       },
       "daily": [
@@ -174,7 +174,7 @@
         },
         {
           "day": "2026-12-23",
-          "succeeded": 51,
+          "succeeded": 53,
           "failed": 0,
           "blocked": 0
         }
@@ -309,7 +309,7 @@
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/minimize-resolved-reviews.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 212,
+        "succeeded": 213,
         "failed": 26
       },
       "daily": [
@@ -351,7 +351,7 @@
         },
         {
           "day": "2026-12-23",
-          "succeeded": 13,
+          "succeeded": 14,
           "failed": 4,
           "blocked": 0
         }
@@ -553,18 +553,18 @@
     }
   ],
   "main": {
-    "sha": "cfb20563e08d9b56ed0ae37cb70df352a00b747e",
-    "url": "https://github.com/PrefectHQ/fastmcp/commit/cfb20563e08d9b56ed0ae37cb70df352a00b747e",
+    "sha": "e08a65122497cfbdac0bf855437d539cbe2299f2",
+    "url": "https://github.com/PrefectHQ/fastmcp/commit/e08a65122497cfbdac0bf855437d539cbe2299f2",
     "checks": [
       {
         "name": "CI",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/51277808884"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/51280777345"
       },
       {
         "name": "CodeQL",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/51277807850"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/51280774969"
       }
     ]
   },
@@ -582,7 +582,7 @@
   "attention": {
     "schema": "fastmcp-attention/1",
     "repo": "PrefectHQ/fastmcp",
-    "as_of": "2026-12-23T07:37:58.113958+00:00",
+    "as_of": "2026-12-23T07:55:23.551220+00:00",
     "profile": "public-issue-signals",
     "judge": "jev",
     "assessment_model": "jev:jev-latest",
