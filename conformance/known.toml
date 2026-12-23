@@ -74,11 +74,6 @@ why = "Validates with the author's schema as written, and Zod doesn't convert st
 
 [[known]]
 in = "typescript"
-case = "auth-wrong"
-why = "The challenge leaves out invalid_token unless remoteAuth is used."
-
-[[known]]
-in = "typescript"
 case = "unknown-version"
 lanes = ["stdio"]
 why = "Checks the version on the first message of a connection and not on later ones."

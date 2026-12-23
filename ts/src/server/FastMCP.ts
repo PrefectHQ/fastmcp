@@ -2678,7 +2678,7 @@ export class FastMCP {
               extra: accessToken.claims,
             }
           } catch (err) {
-            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp"')
+            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp", error="invalid_token"')
             return
           }
         }
