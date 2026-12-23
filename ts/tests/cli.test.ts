@@ -39,6 +39,7 @@ const ENTRYPOINT_FACTORY_SERVER = resolve(import.meta.dirname, 'fixtures/entrypo
 const ENTRYPOINT_ALREADY_RUNNING_SERVER = resolve(import.meta.dirname, 'fixtures/entrypoint-already-running-server.ts')
 const ENTRYPOINT_INVALID_EXPORT = resolve(import.meta.dirname, 'fixtures/entrypoint-invalid-export.ts')
 const ENTRYPOINT_AUTODETECT_SKIP = resolve(import.meta.dirname, 'fixtures/entrypoint-autodetect-skip-fixture.ts')
+const COMMONJS_PROJECT_SERVER = resolve(import.meta.dirname, 'fixtures/commonjs-project/server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
 // Claude Desktop's config directory is OS-specific (mirrors the branching in
@@ -1201,6 +1202,15 @@ describe.sequential('CLI — entrypoint exports', () => {
     const { exitCode, stderr } = await runCli(['inspect', '--file', ENTRYPOINT_NAMED_SERVER])
     expect(exitCode).toBe(0)
     expect(stderr).toMatch(/echo/)
+  })
+
+  it('call loads a server from a project without "type": "module"', async () => {
+    const { exitCode, stdout, stderr } = await runCli([
+      'call', 'add', '--file', COMMONJS_PROJECT_SERVER, 'a=2', 'b=3',
+    ])
+    expect(stderr).not.toMatch(/ERR_PACKAGE_PATH_NOT_EXPORTED/)
+    expect(exitCode).toBe(0)
+    expect(stdout.trim()).toBe('5')
   })
 
   it('inspect resolves an explicit export via file:export colon syntax', async () => {
