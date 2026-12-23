@@ -45,7 +45,7 @@ Usage::
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
@@ -175,7 +175,7 @@ class CatalogTransform(Transform):
     # ------------------------------------------------------------------
 
     @contextmanager
-    def _reading_real_catalog(self) -> Iterator[None]:
+    def _reading_real_catalog(self) -> Generator[None]:
         bypass = self._bypass.set(True)
         reading = reading_catalog.set(True)
         try:
