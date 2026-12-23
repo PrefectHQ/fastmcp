@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import sys
 from pathlib import Path
 
@@ -10,6 +11,11 @@ from fastmcp.client.logging import LogMessage
 from fastmcp.client.transports import ClientTransport, StdioTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server import create_proxy
+from fastmcp.server.providers.proxy import (
+    FastMCPProxy,
+    ProxyClient,
+    StatefulProxyClient,
+)
 
 pytestmark = [pytest.mark.client_process, pytest.mark.timeout(30)]
 
@@ -182,3 +188,43 @@ async def test_overlapping_callers_get_their_own_progress_and_no_foreign_logs(
     for progress, logs in await asyncio.gather(report(), report()):
         assert progress == [1]
         assert len(logs) <= 1
+
+
+@pytest.mark.subprocess_heavy
+async def test_an_idle_connection_does_not_make_a_callback_ambiguous(
+    server_script: Path,
+):
+    backend = StdioTransport(sys.executable, [str(server_script), "backend"])
+    stateful = StatefulProxyClient(backend)
+    proxy = FastMCPProxy(client_factory=stateful.new_stateful)
+    asked: list[str] = []
+    try:
+        async with (
+            Client(
+                proxy, mode="legacy", elicitation_handler=answering("first", asked)
+            ) as first,
+            Client(
+                proxy, mode="legacy", elicitation_handler=answering("second", asked)
+            ) as second,
+        ):
+            assert (await first.call_tool("chatty")).data == "done"
+            assert (await second.call_tool("chatty")).data == "done"
+            assert (await first.call_tool("ask")).data == "first"
+            assert (await second.call_tool("ask")).data == "second"
+    finally:
+        await backend.close()
+    assert asked == ["first", "second"]
+
+
+@pytest.mark.subprocess_heavy
+async def test_dropping_a_proxy_client_stops_its_backend(server_script: Path):
+    transport = StdioTransport(sys.executable, [str(server_script), "backend"])
+    client = ProxyClient(transport)
+    async with client:
+        await client.ping()
+    backend = transport._connect_task
+    assert backend is not None and not backend.done()
+
+    del client, transport
+    gc.collect()
+    await asyncio.wait_for(asyncio.wait({backend}), timeout=10)
