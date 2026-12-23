@@ -102,6 +102,20 @@ def run_server_lane(
     return out
 
 
+def run_http(
+    url: str, lane: str, cases: list[Case], connections: int
+) -> dict[str, dict[str, Outcome]]:
+    """Send cases over several connections, because a deployed server is far away."""
+
+    def share(first: int) -> dict[str, dict[str, Outcome]]:
+        wire = HttpWire(url, modern=lane == "http")
+        return run_server_lane(wire, lane, cases[first::connections])
+
+    with ThreadPoolExecutor(max_workers=connections) as pool:
+        shares = pool.map(share, range(connections))
+        return {key: outcome for part in shares for key, outcome in part.items()}
+
+
 def normal(value: Any) -> Any:
     """Drop what a client library may add, hide or default."""
     hidden = {"_meta", "resultType", "ttlMs", "cacheScope", "nextCursor", "$schema"}
@@ -234,13 +248,13 @@ def verdict(answer: dict[str, Any] | None) -> str:
 
 
 def compare_generated(
-    urls: dict[str, str], count: int, seed: int
+    urls: dict[str, str], count: int, seed: int, connections: int
 ) -> tuple[list[str], list[str]]:
     """Return broken round trips, and calls the implementations treat differently."""
     cases = list(generated(count, seed))
     with ThreadPoolExecutor() as pool:
         lanes = {
-            key: pool.submit(run_server_lane, HttpWire(url, modern=True), "http", cases)
+            key: pool.submit(run_http, url, "http", cases, connections)
             for key, url in urls.items()
         }
         runs = {key: lane.result() for key, lane in lanes.items()}
@@ -431,6 +445,7 @@ def main() -> int:
     pair_totals: dict[tuple[str, str], int] = {}
     pair_cases = [case for case in cases if case.plain]
     remote = dict(entry.split("=", 1) for entry in args.url)
+    connections = 8 if remote else 1
     children: list[Any] = []
     try:
         if remote:
@@ -464,11 +479,6 @@ def main() -> int:
         started = time.monotonic()
 
         def lane_job(key: str, lane: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
-            wire: Wire = (
-                HttpWire(urls[key], modern=lane == "http")
-                if lane.startswith("http")
-                else wires[key, lane]
-            )
             mine = [
                 c
                 for c in cases_for(key)
@@ -478,7 +488,9 @@ def main() -> int:
                 and not (remote and c.localhost)
                 and lane in c.lanes
             ]
-            return key, run_server_lane(wire, lane, mine)
+            if lane.startswith("http"):
+                return key, run_http(urls[key], lane, mine, connections)
+            return key, run_server_lane(wires[key, lane], lane, mine)
 
         def cases_for(key: str) -> list[Case]:
             excluded = impls[key].excluded if key in impls else {}
@@ -526,7 +538,7 @@ def main() -> int:
 
             with ThreadPoolExecutor() as pool:
                 list(pool.map(pair_job, chosen))
-        broken, split = compare_generated(urls, args.generate, args.seed)
+        broken, split = compare_generated(urls, args.generate, args.seed, connections)
         if not remote:
             with ThreadPoolExecutor(max_workers=32) as pool:
                 list(
