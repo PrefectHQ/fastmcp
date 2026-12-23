@@ -1,4 +1,4 @@
-"""Multipart string arrays arrive as repeated form fields."""
+"""Multipart scalar arrays arrive as repeated form fields."""
 
 import io
 from email.parser import BytesParser
@@ -194,3 +194,237 @@ def test_multipart_arrays_preserve_other_parts(kind: str) -> None:
             assert parts[2].get_filename() == "sample.txt"
     finally:
         values["stream"].close()
+
+
+@pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize(
+    "item_type,values,expected",
+    [
+        ("integer", [1, 2], ["1", "2"]),
+        ("integer", [-3, 0], ["-3", "0"]),
+        ("number", [1.5, 2.0], ["1.5", "2.0"]),
+        ("boolean", [True, False], ["true", "false"]),
+    ],
+)
+async def test_multipart_typed_scalar_arrays_repeat_fields(
+    openapi_version: str,
+    item_type: str,
+    values: list[Any],
+    expected: list[str],
+):
+    app = FastAPI()
+
+    @app.post("/items")
+    async def receive(request: Request):
+        form = await request.form()
+        return {"ids": form.getlist("ids")}
+
+    spec = {
+        "openapi": openapi_version,
+        "info": {"title": "Multipart", "version": "1"},
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "submit",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "multipart/form-data": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ids": {
+                                            "type": "array",
+                                            "items": {"type": item_type},
+                                        }
+                                    },
+                                    "required": ["ids"],
+                                }
+                            }
+                        },
+                    },
+                    "responses": {"200": {"description": "OK"}},
+                }
+            }
+        },
+    }
+    async with httpx2.AsyncClient(
+        base_url="http://test", transport=httpx2.ASGITransport(app=app)
+    ) as http:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http)
+        async with Client(server) as client:
+            result = await client.call_tool("submit", {"ids": values})
+    assert result.structured_content == {"ids": expected}
+
+
+def _scalar_array_parts(
+    prop_schema: dict[str, Any],
+    value: list[Any],
+    *,
+    encoding: dict[str, Any] | None = None,
+    request_schemas: dict[str, Any] | None = None,
+) -> list[str]:
+    route = HTTPRoute(
+        path="/items",
+        method="POST",
+        request_body=RequestBodyInfo(
+            content_schema={
+                "multipart/form-data": {
+                    "type": "object",
+                    "properties": {"values": prop_schema},
+                    "required": ["values"],
+                }
+            },
+            encoding={"multipart/form-data": {"values": encoding}} if encoding else {},
+        ),
+        parameter_map={"values": {"location": "body", "openapi_name": "values"}},
+        request_schemas=request_schemas or {},
+    )
+    request = RequestDirector(SchemaPath.from_dict({})).build(
+        route, {"values": value}, "http://test"
+    )
+    message = BytesParser(policy=default).parsebytes(
+        f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode()
+        + request.read()
+    )
+    parts = list(message.iter_parts())
+    assert all(
+        part.get_param("name", header="content-disposition") == "values"
+        for part in parts
+    )
+    return [part.get_payload(decode=True).decode() for part in parts]
+
+
+@pytest.mark.parametrize(
+    "prop_schema,request_schemas,encoding,value,expected",
+    [
+        pytest.param(
+            {"type": "array", "items": {"$ref": "#/$defs/Count"}},
+            {"Count": {"type": "integer"}},
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="ref-items",
+        ),
+        pytest.param(
+            {"$ref": "#/$defs/Ids"},
+            {"Ids": {"type": "array", "items": {"type": "integer"}}},
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="ref-property",
+        ),
+        pytest.param(
+            {
+                "anyOf": [
+                    {"type": "array", "items": {"type": "integer"}},
+                    {"type": "null"},
+                ]
+            },
+            None,
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="anyOf-array",
+        ),
+        pytest.param(
+            {
+                "oneOf": [
+                    {"type": "array", "items": {"type": "boolean"}},
+                    {"type": "null"},
+                ]
+            },
+            None,
+            None,
+            [True, False],
+            ["true", "false"],
+            id="oneOf-array",
+        ),
+        pytest.param(
+            {
+                "type": "array",
+                "items": {"allOf": [{"type": "integer"}, {"minimum": 0}]},
+            },
+            None,
+            None,
+            [1],
+            ["1"],
+            id="allOf-items",
+        ),
+        pytest.param(
+            {"allOf": [{"type": "array"}, {"items": {"type": "integer"}}]},
+            None,
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="split-allOf",
+        ),
+        pytest.param(
+            {
+                "type": "array",
+                "prefixItems": [{"type": "integer"}, {"type": "integer"}],
+            },
+            None,
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="prefixItems",
+        ),
+        pytest.param(
+            {"type": "array", "items": {"type": ["integer", "null"]}},
+            None,
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="nullable-items",
+        ),
+        pytest.param(
+            {"type": ["array", "null"], "items": {"type": "integer"}},
+            None,
+            None,
+            [1, 2],
+            ["1", "2"],
+            id="nullable-array",
+        ),
+        pytest.param(
+            {"type": "array", "items": {"type": "integer"}},
+            None,
+            {"explode": False},
+            [1, 2],
+            ["[1, 2]"],
+            id="encoding-explode-false",
+        ),
+        pytest.param(
+            {"type": "array", "items": {"type": "integer"}},
+            None,
+            {"contentType": "application/json"},
+            [1, 2],
+            ["[1, 2]"],
+            id="encoding-json",
+        ),
+        pytest.param(
+            {"type": "array", "items": {"type": "integer"}},
+            None,
+            {"headers": {"X-Part": {"schema": {"type": "string"}}}},
+            [1, 2],
+            ["[1, 2]"],
+            id="encoding-custom-headers",
+        ),
+    ],
+)
+def test_multipart_scalar_array_schema_variants(
+    prop_schema: dict[str, Any],
+    request_schemas: dict[str, Any] | None,
+    encoding: dict[str, Any] | None,
+    value: list[Any],
+    expected: list[str],
+):
+    assert (
+        _scalar_array_parts(
+            prop_schema,
+            value,
+            encoding=encoding,
+            request_schemas=request_schemas,
+        )
+        == expected
+    )

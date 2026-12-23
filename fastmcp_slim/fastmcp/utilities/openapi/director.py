@@ -320,6 +320,72 @@ def _schema_is_array_of_objects(
     return False
 
 
+def _schema_is_scalar_array(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema describes an array of scalar values."""
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return False
+    merged = schema
+    all_of = schema.get("allOf")
+    if isinstance(all_of, list):
+        merged = dict(schema)
+        for member in all_of:
+            member_schema, _ = _resolve_schema_ref(member, definitions, active_refs)
+            if isinstance(member_schema, dict):
+                for key in ("type", "items", "prefixItems"):
+                    if key not in merged and key in member_schema:
+                        merged[key] = member_schema[key]
+    if _schema_type_includes(merged, "array"):
+        item_schemas: list[Any] = []
+        items = merged.get("items")
+        if isinstance(items, list):
+            item_schemas.extend(items)
+        elif items is not None:
+            item_schemas.append(items)
+        prefix_items = merged.get("prefixItems")
+        if isinstance(prefix_items, list):
+            item_schemas.extend(prefix_items)
+        return any(
+            _schema_is_scalar_type(item, definitions, active_refs)
+            for item in item_schemas
+        )
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        members = schema.get(keyword)
+        if isinstance(members, list) and any(
+            _schema_is_scalar_array(member, definitions, active_refs)
+            for member in members
+        ):
+            return True
+    return False
+
+
+def _schema_is_scalar_type(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if not schema:
+        return False
+    if any(
+        _schema_type_includes(schema, scalar)
+        for scalar in ("string", "integer", "number", "boolean")
+    ):
+        return True
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        members = schema.get(keyword)
+        if isinstance(members, list) and any(
+            _schema_is_scalar_type(member, definitions, active_refs)
+            for member in members
+        ):
+            return True
+    return False
+
+
 def _form_property_schemas(
     body_schema: dict[str, Any], definitions: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -609,10 +675,21 @@ class RequestDirector:
                     if (
                         isinstance(v, list)
                         and v
-                        and all(isinstance(item, str) for item in v)
                         and _uses_default_multipart_encoding(encoding.get(k, {}))
+                        and (
+                            all(isinstance(item, str) for item in v)
+                            or (
+                                _schema_is_scalar_array(prop_schema, definitions)
+                                and all(
+                                    isinstance(item, (str, int, float, bool))
+                                    for item in v
+                                )
+                            )
+                        )
                     ):
-                        files.extend((k, (None, item)) for item in v)
+                        files.extend(
+                            (k, (None, _query_scalar_to_str(item))) for item in v
+                        )
                     elif isinstance(v, tuple):
                         files.append((k, v))
                     elif isinstance(v, bytes | io.IOBase):
