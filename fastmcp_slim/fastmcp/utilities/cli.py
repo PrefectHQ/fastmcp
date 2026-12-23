@@ -30,6 +30,14 @@ def is_already_in_uv_subprocess() -> bool:
     return bool(os.environ.get("FASTMCP_UV_SPAWNED"))
 
 
+def uv_subprocess_env(server_spec: str) -> dict[str, str]:
+    """Pass the expanded deployment environment to the next CLI invocation."""
+    env = os.environ | {"FASTMCP_UV_SPAWNED": "1"}
+    if server_spec.endswith(".json"):
+        env["_FASTMCP_DEPLOYMENT_CONFIG"] = server_spec
+    return env
+
+
 def load_and_merge_config(
     server_spec: str | None,
     **cli_overrides,
@@ -46,6 +54,12 @@ def load_and_merge_config(
     Returns:
         Tuple of (MCPServerConfig, resolved_server_spec)
     """
+    # Consume this once. A server may launch other FastMCP processes itself.
+    inherited_config = (
+        os.environ.pop("_FASTMCP_DEPLOYMENT_CONFIG", None)
+        if is_already_in_uv_subprocess()
+        else None
+    )
     config = None
     config_path = None
 
@@ -94,7 +108,7 @@ def load_and_merge_config(
                         config_path = Path(os.path.abspath(config_path))
                         resolved_spec = str(config_path)
                         config.anchor_paths(config_path.parent)
-                        if config.deployment:
+                        if config.deployment and inherited_config != resolved_spec:
                             config.deployment.apply_runtime_settings(config_path)
 
                     except ValidationError:

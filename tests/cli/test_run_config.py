@@ -3,9 +3,12 @@
 import json
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from fastmcp import FastMCP
+from fastmcp.cli.cli import inspect, run
 from fastmcp.cli.run import load_mcp_server_config
 from fastmcp.utilities.cli import load_and_merge_config
 from fastmcp.utilities.mcp_server_config import (
@@ -311,6 +314,80 @@ def test_environment_config_path_resolution(tmp_path):
     # Path should be resolved relative to config file
     req_idx = uv_cmd.index("--with-requirements") + 1
     assert Path(uv_cmd[req_idx]).is_absolute() or uv_cmd[req_idx] == "requirements.txt"
+
+
+@pytest.mark.parametrize("skip_env", [False, True])
+async def test_run_expands_inherited_env_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skip_env: bool
+) -> None:
+    """The server must see a single prefix when it extends an inherited value."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEMO_LABEL", "base")
+    monkeypatch.setattr(FastMCP, "run_async", AsyncMock())
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "server.py").write_text(
+        "import os\nfrom pathlib import Path\nfrom fastmcp import FastMCP\n"
+        'Path("label.txt").write_text(os.environ["DEMO_LABEL"])\n'
+        'mcp = FastMCP("demo")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "fastmcp.json").write_text(
+        json.dumps(
+            {
+                "source": {"path": "server.py"},
+                "deployment": {
+                    "cwd": "runtime",
+                    "env": {"DEMO_LABEL": "prefix-${DEMO_LABEL}"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    await run("fastmcp.json", skip_env=skip_env)
+
+    assert (tmp_path / "runtime" / "label.txt").read_text() == "prefix-base"
+
+
+@pytest.mark.parametrize("command", [run, inspect])
+async def test_uv_child_inherits_expanded_env_once(tmp_path, monkeypatch, command):
+    """The uv wrapper needs the configured environment before Python starts."""
+    monkeypatch.setenv("DEMO_LABEL", "base")
+    monkeypatch.delenv("FASTMCP_UV_SPAWNED", raising=False)
+    config = tmp_path / "fastmcp.json"
+    config.write_text(
+        json.dumps(
+            {
+                "source": {"path": "server.py"},
+                "environment": {"python": "3.11"},
+                "deployment": {"env": {"DEMO_LABEL": "prefix-${DEMO_LABEL}"}},
+            }
+        )
+    )
+    with (
+        patch("fastmcp.cli.cli.subprocess.run") as spawn,
+        pytest.raises(SystemExit) as exc,
+    ):
+        spawn.return_value.returncode = 0
+        await command(str(config))
+
+    assert exc.value.code == 0
+    child_env = spawn.call_args.kwargs["env"]
+    assert child_env["DEMO_LABEL"] == "prefix-base"
+    with patch.dict(os.environ, child_env, clear=True):
+        load_and_merge_config(str(config))
+        assert os.environ["DEMO_LABEL"] == "prefix-base"
+        # A later launch must still apply its own deployment settings.
+        os.environ["DEMO_LABEL"] = "next"
+        load_and_merge_config(str(config))
+        assert os.environ["DEMO_LABEL"] == "prefix-next"
+
+    other = tmp_path / "other.json"
+    other.write_text(config.read_text())
+    with patch.dict(os.environ, child_env, clear=True):
+        os.environ["DEMO_LABEL"] = "other"
+        load_and_merge_config(str(other))
+        assert os.environ["DEMO_LABEL"] == "prefix-other"
 
 
 def test_relative_config_path_survives_deployment_cwd(tmp_path, monkeypatch):

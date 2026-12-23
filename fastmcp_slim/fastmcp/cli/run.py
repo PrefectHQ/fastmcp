@@ -150,6 +150,8 @@ async def run_command(
     use_direct_import: bool = False,
     skip_source: bool = False,
     stateless: bool = False,
+    *,
+    runtime_settings_applied: bool = False,
 ) -> None:
     """Run a MCP server or connect to a remote one.
 
@@ -165,6 +167,7 @@ async def run_command(
         use_direct_import: Whether to use direct import instead of subprocess
         skip_source: Whether to skip source preparation step
         stateless: Whether to run in stateless mode (no session)
+        runtime_settings_applied: Whether the caller already applied deployment settings.
     """
     # Special case: URLs
     if is_url(server_spec):
@@ -183,8 +186,13 @@ async def run_command(
             # It's an MCP config
             server = create_mcp_config_server(config_path)
         else:
-            # It's a FastMCP config - load it properly
-            config = load_mcp_server_config(config_path)
+            # Reapplying deployment.env would expand references against the
+            # values already set by load_and_merge_config.
+            config = (
+                MCPServerConfig.from_file(config_path)
+                if runtime_settings_applied
+                else load_mcp_server_config(config_path)
+            )
 
             # Merge deployment config with CLI arguments (CLI takes precedence)
             transport = (

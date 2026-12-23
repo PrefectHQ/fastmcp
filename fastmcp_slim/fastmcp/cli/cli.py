@@ -25,7 +25,11 @@ from fastmcp.cli.client import call_command, discover_command, list_command
 from fastmcp.cli.deploy.command import login, logout, whoami
 from fastmcp.cli.generate import generate_cli_command
 from fastmcp.cli.install import install_app
-from fastmcp.utilities.cli import is_already_in_uv_subprocess, load_and_merge_config
+from fastmcp.utilities.cli import (
+    is_already_in_uv_subprocess,
+    load_and_merge_config,
+    uv_subprocess_env,
+)
 from fastmcp.utilities.inspect import (
     InspectFormat,
     format_info,
@@ -767,7 +771,7 @@ async def run(
         cmd = config.environment.build_command(inner_cmd)
 
         # Set marker to prevent infinite loops when subprocess calls FastMCP again
-        env = os.environ | {"FASTMCP_UV_SPAWNED": "1"}
+        env = uv_subprocess_env(server_spec)
 
         # Run the command
         logger.debug(f"Running command: {' '.join(cmd)}")
@@ -789,6 +793,7 @@ async def run(
         try:
             await run_module.run_command(
                 server_spec=server_spec,
+                runtime_settings_applied=True,
                 transport=final_transport,
                 host=final_host,
                 port=final_port,
@@ -940,7 +945,7 @@ async def inspect(
         import subprocess
 
         cmd = config.environment.build_command(inspect_command)
-        env = os.environ | {"FASTMCP_UV_SPAWNED": "1"}
+        env = uv_subprocess_env(server_spec)
         process = subprocess.run(cmd, check=True, env=env)
         sys.exit(process.returncode)
 
