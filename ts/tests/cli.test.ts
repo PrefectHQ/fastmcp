@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { once } from 'node:events'
+import { createServer, type AddressInfo } from 'node:net'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execa, type ResultPromise } from 'execa'
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -39,6 +41,8 @@ const ENTRYPOINT_FACTORY_SERVER = resolve(import.meta.dirname, 'fixtures/entrypo
 const ENTRYPOINT_ALREADY_RUNNING_SERVER = resolve(import.meta.dirname, 'fixtures/entrypoint-already-running-server.ts')
 const ENTRYPOINT_INVALID_EXPORT = resolve(import.meta.dirname, 'fixtures/entrypoint-invalid-export.ts')
 const ENTRYPOINT_AUTODETECT_SKIP = resolve(import.meta.dirname, 'fixtures/entrypoint-autodetect-skip-fixture.ts')
+const KILLED_SERVER = resolve(import.meta.dirname, 'fixtures/killed-server.ts')
+const SLOW_SHUTDOWN_SERVER = resolve(import.meta.dirname, 'fixtures/slow-shutdown-server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
 // Claude Desktop's config directory is OS-specific (mirrors the branching in
@@ -1189,6 +1193,98 @@ describe.sequential('CLI — run', () => {
     expect(exitCode).toBe(0)
     expect(stderr).toMatch(/echo/)
   })
+})
+
+describe.sequential('CLI — run stops its server', () => {
+  it.each([
+    ['TypeScript', ENTRYPOINT_NAMED_SERVER],
+    ['JavaScript', HTTP_SERVER],
+  ])('SIGTERM ends a %s server and frees its port', async (_, file) => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', file, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000 },
+    )
+    const port = await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    expect((await subprocess).exitCode).toBe(0)
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
+  it('waits for the server to finish its own cleanup', async () => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', SLOW_SHUTDOWN_SERVER, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000 },
+    )
+    await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    const { exitCode, stderr } = await subprocess
+    expect(exitCode).toBe(0)
+    expect(stderr).toContain('cleanup finished')
+  })
+
+  it('passes a second signal on to a server that is stuck in cleanup', async () => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', SLOW_SHUTDOWN_SERVER, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000, env: { CLEANUP_MS: '60000' } },
+    )
+    const port = await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    subprocess.kill('SIGTERM')
+    expect((await subprocess).exitCode).toBe(0)
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
+  it('exits with a failure when the server is killed by a signal', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER])
+    expect(exitCode).toBe(137)
+  })
+
+  it('exits cleanly when a stop reaches the server before the CLI', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER], { env: { DIE_BY: 'SIGTERM' } })
+    expect(exitCode).toBe(0)
+  })
+
+  it('--reload restarts a TypeScript server on the same port', async () => {
+    // Inside the package so the copy resolves its imports like the fixtures do.
+    const dir = await mkdtemp(join(import.meta.dirname, 'fixtures/reload-'))
+    const file = join(dir, 'server.ts')
+    const source = (name: string): string =>
+      `import { FastMCP } from '../../../src/server/index.js'\n` +
+      `export const server = new FastMCP({ name: '${name}', version: '1.0.0' })\n`
+    await writeFile(file, source('before-edit'))
+
+    // Port 0 would hide a port that is still held, so reserve a real one.
+    const probe = createServer().listen(0, '127.0.0.1')
+    await once(probe, 'listening')
+    const { port } = probe.address() as AddressInfo
+    probe.close()
+
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', file, '--transport', 'http', '--port', String(port), '--reload'],
+      { reject: false, timeout: 14_000 },
+    )
+    let stderr = ''
+    subprocess.stderr!.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    try {
+      await waitForPort(subprocess)
+      await writeFile(file, source('after-edit'))
+      await vi.waitFor(() => {
+        expect(stderr).toMatch(/starting after-edit[\s\S]*listening on/)
+      }, { timeout: 7_000 })
+    } finally {
+      subprocess.kill('SIGTERM')
+      await subprocess
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
 })
 
 // ---------------------------------------------------------------------------
