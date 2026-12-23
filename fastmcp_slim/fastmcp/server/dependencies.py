@@ -775,7 +775,7 @@ def without_injected_parameters(
     if dependency_params:
         exclude.update(dependency_params.keys())
 
-    if not exclude:
+    if not exclude and not hasattr(fn, "__fastmcp_confirm__"):
         return fn
 
     # A dependency's CallArgument can own an argument the function doesn't
@@ -878,9 +878,12 @@ async def _resolve_fastmcp_dependencies(
     """
     dependency_params = get_dependency_parameters(fn)
 
-    if not dependency_params:
+    confirmation = getattr(fn, "__fastmcp_confirm__", None)
+    if not dependency_params and confirmation is None:
         yield arguments
         return
+
+    from fastmcp.server._elicitation import current_round
 
     # Initialize dependency cache and exit stack
     cache_token = _Depends.cache.set({})
@@ -892,6 +895,9 @@ async def _resolve_fastmcp_dependencies(
                 # CallArgument() that references a sibling dependency gets
                 # the same value the function receives for it.
                 with frame_scope(fn, arguments) as frame:
+                    inputs = current_round(fn)
+                    if inputs is not None:
+                        await inputs.prepare()
                     resolved: dict[str, Any] = {}
 
                     for parameter in dependency_params:
@@ -916,6 +922,8 @@ async def _resolve_fastmcp_dependencies(
                     # Merge resolved dependencies with provided arguments
                     final_arguments = {**arguments, **resolved}
 
+                    if confirmation is not None and inputs is not None:
+                        await inputs.confirm(confirmation, final_arguments)
                     yield final_arguments
             finally:
                 _Depends.stack.reset(stack_token)

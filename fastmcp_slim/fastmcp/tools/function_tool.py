@@ -137,6 +137,8 @@ def _wrap_body_errors(
         annotations["return"] = sig.return_annotation
 
     wrapper.__signature__ = sig  # type: ignore[attr-defined]  # ty: ignore[invalid-assignment]
+    if hasattr(fn, "__fastmcp_confirm__"):
+        wrapper.__fastmcp_confirm__ = fn.__fastmcp_confirm__  # ty: ignore[invalid-assignment]
     wrapper.__annotations__ = annotations
     wrapper.__name__ = getattr(fn, "__name__", "wrapper")
     wrapper.__doc__ = getattr(fn, "__doc__", None)
@@ -432,6 +434,7 @@ class FunctionTool(Tool):
         serialized as content; the ask flows through the middleware chain as an
         ordinary result and the wire handler returns it to the client unmodified.
         """
+        from fastmcp.server._elicitation import InputRequired, input_round
         from fastmcp.server.dependencies import without_injected_parameters
 
         # A sync generator's body runs during iteration, not creation. Consume
@@ -447,9 +450,13 @@ class FunctionTool(Tool):
         exec_is_async = is_coroutine_function(wrapper_fn)
         strict = _strict_input_validation()
 
-        result = await self._run_body(
-            type_adapter, exec_is_async, arguments, strict=strict
-        )
+        try:
+            with input_round(body_fn, self.key) as inputs:
+                result = await self._run_body(
+                    type_adapter, exec_is_async, arguments, strict=strict
+                )
+        except InputRequired as pending:
+            return InputRequiredToolResult(pending.result)
 
         # An `InputRequiredResult` is the full result of this multi-round-trip
         # leg (SEP-2322), not tool-output data: wrap it in an
@@ -457,6 +464,10 @@ class FunctionTool(Tool):
         # an ordinary result instead of being serialized as content. The wire
         # handler reads it back out (see `_on_call_tool`).
         if isinstance(result, mcp_types.InputRequiredResult):
+            if inputs is not None:
+                raise TypeError(
+                    "Declarative elicitation and a manual InputRequiredResult cannot share requestState"
+                )
             return InputRequiredToolResult(result)
 
         return self.convert_result(result)
