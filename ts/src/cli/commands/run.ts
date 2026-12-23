@@ -1,7 +1,7 @@
 import { defineCommand } from 'citty'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { parseFileSpec, type FileSpec } from '../utils/file-spec.js'
-import { resolveEntrypointBootstrapPath, buildEntrypointEnv } from '../utils/entrypoint-bootstrap.js'
+import { resolveEntrypointCommand, buildEntrypointEnv } from '../utils/entrypoint-bootstrap.js'
 import { cliError, formatError } from '../utils/error.js'
 import { log } from '../ui/output.js'
 import { theme } from '../ui/theme.js'
@@ -30,16 +30,26 @@ export function shouldAnimateStartup(transport: string, reload: boolean): boolea
 function spawnServer(
   spec: FileSpec,
   env: NodeJS.ProcessEnv,
-): ReturnType<typeof spawn> {
-  const bootstrapPath = resolveEntrypointBootstrapPath()
-  const [cmd, args] = spec.isTypeScript
-    ? ['npx', ['tsx', bootstrapPath]]
-    : ['node', [bootstrapPath]]
+): ChildProcess {
+  const [cmd, args] = resolveEntrypointCommand(spec)
   return spawn(cmd, args, {
     env: { ...process.env, ...buildEntrypointEnv(spec), ...env },
     stdio: ['inherit', 'pipe', 'pipe'],
   })
 }
+
+/** Ask the server to stop, and resolve once it has exited. */
+function stopServer(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve()
+    child.once('exit', () => resolve())
+    child.kill()
+  })
+}
+
+// One Ctrl-C can arrive twice: once from the terminal and once from npm when
+// this CLI runs under npx. Only a later signal means "stop waiting".
+const REPEAT_SIGNAL_MS = 1_000
 
 export default defineCommand({
   meta: { name: 'run', description: 'Start an MCP server from a file' },
@@ -67,8 +77,9 @@ export default defineCommand({
     if (args.path) transportEnv['MCP_PATH'] = args.path
 
     let child = spawnServer(fileSpec, transportEnv)
+    let stoppingSince: number | undefined
 
-    function attachHandlers(proc: ReturnType<typeof spawn>): void {
+    function attachHandlers(proc: ChildProcess): void {
       const reporter = createStartupReporter({ animate: shouldAnimateStartup(args.transport, args.reload) })
 
       proc.stdout?.on('data', (chunk: Buffer) => {
@@ -81,7 +92,7 @@ export default defineCommand({
 
       proc.on('exit', (code) => {
         if (!reporter.done) reporter.fail()
-        if (code !== null && code !== 0 && !args.reload) {
+        if (code !== null && code !== 0 && !args.reload && stoppingSince === undefined) {
           process.exit(code)
         }
       })
@@ -93,23 +104,32 @@ export default defineCommand({
       const { watch } = await import('chokidar')
       const watcher = watch(fileSpec.filePath, { ignoreInitial: true })
 
-      watcher.on('change', () => {
+      let reloading = false
+      watcher.on('change', async () => {
+        // The new server needs the old one's port, so wait for it to exit. A
+        // change made while waiting is picked up by the server about to start.
+        if (reloading || stoppingSince !== undefined) return
+        reloading = true
         process.stderr.write(`${theme.muted(symbols.reload)} Reloading…\n`)
-        child.kill()
+        await stopServer(child)
+        reloading = false
+        if (stoppingSince !== undefined) return
         child = spawnServer(fileSpec, transportEnv)
         attachHandlers(child)
       })
     }
 
     await new Promise<void>((_, reject) => {
-      process.on('SIGINT', () => {
-        child.kill()
-        process.exit(0)
-      })
-      process.on('SIGTERM', () => {
-        child.kill()
-        process.exit(0)
-      })
+      const shutdown = (): void => {
+        if (stoppingSince === undefined) {
+          stoppingSince = Date.now()
+          void stopServer(child).then(() => process.exit(0))
+        } else if (Date.now() - stoppingSince > REPEAT_SIGNAL_MS) {
+          child.kill('SIGKILL')
+        }
+      }
+      process.on('SIGINT', shutdown)
+      process.on('SIGTERM', shutdown)
       child.on('error', reject)
     })
   },
