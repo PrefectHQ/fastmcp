@@ -36,6 +36,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import MCP_NAME_HEADER, decode_header_value
 from mcp_types.jsonrpc import HEADER_MISMATCH
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from packaging.version import Version
 from pydantic.json_schema import SkipJsonSchema
 
 from fastmcp.exceptions import NotFoundError, ToolError
@@ -84,6 +85,27 @@ logger = get_logger(__name__)
 _TASK_METHOD_VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 
 
+def _check_streaming_support(provider: CredentialProvider) -> None:
+    """Refuse streaming providers on redis-py versions that share busy connections.
+
+    Before 8.2.1, redis-py returned a connection to the pool and then
+    re-authenticated it, so a token refresh could hand one connection to two
+    commands at once (redis/redis-py#4433).
+    """
+    import redis
+    from redis.credentials import StreamingCredentialProvider
+
+    if isinstance(provider, StreamingCredentialProvider) and (
+        Version(redis.__version__) < Version("8.2.1")
+    ):
+        raise ValueError(
+            "Streaming credential providers need redis 8.2.1 or later, but redis "
+            f"{redis.__version__} is installed. Upgrade redis, or use a "
+            "CredentialProvider that returns current credentials for each new "
+            "connection."
+        )
+
+
 class TasksExtension(ServerExtension):
     """FastMCP server extension implementing SEP-2663 background tasks.
 
@@ -94,8 +116,7 @@ class TasksExtension(ServerExtension):
     Pass a redis-py `credential_provider` for rotating backend credentials,
     with no credentials in the URL. The provider is runtime configuration,
     not an environment setting; Docket manages its connections. Streaming
-    providers are rejected until Docket re-authenticates in-use connections
-    without racing other commands for their sockets.
+    providers, which refresh tokens on open connections, need redis-py 8.2.1.
     """
 
     identifier = TASKS_EXTENSION_ID
@@ -115,15 +136,7 @@ class TasksExtension(ServerExtension):
         parent_task_spans: bool | None = None,
     ) -> None:
         if credential_provider is not None:
-            from redis.credentials import StreamingCredentialProvider
-
-            if isinstance(credential_provider, StreamingCredentialProvider):
-                raise ValueError(
-                    "Streaming credential providers are not supported yet: a token "
-                    "refresh can hand one Redis connection to two commands at once "
-                    "(redis/redis-py#4433). Use a CredentialProvider that returns "
-                    "current credentials for each new connection."
-                )
+            _check_streaming_support(credential_provider)
         self._credential_provider = credential_provider
         overrides: dict[str, Any] = {
             "url": url,

@@ -192,19 +192,29 @@ async def test_memory_backend_does_not_request_credentials():
     assert type(result.data) is int
 
 
-def test_streaming_credential_providers_are_rejected():
-    class RefreshingCredentials(StreamingCredentialProvider):
-        def get_credentials(self) -> tuple[str, str]:
-            return "tasks", "secret"
+class RefreshingCredentials(StreamingCredentialProvider):
+    def get_credentials(self) -> tuple[str, str]:
+        return "tasks", "secret"
 
-        def on_next(self, callback): ...
+    def on_next(self, callback): ...
 
-        def on_error(self, callback): ...
+    def on_error(self, callback): ...
 
-        def is_streaming(self) -> bool:
-            return True
+    def is_streaming(self) -> bool:
+        return True
 
-    with pytest.raises(ValueError, match="Streaming credential providers"):
+
+def test_streaming_credential_providers_are_accepted(monkeypatch):
+    monkeypatch.setattr("redis.__version__", "8.2.1")
+    provider = RefreshingCredentials()
+
+    assert TasksExtension(credential_provider=provider)._credential_provider is provider
+
+
+def test_streaming_credential_providers_need_a_fixed_redis(monkeypatch):
+    monkeypatch.setattr("redis.__version__", "8.2.0")
+
+    with pytest.raises(ValueError, match=r"redis 8\.2\.1 or later"):
         TasksExtension(credential_provider=RefreshingCredentials())
 
 
