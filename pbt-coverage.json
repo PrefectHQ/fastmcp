@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-22T17:19:40+00:00",
- "source_commit": "f18da77200f1cff805cfbdc3ec137bcb16609f03",
+ "generated_at": "2026-12-23T03:37:49+00:00",
+ "source_commit": "074cc94f22b4bfa4a4016cc5b8f5789b6c35aa6a",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -150,7 +150,7 @@
    "module": "fastmcp.apps.config",
    "path": "fastmcp_slim/fastmcp/apps/config.py",
    "public": true,
-   "statements": 33,
+   "statements": 43,
    "hit": 0,
    "functions": 4,
    "functions_hit": 0,
@@ -164,7 +164,7 @@
     {
      "name": "PrefabAppConfig",
      "kind": "class",
-     "statements": 13,
+     "statements": 23,
      "hit": 0
     },
     {
@@ -3002,7 +3002,7 @@
    "path": "fastmcp_slim/fastmcp/server/middleware/caching.py",
    "public": true,
    "statements": 176,
-   "hit": 141,
+   "hit": 140,
    "functions": 30,
    "functions_hit": 27,
    "symbols": [
@@ -3028,7 +3028,7 @@
      "name": "ResponseCachingMiddleware",
      "kind": "class",
      "statements": 105,
-     "hit": 83
+     "hit": 82
     }
    ],
    "tests": 1,
@@ -3709,7 +3709,7 @@
    "module": "fastmcp.server.providers.prefab_synthesis",
    "path": "fastmcp_slim/fastmcp/server/providers/prefab_synthesis.py",
    "public": false,
-   "statements": 164,
+   "statements": 170,
    "hit": 26,
    "functions": 12,
    "functions_hit": 4,
@@ -3730,10 +3730,10 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 673,
-   "hit": 272,
-   "functions": 102,
-   "functions_hit": 47,
+   "statements": 699,
+   "hit": 284,
+   "functions": 108,
+   "functions_hit": 50,
    "symbols": [
     {
      "name": "FastMCPProxy",
@@ -3744,8 +3744,8 @@
     {
      "name": "ProxyClient",
      "kind": "class",
-     "statements": 57,
-     "hit": 47
+     "statements": 68,
+     "hit": 59
     },
     {
      "name": "ProxyMetadataMiddleware",
@@ -4001,9 +4001,9 @@
    "module": "fastmcp.server.transforms.catalog",
    "path": "fastmcp_slim/fastmcp/server/transforms/catalog.py",
    "public": false,
-   "statements": 36,
+   "statements": 34,
    "hit": 0,
-   "functions": 13,
+   "functions": 14,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -4869,7 +4869,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 471,
+   "hit": 475,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
