@@ -1,5 +1,6 @@
 """Tests for fastmcp list and fastmcp call CLI commands."""
 
+import io
 import json
 import warnings
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import BaseModel, Field
+from rich.console import Console
 
 from fastmcp import FastMCP
 from fastmcp.cli import client as client_module
@@ -1199,6 +1201,60 @@ class TestListCommandCLI:
         await list_command("fake://server", prompts=True)
         captured = capsys.readouterr()
         assert "ask" in captured.out
+
+    async def test_list_schemas_preserve_brackets(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        class OutputModel(BaseModel):
+            slug: str = Field(pattern=r"^[a-z]+$")
+
+        server = FastMCP("SchemaMarkupServer")
+
+        @server.tool
+        def validate(slug: Annotated[str, Field(pattern=r"^[a-z]+$")]) -> OutputModel:
+            return OutputModel(slug=slug)
+
+        output = io.StringIO()
+        monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server", input_schema=True, output_schema=True)
+
+        lines = output.getvalue().splitlines()
+        input_line = next(line for line in lines if "Input:" in line)
+        output_line = next(line for line in lines if "Output:" in line)
+        assert "^[a-z]+$" in input_line
+        assert "^[a-z]+$" in output_line
+
+    async def test_list_schemas_print_closing_markup_tag_literally(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        class OutputModel(BaseModel):
+            note: str = Field(description="Closing tag [/b] literally")
+
+        server = FastMCP("SchemaClosingTagServer")
+
+        @server.tool
+        def describe_tag(
+            text: Annotated[str, Field(description="Contains [/b] tag")],
+        ) -> OutputModel:
+            return OutputModel(note=text)
+
+        output = io.StringIO()
+        monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+        with (
+            patch.object(client_module, "resolve_server_spec", return_value="fake"),
+            patch.object(client_module, "_build_client", return_value=Client(server)),
+        ):
+            await list_command("fake://server", input_schema=True, output_schema=True)
+
+        lines = output.getvalue().splitlines()
+        input_line = next(line for line in lines if "Input:" in line)
+        output_line = next(line for line in lines if "Output:" in line)
+        assert "[/b]" in input_line
+        assert "[/b]" in output_line
 
 
 class TestCallCommandCLI:

@@ -67,3 +67,38 @@ async def test_discovery_keeps_servers_from_one_file_together(
     assert text.count("Source:") == 1
     assert text.count(str(path)) == 1
     assert "one" in text and "two" in text
+
+
+async def test_discovery_preserves_brackets_in_server_and_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / ".gemini" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "demo": {
+                        "command": "uv",
+                        "args": ["run", "--with", "mcp[cli]", "server.py"],
+                    },
+                    "srv[/b]": {
+                        "command": "echo",
+                        "args": ["[/b]"],
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    output = io.StringIO()
+    monkeypatch.setattr(client_module, "console", Console(file=output, width=1000))
+
+    await client_module.discover_command(source=["gemini"])
+
+    text = output.getvalue()
+    assert "--with mcp[cli]" in text
+    assert "srv[/b]" in text
+    assert "echo [/b]" in text
