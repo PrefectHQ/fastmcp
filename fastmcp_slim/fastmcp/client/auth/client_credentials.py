@@ -414,7 +414,7 @@ class PrivateKeyJWTOAuthProvider(_SDKPrivateKeyJWTOAuthProvider):
     ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
         if not self._bound:
             raise RuntimeError(
-                "PrivateKeyJWTOAuthProvider has no server URL. Either pass mcp_url "
+                f"{type(self).__name__} has no server URL. Either pass mcp_url "
                 "to the constructor or use it with Client(auth=...), which provides "
                 "the URL automatically from the transport."
             )

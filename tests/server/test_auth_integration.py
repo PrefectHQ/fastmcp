@@ -366,10 +366,10 @@ class TestAuthEndpoints:
         assert metadata["revocation_endpoint"] == "https://auth.example.com/revoke"
         assert metadata["response_types_supported"] == ["code"]
         assert metadata["code_challenge_methods_supported"] == ["S256"]
-        assert set(metadata["token_endpoint_auth_methods_supported"]) == {
-            "client_secret_post",
-            "client_secret_basic",
-        }
+        # Newer SDKs also advertise "none" for public clients.
+        assert {"client_secret_post", "client_secret_basic"} <= set(
+            metadata["token_endpoint_auth_methods_supported"]
+        )
         assert metadata["grant_types_supported"] == [
             "authorization_code",
             "refresh_token",

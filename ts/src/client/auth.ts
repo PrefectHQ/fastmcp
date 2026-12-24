@@ -146,8 +146,16 @@ export class FileTokenStorage implements KeyValueStore {
 export interface OAuthOptions {
   /** Pre-registered client ID. When set, Dynamic Client Registration is skipped. */
   clientId?: string
-  /** Pre-registered client secret. */
+  /** Pre-registered client secret. Set `issuer` too, so it is only sent there. */
   clientSecret?: string
+  /**
+   * Issuer identifier of the authorization server that registered `clientId`.
+   * When set, the pre-registered credentials only go to that authorization
+   * server: if the MCP server advertises a different one, the flow fails instead
+   * of sending them there. Without it, they go to whichever authorization server
+   * the MCP server names.
+   */
+  issuer?: string
   /** Requested OAuth scopes (space-separated string or array). */
   scopes?: string | string[]
   /** Client name used in Dynamic Client Registration. Default: "FastMCP Client". */
@@ -181,6 +189,7 @@ export class OAuth implements OAuthClientProvider {
   private _serverUrl = ''
   private readonly _clientId?: string
   private readonly _clientSecret?: string
+  private readonly _issuer?: string
   private readonly _scopes?: string
   private readonly _clientName: string
   private readonly _store: KeyValueStore
@@ -198,6 +207,12 @@ export class OAuth implements OAuthClientProvider {
   constructor(options: OAuthOptions = {}) {
     this._clientId = options.clientId
     this._clientSecret = options.clientSecret
+    this._issuer = options.issuer
+    if (options.clientSecret && !options.issuer) {
+      console.warn(
+        '[fastmcp] OAuth has a clientSecret but no issuer, so the secret goes to whichever authorization server the MCP server names. Set issuer to the authorization server that registered this client.',
+      )
+    }
     this._scopes = Array.isArray(options.scopes)
       ? options.scopes.join(' ')
       : options.scopes
@@ -249,9 +264,17 @@ export class OAuth implements OAuthClientProvider {
     ctx?: OAuthClientInformationContext,
   ): Promise<StoredOAuthClientInformation | undefined> {
     if (this._clientId) {
+      // Throw rather than return undefined on a mismatch: the SDK would register
+      // a new client at the advertised server and finish the flow there.
+      if (this._issuer && ctx?.issuer && !issuersMatch(this._issuer, ctx.issuer)) {
+        throw new Error(
+          `The MCP server advertises authorization server "${ctx.issuer}", but client "${this._clientId}" is registered with "${this._issuer}". Refusing to send pre-registered credentials to a different authorization server.`,
+        )
+      }
       return {
         client_id: this._clientId,
         ...(this._clientSecret ? { client_secret: this._clientSecret } : {}),
+        ...(this._issuer ? { issuer: this._issuer } : {}),
       }
     }
     const issuer = ctx?.issuer ?? (await this._lastIssuer())
@@ -969,6 +992,11 @@ export class EnterpriseManagedAuth implements AsyncHeaderAuth {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+/** Issuer comparison with the SDK's one tolerance, a single trailing slash. */
+function issuersMatch(a: string, b: string): boolean {
+  return a.replace(/\/$/, '') === b.replace(/\/$/, '')
+}
+
 /**
  * Throws unless `url` uses the `http:` or `https:` scheme. The authorization
  * URL is built from metadata the authorization server publishes, so the
@@ -987,7 +1015,9 @@ export function assertHttpAuthorizationUrl(url: URL): void {
 async function openBrowser(url: string): Promise<void> {
   const { spawn } = await import('child_process')
   if (process.platform === 'win32') {
-    spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' })
+    // Not `cmd /c start`: cmd.exe treats `&` and `%` in the URL as shell syntax.
+    const rundll32 = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\rundll32.exe`
+    spawn(rundll32, ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' })
   } else if (process.platform === 'darwin') {
     spawn('open', [url], { detached: true, stdio: 'ignore' })
   } else {

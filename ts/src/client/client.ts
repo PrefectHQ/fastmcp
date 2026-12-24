@@ -40,6 +40,12 @@ import { preflightSkill, readManifestSkill, skillFilePath } from './skill-files'
 import type { Skill as SkillSnapshot } from '../skills/skill'
 import { SKILLS_EXTENSION_ID, SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import type { Skill } from '@modelcontextprotocol/client/ext/skills'
+import { EVENTS_EXTENSION_ID, EventsClientExtension } from '@modelcontextprotocol/client/ext/events'
+import type {
+  EventDescriptor,
+  EventSubscription,
+  SubscribeOptions,
+} from '@modelcontextprotocol/client/ext/events'
 import type { ClientTransportInput, McpConfig } from './transports.js'
 import { resolveTransport } from './transports.js'
 import type { MultiServerOptions } from './multi-server.js'
@@ -72,6 +78,7 @@ type OptionalHandlerKeys =
 
 export class Client implements IClient {
   private _sdkClient: SdkClient | null = null
+  private _events: EventsClientExtension | undefined
   private _refCount = 0
   private _connectPromise: Promise<void> | null = null
   private readonly _resourceSubscriptions = new Map<string, ResourceUpdateHandler>()
@@ -101,6 +108,7 @@ export class Client implements IClient {
     Pick<ClientHandlers, OptionalHandlerKeys>
   private readonly _roots: (() => Promise<Root[]>) | undefined
   private readonly _capabilities: ClientCapabilities
+  private readonly _eventsOptIn: boolean
   private readonly _autoInitialize: boolean
   private readonly _versionNegotiation: VersionNegotiationOptions
   private readonly _prior: PriorDiscovery | undefined
@@ -130,11 +138,16 @@ export class Client implements IClient {
       onPromptsListChanged: options?.handlers?.onPromptsListChanged,
     }
     this._roots = options?.roots ? normalizeRootsOption(options.roots) : undefined
-    this._capabilities = buildClientCapabilities(options?.capabilities, {
+    const capabilities = buildClientCapabilities(options?.capabilities, {
       sampling: this._handlers.sampling !== undefined,
       elicitation: this._handlers.elicitation !== undefined,
       rootsListChanged: this._roots === undefined ? undefined : true,
     })
+    // The SDK refuses an installed extension's id in capabilities.extensions:
+    // the EventsClientExtension advertises itself.
+    const { [EVENTS_EXTENSION_ID]: eventsOptIn, ...extensions } = capabilities.extensions ?? {}
+    this._eventsOptIn = eventsOptIn !== undefined
+    this._capabilities = this._eventsOptIn ? { ...capabilities, extensions } : capabilities
     this._autoInitialize = options?.autoInitialize ?? true
     this._versionNegotiation = options?.versionNegotiation ?? { mode: 'auto' }
     this._prior = options?.prior
@@ -153,19 +166,15 @@ export class Client implements IClient {
   async connect(): Promise<void> {
     this._refCount++
 
-    // If another concurrent connect() is in progress, wait for it.
-    if (this._connectPromise) {
-      await this._connectPromise
-      return
+    if (!this._connectPromise) {
+      if (this._sdkClient) return
+
+      this._connectPromise = this._doConnect().finally(() => {
+        this._connectPromise = null
+      })
     }
 
-    // Already connected — just bump the ref count.
-    if (this._sdkClient) return
-
-    this._connectPromise = this._doConnect().finally(() => {
-      this._connectPromise = null
-    })
-
+    // Each caller owns one reference, even when sharing a connection attempt.
     try {
       await this._connectPromise
     } catch (err) {
@@ -175,10 +184,12 @@ export class Client implements IClient {
   }
 
   private async _doConnect(): Promise<void> {
+    const events = this._eventsOptIn ? new EventsClientExtension() : undefined
     const sdkClient = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
+        ...(events ? { extensions: [events] } : {}),
         listChanged: this._buildListChangedConfig(),
         versionNegotiation: this._versionNegotiation,
         ...(this._inputRequired ? { inputRequired: this._inputRequired } : {}),
@@ -237,7 +248,14 @@ export class Client implements IClient {
       }
     }
 
+    // close() released the last reference while this connection was opening.
+    if (this._refCount === 0) {
+      await sdkClient.close()
+      throw new Error('Client was closed while connecting')
+    }
+
     this._sdkClient = sdkClient
+    this._events = events
   }
 
   private _extractServerUrl(): string | undefined {
@@ -275,6 +293,7 @@ export class Client implements IClient {
 
     const sdk = this._sdkClient
     this._sdkClient = null
+    this._events = undefined
     if (sdk) await sdk.close()
   }
 
@@ -699,6 +718,54 @@ export class Client implements IClient {
       return 'The server does not advertise the Skills extension'
     }
     return undefined
+  }
+
+  // -------------------------------------------------------------------------
+  // Events (SEP-3415 extension)
+  // -------------------------------------------------------------------------
+
+  /**
+   * True when this client opted into {@link EVENTS_EXTENSION_ID} and the server advertises it on a modern connection.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
+   */
+  supportsEvents(): boolean {
+    return this._events?.supported ?? false
+  }
+
+  /**
+   * Lists every event type the server publishes.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
+   */
+  async listEvents(): Promise<EventDescriptor[]> {
+    const events = this._eventsExtension()
+    const listing = await this._reauthRetry(() => events.list())
+    return listing.events
+  }
+
+  /**
+   * Subscribes to one event type. Resolves once the first exchange with the
+   * server succeeds; iterate the subscription for its events and call
+   * `cancel()` to stop.
+   *
+   * @experimental The MCP SDK's Events API may change in a minor release.
+   */
+  async subscribeEvents<T = Record<string, unknown>>(
+    options: SubscribeOptions,
+  ): Promise<EventSubscription<T>> {
+    const events = this._eventsExtension()
+    return this._reauthRetry(() => events.subscribe<T>(options))
+  }
+
+  private _eventsExtension(): EventsClientExtension {
+    if (!this._sdkClient) throw new Error('Client is not connected. Call connect() first.')
+    if (!this._events) {
+      throw new Error(
+        `This client did not opt into the Events extension; add '${EVENTS_EXTENSION_ID}' to capabilities.extensions`,
+      )
+    }
+    return this._events
   }
 
   // -------------------------------------------------------------------------

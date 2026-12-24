@@ -40,7 +40,7 @@ Defined in: [client/browser-oauth.ts:85](https://github.com/PrefectHQ/fastmcp/bl
 protected _callbackPromise: Promise<URLSearchParams> | null = null;
 ```
 
-Defined in: [client/auth.ts:192](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L192)
+Defined in: [client/auth.ts:201](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L201)
 
 #### Inherited from
 
@@ -54,7 +54,7 @@ Defined in: [client/auth.ts:192](https://github.com/PrefectHQ/fastmcp/blob/main/
 protected _callbackReject: ((err) => void) | null = null;
 ```
 
-Defined in: [client/auth.ts:194](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L194)
+Defined in: [client/auth.ts:203](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L203)
 
 #### Inherited from
 
@@ -68,7 +68,7 @@ Defined in: [client/auth.ts:194](https://github.com/PrefectHQ/fastmcp/blob/main/
 protected _callbackResolve: ((params) => void) | null = null;
 ```
 
-Defined in: [client/auth.ts:193](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L193)
+Defined in: [client/auth.ts:202](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L202)
 
 #### Inherited from
 
@@ -82,7 +82,7 @@ Defined in: [client/auth.ts:193](https://github.com/PrefectHQ/fastmcp/blob/main/
 readonly clientMetadataUrl?: string;
 ```
 
-Defined in: [client/auth.ts:189](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L189)
+Defined in: [client/auth.ts:198](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L198)
 
 External URL the server should use to fetch client metadata document
 
@@ -100,7 +100,7 @@ External URL the server should use to fetch client metadata document
 get callbackServerPort(): number | null;
 ```
 
-Defined in: [client/auth.ts:391](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L391)
+Defined in: [client/auth.ts:414](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L414)
 
 Returns the actual port the callback server bound to.
 Only populated after redirectToAuthorization() has been called.
@@ -171,7 +171,7 @@ Return `undefined` for non-interactive flows that don't require user interaction
 protected _armCallbackPromise(): void;
 ```
 
-Defined in: [client/auth.ts:302](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L302)
+Defined in: [client/auth.ts:325](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L325)
 
 Creates the pending-callback promise that [waitForCallback](/api/client/classes/OAuth#waitforcallback) awaits.
 Subclasses (e.g. BrowserOAuth) call this before opening their own redirect.
@@ -192,7 +192,7 @@ Subclasses (e.g. BrowserOAuth) call this before opening their own redirect.
 protected _awaitCallback(timeoutMs): Promise<URLSearchParams>;
 ```
 
-Defined in: [client/auth.ts:325](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L325)
+Defined in: [client/auth.ts:348](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L348)
 
 Races the pending callback promise against a timeout and clears the
 promise state. Subclasses reuse this and add their own teardown.
@@ -219,7 +219,7 @@ promise state. Subclasses reuse this and add their own teardown.
 _bind(serverUrl): void;
 ```
 
-Defined in: [client/auth.ts:218](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L218)
+Defined in: [client/auth.ts:233](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L233)
 
 Binds the MCP server URL so that all storage keys are namespaced by it.
 Called by Client before connecting.
@@ -246,7 +246,7 @@ Called by Client before connecting.
 protected _rejectCallback(err): void;
 ```
 
-Defined in: [client/auth.ts:317](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L317)
+Defined in: [client/auth.ts:340](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L340)
 
 Rejects the pending callback with an error.
 
@@ -272,7 +272,7 @@ Rejects the pending callback with an error.
 protected _resolveCallback(params): void;
 ```
 
-Defined in: [client/auth.ts:312](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L312)
+Defined in: [client/auth.ts:335](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L335)
 
 Resolves the pending callback with the full authorization callback params.
 
@@ -298,7 +298,7 @@ Resolves the pending callback with the full authorization callback params.
 clientInformation(ctx?): Promise<StoredOAuthClientInformation | undefined>;
 ```
 
-Defined in: [client/auth.ts:248](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L248)
+Defined in: [client/auth.ts:263](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L263)
 
 Loads information about this OAuth client, as registered already with the
 server, or returns `undefined` if the client is not registered with the
@@ -330,7 +330,7 @@ Carries the resolved authorization-server `issuer`. Providers
 codeVerifier(): string;
 ```
 
-Defined in: [client/auth.ts:348](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L348)
+Defined in: [client/auth.ts:371](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L371)
 
 Loads the PKCE code verifier for the current session, necessary to validate
 the authorization result.
@@ -380,7 +380,7 @@ retry the request afterwards; it reads the stored tokens.
 discoveryState(): Promise<OAuthDiscoveryState | undefined>;
 ```
 
-Defined in: [client/auth.ts:379](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L379)
+Defined in: [client/auth.ts:402](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L402)
 
 Returns previously saved discovery state, or `undefined` if none is cached.
 
@@ -411,7 +411,7 @@ round-trip).
 invalidateCredentials(scope): Promise<void>;
 ```
 
-Defined in: [client/auth.ts:355](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L355)
+Defined in: [client/auth.ts:378](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L378)
 
 If implemented, provides a way for the client to invalidate (e.g. delete) the specified
 credentials, in the case where the server has indicated that they are no longer valid.
@@ -491,7 +491,7 @@ the provider returned an error.
 saveClientInformation(info, ctx?): Promise<void>;
 ```
 
-Defined in: [client/auth.ts:263](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L263)
+Defined in: [client/auth.ts:286](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L286)
 
 If implemented, this permits the OAuth client to dynamically register with
 the server. Client information saved this way should later be read via
@@ -530,7 +530,7 @@ Carries the resolved authorization-server `issuer`. Providers
 saveCodeVerifier(codeVerifier): void;
 ```
 
-Defined in: [client/auth.ts:344](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L344)
+Defined in: [client/auth.ts:367](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L367)
 
 Saves a PKCE code verifier for the current session, before redirecting to
 the authorization flow.
@@ -557,7 +557,7 @@ the authorization flow.
 saveDiscoveryState(state): Promise<void>;
 ```
 
-Defined in: [client/auth.ts:375](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L375)
+Defined in: [client/auth.ts:398](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L398)
 
 Saves the OAuth discovery state after RFC 9728 and authorization server metadata
 discovery. Providers can persist this state to avoid redundant discovery requests
@@ -593,7 +593,7 @@ round-trip).
 saveTokens(tokens, ctx?): Promise<void>;
 ```
 
-Defined in: [client/auth.ts:282](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L282)
+Defined in: [client/auth.ts:305](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L305)
 
 Stores new OAuth tokens for the current session, after a successful
 authorization.
@@ -646,7 +646,7 @@ tab on the origin hears it over the BroadcastChannel.
 tokens(ctx?): Promise<StoredOAuthTokens | undefined>;
 ```
 
-Defined in: [client/auth.ts:272](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L272)
+Defined in: [client/auth.ts:295](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L295)
 
 Loads any existing OAuth tokens for the current session, or returns
 `undefined` if there are no saved tokens.

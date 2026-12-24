@@ -28,6 +28,55 @@ async def generated_cli(server: FastMCP) -> dict[str, Any]:
     return namespace
 
 
+@pytest.mark.parametrize("parameter_name", ["城市", "___", "☀"])
+async def test_parameter_without_ascii_letters_or_digits_uses_fallback(
+    parameter_name: str,
+) -> None:
+    server = FastMCP("Fallback names")
+    received: list[str] = []
+
+    @server.tool
+    def echo(value: str = Field(alias=parameter_name)) -> None:
+        received.append(value)
+
+    async with Client(server) as client:
+        tools = await client.list_tools()
+    assert "--arg" in generate_skill_content("fallback", "cli.py", tools)
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--arg", "Paris"], result_action="return_value"
+    )
+
+    assert received == ["Paris"]
+
+
+async def test_fallback_parameter_flags_do_not_collide() -> None:
+    server = FastMCP("Fallback names")
+    received: list[tuple[str, str, str]] = []
+
+    @server.tool
+    def echo(城市: str, 温度: str, arg: str) -> None:
+        received.append((城市, 温度, arg))
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        [
+            "call-tool",
+            "echo",
+            "--arg",
+            "Paris",
+            "--arg-2",
+            "warm",
+            "--arg-3",
+            "original",
+        ],
+        result_action="return_value",
+    )
+
+    assert received == [("Paris", "warm", "original")]
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [("null", None), ("{}", {}), ('{"name":"Alice"}', {"name": "Alice"})],
@@ -413,3 +462,28 @@ async def test_skill_and_list_tools_label_unions(
         "search(key: string | integer, when: string, "
         "limit: integer | null = ..., ids: array | null = ...)"
     ) in listed
+
+
+async def test_boolean_property_schema_generates_a_working_command() -> None:
+    """A property schema of `true` (any value) must not abort generation."""
+    tool = mcp_types.Tool(
+        name="echo",
+        input_schema={
+            "type": "object",
+            "properties": {"value": True, "extra": True},
+            "required": ["value"],
+        },
+    )
+    source = generate_cli_script(
+        "demo", "demo", repr("http://unused/mcp"), set(), [tool]
+    )
+    namespace: dict[str, Any] = {"__name__": "generated_cli"}
+    exec(compile(source, "<generated>", "exec"), namespace)
+    call = namespace["_call_tool"] = AsyncMock()
+
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--value", '{"a": 1}'], result_action="return_value"
+    )
+
+    call.assert_awaited_once_with("echo", {"value": {"a": 1}})
+    assert "--extra" in generate_skill_content("demo", "cli.py", [tool])

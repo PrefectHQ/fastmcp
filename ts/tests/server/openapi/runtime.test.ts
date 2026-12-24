@@ -70,6 +70,11 @@ function makeStub() {
         res.writeHead(200, { 'content-type': 'application/vnd.api+json; charset=utf-8' })
         res.end('{"kind":"vendor json resource"}')
         return
+      case '/res-empty':
+        // FastAPI can label an empty 204 response as JSON.
+        res.writeHead(204, { 'content-type': 'application/json' })
+        res.end()
+        return
       case '/res-csv':
         res.writeHead(200, { 'content-type': 'text/csv' })
         res.end('a,b\n1,2\n')
@@ -270,6 +275,17 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/res-empty': {
+      get: {
+        operationId: 'resEmpty',
+        responses: {
+          '204': {
+            description: 'no content',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+        },
+      },
+    },
     '/res-csv': {
       get: {
         operationId: 'resCsv',
@@ -464,6 +480,13 @@ describe('OpenAPI runtime over the MCP wire', () => {
         mimeType: 'application/vnd.api+json',
         text: '{"kind":"vendor json resource"}',
       },
+    ])
+  })
+
+  it('reads an empty 204 JSON response as empty text', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resEmpty' })
+    expect(result.contents).toEqual([
+      { uri: 'resource://resEmpty', mimeType: 'application/json', text: '' },
     ])
   })
 

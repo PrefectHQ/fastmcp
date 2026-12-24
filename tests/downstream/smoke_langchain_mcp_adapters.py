@@ -14,7 +14,6 @@ from typing import Any
 
 from _harness import (
     INSTRUCTIONS,
-    LEGACY_PROXY_GAPS,
     TEMPLATE_READS,
     TOOLS,
     Report,
@@ -65,9 +64,7 @@ async def call(tool: Any, args: dict[str, Any]) -> ToolMessage:
     )
 
 
-async def exercise(
-    report: Report, connection: dict[str, Any], gaps: dict[str, str] | None = None
-) -> None:
+async def exercise(report: Report, connection: dict[str, Any]) -> None:
     progress: list[float] = []
     logs: list[str] = []
 
@@ -204,8 +201,8 @@ async def exercise(
         float_count_output_schema,
     ):
         name = check.__name__.replace("_", " ")
-        await report.check(name, check, known_gap=(gaps or {}).get(name))
-    await report.check("logging", log_messages, known_gap=(gaps or {}).get("logging"))
+        await report.check(name, check)
+    await report.check("logging", log_messages)
 
 
 async def main() -> None:
@@ -257,7 +254,6 @@ async def main() -> None:
             await exercise(
                 report,
                 {"transport": kind, "url": server.url, "headers": server.headers},
-                gaps=LEGACY_PROXY_GAPS if transport == "proxy" else None,
             )
 
     report.finish()

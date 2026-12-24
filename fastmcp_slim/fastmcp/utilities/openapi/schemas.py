@@ -2,9 +2,17 @@
 
 import re
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
-from fastmcp.utilities.json_schema import ref_target_name
+from fastmcp.utilities.json_schema import (
+    _SUBSCHEMA_LIST_KEYS,
+    _SUBSCHEMA_MAP_KEYS,
+    _SUBSCHEMA_VALUE_KEYS,
+    _copy_schema,
+    ref_target_name,
+)
+from fastmcp.utilities.json_schema_type import _json_values_equal
 from fastmcp.utilities.logging import get_logger
 
 from .json_schema_converter import (
@@ -450,6 +458,63 @@ def _discriminator_target_name(target: str) -> str | None:
     if target.startswith("#") or "/" in target:
         return None
     return target or None
+
+
+def _with_implicit_discriminator_mappings(
+    schema_defs: dict[str, Any],
+) -> dict[str, Any]:
+    """Spell out the implicit ``discriminator.mapping`` of each component schema.
+
+    ``mapping`` is optional: a component that composes a discriminated parent
+    through ``allOf`` is selected by its own schema name (``petType: Dog``
+    means ``#/components/schemas/Dog``). Writing those entries into the mapping
+    lets every later step treat implicit and explicit mappings alike. Explicit
+    entries win, and a schema an explicit entry already targets gets no second
+    implicit value.
+    """
+    children: dict[str, list[str]] = {}
+    for name, def_schema in schema_defs.items():
+        members = def_schema.get("allOf") if isinstance(def_schema, dict) else None
+        if not isinstance(members, list):
+            continue
+        for member in members:
+            ref = member.get("$ref") if isinstance(member, dict) else None
+            parent = _discriminator_target_name(ref) if isinstance(ref, str) else None
+            if parent and parent != name and name not in children.get(parent, []):
+                children.setdefault(parent, []).append(name)
+
+    completed = dict(schema_defs)
+    for parent, child_names in children.items():
+        parent_schema = schema_defs.get(parent)
+        if not isinstance(parent_schema, dict):
+            continue
+        discriminator = parent_schema.get("discriminator")
+        if not isinstance(discriminator, dict) or not isinstance(
+            discriminator.get("propertyName"), str
+        ):
+            continue
+        explicit = discriminator.get("mapping")
+        if explicit is None:
+            explicit = {}
+        elif not isinstance(explicit, dict):
+            continue
+        targeted = {
+            _discriminator_target_name(target)
+            for target in explicit.values()
+            if isinstance(target, str)
+        }
+        implicit = {
+            child: f"#/components/schemas/{child}"
+            for child in child_names
+            if child not in explicit and child not in targeted
+        }
+        if not implicit:
+            continue
+        completed[parent] = {
+            **parent_schema,
+            "discriminator": {**discriminator, "mapping": {**explicit, **implicit}},
+        }
+    return completed
 
 
 def _flatten_discriminator_subtypes(
@@ -985,6 +1050,37 @@ def _combine_schemas(route: HTTPRoute) -> dict[str, Any]:
     return schema
 
 
+def _is_binary_string_schema(schema: dict[str, Any]) -> bool:
+    """Raw file content, declared with `format: binary`.
+
+    `contentMediaType` and `contentEncoding` describe data inside a JSON string,
+    which is still an ordinary JSON string with its own output schema.
+    """
+    return schema.get("type") == "string" and schema.get("format") == "binary"
+
+
+# JSON-compatible media types, in order of preference for the output schema
+_JSON_COMPATIBLE_TYPES = (
+    "application/json",
+    "application/vnd.api+json",
+    "application/hal+json",
+    "application/ld+json",
+    "text/json",
+)
+
+
+def _is_json_media_type(content_type: str) -> bool:
+    bare = content_type.split(";")[0].strip().lower()
+    return bare in _JSON_COMPATIBLE_TYPES or bare.endswith("+json")
+
+
+def _declares_json_document(content_type: str, schema: Any) -> bool:
+    """Whether a response media type carries a JSON document rather than a file."""
+    if not _is_json_media_type(content_type):
+        return False
+    return not (isinstance(schema, dict) and _is_binary_string_schema(schema))
+
+
 def extract_output_schema_from_responses(
     responses: dict[str, ResponseInfo],
     schema_definitions: dict[str, Any] | None = None,
@@ -993,11 +1089,12 @@ def extract_output_schema_from_responses(
     """
     Extract output schema from OpenAPI responses for use as MCP tool output schema.
 
-    This function finds the first successful response (200, 201, 202, 204) with a
-    JSON-compatible content type and extracts its schema. If the schema is not an
-    object type, it wraps it to comply with MCP requirements. When any successful
-    response has no content, there is no output schema, since the operation may
-    answer without a body.
+    The primary success response keeps its schema, and distinct JSON schemas
+    from other declared successes form a union, since any of them can be
+    returned. Non-object results are wrapped to comply with MCP requirements.
+    When any successful response has no content, or can return a non-JSON body
+    (files, text) through any of its media types, there is no output schema,
+    since the operation may answer without structured content.
 
     Args:
         responses: Dictionary of ResponseInfo objects keyed by status code
@@ -1011,9 +1108,17 @@ def extract_output_schema_from_responses(
         return None
 
     # MCP requires structured content from a tool that advertises an output
-    # schema, which a bodiless success response (e.g. 204) cannot provide.
+    # schema, which a bodiless success response (e.g. 204) or a non-JSON body
+    # (a file or text, returned as content blocks) cannot provide.
     if any(
-        status_code.startswith("2") and not resp_info.content_schema
+        status_code.startswith("2")
+        and (
+            not resp_info.content_schema
+            or not all(
+                _declares_json_document(content_type, content_schema)
+                for content_type, content_schema in resp_info.content_schema.items()
+            )
+        )
         for status_code, resp_info in responses.items()
     ):
         return None
@@ -1038,28 +1143,58 @@ def extract_output_schema_from_responses(
     if response_info is None or not response_info.content_schema:
         return None
 
-    # Prefer application/json, then fall back to other JSON-compatible types
-    json_compatible_types = [
-        "application/json",
-        "application/vnd.api+json",
-        "application/hal+json",
-        "application/ld+json",
-        "text/json",
-    ]
+    primary_schema = _extract_response_output_schema(
+        response_info, schema_definitions, openapi_version
+    )
+    if primary_schema is None:
+        return None
+
+    # Every success response is JSON by now, so each one joins the union.
+    output_schemas = [primary_schema]
+    for status_code, alternative in responses.items():
+        if alternative is response_info or not status_code.startswith("2"):
+            continue
+        schema = _extract_response_output_schema(
+            alternative, schema_definitions, openapi_version
+        )
+        if schema is None:
+            return None
+        if not any(_json_values_equal(schema, existing) for existing in output_schemas):
+            output_schemas.append(schema)
+
+    if len(output_schemas) == 1:
+        return primary_schema
+    return _combine_response_output_schemas(output_schemas)
+
+
+def _extract_response_output_schema(
+    response_info: ResponseInfo,
+    schema_definitions: dict[str, Any] | None,
+    openapi_version: str | None,
+) -> dict[str, Any] | None:
+    """Convert one response using the established media-type and wrapping rules."""
+    # Declared types may carry parameters or odd casing (`Application/JSON;
+    # charset=utf-8`), so compare on the bare lowercase media type.
+    bare_types = {
+        content_type.split(";")[0].strip().lower(): content_schema
+        for content_type, content_schema in reversed(
+            list(response_info.content_schema.items())
+        )
+    }
 
     schema = None
-    for content_type in json_compatible_types:
-        if content_type in response_info.content_schema:
-            schema = response_info.content_schema[content_type]
+    # Prefer application/json, then fall back to other JSON-compatible types
+    for content_type in _JSON_COMPATIBLE_TYPES:
+        if content_type in bare_types:
+            schema = bare_types[content_type]
             break
 
-    # If no JSON-compatible type found, try the first available content type
-    if schema is None and response_info.content_schema:
-        first_content_type = next(iter(response_info.content_schema))
-        schema = response_info.content_schema[first_content_type]
-        logger.debug(
-            f"Using non-JSON content type for output schema: {first_content_type}"
-        )
+    # Any other structured-syntax JSON type (e.g. application/vnd.acme+json)
+    if schema is None:
+        for content_type, content_schema in bare_types.items():
+            if content_type.endswith("+json"):
+                schema = content_schema
+                break
 
     if not schema or not isinstance(schema, dict):
         return None
@@ -1141,6 +1276,122 @@ def extract_output_schema_from_responses(
         output_schema["$defs"] = {**processed_defs, **inline_defs}
 
     return output_schema
+
+
+def _combine_response_output_schemas(schemas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Union response contracts without dropping validation or duplicating $defs."""
+    # Keep the primary response's wire format. When it is an object, only
+    # non-object alternatives use the runtime's existing "result" fallback.
+    wrap_result = bool(schemas[0].get("x-fastmcp-wrap-result"))
+    branches = []
+    definitions: dict[str, Any] = {}
+    conflicting_defs = False
+    for schema in schemas:
+        response_schema = (
+            schema["properties"]["result"]
+            if schema.get("x-fastmcp-wrap-result")
+            else schema
+        )
+        # A named schema is its own resource: its definitions cannot be hoisted
+        # into the surrounding union without changing local reference targets.
+        if "$id" in response_schema:
+            continue
+        for name, definition in schema.get("$defs", {}).items():
+            if name in definitions and not _json_values_equal(
+                definitions[name], definition
+            ):
+                conflicting_defs = True
+            definitions[name] = definition
+
+    # Usually all responses share the operation's component definitions. Inline
+    # $defs may instead use the same name for different schemas; those need
+    # separate roots so one successful response cannot overwrite another.
+    if conflicting_defs:
+        definitions = {}
+    for index, schema in enumerate(schemas):
+        # A standalone union gets a wrapper even when some of its values are
+        # objects. With an object primary, _structure_json returns those directly.
+        branch = schema
+        split_by_type = False
+        if schema.get("x-fastmcp-wrap-result"):
+            value_schema = schema["properties"]["result"]
+            value_type = value_schema.get("type")
+            split_by_type = not wrap_result and (
+                value_type is None
+                or (isinstance(value_type, list) and "object" in value_type)
+            )
+            if wrap_result or split_by_type:
+                branch = value_schema
+        branch = _copy_schema(branch)
+        branch.pop("x-fastmcp-wrap-result", None)
+        if "$id" not in branch:
+            if conflicting_defs:
+                branch["$defs"] = _copy_schema(schema.get("$defs", {}))
+            else:
+                branch.pop("$defs", None)
+
+        # A local pointer into a response's own properties must also keep that
+        # root after nesting under anyOf (shared #/$defs pointers can stay put).
+        local_refs = [
+            node
+            for node in _response_schema_nodes(branch)
+            if isinstance(ref := node.get("$ref"), str)
+            and ref.startswith("#/")
+            and (conflicting_defs or not ref.startswith("#/$defs/"))
+        ]
+        if local_refs or split_by_type:
+            name = f"Response{index}"
+            while name in definitions:
+                name = f"_{name}"
+            prefix = f"#/$defs/{name}"
+            for node in local_refs:
+                node["$ref"] = prefix + node["$ref"][1:]
+            definitions[name] = branch
+            branch = {"$ref": prefix}
+        branches.append(branch)
+        if split_by_type:
+            # The union root already restricts the direct branch to objects.
+            # Keep the value schema intact for client-side type conversion.
+            branches.append(
+                {
+                    "type": "object",
+                    "properties": {"result": branch},
+                    "required": ["result"],
+                    "not": {"properties": {"result": {"type": "object"}}},
+                }
+            )
+
+    union: dict[str, Any] = {"anyOf": branches}
+    if wrap_result:
+        result: dict[str, Any] = {
+            "type": "object",
+            "properties": {"result": union},
+            "required": ["result"],
+            "x-fastmcp-wrap-result": True,
+        }
+    else:
+        result = {"type": "object", **union}
+    if definitions:
+        result["$defs"] = definitions
+    return result
+
+
+def _response_schema_nodes(schema: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Walk one schema resource, excluding named resources and literal data."""
+    stack: list[Any] = [schema]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if "$id" in node:
+                continue
+            yield node
+            for key, value in node.items():
+                if key in _SUBSCHEMA_MAP_KEYS and isinstance(value, dict):
+                    stack.extend(value.values())
+                elif key in _SUBSCHEMA_VALUE_KEYS or key in _SUBSCHEMA_LIST_KEYS:
+                    stack.append(value)
+        elif isinstance(node, list):
+            stack.extend(node)
 
 
 # Export public symbols
