@@ -533,13 +533,12 @@ def put_snapshot(
         previous = current["value"] if current else None
         if previous and previous.get("updatedAt", "") >= snap["updatedAt"]:
             return False, None
-        if "week" not in snap:
-            snap = {**snap, "week": (previous or {}).get("week", NONE)}
+        last_week = (previous or {}).get("week", NONE)
         body = {
             "repo": did,
             "collection": f"{NSID}.snapshot",
             "rkey": REPO_KEY,
-            "record": snap,
+            "record": {"week": last_week, **snap},
             "validate": False,
         }
         if current:

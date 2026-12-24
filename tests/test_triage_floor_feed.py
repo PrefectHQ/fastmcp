@@ -195,6 +195,28 @@ def test_a_refused_search_publishes_the_open_list_with_the_last_counts(monkeypat
     assert week.items() <= bodies[1]["record"].items()
 
 
+def test_a_lost_swap_reads_the_last_counts_again(monkeypatch):
+    first = {"opened": 1, "closed": 1, "merged": 1}
+    second = {"opened": 2, "closed": 2, "merged": 2}
+    reads = [
+        {"cid": "c1", "value": {"updatedAt": "2026-11-22T05:00:00Z", "week": first}},
+        {"cid": "c2", "value": {"updatedAt": "2026-11-22T05:30:00Z", "week": second}},
+    ]
+    bodies = []
+
+    def write(pds, method, body, token=None):
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise RuntimeError("putRecord failed with HTTP 400")
+        return {}
+
+    monkeypatch.setattr(feed, "xrpc_get", lambda *a, **k: reads.pop(0))
+    monkeypatch.setattr(feed, "xrpc", write)
+    snap = {"updatedAt": "2026-11-22T06:00:00.000Z"}
+    assert feed.put_snapshot("https://pds", "did:plc:x", "t", snap)[0]
+    assert [body["record"]["week"] for body in bodies] == [first, second]
+
+
 def test_only_a_rate_limit_is_let_through(monkeypatch):
     def failing(stderr):
         done = feed.subprocess.CompletedProcess([], 1, stdout="", stderr=stderr)
