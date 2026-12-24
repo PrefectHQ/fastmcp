@@ -55,8 +55,9 @@ from flows.vouch import load_standing
 # `morning` runs each weekday morning for the digest. `check` runs twice in the working
 # day and posts only something new that shouldn't wait for the next morning. The
 # morning run also carries the audit of triage's own writes and decisions
-# (`audit.py`), the day's fix batch (`fix_batch.py`), which code puts at the top word for
-# word, and the backlog pass's questions (`backlog.asks`), so the maintainer gets one
+# (`audit.py`), the day's fix batch (`fix_batch.py`) and any new finding of the goals
+# check (`goals.py`), which code puts at the top word for word, and the backlog pass's
+# questions (`backlog.asks`), so the maintainer gets one
 # message a day and it holds every yes or no triage wants from him. A check never
 # sees the closed contributions (those wait for the digest), and `deliver` drops a
 # check post that only names items an earlier post already named.
@@ -324,7 +325,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
 
     The morning run audits the last `hours` of triage's writes too.
     """
-    from flows import audit, backlog, fix_batch
+    from flows import audit, backlog, fix_batch, goals
 
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
@@ -335,6 +336,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
     recent = artifacts(POSTED_KEY, 8)
     latest = artifacts(fix_batch.LATEST_KEY, 1)
     batch = fix_batch.unposted(latest[0] if latest else None, recent)
+    finding = artifacts(goals.LATEST_KEY, 1)
     asks = []
     if morning:
         raw = Variable.get(CONFIG_VARIABLE, default={})
@@ -351,6 +353,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
             "now": now.isoformat(),
             "queue_url": QUEUE_URL,
             "batch": batch,
+            "goals": fix_batch.unposted(finding[0] if finding else None, recent),
             "asks": asks,
             "queue": [queue_entry(item, now) for item in waiting(open_items)],
             "closed_contributions": gate_closed(read.request, load_standing(), now)
@@ -402,7 +405,9 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     # The agent knows the batch is there but doesn't write it: a rephrased "ready"
     # could promise something the proof didn't show.
     batch = (gathered.get("batch") or {}).get("text") or ""
-    said = [part for part in (batch, result.text if posted else "") if part.strip()]
+    goals = (gathered.get("goals") or {}).get("text") or ""
+    own = result.text if posted else ""
+    said = [part for part in (batch, goals, own) if part.strip()]
     posted = bool(said)
     if posted:
         post("\n\n".join(said))
