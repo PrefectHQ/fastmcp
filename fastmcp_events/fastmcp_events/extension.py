@@ -27,7 +27,7 @@ from mcp.shared.inbound import (
 from mcp.shared.subscriptions import SUBSCRIPTION_ID_META_KEY
 from mcp_types import HEADER_MISMATCH, INTERNAL_ERROR, INVALID_REQUEST
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from fastmcp import _install_hints
@@ -89,6 +89,7 @@ class _EventsSettings(BaseSettings):
     )
 
     remote_url: str | None = None
+    evaluator_secret: SecretStr | None = None
 
 
 @dataclass
@@ -394,33 +395,34 @@ class EventsExtension(ServerExtension):
         event: EventOccurrence,
         arguments: dict[str, Any] | None = None,
         identity: AccessToken | None = None,
-    ) -> Event | None:
-        """Apply one subscription's filter to an occurrence without reading history.
+    ) -> EventOccurrence | None:
+        """What one subscription receives of an occurrence, without reading a log.
 
-        Pass an already authorized occurrence and the subscriber's verified
-        identity. The hook sees that identity without its bearer token, or an
-        anonymous subscriber when omitted. The caller owns authorization and
-        delivery. No reader runs, even for an event type with a reader.
+        The hook sees `identity` without its bearer token, or an anonymous
+        subscriber when omitted. The caller owns authorization and delivery:
+        no reader runs, even for an event type that has one.
 
-        Returns the validated, possibly transformed event or `None` to skip.
-        Invalid input and filter failures raise instead of skipping the event.
+        Returns `None` when the filter skips the event. Invalid arguments and
+        filter failures raise.
         """
         from fastmcp_events._subscriber import as_subscriber
 
         registration = self._registration(event.name)
         with as_subscriber(identity):
-            occurrence = Event(
-                data=event.data,
-                event_id=event.event_id,
-                timestamp=datetime.fromisoformat(event.timestamp),
-                meta=event.meta,
+            view = registration.deliver(
+                Event(data=event.data),
+                registration.arguments(arguments or {}),
+                from_reader=False,
             )
-            return registration.evaluate(occurrence, arguments or {})
+        return None if view is None else event.model_copy(update={"data": view.data})
 
     def _http_routes(self) -> Sequence[BaseRoute]:
-        from fastmcp_events.evaluator import evaluator_routes
+        secret = _EventsSettings().evaluator_secret
+        if secret is None:
+            return ()
+        from fastmcp_events.evaluator import evaluator_route
 
-        return evaluator_routes(self)
+        return (evaluator_route(self, secret.get_secret_value()),)
 
     async def deliver_webhooks(self) -> None:
         """Send every webhook subscription the events it is owed, once.

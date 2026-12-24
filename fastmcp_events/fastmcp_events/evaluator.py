@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal
 
 from mcp.shared.exceptions import MCPError
-from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field, JsonValue, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from mcp_types import INTERNAL_ERROR, ErrorData
+from pydantic import BaseModel, Field
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 from starlette.routing import Route
 
 from fastmcp.server.auth import AccessToken
-from fastmcp.settings import ENV_FILE
 from fastmcp.utilities.async_utils import call_sync_fn_in_threadpool
 from fastmcp.utilities.logging import get_logger
-from fastmcp_events._constants import FORBIDDEN, NOT_FOUND
 from fastmcp_events.models import EventOccurrence
 from fastmcp_events.webhooks import (
     WebhookVerificationError,
@@ -33,118 +30,72 @@ _MAX_BYTES = 1024 * 1024
 _MAX_EVALUATIONS = 100
 
 
-class _EvaluatorSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="FASTMCP_EVENTS_EVALUATOR_", env_file=ENV_FILE, extra="ignore"
-    )
-
-    enabled: bool = False
-    secret: SecretStr | None = None
+class _Identity(AccessToken):
+    token: str = ""
 
 
-class _Identity(AccessToken, extra="forbid"):
-    token: str = Field(default="", max_length=0, exclude=True, repr=False)
-
-
-class _Subscription(BaseModel, extra="forbid"):
-    id: str = Field(min_length=1)
-    arguments: dict[str, JsonValue] = Field(default_factory=dict)
+class _Subscription(BaseModel):
+    id: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
     identity: _Identity | None = None
 
 
-class _Evaluation(BaseModel, extra="forbid"):
+class _Evaluation(BaseModel):
     event: EventOccurrence
-    subscriptions: list[_Subscription] = Field(min_length=1)
+    subscriptions: list[_Subscription]
 
 
-class _Batch(BaseModel, extra="forbid"):
-    evaluations: list[_Evaluation] = Field(min_length=1)
+class _Batch(BaseModel):
+    evaluations: list[_Evaluation]
 
 
-class _Deliver(TypedDict):
+class _Deliver(BaseModel):
     id: str
-    status: Literal["deliver"]
-    data: dict[str, JsonValue]
+    status: Literal["deliver"] = "deliver"
+    data: dict[str, Any]
 
 
-class _Skip(TypedDict):
+class _Skip(BaseModel):
     id: str
-    status: Literal["skip"]
+    status: Literal["skip"] = "skip"
 
 
-class _Error(TypedDict):
+class _Error(BaseModel):
     id: str
-    status: Literal["error"]
-    code: Literal[
-        "unknown_event", "invalid_arguments", "forbidden", "evaluation_failed"
-    ]
+    status: Literal["error"] = "error"
+    error: ErrorData
 
 
-def _failure(event: EventOccurrence, sub: _Subscription, error: Exception) -> _Error:
-    # Exception messages and validation errors can contain private payload data.
-    logger.warning("Evaluation of %r failed (%s)", event.name, type(error).__name__)
-    return {"id": sub.id, "status": "error", "code": "evaluation_failed"}
+class _Results(BaseModel):
+    results: list[_Deliver | _Skip | _Error]
 
 
 def _evaluate(
     events: EventsExtension, event: EventOccurrence, sub: _Subscription
 ) -> _Deliver | _Skip | _Error:
     try:
-        view = events.evaluate(event, arguments=sub.arguments, identity=sub.identity)
+        view = events.evaluate(event, sub.arguments, sub.identity)
     except MCPError as error:
-        if error.code == NOT_FOUND:
-            return {"id": sub.id, "status": "error", "code": "unknown_event"}
-        if error.code == INVALID_PARAMS:
-            return {"id": sub.id, "status": "error", "code": "invalid_arguments"}
-        if error.code == FORBIDDEN:
-            return {"id": sub.id, "status": "error", "code": "forbidden"}
-        return _failure(event, sub, error)
-    except Exception as error:
-        # Each subscriber runs user code independently, including its failure path.
-        return _failure(event, sub, error)
+        return _Error(id=sub.id, error=error.error)
+    except Exception:
+        logger.exception("Evaluating %r for a subscription failed", event.name)
+        failure = ErrorData(code=INTERNAL_ERROR, message="Evaluation failed")
+        return _Error(id=sub.id, error=failure)
     if view is None:
-        return {"id": sub.id, "status": "skip"}
-    return {"id": sub.id, "status": "deliver", "data": view.data}
+        return _Skip(id=sub.id)
+    return _Deliver(id=sub.id, data=view.data)
 
 
-def _evaluate_batch(events: EventsExtension, batch: _Batch) -> Response:
-    pairs = [
-        (item.event, sub) for item in batch.evaluations for sub in item.subscriptions
-    ]
-    if len(pairs) > _MAX_EVALUATIONS:
-        return Response(status_code=413)
-    if len({sub.id for _, sub in pairs}) != len(pairs):
-        return Response(status_code=400)
-
-    results: list[_Deliver | _Skip | _Error] = []
-    data_bytes = 0
-    for event, sub in pairs:
-        result = _evaluate(events, event, sub)
-        if result["status"] == "deliver":
-            # Stop before accumulating a large copy of the payload for every match.
-            try:
-                data_bytes += len(JSONResponse(result["data"]).body)
-            except (ValueError, TypeError, RecursionError) as error:
-                result = _failure(event, sub, error)
-            if data_bytes > _MAX_BYTES:
-                return Response(status_code=413)
-        results.append(result)
-
-    response = JSONResponse({"results": results})
-    if len(response.body) > _MAX_BYTES:
-        return Response(status_code=413)
-    return response
-
-
-def evaluator_routes(events: EventsExtension) -> list[Route]:
-    """Install the evaluator only on explicit opt-in with a dedicated signing key."""
-    settings = _EvaluatorSettings()
-    if not settings.enabled:
-        return []
-    if settings.secret is None:
-        raise ValueError("Set FASTMCP_EVENTS_EVALUATOR_SECRET to enable evaluation")
-    secret = settings.secret.get_secret_value()
+def evaluator_route(events: EventsExtension, secret: str) -> Route:
     secret_bytes(secret)
+
+    def evaluate_batch(batch: _Batch) -> str:
+        results = [
+            _evaluate(events, item.event, sub)
+            for item in batch.evaluations
+            for sub in item.subscriptions
+        ]
+        return _Results(results=results).model_dump_json()
 
     async def evaluate(request: Request) -> Response:
         body = bytearray()
@@ -158,11 +109,17 @@ def evaluator_routes(events: EventsExtension) -> list[Route]:
             batch = _Batch.model_validate(payload)
         except WebhookVerificationError:
             return Response(status_code=401)
-        except (ValueError, RecursionError):
+        except ValueError:
             return Response(status_code=400)
+        if (
+            sum(len(item.subscriptions) for item in batch.evaluations)
+            > _MAX_EVALUATIONS
+        ):
+            return Response(status_code=413)
 
-        return await call_sync_fn_in_threadpool(_evaluate_batch, events, batch)
+        results = await call_sync_fn_in_threadpool(evaluate_batch, batch)
+        return Response(results, media_type="application/json")
 
-    return [
-        Route("/_events/evaluate", evaluate, methods=["POST"], include_in_schema=False)
-    ]
+    return Route(
+        "/_events/evaluate", evaluate, methods=["POST"], include_in_schema=False
+    )

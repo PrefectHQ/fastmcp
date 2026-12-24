@@ -169,25 +169,6 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
-    def evaluate(self, event: Event, arguments: dict[str, Any]) -> Event | None:
-        """Evaluate an occurrence supplied as serialized data by a caller."""
-        args = self.arguments(arguments)
-        if self._hook is not None:
-            return self.deliver(event, args, from_reader=False)
-
-        # A custom serializer can emit a different shape than the model accepts.
-        # Validate the wire representation without applying the serializer twice.
-        from jsonschema import Draft202012Validator
-        from referencing import Registry
-
-        validator = Draft202012Validator(
-            self.payload_schema,
-            registry=Registry(),
-            format_checker=Draft202012Validator.FORMAT_CHECKER,
-        )
-        validator.validate(event.data)
-        return event
-
     def deliver(
         self, event: Event, arguments: dict[str, Any], *, from_reader: bool
     ) -> Event | None:

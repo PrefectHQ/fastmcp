@@ -49,6 +49,15 @@ class Price(BaseModel):
         return dollars * 100
 
 
+class Label(BaseModel):
+    amount: int
+
+    # No return annotation, so the advertised schema still says integer.
+    @field_serializer("amount")
+    def dollars(self, amount):
+        return f"${amount}"
+
+
 class ConditionalSerializer(BaseModel):
     value: int
     as_object: bool = True
@@ -92,6 +101,7 @@ async def test_emit_rejects_non_object_data_before_changing_replay(payload: Base
         (ObjectPayload({"a": 1}), {"a": 1}),
         (ObjectSerializer(value=2), {"wrapped": 2}),
         (Price(amount=5), {"amount": 500}),
+        (Label(amount=5), {"amount": "$5"}),
     ],
 )
 async def test_emit_preserves_object_roots_and_serializers(
@@ -108,8 +118,7 @@ async def test_emit_preserves_object_roots_and_serializers(
 
     [event] = result.events
     assert event.data == expected
-    view = events.evaluate(event)
-    assert view is not None and view.data == expected
+    assert events.evaluate(event) == event
 
 
 async def test_failed_conditional_serialization_does_not_poison_later_events():
