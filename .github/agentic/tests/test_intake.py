@@ -398,9 +398,7 @@ def test_a_denounced_persons_issue_is_still_triaged_when_closing_it_is_off(monke
         "ignored_items",
         lambda numbers, *_: [{"issue_number": n, "author": "a"} for n in numbers],
     )
-    monkeypatch.setattr(
-        triage.Variable, "get", lambda *_, **__: {"github_writes": "dry_run"}
-    )
+    monkeypatch.setattr(triage.settings, "load", triage.settings.Settings)
     monkeypatch.setattr(triage, "retain_markdown", lambda *_: None)
 
     config = triage.Intake(issues=[7])

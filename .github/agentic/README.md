@@ -15,9 +15,8 @@ its conclusion before anything is posted. it labels, posts comment-only reviews,
 assigns authors whose fixes hold up. it never merges, and anything it isn't sure about
 waits for a maintainer.
 
-every run reads the Prefect variable `fastmcp_triage_config`, so a change there takes
-effect without a deploy. its `github_writes` key turns each kind of GitHub write on, off,
-or to a dry run.
+its [settings](docs/settings.md) take effect without a deploy, and `github_writes` turns
+each kind of GitHub write on, off, or to a dry run.
 
 ## develop
 
@@ -29,6 +28,7 @@ uv run pytest -q                 # test
 uv run ruff check . && uv run ruff format --check . && uv run ty check  # lint and type check
 uv run python -m flows.plans     # rebuild the generated plans after changing an agent's model or prompt
 uv run python -m flows.jobs      # rebuild docs/jobs.md after changing jobs.toml
+uv run python -m flows.settings  # rebuild docs/settings.md after changing a setting
 ```
 
 production installs the exact versions in `uv.lock`: the deploy writes them into every
@@ -41,6 +41,7 @@ to deploy the tip of `main`, or pass an older commit as `ref` to roll back.
 ## docs
 
 - [what runs](docs/jobs.md): every job, what starts it, what it may change and who acts next
+- [settings](docs/settings.md): every setting, its default and what it does
 - [maintenance and automation](https://gofastmcp.com/development/contributing#maintenance-and-automation):
   what a contributor sees of this
 

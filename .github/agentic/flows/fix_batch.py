@@ -17,11 +17,11 @@ from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
+from flows import settings
 from flows.backlog import MAINTAINERS, bundle, is_bot, security_related
 from flows.github import (
-    CONFIG_VARIABLE,
     REPOSITORY,
     GitHub,
     directly_addresses,
@@ -30,6 +30,7 @@ from flows.github import (
     referenced_issues,
 )
 from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
+from flows.settings import FixBatchConfig
 
 # The PR reviewer answers "is this change correct?" and finds nothing wrong with most
 # of what it reads. A maintainer saying yes to a batch needs three more things, and
@@ -82,14 +83,6 @@ STRIPPED = {
 }
 
 Read = Callable[[str], object]
-
-
-class FixBatchConfig(BaseModel):
-    """`fastmcp_triage_config.fix_batch`."""
-
-    model_config = ConfigDict(extra="ignore")
-    # PRs the maintainer already said no or not yet to, with why: never raised again.
-    parked: dict[int, str] = Field(default_factory=dict)
 
 
 # --- gather ----------------------------------------------------------------------
@@ -182,14 +175,6 @@ def not_ready(
     return None
 
 
-def settings_in(raw: dict) -> FixBatchConfig:
-    return FixBatchConfig.model_validate(raw.get("fix_batch") or {})
-
-
-def reviewer_in(raw: dict) -> str:
-    return raw["pr_review"]["app"]["slug"] + "[bot]"
-
-
 def why_not(
     read: Read,
     pages: Callable[[str], list[dict]],
@@ -259,14 +244,11 @@ def gather(limit: int, numbers: list[int]) -> dict:
     `numbers` judges just those PRs, again if need be, and keeps the earlier verdicts on
     the rest; the readiness checks still apply.
     """
-    from prefect.variables import Variable
-
     from flows import instructions
     from flows.runtime import secret_sync
 
-    raw = Variable.get(CONFIG_VARIABLE, default={})
-    raw = raw if isinstance(raw, dict) else {}
-    config, reviewer = settings_in(raw), reviewer_in(raw)
+    current = settings.load()
+    config, reviewer = current.fix_batch, current.reviewer
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read, pages = github.request, github.pages
     now = datetime.now(UTC)

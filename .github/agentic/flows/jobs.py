@@ -67,7 +67,7 @@ def page() -> str:
         "",
         "Every job triage has, what starts it, what it may change, and who acts next. The",
         "settings in backticks are keys of the `fastmcp_triage_config` variable on Prefect",
-        "Cloud unless the text says otherwise.",
+        "Cloud, all listed in [settings](settings.md), unless the text says otherwise.",
     ]
     for title, field in (
         ("on Prefect Cloud", "flow"),

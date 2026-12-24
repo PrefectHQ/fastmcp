@@ -33,9 +33,9 @@ from prefect.events.actions import RunDeployment
 from prefect.states import Crashed
 from prefect.variables import Variable
 
+from flows import settings
 from flows.digest import record_next_step
 from flows.github import (
-    CONFIG_VARIABLE,
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
     GitHub,
@@ -48,7 +48,7 @@ from flows.github import (
 )
 from flows.jobs import jobs
 from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
-from flows.pr_review import review_config, skip_reason
+from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
 # Health check: is every open item somewhere, and did every job run? No model runs.
@@ -240,6 +240,14 @@ def workflow_starts(
                 }
             )
     return problems
+
+
+def setting_problems(raw: object) -> list[Problem]:
+    """Mistakes in the settings, which would otherwise quietly run on the defaults."""
+    return [
+        {"key": f"setting:{path}", "what": f"The triage setting {path} {why}."}
+        for path, why in sorted(settings.problems(raw).items())
+    ]
 
 
 def from_outside(item: dict) -> bool:
@@ -595,11 +603,6 @@ def ready_at(
     return latest_ready
 
 
-def reviewer_login() -> str:
-    config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
-    return (config.app.slug if config else "fastmcp-triage-reviewer") + "[bot]"
-
-
 def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
     """The head the reviewer's latest review of this PR judged."""
     try:
@@ -634,7 +637,7 @@ def health_check() -> dict:
         f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
     )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
-    reviewer = reviewer_login()
+    reviewer = settings.load().reviewer
     previous = latest(HEALTH_KEY) or {}
     # When each unreviewed head was first seen, since a commit's own date says
     # nothing about when it was pushed. The first run after this was added seeds
@@ -654,6 +657,7 @@ def health_check() -> dict:
         return seen
 
     problems = [
+        *setting_problems(Variable.get(settings.VARIABLE, default={})),
         *scheduled_jobs(last_finished(), now),
         *bad_runs(recent_runs(now - RUN_WINDOW)),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
@@ -1284,7 +1288,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     with get_client(sync_client=True) as client:
         review_id = client.read_deployment_by_name(REVIEW_DEPLOYMENT).id
     running, tries = review_runs(review_id)
-    reviewer = reviewer_login()
+    reviewer = settings.load().reviewer
     reviews = plan_reviews(
         unreviewed(
             pulls,

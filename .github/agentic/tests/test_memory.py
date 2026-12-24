@@ -4,11 +4,9 @@ import pytest
 
 from flows import runtime
 from flows.memory import (
-    MemoryConfig,
     best_per_item,
     documents,
     join_windows,
-    memory_config,
     related,
     render,
     sync,
@@ -138,13 +136,6 @@ def test_related_ranks_kinds_separately_and_excludes_itself():
     assert "leads, not findings" in found["policy"]
 
 
-def test_config_defaults_to_off():
-    assert memory_config(None).mode == "off"
-    assert memory_config({"memory": {"mode": "on"}}).mode == "on"
-    assert memory_config({"memory": {"mode": "maybe"}}) == MemoryConfig()
-    assert memory_config({"memory": {"top_k": 50}}) == MemoryConfig()
-
-
 def test_sync_reads_comments_only_when_there_are_some():
     asked, written = [], []
     items = [issue(1), issue(2, comments=0), issue(3)]
@@ -160,7 +151,7 @@ def test_sync_reads_comments_only_when_there_are_some():
 def config(monkeypatch):
     def use(value):
         monkeypatch.setattr(
-            runtime.Variable, "get", staticmethod(lambda *a, **k: value)
+            runtime.settings, "load", lambda: runtime.settings.read(value)
         )
 
     return use

@@ -15,6 +15,7 @@ from flows.followup import (
     ready_at,
     report,
     scheduled_jobs,
+    setting_problems,
     stuck_handoffs,
     unapproved_ci,
     unreviewed_prs,
@@ -390,3 +391,10 @@ def test_unreviewed_prs_names_holds_and_missed_reviews():
         "pr-held:11",
     ]
     assert "its title says “DNM”" in found[1]["what"]
+
+
+def test_a_mistyped_setting_is_reported_by_name():
+    assert setting_problems({"memory": {"mode": "on"}}) == []
+    found = setting_problems({"burst": {"max_item": 3}, "sweep": {}})
+    assert [p["key"] for p in found] == ["setting:burst.max_item", "setting:sweep"]
+    assert found[1]["what"] == "The triage setting sweep isn't a setting."
