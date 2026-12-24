@@ -407,9 +407,9 @@ Only `deliver` supplies data. The worker retains the original event ID, timestam
 }
 ```
 
-An error affects only its own subscription. FastMCP passes through MCP errors such as `NotFound` (`-32023`), `Forbidden` (`-32024`) and `Unsupported` (`-32026`). Other exceptions and results that can't be encoded as JSON return an internal error (`-32603`). For those failures the evaluator logs only the event name and exception type.
+An exception during evaluation affects only its own subscription. FastMCP passes through MCP errors such as `NotFound` (`-32023`), `Forbidden` (`-32024`) and `Unsupported` (`-32026`). Other exceptions return an internal error (`-32603`) for that subscription. The evaluator logs only the event name and exception type for those failures.
 
-A malformed batch returns HTTP 400. A request over 1 MiB or 100 event/subscription pairs returns 413. The response repeats the payload for every match, so size batches for what your transport can return.
+A malformed batch returns HTTP 400. A request over 1 MiB or 100 event/subscription pairs returns 413. If FastMCP can't encode a result as JSON, the entire batch returns HTTP 500. The response repeats the payload for every match, so size batches for what your transport can return.
 
 ## Rejecting and ending subscriptions
 

@@ -373,7 +373,7 @@ async def test_batch_isolates_subscribers_and_errors(
 
 
 @pytest.mark.parametrize("failure", ["bad_error_data", "bad_error_text", "overflow"])
-async def test_invalid_output_only_fails_its_subscription(
+async def test_unencodable_output_fails_the_batch(
     failure: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     events = EventsExtension()
@@ -404,16 +404,9 @@ async def test_invalid_output_only_fails_its_subscription(
             {"id": "good", "arguments": {"mode": "pass"}},
         ),
     )
-    assert response.status_code == 200
+    assert response.status_code == 500
+    assert "private diagnostics" not in response.text
     assert "private diagnostics" not in caplog.text
-    assert response.json()["results"] == [
-        {
-            "id": "bad",
-            "status": "error",
-            "error": {"code": -32603, "message": "Evaluation failed", "data": None},
-        },
-        {"id": "good", "status": "deliver", "data": {"value": 2.0}},
-    ]
 
 
 async def test_one_subscription_can_replay_several_events(server: FastMCP) -> None:

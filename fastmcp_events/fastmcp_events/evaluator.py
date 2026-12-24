@@ -8,7 +8,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import INTERNAL_ERROR, ErrorData
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from fastmcp.server.auth import AccessToken
@@ -68,30 +68,27 @@ def _evaluate(
         view = events.evaluate(event, sub.arguments, sub.identity)
     except MCPError as error:
         return _Error(id=sub.id, error=error.error)
+    except Exception as exc:
+        # Both user exceptions and validation errors can include payload data.
+        logger.warning("Evaluation of %r failed (%s)", event.name, type(exc).__name__)
+        failure = ErrorData(code=INTERNAL_ERROR, message="Evaluation failed")
+        return _Error(id=sub.id, error=failure)
     if view is None:
         return _Skip(id=sub.id)
     return _Deliver(id=sub.id, data=view.data)
 
 
-def _encode_result(
-    events: EventsExtension, event: EventOccurrence, sub: _Subscription
-) -> str:
-    # Keep serialization failures local to the subscription that produced them.
-    try:
-        return _evaluate(events, event, sub).model_dump_json()
-    except Exception as exc:
-        # Both user exceptions and validation errors can include payload data.
-        logger.warning("Evaluation of %r failed (%s)", event.name, type(exc).__name__)
-        failure = ErrorData(code=INTERNAL_ERROR, message="Evaluation failed")
-        return _Error(id=sub.id, error=failure).model_dump_json()
-
-
 def evaluator_route(events: EventsExtension) -> Route:
     """The host must restrict this route to workers trusted to supply identities."""
 
-    def evaluate_all(pairs: list[tuple[EventOccurrence, _Subscription]]) -> str:
-        results = (_encode_result(events, event, sub) for event, sub in pairs)
-        return '{"results":[' + ",".join(results) + "]}"
+    def evaluate_all(
+        pairs: list[tuple[EventOccurrence, _Subscription]],
+    ) -> JSONResponse:
+        results = [
+            _evaluate(events, event, sub).model_dump(mode="json")
+            for event, sub in pairs
+        ]
+        return JSONResponse({"results": results})
 
     async def evaluate(request: Request) -> Response:
         body = bytearray()
@@ -112,8 +109,7 @@ def evaluator_route(events: EventsExtension) -> Route:
         if len(pairs) > _MAX_EVALUATIONS:
             return Response(status_code=413)
 
-        results = await call_sync_fn_in_threadpool(evaluate_all, pairs)
-        return Response(results, media_type="application/json")
+        return await call_sync_fn_in_threadpool(evaluate_all, pairs)
 
     return Route(
         "/_events/evaluate", evaluate, methods=["POST"], include_in_schema=False
