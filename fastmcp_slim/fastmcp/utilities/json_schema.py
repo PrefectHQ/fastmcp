@@ -560,12 +560,15 @@ def _combine_ref_target_and_siblings(
 ) -> dict[str, Any]:
     """Combine a resolved `$ref` target with its sibling keywords.
 
-    Pure annotation siblings (such as `description` or `default`) do not affect
-    validation and can be merged directly onto an object schema. Any assertion
-    or applicator sibling — or a boolean ref target — is combined conjunctively
-    via `allOf` so referenced assertions and keyword scopes are preserved.
+    Non-assertion siblings (such as `description`, `default`, `$schema`,
+    `definitions`, or `x-*` extensions) do not affect validation and can be
+    merged directly onto an object schema. Any assertion or applicator sibling
+    — or a boolean ref target — is combined conjunctively via `allOf` so
+    referenced assertions and keyword scopes are preserved.
     """
-    if isinstance(target, dict) and siblings.keys() <= _ANNOTATION_KEYS:
+    if isinstance(target, dict) and all(
+        _is_non_assertion_sibling_key(key) for key in siblings
+    ):
         return {**target, **siblings}
     if not isinstance(target, dict | bool):
         raise _CannotInline(f"Cannot merge siblings into non-schema ref target: {ref}")
@@ -819,9 +822,23 @@ _METADATA_KEYS = frozenset(
     }
 )
 
-# Pure JSON Schema / OpenAPI annotation keywords that never affect validation
-# and can safely merge directly onto an inlined object `$ref` target.
-_ANNOTATION_KEYS = _METADATA_KEYS | {"default", "examples", "example", "$comment"}
+# Non-assertion sibling keywords (JSON Schema / OpenAPI annotations, `$schema`,
+# and Draft-07 `definitions`) that never affect validation and can merge flat
+# onto an inlined object `$ref` target.
+_NON_ASSERTION_SIBLING_KEYS = _METADATA_KEYS | {
+    "default",
+    "examples",
+    "example",
+    "$comment",
+    "$schema",
+    "definitions",
+}
+
+
+def _is_non_assertion_sibling_key(key: str) -> bool:
+    """Return whether *key* is a non-assertion sibling safe to merge flat."""
+    return key in _NON_ASSERTION_SIBLING_KEYS or key.startswith("x-")
+
 
 # Keywords whose values are literal user data, not sub-schemas. Skipping
 # recursion here prevents `default: {"title": "X"}` from losing the "title"

@@ -851,6 +851,85 @@ class TestDereferenceRefs:
         ]:
             assert deref.is_valid(sample) == orig.is_valid(sample)
 
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            pytest.param(
+                {
+                    "$ref": "#/definitions/Args",
+                    "definitions": {
+                        "Args": {
+                            "type": "object",
+                            "properties": {"x": {"type": "string"}},
+                            "required": ["x"],
+                        }
+                    },
+                },
+                id="definitions",
+            ),
+            pytest.param(
+                {
+                    "$schema": "http://json-schema.org/draft-07/schema#",
+                    "$ref": "#/$defs/Args",
+                    "$defs": {
+                        "Args": {
+                            "type": "object",
+                            "properties": {"x": {"type": "string"}},
+                            "required": ["x"],
+                        }
+                    },
+                },
+                id="dollar-schema",
+            ),
+        ],
+    )
+    def test_root_ref_with_schema_or_definitions_merges_flat(
+        self, schema: dict[str, Any]
+    ):
+        """Root $ref alongside $schema or definitions keeps top-level properties and required."""
+        result = dereference_refs(schema)
+
+        assert result["type"] == "object"
+        assert result["properties"] == {"x": {"type": "string"}}
+        assert result["required"] == ["x"]
+        assert "allOf" not in result
+
+    def test_vendor_extension_sibling_merges_flat(self):
+        """OpenAPI x-* vendor extensions alongside $ref merge flat without wrapping in allOf."""
+        args = {
+            "type": "object",
+            "properties": {"x": {"type": "string"}},
+            "required": ["x"],
+        }
+        schema = {
+            "$defs": {"Args": args},
+            "type": "object",
+            "properties": {
+                "a": {"$ref": "#/$defs/Args", "x-ui": "map"},
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["a"] == {**args, "x-ui": "map"}
+
+    def test_vendor_extension_with_conflicting_assertion_preserves_conjunction(self):
+        """An x-* extension alongside a real assertion sibling still preserves conjunctive semantics."""
+        schema = {
+            "$defs": {"AtLeastTen": {"type": "integer", "minimum": 10}},
+            "type": "object",
+            "properties": {
+                "n": {"$ref": "#/$defs/AtLeastTen", "x-ui": "slider", "minimum": 0},
+            },
+        }
+        result = dereference_refs(schema)
+
+        assert "$defs" not in result
+        assert result["properties"]["n"]["x-ui"] == "slider"
+        validator = Draft202012Validator(result)
+        assert not validator.is_valid({"n": 0})
+        assert validator.is_valid({"n": 10})
+
 
 class TestCompressSchema:
     """Tests for the compress_schema function."""

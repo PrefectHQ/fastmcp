@@ -219,3 +219,32 @@ class TestDereferenceRefsMiddleware:
         validator = Draft202012Validator(advertised)
         assert not validator.is_valid({"item": {"k": 0}})
         assert validator.is_valid({"item": {"k": 10}})
+
+    async def test_list_tools_keeps_top_level_properties_for_draft07_root_ref(self):
+        """Default list_tools keeps top-level properties for root $ref with $schema and definitions."""
+
+        class SchemaTool(Tool):
+            async def run(self, arguments):
+                return "ok"
+
+        args = {
+            "type": "object",
+            "properties": {"x": {"type": "string"}},
+            "required": ["x"],
+        }
+        schema = {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "$ref": "#/definitions/Args",
+            "definitions": {"Args": args},
+        }
+        mcp = FastMCP("test")
+        mcp.add_tool(SchemaTool(name="draft07", parameters=schema))
+
+        async with Client(mcp) as client:
+            tools = await client.list_tools()
+
+        advertised = tools[0].input_schema
+        assert advertised["type"] == "object"
+        assert advertised["properties"] == args["properties"]
+        assert advertised["required"] == ["x"]
+        assert "allOf" not in advertised
