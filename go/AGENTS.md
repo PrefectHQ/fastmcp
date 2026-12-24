@@ -54,7 +54,8 @@ nested modules in parallel.
   requirement.
 - `conformance/` and `interop/` hold the conformance suite's expected
   failures and the Python skills interop tests; CONTRIBUTING.md explains
-  how to run them.
+  how to run them. `conformance/agent` is the program that the
+  cross-language suite in the repository's `conformance/` runs.
 - `auth`, `auth/ssrf`, `tasks`, `events`, `store/file`, and
   `store/encrypted` are packages of the root module, and `oauth`,
   `oauth/providers`, `otel`, `openapi`, and `store/redis` are packages of
