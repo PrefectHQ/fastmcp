@@ -21,23 +21,19 @@ import secrets
 import socket
 import ssl
 import time
-from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 import anyio
 import httpx2
-from mcp.server.auth.middleware.auth_context import auth_context_var
-from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
 from pydantic import BaseModel
 
 from fastmcp.server.auth import AccessToken
-from fastmcp.server.dependencies import fastmcp_request_ctx, get_access_token
-from fastmcp.server.http import _current_http_request
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.utilities.logging import get_logger
 from fastmcp_events._constants import (
     CALLBACK_ENDPOINT_ERROR,
@@ -46,6 +42,7 @@ from fastmcp_events._constants import (
     RESOURCE_EXHAUSTED,
     UNSUPPORTED,
 )
+from fastmcp_events._subscriber import as_subscriber
 from fastmcp_events.extension import EventPoll
 from fastmcp_events.models import (
     DeliveryStatus,
@@ -144,26 +141,6 @@ def _client_index(principal: str) -> str:
 def _control_id(kind: str, sub: _Subscription, at: str | None) -> str:
     """A control envelope's webhook-id: the same for every resend at one position."""
     return f"msg_{kind}_" + _digest(sub.id, at or "")[:24]
-
-
-@contextmanager
-def _as_subscriber(sub: _Subscription) -> Generator[None]:
-    """Run a reader as the subscriber: `get_access_token()` returns its identity.
-
-    The token string is empty, since bearer tokens are not kept at rest. Any
-    request this runs inside is hidden, so its caller's identity never stands
-    in for the subscriber's.
-    """
-    token = AccessToken.model_validate({**sub.identity, "token": ""})
-    user = auth_context_var.set(AuthenticatedUser(token))
-    request = _current_http_request.set(None)
-    context = fastmcp_request_ctx.set(None)
-    try:
-        yield
-    finally:
-        fastmcp_request_ctx.reset(context)
-        _current_http_request.reset(request)
-        auth_context_var.reset(user)
 
 
 class WebhookDelivery:
@@ -861,7 +838,8 @@ class WebhookDelivery:
                     return
                 sub = current
             try:
-                with _as_subscriber(sub):
+                identity = AccessToken.model_validate({**sub.identity, "token": ""})
+                with as_subscriber(identity):
                     batch = await registration.poll(
                         EventPoll(
                             arguments=sub.arguments,
