@@ -627,6 +627,10 @@ Extending the lifetime only works when the upstream provider issues a refresh to
 
 The proxy issues its own refresh tokens that map to upstream refresh tokens. When a client uses a FastMCP refresh token, the proxy refreshes the upstream token and issues a new FastMCP access token.
 
+The proxy prepares the new tokens before consuming the authorization code or refresh token. If a storage write fails during preparation, the client can retry while the original credential is valid. When proxy replicas share a store, the store must delete credentials atomically so only one exchange can succeed.
+
+A client may still need to sign in again if storage cannot confirm whether it consumed the credential, if persisting the refresh rotation fails after consumption, or if the upstream provider rotated its refresh token and the proxy could not save it.
+
 ### PKCE Forwarding
 
 The OAuth proxy automatically handles PKCE (Proof Key for Code Exchange) when working with providers that support or require it. The proxy generates its own PKCE parameters to send upstream while separately validating the client's PKCE, ensuring end-to-end security at both layers.

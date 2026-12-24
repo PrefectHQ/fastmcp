@@ -1454,6 +1454,31 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             ttl=self._client_registration_ttl_seconds,
         )
 
+    async def _discard_unissued_tokens(
+        self,
+        *,
+        access_jti: str,
+        refresh_jti: str | None,
+        refresh_token: str | None,
+        new_grant_id: str | None = None,
+    ) -> None:
+        """Clean up this attempt's unpublished tokens without touching the input grant."""
+        jtis = [access_jti, refresh_jti] if refresh_jti else [access_jti]
+        deletes = [self._jti_mapping_store.delete_many(keys=jtis)]
+        if refresh_token is not None:
+            deletes.append(
+                self._refresh_token_store.delete(key=_hash_token(refresh_token))
+            )
+        if new_grant_id is not None:
+            deletes.append(self._upstream_token_store.delete(key=new_grant_id))
+        # A store outage can also prevent cleanup. These records have TTLs,
+        # and the corresponding signed tokens have never left this request.
+        results = await asyncio.gather(*deletes, return_exceptions=True)
+        if any(isinstance(result, BaseException) for result in results):
+            logger.warning(
+                "Could not discard all unpublished OAuth proxy token records"
+            )
+
     @override
     async def exchange_authorization_code(
         self,
@@ -1504,12 +1529,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # implementation is identity; AzureProvider overrides this to strip the
         # identifier_uri prefix Azure echoes back on custom API scopes.
         granted_scopes = self._translate_scopes_from_idp(granted_scopes)
-
-        # Consume the code before issuing anything. delete() reports whether
-        # this call removed the key, so of two concurrent redemptions only one
-        # wins, including across replicas sharing a store.
-        if not await self._code_store.delete(key=authorization_code.code):
-            raise TokenError("invalid_grant", "Authorization code already used")
 
         # Generate IDs for token storage
         upstream_token_id = secrets.token_urlsafe(32)
@@ -1598,15 +1617,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             created_at=time.time(),
             raw_token_data=idp_tokens,
         )
-        await self._upstream_token_store.put(
-            key=upstream_token_id,
-            value=upstream_token_set,
-            ttl=max(
-                refresh_expires_in or 0, expires_in, fastmcp_access_expires_in, 1
-            ),  # Keep until longest-lived token expires (min 1s for safety)
-        )
-        logger.debug("Stored encrypted upstream tokens (jti=%s)", access_jti[:8])
-
         # Extract upstream claims to embed in FastMCP JWT (if subclass implements)
         upstream_claims = await self._extract_upstream_claims(idp_tokens)
 
@@ -1634,39 +1644,69 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 grant_id=upstream_token_id,
             )
 
-        # Store JTI mappings
-        await self._jti_mapping_store.put(
-            key=access_jti,
-            value=JTIMapping(
-                jti=access_jti,
-                upstream_token_id=upstream_token_id,
-                created_at=time.time(),
-            ),
-            ttl=fastmcp_access_expires_in,  # Auto-expire with FastMCP access token
+        tokens = OAuthToken(
+            access_token=fastmcp_access_token,
+            token_type="Bearer",
+            expires_in=fastmcp_access_expires_in,
+            refresh_token=fastmcp_refresh_token,
+            scope=" ".join(granted_scopes),
         )
-        if refresh_jti:
+
+        try:
+            await self._upstream_token_store.put(
+                key=upstream_token_id,
+                value=upstream_token_set,
+                ttl=max(
+                    refresh_expires_in or 0, expires_in, fastmcp_access_expires_in, 1
+                ),
+            )
             await self._jti_mapping_store.put(
-                key=refresh_jti,
+                key=access_jti,
                 value=JTIMapping(
-                    jti=refresh_jti,
+                    jti=access_jti,
                     upstream_token_id=upstream_token_id,
                     created_at=time.time(),
                 ),
-                ttl=refresh_expires_in or self._fallback_refresh_token_expiry_seconds,
+                ttl=fastmcp_access_expires_in,
             )
+            if refresh_jti:
+                await self._jti_mapping_store.put(
+                    key=refresh_jti,
+                    value=JTIMapping(
+                        jti=refresh_jti,
+                        upstream_token_id=upstream_token_id,
+                        created_at=time.time(),
+                    ),
+                    ttl=refresh_expires_in
+                    or self._fallback_refresh_token_expiry_seconds,
+                )
+            if fastmcp_refresh_token and refresh_expires_in:
+                await self._refresh_token_store.put(
+                    key=_hash_token(fastmcp_refresh_token),
+                    value=RefreshTokenMetadata(
+                        client_id=client.client_id,
+                        scopes=granted_scopes,
+                        expires_at=int(time.time()) + refresh_expires_in,
+                        created_at=time.time(),
+                    ),
+                    ttl=refresh_expires_in,
+                )
+            await self._renew_client_registration(client)
 
-        # Store refresh token metadata (keyed by hash for security)
-        if fastmcp_refresh_token and refresh_expires_in:
-            await self._refresh_token_store.put(
-                key=_hash_token(fastmcp_refresh_token),
-                value=RefreshTokenMetadata(
-                    client_id=client.client_id,
-                    scopes=granted_scopes,
-                    expires_at=int(time.time()) + refresh_expires_in,
-                    created_at=time.time(),
-                ),
-                ttl=refresh_expires_in,
+            # Publish the tokens only for the request that atomically consumes
+            # the code, after the writes that can be retried have finished.
+            if code_model.expires_at < time.time():
+                raise TokenError("invalid_grant", "Authorization code expired")
+            if not await self._code_store.delete(key=authorization_code.code):
+                raise TokenError("invalid_grant", "Authorization code already used")
+        except Exception:
+            await self._discard_unissued_tokens(
+                access_jti=access_jti,
+                refresh_jti=refresh_jti,
+                refresh_token=fastmcp_refresh_token,
+                new_grant_id=upstream_token_id,
             )
+            raise
 
         logger.debug(
             "Issued FastMCP tokens for client=%s (access_jti=%s, refresh_jti=%s)",
@@ -1675,16 +1715,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             refresh_jti[:8] if refresh_jti else "none",
         )
 
-        await self._renew_client_registration(client)
-
-        # Return FastMCP-issued tokens (NOT upstream tokens!)
-        return OAuthToken(
-            access_token=fastmcp_access_token,
-            token_type="Bearer",
-            expires_in=fastmcp_access_expires_in,
-            refresh_token=fastmcp_refresh_token,
-            scope=" ".join(granted_scopes),
-        )
+        return tokens
 
     # -------------------------------------------------------------------------
     # Identity Assertion Flow (SEP-990 ID-JAG)
@@ -2155,8 +2186,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         2. Look up upstream token via JTI mapping
         3. Refresh upstream token with upstream provider
         4. Update stored upstream token
-        5. Issue new FastMCP access token
-        6. Keep same FastMCP refresh token (unless upstream rotates)
+        5. Rotate the FastMCP refresh token and issue a new access token
         """
         self._maybe_cull_expired_state()
         # Verify FastMCP refresh token
@@ -2329,16 +2359,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         if not grant_alive:
             raise TokenError("invalid_grant", "Grant was revoked")
 
-        # Consume the FastMCP refresh token before issuing successors.
-        # delete() reports whether this call removed the key, so of two
-        # concurrent refreshes only one wins, including across replicas sharing
-        # a store. Claiming this late means a failed upstream refresh or claims
-        # extraction leaves the token usable for a retry.
-        if not await self._refresh_token_store.delete(
-            key=_hash_token(refresh_token.token)
-        ):
-            raise TokenError("invalid_grant", "Refresh token already used")
-
         # Issue new minimal FastMCP access token (just a reference via JTI)
         if client.client_id is None:
             raise TokenError("invalid_client", "Client ID is required")
@@ -2349,17 +2369,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             jti=new_access_jti,
             expires_in=fastmcp_access_expires_in,
             upstream_claims=upstream_claims,
-        )
-
-        # Store new access token JTI mapping
-        await self._jti_mapping_store.put(
-            key=new_access_jti,
-            value=JTIMapping(
-                jti=new_access_jti,
-                upstream_token_id=upstream_token_set.upstream_token_id,
-                created_at=time.time(),
-            ),
-            ttl=fastmcp_access_expires_in,  # Auto-expire with FastMCP access token
         )
 
         # Issue NEW minimal FastMCP refresh token (rotation for security).
@@ -2377,45 +2386,97 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             grant_id=upstream_token_set.upstream_token_id,
         )
 
-        # Store new refresh token JTI mapping with aligned expiry
-        # (reuse refresh_ttl calculated above for upstream token store)
-        await self._jti_mapping_store.put(
-            key=new_refresh_jti,
-            value=JTIMapping(
-                jti=new_refresh_jti,
-                upstream_token_id=upstream_token_set.upstream_token_id,
-                created_at=time.time(),
-            ),
-            ttl=refresh_ttl,  # Align with upstream refresh token expiry
+        tokens = OAuthToken(
+            access_token=new_fastmcp_access,
+            token_type="Bearer",
+            expires_in=fastmcp_access_expires_in,
+            refresh_token=new_fastmcp_refresh,
+            scope=" ".join(refreshed_scopes),
         )
 
-        # Invalidate old refresh token (refresh token rotation - enforces one-time use)
-        await self._jti_mapping_store.delete(key=refresh_jti)
-        # Remember it was rotated so a later replay ends the grant.
-        await self._rotated_refresh_store.put(
-            key=_hash_token(refresh_token.token),
-            value=RotatedRefreshToken(
+        old_refresh_hash = _hash_token(refresh_token.token)
+        grant_id = upstream_token_set.upstream_token_id
+        try:
+            await self._jti_mapping_store.put(
+                key=new_access_jti,
+                value=JTIMapping(
+                    jti=new_access_jti,
+                    upstream_token_id=grant_id,
+                    created_at=time.time(),
+                ),
+                ttl=fastmcp_access_expires_in,
+            )
+            await self._jti_mapping_store.put(
+                key=new_refresh_jti,
+                value=JTIMapping(
+                    jti=new_refresh_jti,
+                    upstream_token_id=grant_id,
+                    created_at=time.time(),
+                ),
+                ttl=refresh_ttl,
+            )
+            await self._renew_client_registration(client)
+
+            if await self._ended_grant_store.get(key=grant_id):
+                raise TokenError("invalid_grant", "Grant was revoked")
+            now = time.time()
+            jwt_expires_at = refresh_payload.get("exp")
+            if (jwt_expires_at is not None and jwt_expires_at < now) or (
+                refresh_token.expires_at is not None and refresh_token.expires_at < now
+            ):
+                raise TokenError("invalid_grant", "Refresh token expired")
+            # Only the request that atomically removes the old metadata can
+            # publish successors. A failed staging write leaves it untouched.
+            if not await self._refresh_token_store.delete(key=old_refresh_hash):
+                raise TokenError("invalid_grant", "Refresh token already used")
+
+            # Only the winner writes the replay marker. Install the new refresh
+            # metadata after the delete so a bounded store can reuse the space.
+            # Both writes are idempotent, so retry them once without restoring
+            # the original if a store error leaves the result uncertain.
+            rotated_at = time.time()
+            rotation = RotatedRefreshToken(
                 client_id=client.client_id,
-                upstream_token_id=upstream_token_set.upstream_token_id,
-                rotated_at=time.time(),
-            ),
-            ttl=refresh_ttl,
-        )
-        logger.debug(
-            "Rotated refresh token (old JTI invalidated - one-time use enforced)"
-        )
-
-        # Store new refresh token metadata (keyed by hash)
-        await self._refresh_token_store.put(
-            key=_hash_token(new_fastmcp_refresh),
-            value=RefreshTokenMetadata(
+                upstream_token_id=grant_id,
+                rotated_at=rotated_at,
+            )
+            new_refresh_hash = _hash_token(new_fastmcp_refresh)
+            metadata = RefreshTokenMetadata(
                 client_id=client.client_id,
                 scopes=refreshed_scopes,
-                expires_at=int(time.time()) + refresh_ttl,
-                created_at=time.time(),
-            ),
-            ttl=refresh_ttl,
-        )
+                expires_at=int(rotated_at) + refresh_ttl,
+                created_at=rotated_at,
+            )
+            try:
+                await self._rotated_refresh_store.put(
+                    key=old_refresh_hash, value=rotation, ttl=refresh_ttl
+                )
+            except Exception:
+                await self._rotated_refresh_store.put(
+                    key=old_refresh_hash, value=rotation, ttl=refresh_ttl
+                )
+            try:
+                await self._refresh_token_store.put(
+                    key=new_refresh_hash, value=metadata, ttl=refresh_ttl
+                )
+            except Exception:
+                await self._refresh_token_store.put(
+                    key=new_refresh_hash, value=metadata, ttl=refresh_ttl
+                )
+        except Exception:
+            await self._discard_unissued_tokens(
+                access_jti=new_access_jti,
+                refresh_jti=new_refresh_jti,
+                refresh_token=new_fastmcp_refresh,
+            )
+            raise
+
+        # The old JTI is only a pointer. Its metadata is already gone and the
+        # replay marker is durable, so failure to clean it up can wait for TTL.
+        try:
+            await self._jti_mapping_store.delete(key=refresh_jti)
+        except Exception:
+            logger.warning("Could not discard the rotated refresh token's JTI mapping")
 
         logger.info(
             "Issued new FastMCP tokens (rotated refresh) for client=%s (access_jti=%s, refresh_jti=%s)",
@@ -2424,16 +2485,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             new_refresh_jti[:8],
         )
 
-        await self._renew_client_registration(client)
-
-        # Return new FastMCP tokens (both access AND refresh are new)
-        return OAuthToken(
-            access_token=new_fastmcp_access,
-            token_type="Bearer",
-            expires_in=fastmcp_access_expires_in,
-            refresh_token=new_fastmcp_refresh,  # NEW refresh token (rotated)
-            scope=" ".join(refreshed_scopes),
-        )
+        return tokens
 
     # -------------------------------------------------------------------------
     # Token Validation
