@@ -208,8 +208,6 @@ def test_assess_plan_gets_memory_tools_only_when_a_server_is_configured(tmp_path
     assert server["tools"] == ["search", "read"]
     assert "triage_memory search" in plans["assess"]["nodes"]["assess"]["objective"]
     assert "mcp" not in plans["reproduce"]["nodes"]["reproduce"]
-    haiku = build_plans(tmp_path, "haiku")["assess"]["nodes"]["assess"]
-    assert haiku["mcp"] == plans["assess"]["nodes"]["assess"]["mcp"]
 
 
 def test_memory_server_search_and_read(monkeypatch):
@@ -336,27 +334,22 @@ def test_read_uses_the_index_when_github_is_rate_limited(monkeypatch, status):
     assert len(rows) > 10
 
 
-def test_committed_plans_match_the_generator():
+def test_the_committed_review_plan_matches_the_generator():
     import json
     from pathlib import Path
 
-    from flows.plans import CODE_PLAN_ROLES, TRIAGE_PLAN_ROLES, build_plans
+    from flows.plans import build_plans
 
     directory = Path(__file__).resolve().parents[1] / "workflows"
-    for role, plan in build_plans(directory).items():
-        if role in CODE_PLAN_ROLES | TRIAGE_PLAN_ROLES:
-            assert not (directory / f"fastmcp-stack-{role}.plan.json").exists()
-            continue
-        committed = directory / f"fastmcp-stack-{role}.plan.json"
-        assert json.loads(committed.read_text()) == plan, role
+    (committed,) = directory.glob("*.plan.json")
+    assert json.loads(committed.read_text()) == build_plans(directory)["pr_review"]
 
 
 def test_triage_reviewer_checks_outcomes_against_memory():
     import json
     from pathlib import Path
 
-    directory = Path(__file__).resolve().parents[1] / "workflows"
-    plan = json.loads((directory / "fastmcp-stack-triage_review.plan.json").read_text())
-    (node,) = plan["nodes"].values()
+    path = Path(__file__).resolve().parents[1] / "code-plans/item.json"
+    node = json.loads(path.read_text())["plan"]["nodes"]["review"]
     assert node["mcp"]["mcpServers"]["triage_memory"]["tools"] == ["search", "read"]
     assert "maintainer decision it contradicts" in node["objective"]

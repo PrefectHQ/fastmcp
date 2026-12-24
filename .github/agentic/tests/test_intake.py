@@ -332,7 +332,7 @@ def intake_run(monkeypatch, *, version, pinned):
     )
     triage.triage_intake.fn(
         triage.Intake(queue="events", issues=[7662]),
-        Runtime(plans={}, source_sha=pinned),
+        Runtime(source_sha=pinned),
         uuid4(),
     )
     return used[0].source_sha

@@ -3,12 +3,10 @@ from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.request import urlopen
-from uuid import uuid4
 
 import pytest
 from prefect import flow
 from prefect.client.orchestration import get_client
-from prefect.client.schemas.actions import WorkPoolCreate
 from prefect.client.schemas.filters import FlowRunFilter
 from prefect.states import Completed, Failed, Running
 from prefect.testing.utilities import prefect_test_harness
@@ -26,7 +24,7 @@ from flows.github import (
     route_intake,
     settle,
 )
-from flows.runtime import AgentPlan, Runtime
+from flows.runtime import Runtime
 from flows.triage import (
     admit,
     attention,
@@ -231,7 +229,7 @@ def test_late_human_reply_invalidates_mre_and_prevents_acknowledgement(
 
 
 @flow
-def controller_stub(batch: dict, runtime: dict):
+def intake_stub(batch: dict, runtime: dict):
     return {}
 
 
@@ -289,7 +287,7 @@ class ItemRuns:
             key = body["idempotency_key"]
             if key not in self.runs:
                 self.started += 1
-                run = self.client.create_flow_run(controller_stub, state=Running())
+                run = self.client.create_flow_run(intake_stub, state=Running())
                 self.runs[key] = str(run.id)
             return {"id": self.runs[key]}
         run_id = path.split("/")[2]
@@ -319,14 +317,10 @@ def test_queue_recovers_and_commits_only_finished_item_outcomes(
     with prefect_test_harness(), get_client(sync_client=True) as client:
         items = ItemRuns(client, monkeypatch)
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("triage_review",)
-            },
             source_sha="b" * 40,
         )
-        owner = client.create_flow_run(controller_stub, state=Running()).id
-        plan = admit(config, runtime, uuid4(), owner, read)
+        owner = client.create_flow_run(intake_stub, state=Running()).id
+        plan = admit(config, runtime, owner, read)
         assert len(plan["pending"]) == 3
         assert len(plan["batch"]["groups"][0]["items"]) == 2
         # What each admitted issue looked like, for the follow-through pass.
@@ -340,12 +334,12 @@ def test_queue_recovers_and_commits_only_finished_item_outcomes(
         assert set(runs) == {"1", "2"}
         # A retried intake finds the same runs instead of starting new ones.
         assert dispatch.fn(plan) == runs and items.started == 2
-        replacement = client.create_flow_run(controller_stub, state=Running()).id
+        replacement = client.create_flow_run(intake_stub, state=Running()).id
         with pytest.raises(ValueError, match="still owns"):
-            admit(config, runtime, uuid4(), replacement, read)
+            admit(config, runtime, replacement, read)
         client.set_flow_run_state(owner, Failed(), force=True)
         before = len(requests)
-        recovered = admit(config, runtime, uuid4(), replacement, read)
+        recovered = admit(config, runtime, replacement, read)
         assert recovered == plan and len(requests) == before
         assert dispatch.fn(recovered) == runs
         original = {
@@ -412,24 +406,18 @@ def test_event_queue_adds_new_issues_to_retained_pending(github_server):
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     config = Intake(issues=[2], queue="events")
     with prefect_test_harness(), get_client(sync_client=True) as client:
-        client.create_work_pool(WorkPoolCreate(name="managed", type="process"))
-        flow_id = client.create_flow(controller_stub)
-        deployment = client.create_deployment(
-            flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
-        )
         runtime = Runtime(
-            plans={},
             source_sha="b" * 40,
         )
-        previous = client.create_flow_run(controller_stub, state=Completed()).id
+        previous = client.create_flow_run(intake_stub, state=Completed()).id
         retained = inventory(read, Intake(issues=[1]), 1)["pending"]
         retain(
             previous,
             config.scope() + "-committed",
             {"phase": "committed", "pending": retained, "next_page": 1},
         )
-        owner = client.create_flow_run(controller_stub, state=Running()).id
-        plan = admit(config, runtime, deployment, owner, read)
+        owner = client.create_flow_run(intake_stub, state=Running()).id
+        plan = admit(config, runtime, owner, read)
         assert [row["issue_number"] for row in plan["pending"]] == [2, 1]
         assert [
             item["issue_number"] for item in plan["batch"]["groups"][0]["items"]
@@ -443,26 +431,20 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
     responses["/repos/PrefectHQ/fastmcp/pulls/9"] = {"body": "Fixes #3"}
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     with prefect_test_harness(), get_client(sync_client=True) as client:
-        client.create_work_pool(WorkPoolCreate(name="managed", type="process"))
-        flow_id = client.create_flow(controller_stub)
-        deployment = client.create_deployment(
-            flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
-        )
         runtime = Runtime(
-            plans={},
             source_sha="b" * 40,
         )
         scope = Intake(queue="events").scope()
-        previous = client.create_flow_run(controller_stub, state=Completed()).id
+        previous = client.create_flow_run(intake_stub, state=Completed()).id
         retained = inventory(read, Intake(issues=[1, 2, 3, 4]), 1)["pending"]
         retain(
             previous,
             scope + "-committed",
             {"phase": "committed", "pending": retained, "next_page": 1},
         )
-        owner = client.create_flow_run(controller_stub, state=Running()).id
+        owner = client.create_flow_run(intake_stub, state=Running()).id
         config = Intake(pull_requests=[9], queue="events", max_items=1)
-        plan = admit(config, runtime, deployment, owner, read)
+        plan = admit(config, runtime, owner, read)
         assert [row["issue_number"] for row in plan["pending"]] == [3]
         assert checkpoint(scope)[1]["pending"] == retained
         assert [
@@ -470,7 +452,7 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
         ] == [3]
 
 
-def test_finish_upgrades_policy_decisions_from_an_item_run(
+def test_finish_bins_a_policy_decision_from_an_item_run(
     github_server, evidence, monkeypatch
 ):
     read, responses, _ = github_server
@@ -479,9 +461,9 @@ def test_finish_upgrades_policy_decisions_from_an_item_run(
     config = Intake(issues=[1], queue="events")
     with prefect_test_harness(), get_client(sync_client=True) as client:
         items = ItemRuns(client, monkeypatch)
-        runtime = Runtime(plans={}, source_sha="b" * 40)
-        owner = client.create_flow_run(controller_stub, state=Running()).id
-        plan = admit(config, runtime, uuid4(), owner, read)
+        runtime = Runtime(source_sha="b" * 40)
+        owner = client.create_flow_run(intake_stub, state=Running()).id
+        plan = admit(config, runtime, owner, read)
         runs = dispatch.fn(plan)
         original = {
             **evidence,
@@ -504,9 +486,6 @@ def test_finish_upgrades_policy_decisions_from_an_item_run(
         )
         assert state["completed"] == [1]
         assert state["review"]["bins"]["decisions"] == [policy_outcome(1, legacy)]
-        assert state["issues"] == [
-            {"issue_number": 1, "title": "Report 1", "author": "reporter"}
-        ]
         assert checkpoint(config.scope()) == (owner, state)
 
 
@@ -519,15 +498,14 @@ def test_different_manual_pr_request_does_not_resume_previous_pr(github_server):
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     with prefect_test_harness(), get_client(sync_client=True) as client:
         runtime = Runtime(
-            plans={},
             source_sha="b" * 40,
         )
-        old = client.create_flow_run(controller_stub, state=Running())
+        old = client.create_flow_run(intake_stub, state=Running())
         config = Intake(pull_requests=[10])
-        first = admit(config, runtime, uuid4(), old.id, read)
+        first = admit(config, runtime, old.id, read)
         client.set_flow_run_state(old.id, Completed(), force=True)
-        new = client.create_flow_run(controller_stub, state=Running())
-        second = admit(Intake(pull_requests=[20]), runtime, uuid4(), new.id, read)
+        new = client.create_flow_run(intake_stub, state=Running())
+        second = admit(Intake(pull_requests=[20]), runtime, new.id, read)
         assert first["batch"]["groups"][0]["items"][0]["issue_number"] == 1
         assert second["batch"]["groups"][0]["items"][0]["issue_number"] == 2
         assert "/repos/PrefectHQ/fastmcp/pulls/20" in requests

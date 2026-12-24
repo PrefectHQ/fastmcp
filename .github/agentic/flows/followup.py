@@ -6,6 +6,7 @@ anything that stopped.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
@@ -45,7 +46,7 @@ from flows.github import (
     hold_reason,
     open_pulls,
 )
-from flows.plans import REPAIR_PREFIX, digest
+from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
 from flows.pr_review import review_config, skip_reason
 from flows.runtime import secret_sync
 
@@ -908,23 +909,22 @@ def spent_repairs(held: list[dict]) -> list[int]:
     return [item["issue_number"] for item in held if item["held"] == REPAIR_TRIED]
 
 
-def verdict_code(runtime: dict) -> str:
-    """The code that produces triage's verdicts: plan versions, not flow code."""
-    plans = {
-        role: (plan or {}).get("version_id")
-        for role, plan in (runtime.get("plans") or {}).items()
-    }
-    plans["triage_plan"] = (runtime.get("triage_plan") or {}).get("version_id")
-    return digest(plans)
+def verdict_code() -> str:
+    """The prompts, models and steps that produce triage's verdicts.
+
+    The committed item plan holds a placeholder for the commit, so it changes only
+    when one of those does, not on every deploy.
+    """
+    return digest(json.loads((AGENTIC_DIR / "code-plans/item.json").read_text()))
 
 
 def attempt_code(runtime: dict, repair: bool) -> str:
-    """What resets the tries: any deploy for failures, a new plan for repairs.
+    """What resets the tries: any deploy for failures, a changed plan for repairs.
 
     A failed run can be fixed by any flow change. A repair verdict comes from the
-    plans, so only a new plan version is worth another repair attempt.
+    item plan, so only a change to that plan is worth another repair attempt.
     """
-    return verdict_code(runtime) if repair else runtime["source_sha"]
+    return verdict_code() if repair else runtime["source_sha"]
 
 
 def run_name(number: int, revision: str, code: str, repair: bool = False) -> str:
@@ -1149,12 +1149,9 @@ def intake_target() -> tuple[UUID, dict]:
     if not isinstance(action, RunDeployment) or action.deployment_id is None:
         raise ValueError(f"{ISSUE_AUTOMATION} no longer runs one deployment")
     parameters = action.parameters or {}
-    if not {"controller_id", "runtime"} <= set(parameters):
+    if "runtime" not in parameters:
         raise ValueError(f"{ISSUE_AUTOMATION} lost its pinned intake parameters")
-    return action.deployment_id, {
-        "controller_id": parameters["controller_id"],
-        "runtime": parameters["runtime"],
-    }
+    return action.deployment_id, {"runtime": parameters["runtime"]}
 
 
 def unfinished(deployment_id: UUID) -> list[dict]:

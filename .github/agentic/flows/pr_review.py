@@ -1,4 +1,8 @@
-"""Adversarial review of each ready maintainer PR at its current head."""
+"""Adversarial review of a ready PR at its current head.
+
+It runs on every push to a maintainer's PR. A contributor's PR is reviewed by intake with
+the issue it fixes, and here only when the hourly follow-through finds its head unreviewed.
+"""
 
 from __future__ import annotations
 
@@ -160,12 +164,6 @@ def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
         if review.get("user", {}).get("login") == reviewer
     ]
     return max(reviews, key=lambda review: review["id"]) if reviews else None
-
-
-def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
-    """The head the reviewer's latest review on this PR judged."""
-    latest = latest_review(github, number, reviewer)
-    return latest.get("commit_id") if latest else None
 
 
 # A head the reviewer judged, then the public part of what it said. Reviews

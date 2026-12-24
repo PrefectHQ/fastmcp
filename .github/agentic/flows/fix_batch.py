@@ -1,4 +1,4 @@
-"""The daily fix batch, a scheduled plan that prepares library fixes for one yes.
+"""The weekday fix batch, a scheduled plan that prepares library fixes for one yes.
 
     gather -> judge (agent, once per PR) -> sort -> prove (once per PR)
         -> collect -> compose -> deliver

@@ -22,9 +22,7 @@ from flows.backlog import (
 from flows.github import BurstConfig
 from flows.plans import (
     AGENTIC_DIR,
-    CODE_PLAN_ROLES,
     OUTPUTS,
-    STANDALONE_ROLES,
     Challenges,
     Disposition,
     Dispositions,
@@ -104,7 +102,6 @@ def never_assign(disposition, evidence, pending):
 def test_backlog_roles_run_only_inside_their_code_plan():
     assert OUTPUTS["backlog"] is Dispositions
     assert OUTPUTS["backlog_challenge"] is Challenges
-    assert {"backlog", "backlog_challenge"} <= STANDALONE_ROLES & CODE_PLAN_ROLES
     plan = build_code_plans(AGENTIC_DIR / "workflows")["backlog"]["plan"]
     assert list(plan["nodes"]) == ["gather", "backlog", "backlog_challenge", "deliver"]
     assert set(plan["nodes"]["backlog_challenge"]["inputs"]) == {
@@ -489,7 +486,7 @@ def test_on_hands_a_duplicate_to_the_duplicate_lifecycle():
     )
     path, body, method = calls[0]
     assert path == f"{ROOT}/issues/10/comments" and method is None
-    # the phrase scripts/auto_close_duplicates.py looks for, then the note
+    # the phrase scripts/close_unanswered_issues.py looks for, then the note
     assert body["body"].lower().startswith("possible duplicate issue: #5")
     assert "Closing as a duplicate of #5." in body["body"]
     assert calls[1] == (

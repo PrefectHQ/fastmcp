@@ -224,8 +224,7 @@ def test_a_person_clearing_needs_triage_sticks() -> None:
     assert [(w["issue_number"], w["label"]) for w in writes] == [(1, "client")]
 
 
-def test_re_entry_runs_what_the_issue_automation_runs() -> None:
-    from uuid import uuid4
+def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
 
     from prefect import flow
     from prefect.client.orchestration import get_client
@@ -245,7 +244,7 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
     from flows.github import Intake
 
     @flow(name="intake-stub")
-    def intake_stub(config: dict, runtime: dict, controller_id: str) -> None:
+    def intake_stub(config: dict, runtime: dict) -> None:
         return None
 
     with prefect_test_harness(), get_client(sync_client=True) as client:
@@ -254,8 +253,7 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         deployment = client.create_deployment(
             flow_id, "cloud-triage-intake", work_pool_name="managed"
         )
-        controller = str(uuid4())
-        runtime = {"source_sha": SHA, "plans": {}}
+        runtime = {"source_sha": SHA}
         client.create_automation(
             AutomationCore(
                 name="fastmcp-triage-on-github-issue",
@@ -265,7 +263,6 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
                         source="selected",
                         deployment_id=deployment,
                         parameters={
-                            "controller_id": controller,
                             "runtime": runtime,
                             "config": {"queue": "events", "sender": "someone"},
                         },
@@ -275,7 +272,7 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         )
         target, pinned = intake_target()
         assert target == deployment
-        assert pinned == {"controller_id": controller, "runtime": runtime}
+        assert pinned == {"runtime": runtime}
         item = {"issue_number": 6584, "revision": "c" * 64}
         first = dispatch(target, pinned, item)
         assert dispatch(target, pinned, item) == first
@@ -305,8 +302,8 @@ def test_re_entry_runs_what_the_issue_automation_runs() -> None:
         assert attempts(target, runtime)(6584, "c" * 64) == 2
         # A deploy of flow code alone doesn't buy another repair; a new plan does.
         assert attempts(target, redeployed)(6584, "c" * 64, True) == 1
-        replanned = {**runtime, "plans": {"assess": {"version_id": "v2"}}}
-        assert attempts(target, replanned)(6584, "c" * 64, True) == 0
+        monkeypatch.setattr("flows.followup.verdict_code", lambda: "f" * 64)
+        assert attempts(target, runtime)(6584, "c" * 64, True) == 0
         # Scheduled runs count as in flight, so the next pass waits for them.
         assert busy(unfinished(target), []) == {6584}
 
@@ -431,30 +428,23 @@ def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
     assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
 
 
-def test_repair_tries_follow_plan_versions_not_flow_deploys() -> None:
+def test_repair_tries_follow_the_item_plan_not_flow_deploys(
+    tmp_path, monkeypatch
+) -> None:
     # 12-07..12-14: 15 deploys with two plan versions re-ran the same repair
     # verdict on 7 unchanged issues 6 to 9 times each.
-    from flows.followup import attempt_code
+    from flows import followup
 
-    runtime = {
-        "source_sha": "a" * 40,
-        "plans": {
-            "assess": {"version_id": "p1"},
-            "triage_review": {"version_id": "r1"},
-        },
-        "triage_plan": {"version_id": "t1"},
-    }
-    redeployed = {**runtime, "source_sha": "b" * 40}
-    assert attempt_code(runtime, True) == attempt_code(redeployed, True)
-    assert attempt_code(runtime, False) != attempt_code(redeployed, False)
-    for changed in (
-        {
-            **runtime,
-            "plans": {**runtime["plans"], "triage_review": {"version_id": "r2"}},
-        },
-        {**runtime, "triage_plan": {"version_id": "t2"}},
-    ):
-        assert attempt_code(changed, True) != attempt_code(runtime, True)
+    runtime, redeployed = {"source_sha": "a" * 40}, {"source_sha": "b" * 40}
+    before = followup.attempt_code(runtime, True)
+    assert followup.attempt_code(redeployed, True) == before
+    assert followup.attempt_code(runtime, False) != followup.attempt_code(
+        redeployed, False
+    )
+    (tmp_path / "code-plans").mkdir()
+    (tmp_path / "code-plans/item.json").write_text('{"plan": "a changed prompt"}')
+    monkeypatch.setattr(followup, "AGENTIC_DIR", tmp_path)
+    assert followup.attempt_code(runtime, True) != before
 
 
 def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
