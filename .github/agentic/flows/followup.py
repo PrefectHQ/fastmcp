@@ -99,6 +99,7 @@ SCHEDULED_PLANS = {
     "fastmcp-stack-digest": timedelta(hours=18),
     "fastmcp-fix-batch": timedelta(hours=26),
     "fastmcp-stack-backlog": timedelta(hours=3),
+    "fastmcp-goals": timedelta(hours=3),
 }
 SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})

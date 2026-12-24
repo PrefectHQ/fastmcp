@@ -344,6 +344,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
         "/flows/flow-fastmcp-fix-batch/execution-plan/versions",
+        "/flows/flow-fastmcp-goals/execution-plan/versions",
     }
     # The audit's flow was folded into the digest, so deploy removes it.
     assert {"method": "DELETE", "path": "/flows/old-audit-flow", "body": None} in calls
@@ -369,18 +370,22 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
     # The digest keeps "morning", gains "monday" and "check"; the backlog gains
-    # "hourly" and the fix batch "weekday". A schedule its file doesn't name is removed
-    # from each flow, so those two and the unscheduled item flow drop both existing ones.
+    # and the goals check "hourly" and the fix batch "weekday". A schedule its file
+    # doesn't name is removed from each flow, so those three and the unscheduled item
+    # flow drop both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
             ("POST", "schedules", "monday"),
             ("POST", "schedules", "check"),
             ("POST", "schedules", "hourly"),
+            ("POST", "schedules", "hourly"),
             ("POST", "schedules", "weekday"),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
+            ("DELETE", "kept", None),
+            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
