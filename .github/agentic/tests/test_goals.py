@@ -66,7 +66,7 @@ def cause(numbers: list[int], action: str = "revisit") -> Cause:
         {
             "kind": "nobody_deciding",
             "numbers": numbers,
-            "what": "drafts that nobody reads.",
+            "what": "are drafts that nobody reads.",
             "step": "The backlog pass decides them.",
             "evidence": "Untouched since December 8.",
             "action": action,
@@ -170,7 +170,7 @@ def test_the_message_counts_the_items_itself():
     assert text.splitlines() == [
         "*Open PRs: 70, and the goal is 10.* It has been over for as long as we "
         "have counts.",
-        "• 8 PRs: drafts that nobody reads. The backlog pass decides them. ("
+        "• 8 PRs are drafts that nobody reads. The backlog pass decides them. ("
         + ", ".join(
             f"<https://github.com/PrefectHQ/fastmcp/issues/{n}|#{n}>"
             for n in range(1, 7)
