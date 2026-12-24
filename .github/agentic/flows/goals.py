@@ -287,10 +287,15 @@ def gather(
         for item in open_items
     )
     items = [describe(item, groups, records) for item in shown]
+    # The published count is up to an hour old. Report the one these items add up to.
+    opened = Counter("prs" if is_pr(item) else "issues" for item in open_items)
     config = BacklogConfig()
     return {
         "now": now.isoformat(),
-        "missed": over,
+        "missed": {
+            category: {**state, "open": opened[category]}
+            for category, state in over.items()
+        },
         "goals": history["goals"],
         "groups": {
             group["id"]: {

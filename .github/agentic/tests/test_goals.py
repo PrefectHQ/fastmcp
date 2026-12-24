@@ -164,11 +164,11 @@ def test_each_item_is_counted_once_and_only_if_it_is_open():
 
 
 def test_the_message_counts_the_items_itself():
-    found = context([item(n) for n in range(1, 10)], queue(drafts=[1]))
+    found = context([item(n) for n in range(1, 16)], queue(drafts=[1]))
     causes = goals.settle([cause(list(range(1, 9)))], found)
     text = goals.message(found, causes, [1])
     assert text.splitlines() == [
-        "*Open PRs: 70, and the goal is 10.* It has been over for as long as we "
+        "*Open PRs: 15, and the goal is 10.* It has been over for as long as we "
         "have counts.",
         "• 8 PRs are drafts that nobody reads. The backlog pass decides them. ("
         + ", ".join(
@@ -176,7 +176,7 @@ def test_the_message_counts_the_items_itself():
             for n in range(1, 7)
         )
         + " and 2 more)",
-        "• 1 other with no shared cause.",
+        "• 7 others with no shared cause.",
         "Triage is judging 1 of these again now.",
     ]
 
