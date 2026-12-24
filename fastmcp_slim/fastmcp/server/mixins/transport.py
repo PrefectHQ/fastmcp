@@ -461,6 +461,10 @@ class TransportMixin:
         # The lifespan is torn down, so let the signals take effect.
         for sig in held_signals:
             signal.raise_signal(sig)
+        if held_signals:
+            # asyncio turns SIGINT into a cancellation, which lands on the next
+            # await. Take it here rather than in the caller's cleanup.
+            await anyio.lowlevel.checkpoint()
 
     def http_app(
         self: FastMCP,
