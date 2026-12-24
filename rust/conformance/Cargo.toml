@@ -13,6 +13,8 @@ categories.workspace = true
 
 [dependencies]
 fastmcp-rs = { workspace = true, features = ["macros", "http-server", "http-client"] }
+fastmcp-rs-auth = { path = "../crates/fastmcp-rs-auth" }
+fastmcp-rs-events = { path = "../crates/fastmcp-rs-events" }
 fastmcp-rs-tasks = { path = "../crates/fastmcp-rs-tasks" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 serde.workspace = true
@@ -28,6 +30,10 @@ path = "src/bin/server.rs"
 [[bin]]
 name = "client"
 path = "src/bin/client.rs"
+
+[[bin]]
+name = "conformance-agent"
+path = "src/bin/conformance-agent/main.rs"
 
 [lints]
 workspace = true
