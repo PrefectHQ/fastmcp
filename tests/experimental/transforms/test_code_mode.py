@@ -299,6 +299,7 @@ async def test_code_mode_custom_execute_name() -> None:
 
 async def test_code_mode_custom_execute_description() -> None:
     mcp = FastMCP("CodeMode Custom Desc")
+    description = "Use result = call_tool(name, params) synchronously."
 
     @mcp.tool
     def ping() -> str:
@@ -307,13 +308,18 @@ async def test_code_mode_custom_execute_description() -> None:
     mcp.add_transform(
         CodeMode(
             sandbox_provider=_UnsafeTestSandboxProvider(),
-            execute_description="Custom execute description",
+            execute_description=description,
         )
     )
 
-    listed = await mcp.list_tools(run_middleware=False)
-    by_name = {t.name: t for t in listed}
-    assert by_name["execute"].description == "Custom execute description"
+    async with Client(mcp) as client:
+        execute = next(t for t in await client.list_tools() if t.name == "execute")
+
+    assert execute.description == description
+    code_description = execute.input_schema["properties"]["code"]["description"]
+    assert "call_tool" in code_description
+    assert "async" not in code_description
+    assert "await" not in code_description
 
 
 async def test_code_mode_default_execute_description() -> None:
@@ -323,13 +329,14 @@ async def test_code_mode_default_execute_description() -> None:
     def ping() -> str:
         return "pong"
 
-    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+    mcp.add_transform(CodeMode())
 
     listed = await mcp.list_tools(run_middleware=False)
     by_name = {t.name: t for t in listed}
     desc = by_name["execute"].description or ""
 
     assert "single block" in desc
+    assert "await call_tool(" in desc
     assert "Use `return` to produce output." in desc
     assert (
         "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
