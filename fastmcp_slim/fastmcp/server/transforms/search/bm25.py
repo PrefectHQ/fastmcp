@@ -16,11 +16,29 @@ from fastmcp.server.transforms.search.base import (
 )
 from fastmcp.tools.base import Tool
 
+# Han, Hiragana and Katakana: scripts written without spaces between words.
+_CJK = (
+    r"\u3005-\u3007\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff"
+    r"\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
+)
+_TOKEN_PATTERN = re.compile(rf"([{_CJK}]+)|[^\W_{_CJK}]{{2,}}")
+
 
 def _tokenize(text: str) -> list[str]:
-    """Normalize and extract Unicode alphanumeric tokens."""
+    """Normalize and extract Unicode alphanumeric tokens.
+
+    Chinese and Japanese text has no spaces to split on, so each run of it
+    becomes overlapping character pairs: `天气预报` gives `天气`, `气预`, `预报`.
+    """
     normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.findall(r"[^\W_]{2,}", normalized)
+    tokens: list[str] = []
+    for match in _TOKEN_PATTERN.finditer(normalized):
+        run = match[1]
+        if run is None or len(run) == 1:
+            tokens.append(match[0])
+        else:
+            tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
+    return tokens
 
 
 class _BM25Index:

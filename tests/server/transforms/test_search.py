@@ -526,6 +526,36 @@ class TestBM25Index:
         assert index.query("portfolio", 5) == [0]
         assert index.query("café", 5) == [0]
 
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            pytest.param("查询指定城市的天气预报", 0, id="chinese-full-description"),
+            pytest.param("天气预报", 0, id="chinese-phrase"),
+            pytest.param("北京明天的天气预报", 0, id="chinese-longer-query"),
+            pytest.param("翻訳", 1, id="japanese-kanji"),
+            pytest.param("メールを送りたい", 2, id="japanese-katakana"),
+            pytest.param("ﾒｰﾙ", 2, id="japanese-halfwidth"),
+            pytest.param("pdf", 3, id="latin-word-inside-chinese"),
+            pytest.param("导出文件", 3, id="chinese-around-latin-word"),
+        ],
+    )
+    def test_text_without_word_spaces(self, query: str, expected: int):
+        index = _BM25Index()
+        index.build(
+            [
+                "查询指定城市的天气预报",
+                "文章を英語に翻訳する",
+                "メールを送信する",
+                "把报表导出为PDF文件",
+            ]
+        )
+        assert index.query(query, 5)[0] == expected
+
+    def test_unrelated_text_without_word_spaces(self):
+        index = _BM25Index()
+        index.build(["查询指定城市的天气预报"])
+        assert index.query("发送邮件", 5) == []
+
 
 # ---------------------------------------------------------------------------
 # call_tool self-reference guard

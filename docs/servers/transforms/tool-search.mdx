@@ -96,6 +96,8 @@ result = await client.call_tool("search_tools", {
 
 BM25 builds an in-memory index from the searchable text of all tools. The index is created lazily on the first search and automatically rebuilt whenever the tool catalog changes — for example, when tools are added, removed, or have their descriptions updated. The staleness check is based on a hash of all searchable text, so description changes are detected even when tool names stay the same.
 
+Chinese and Japanese text has no spaces between words, so BM25 indexes it as overlapping pairs of characters. A query finds a tool when it shares part of the description: `天气预报` ("weather forecast") finds a tool described as `查询指定城市的天气预报` ("look up the weather forecast for a given city").
+
 ### Jev Search (Experimental)
 
 <Warning>
