@@ -66,11 +66,6 @@ case = "tool-coercion"
 why = "Checks arguments against the schema as sent, on purpose, so a number sent as a string is refused."
 
 [[known]]
-in = "rust"
-case = "tool-object"
-why = "The text is the same JSON with its keys sorted, and this check compares the text exactly."
-
-[[known]]
 in = "go"
 case = "tool-coercion"
 why = "Checks arguments against the schema as sent, on purpose, so a number sent as a string is refused."
@@ -84,11 +79,6 @@ why = "Lists a slice as [\"null\", \"array\"] instead of an array."
 in = "go"
 case = "schema-shapes"
 why = "Lists a slice as [\"null\", \"array\"] instead of an array."
-
-[[known]]
-in = "go"
-case = "prompts-list"
-why = "Leaves out required on an optional argument instead of sending false, which means the same."
 
 [[known]]
 in = "zig"
@@ -109,22 +99,6 @@ why = "Serves a skill's files but not its _manifest."
 in = "zig"
 case = "templates-list"
 why = "A variable that spans slashes is written {+path}. {path*} doesn't compile."
-
-[[known_pair]]
-client = "go"
-cases = ["tools-list", "tool-metadata", "tool-schemas", "input-schema", "output-schema", "schema-shapes"]
-why = "Adds idempotentHint: false to a tool that didn't say, which means the same."
-
-[[known_pair]]
-client = "go"
-cases = ["prompts-list"]
-why = "Drops required: false and an empty arguments list, which mean the same as leaving them out."
-
-[[known_pair]]
-client = "go"
-server = "typescript"
-cases = ["resources-list", "completion"]
-why = "Drops a resource's size when it is 0, and hasMore when it is false."
 
 [[known_pair]]
 server = "go"
