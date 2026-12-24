@@ -62,7 +62,7 @@ describe('a tool with task: true', () => {
 
     expect(client.getServerCapabilities()?.extensions).toEqual({ [TASKS_EXTENSION_ID]: {} })
     const task = await start(tasks, 'build', { target: 'docs' })
-    expect(task).toMatchObject({ status: 'working', pollIntervalMs: 5 })
+    expect(task).toMatchObject({ status: 'working', pollIntervalMs: 5, ttlMs: 3_600_000 })
     finish()
     expect(await tasks.waitFor(task.taskId)).toMatchObject({
       status: 'completed',
@@ -98,6 +98,19 @@ describe('a tool with task: true', () => {
   it('is not advertised without a task tool', async () => {
     const { client } = await connect(server())
     expect(client.getServerCapabilities()?.extensions).toBeUndefined()
+  })
+
+  it('stops a task that outlives its ttlMs', async () => {
+    const mcp = server()
+    let signal: AbortSignal | undefined
+    mcp.tool({ name: 'build', task: { ttlMs: 50 } }, () => {
+      signal = mcp.getContext().signal
+      return new Promise(() => {})
+    })
+    const { tasks } = await connect(mcp)
+    const { taskId } = await start(tasks, 'build')
+    await expect.poll(() => signal?.aborted).toBe(true)
+    await expect(tasks.get(taskId)).rejects.toThrow('Task not found')
   })
 
   it('reports a thrown error and bad arguments as a tool error', async () => {
