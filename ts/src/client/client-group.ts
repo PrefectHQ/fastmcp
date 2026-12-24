@@ -1,5 +1,5 @@
 import type { Client } from './client.js'
-import type { CallToolOptions, IToolsClient, RequestOptions } from './interfaces.js'
+import type { CacheableRequestOptions, CallToolOptions, IToolsClient, RequestOptions } from './interfaces.js'
 import type { CallToolResult, Skill, SkillContents, Tool } from './results.js'
 
 /** The client and upstream name behind a tool name listed by a {@link ClientGroup}. */
@@ -29,22 +29,41 @@ export class ClientGroup implements IToolsClient {
     if (this.clients.size === 0) throw new Error('ClientGroup requires at least one client')
   }
 
+  /** Builds a group and connects it, ready for `await using`. */
+  static async connect(clients: Record<string, Client>): Promise<ClientGroup> {
+    const group = new ClientGroup(clients)
+    await group.connect()
+    return group
+  }
+
   // -------------------------------------------------------------------------
   // Lifecycle
   // -------------------------------------------------------------------------
 
   /**
-   * Connects every client. If one fails, releases the others and rethrows.
+   * Connects every client. If any fail, releases the others and throws an
+   * `AggregateError` that names each failed server and holds the original errors.
    * Ref-counted like `Client`: match each `connect()` with one `close()`.
    */
   async connect(): Promise<void> {
-    const clients = [...this.clients.values()]
-    const results = await Promise.allSettled(clients.map((client) => client.connect()))
-    const failure = results.find((result) => result.status === 'rejected')
-    if (failure) {
-      const connected = clients.filter((_, i) => results[i]!.status === 'fulfilled')
+    const connected: Client[] = []
+    const failures: Array<{ name: string; reason: unknown }> = []
+    const clients = [...this.clients]
+    const results = await Promise.allSettled(clients.map(([, client]) => client.connect()))
+    for (const [i, [name, client]] of clients.entries()) {
+      const result = results[i]!
+      if (result.status === 'fulfilled') connected.push(client)
+      else failures.push({ name, reason: result.reason })
+    }
+    if (failures.length > 0) {
       await Promise.allSettled(connected.map((client) => client.close()))
-      throw failure.reason
+      const details = failures.map(
+        ({ name, reason }) => `"${name}" (${reason instanceof Error ? reason.message : reason})`,
+      )
+      throw new AggregateError(
+        failures.map(({ reason }) => reason),
+        `ClientGroup could not connect: ${details.join(', ')}`,
+      )
     }
     this._refCount++
   }
@@ -69,14 +88,21 @@ export class ClientGroup implements IToolsClient {
   // Tools (IToolsClient)
   // -------------------------------------------------------------------------
 
-  /** Lists every client's tools as `{server}_{tool}` and refreshes the routes. */
-  async listTools(options?: RequestOptions): Promise<Tool[]> {
+  /**
+   * Lists every client's tools as `{server}_{tool}` and refreshes the routes.
+   * Asks every server by default. Pass `cacheMode: 'use'` to accept lists that
+   * are still fresh in the clients' response caches.
+   */
+  async listTools(options?: CacheableRequestOptions): Promise<Tool[]> {
     this._assertConnected()
     const listings = await Promise.all(
       [...this.clients].map(async ([serverName, client]) => ({
         serverName,
         client,
-        serverTools: await client.listTools(options),
+        serverTools: await client.listTools({
+          ...options,
+          cacheMode: options?.cacheMode ?? 'refresh',
+        }),
       })),
     )
 
@@ -100,7 +126,9 @@ export class ClientGroup implements IToolsClient {
    * call lists the tools, under the same `options`, if `listTools()` has not run.
    */
   async resolveTool(name: string, options?: RequestOptions): Promise<ToolRoute> {
-    if (!this._toolRoutes.has(name) && !this._catalogLoaded) await this.listTools(options)
+    if (!this._toolRoutes.has(name) && !this._catalogLoaded) {
+      await this.listTools({ ...options, cacheMode: 'use' })
+    }
     const route = this._toolRoutes.get(name)
     if (!route) {
       throw new Error(

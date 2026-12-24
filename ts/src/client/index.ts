@@ -43,6 +43,7 @@ export type { ClientCapabilities } from '@modelcontextprotocol/client'
 
 export type {
   RequestOptions,
+  CacheableRequestOptions,
   CallToolOptions,
   IToolsClient,
   IResourcesClient,

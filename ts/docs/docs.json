@@ -302,6 +302,7 @@
                 "pages": [
                   "api/client/interfaces/AsyncHeaderAuth",
                   "api/client/interfaces/BrowserOAuthOptions",
+                  "api/client/interfaces/CacheableRequestOptions",
                   "api/client/interfaces/CallToolOptions",
                   "api/client/interfaces/ClientDefaultOptions",
                   "api/client/interfaces/ClientHandlers",

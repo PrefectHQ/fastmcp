@@ -54,7 +54,7 @@ The group's clients, keyed by server name.
 [asyncDispose](): Promise<void>;
 ```
 
-Defined in: [client/client-group.ts:64](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L64)
+Defined in: [client/client-group.ts:83](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L83)
 
 #### Returns
 
@@ -72,7 +72,7 @@ callTool<TData>(
 ): Promise<CallToolResult<TData>>;
 ```
 
-Defined in: [client/client-group.ts:114](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L114)
+Defined in: [client/client-group.ts:142](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L142)
 
 #### Type Parameters
 
@@ -114,7 +114,7 @@ callToolRaw<TData>(
 ): Promise<CallToolResult<TData>>;
 ```
 
-Defined in: [client/client-group.ts:124](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L124)
+Defined in: [client/client-group.ts:152](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L152)
 
 Returns the full result including isError without throwing.
 
@@ -150,7 +150,7 @@ Returns the full result including isError without throwing.
 close(): Promise<void>;
 ```
 
-Defined in: [client/client-group.ts:53](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L53)
+Defined in: [client/client-group.ts:72](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L72)
 
 Releases the group's connections. A client its caller also connected stays open.
 
@@ -166,9 +166,10 @@ Releases the group's connections. A client its caller also connected stays open.
 connect(): Promise<void>;
 ```
 
-Defined in: [client/client-group.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L40)
+Defined in: [client/client-group.ts:48](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L48)
 
-Connects every client. If one fails, releases the others and rethrows.
+Connects every client. If any fail, releases the others and throws an
+`AggregateError` that names each failed server and holds the original errors.
 Ref-counted like `Client`: match each `connect()` with one `close()`.
 
 #### Returns
@@ -189,7 +190,7 @@ getSkill(
 }>;
 ```
 
-Defined in: [client/client-group.ts:152](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L152)
+Defined in: [client/client-group.ts:180](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L180)
 
 Fetches one skill entry from the named server.
 
@@ -223,7 +224,7 @@ listSkills(options?): Promise<Record<string, {
 }[]>>;
 ```
 
-Defined in: [client/client-group.ts:141](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L141)
+Defined in: [client/client-group.ts:169](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L169)
 
 Lists skills keyed by server name, since a skill URI is only unique within
 one server. Leaves out clients whose `supportsSkills()` is false.
@@ -249,15 +250,17 @@ listTools(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client-group.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L73)
+Defined in: [client/client-group.ts:96](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L96)
 
 Lists every client's tools as `{server}_{tool}` and refreshes the routes.
+Asks every server by default. Pass `cacheMode: 'use'` to accept lists that
+are still fresh in the clients' response caches.
 
 #### Parameters
 
 ##### options?
 
-[`RequestOptions`](/api/client/interfaces/RequestOptions)
+[`CacheableRequestOptions`](/api/client/interfaces/CacheableRequestOptions)
 
 #### Returns
 
@@ -280,7 +283,7 @@ readSkill(
 ): Promise<SkillContents>;
 ```
 
-Defined in: [client/client-group.ts:157](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L157)
+Defined in: [client/client-group.ts:185](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L185)
 
 Reads one skill's files from the named server. See `Client.readSkill()`.
 
@@ -310,7 +313,7 @@ Reads one skill's files from the named server. See `Client.readSkill()`.
 resolveTool(name, options?): Promise<ToolRoute>;
 ```
 
-Defined in: [client/client-group.ts:102](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L102)
+Defined in: [client/client-group.ts:128](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L128)
 
 Finds the client and upstream name behind a listed tool name. The first
 call lists the tools, under the same `options`, if `listTools()` has not run.
@@ -328,3 +331,25 @@ call lists the tools, under the same `options`, if `listTools()` has not run.
 #### Returns
 
 `Promise`&lt;[`ToolRoute`](/api/client/interfaces/ToolRoute)&gt;
+
+***
+
+### connect()
+
+```ts
+static connect(clients): Promise<ClientGroup>;
+```
+
+Defined in: [client/client-group.ts:33](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client-group.ts#L33)
+
+Builds a group and connects it, ready for `await using`.
+
+#### Parameters
+
+##### clients
+
+`Record`&lt;`string`, [`Client`](/api/client/classes/Client)&gt;
+
+#### Returns
+
+`Promise`&lt;`ClientGroup`&gt;

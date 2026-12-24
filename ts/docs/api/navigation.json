@@ -146,6 +146,12 @@
             "isDeprecated": false
           },
           {
+            "title": "CacheableRequestOptions",
+            "kind": 256,
+            "path": "client/interfaces/CacheableRequestOptions.mdx",
+            "isDeprecated": false
+          },
+          {
             "title": "CallToolOptions",
             "kind": 256,
             "path": "client/interfaces/CallToolOptions.mdx",

@@ -10,12 +10,12 @@ Use a group when servers need different settings, such as a sampling handler for
 
 ## Creating a group
 
-Pass an object whose keys are server names and whose values are clients. The clients don't need to be connected yet: `connect()` on the group connects all of them, and `close()` disconnects them.
+Pass `ClientGroup.connect()` an object whose keys are server names and whose values are clients. The clients don't need to be connected yet: the group connects all of them, and `close()` disconnects them. With `await using`, the group closes itself when the block ends.
 
 ```typescript
 import { Client, ClientGroup } from '@prefecthq/fastmcp-ts/client'
 
-const group = new ClientGroup({
+await using group = await ClientGroup.connect({
   jira: new Client('https://jira-mcp.example.com/mcp', {
     versionNegotiation: { mode: 'legacy' },
   }),
@@ -24,11 +24,11 @@ const group = new ClientGroup({
   }),
 })
 
-await group.connect()
 const tools = await group.listTools()   // jira_*, github_*
 await group.callTool('github_list_repos', { org: 'PrefectHQ' })
-await group.close()
 ```
+
+To connect later, build the group with `new ClientGroup({...})` and call `connect()` and `close()` yourself.
 
 ## Namespacing
 
@@ -36,27 +36,24 @@ Every tool is listed as the server's name, an underscore, and the tool's own nam
 
 ## Routing
 
-The group remembers which client listed each tool and routes calls from that record. The first `callTool()` lists the tools for you if you haven't called `listTools()`. After that, an unknown name fails without another request. Call `listTools()` again when a server adds or removes tools. Each client applies its own response cache, so a server that sends [cache hints](/concepts/caching) for `tools/list` can return the earlier list until the hint expires.
+The group remembers which client listed each tool and routes calls from that record. The first `callTool()` lists the tools for you if you haven't called `listTools()`. After that, an unknown name fails without another request. Call `listTools()` again when a server adds or removes tools. It asks every server, even when a server's [cache hint](/concepts/caching#cache-hints) says the earlier list is still fresh. Pass `cacheMode: 'use'` to accept the cached lists instead.
 
 `resolveTool()` returns the record itself: the server's name, the `Client`, and the name the server uses for the tool. An adapter that turns MCP tools into an agent framework's tools can use it to bind each one to the client that owns it.
 
 ```typescript
 import { Client, ClientGroup } from '@prefecthq/fastmcp-ts/client'
 
-const group = new ClientGroup({
+await using group = await ClientGroup.connect({
   github: new Client('https://github-mcp.example.com/mcp'),
 })
-await group.connect()
 
 const { client, upstreamName } = await group.resolveTool('github_list_repos')
 await client.callTool(upstreamName, { org: 'PrefectHQ' })
-
-await group.close()
 ```
 
 ## Connection ownership
 
-Connecting a group is all or nothing. If one client fails to connect, the group disconnects the others and rethrows the error.
+Connecting a group is all or nothing. If any client fails to connect, the group disconnects the others and throws an `AggregateError`. Its message names each server that failed, and its `errors` array holds the original errors.
 
 The group shares each client's [ref count](/clients/client#lifecycle), so a client that you connected yourself stays open after the group closes. You can also connect the clients yourself and never call `connect()` on the group. Listing tools needs every client connected, but calling a tool the group already knows needs only that tool's client.
 
@@ -81,14 +78,11 @@ await github.close()
 import { Client, ClientGroup, SKILLS_EXTENSION_ID } from '@prefecthq/fastmcp-ts/client'
 
 const capabilities = { extensions: { [SKILLS_EXTENSION_ID]: {} } }
-const group = new ClientGroup({
+await using group = await ClientGroup.connect({
   docs: new Client('https://docs.example.com/mcp', { capabilities }),
   ops: new Client('https://ops.example.com/mcp', { capabilities }),
 })
-await group.connect()
 
 const skills = await group.listSkills()   // { docs: [...], ops: [...] }
 const deploy = await group.readSkill('ops', 'skill://deploy/SKILL.md')
-
-await group.close()
 ```

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { FastMCP, Skill } from 'fastmcp-ts/server'
 import { Client, ClientGroup, SKILLS_EXTENSION_ID } from 'fastmcp-ts/client'
@@ -128,6 +128,25 @@ describe('ClientGroup', () => {
       expect((await group.callTool('a_added')).content).toEqual(text('new'))
     })
 
+    it('listTools() asks the servers again unless told to use the cache', async () => {
+      const server = new FastMCP({
+        name: 'a',
+        version: '1.0.0',
+        cacheHints: { 'tools/list': { ttlMs: 60_000, cacheScope: 'private' } },
+      })
+      server.tool({ name: 'ping', description: 'ping' }, () => 'pong')
+      await using group = await ClientGroup.connect({ a: new Client(await serveHttp(server)) })
+      await group.listTools()
+
+      server.tool({ name: 'added', description: 'added' }, () => 'new')
+      const cached = await group.listTools({ cacheMode: 'use' })
+      expect(cached.map((tool) => tool.name)).toEqual(['a_ping'])
+
+      const listed = await group.listTools()
+      expect(listed.map((tool) => tool.name)).toEqual(['a_ping', 'a_added'])
+      expect((await group.callTool('a_added')).content).toEqual(text('new'))
+    })
+
     it('needs every client connected to list tools', async () => {
       const connected = new Client(makeServer('a', 'ping'))
       await using _ = connected
@@ -182,6 +201,31 @@ describe('ClientGroup', () => {
       await group.close()
       expect(good.isConnected()).toBe(false)
       expect(flaky.isConnected()).toBe(false)
+    })
+
+    it('names every server that failed to connect and keeps the original errors', async () => {
+      const failing = (error: Error) =>
+        new Client({
+          connect: async () => {
+            throw error
+          },
+        })
+      const jiraError = new Error('jira down')
+      const githubError = new Error('github down')
+      const good = new Client(makeServer('good', 'ping'))
+
+      const error = await ClientGroup.connect({
+        jira: failing(jiraError),
+        good,
+        github: failing(githubError),
+      }).catch((reason: unknown) => reason)
+
+      assert(error instanceof AggregateError)
+      expect(error.message).toBe(
+        'ClientGroup could not connect: "jira" (jira down), "github" (github down)',
+      )
+      expect(error.errors).toEqual([jiraError, githubError])
+      expect(good.isConnected()).toBe(false)
     })
 
     it('calls a known tool after close() with only its own client connected', async () => {
