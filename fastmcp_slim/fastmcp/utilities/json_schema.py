@@ -92,9 +92,11 @@ def _resolve_local_ref(
                 raise _CannotInline(f"Too many references in pointer: {ref}")
             node = _resolve_local_ref(schema, inner, hops)
         key: str | int = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(node, Sequence):
+        if isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray)):
             with suppress(ValueError):
                 key = int(key)
+        elif isinstance(node, (str, bytes, bytearray)):
+            raise _CannotInline(f"Unresolvable reference: {ref}")
         try:
             node = node[key]
         except (LookupError, TypeError) as e:

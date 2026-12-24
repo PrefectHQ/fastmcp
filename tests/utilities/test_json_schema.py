@@ -1526,3 +1526,10 @@ class TestIsObjectSchemaRefChains:
 
     def test_long_alias_chain_is_bounded(self):
         assert is_object_schema(_ref_alias_chain(40)) is False
+
+    def test_ref_does_not_index_string_characters(self):
+        from fastmcp.utilities.json_schema import _CannotInline, _resolve_local_ref
+
+        schema = {"properties": {"a": {"type": "string"}}}
+        with pytest.raises(_CannotInline):
+            _resolve_local_ref(schema, "#/properties/a/type/0")
