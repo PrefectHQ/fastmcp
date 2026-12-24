@@ -1085,13 +1085,15 @@ def extract_output_schema_from_responses(
     responses: dict[str, ResponseInfo],
     schema_definitions: dict[str, Any] | None = None,
     openapi_version: str | None = None,
+    include_alternate_media_types: bool = True,
 ) -> dict[str, Any] | None:
     """
     Extract output schema from OpenAPI responses for use as MCP tool output schema.
 
     The primary success response keeps its schema, and distinct JSON schemas
-    from other declared successes form a union, since any of them can be
-    returned. Non-object results are wrapped to comply with MCP requirements.
+    from its other media types and from other declared successes form a union,
+    since any of them can be returned. Non-object results are wrapped to comply
+    with MCP requirements.
     When any successful response has no content, or can return a non-JSON body
     (files, text) through any of its media types, there is no output schema,
     since the operation may answer without structured content.
@@ -1100,6 +1102,8 @@ def extract_output_schema_from_responses(
         responses: Dictionary of ResponseInfo objects keyed by status code
         schema_definitions: Optional schema definitions to include in the output schema
         openapi_version: OpenAPI version string, used to optimize nullable field handling
+        include_alternate_media_types: Whether each response's other media types
+            join the union, or only its preferred one
 
     Returns:
         dict: MCP-compliant output schema with potential wrapping, or None if no suitable schema found
@@ -1143,27 +1147,36 @@ def extract_output_schema_from_responses(
     if response_info is None or not response_info.content_schema:
         return None
 
-    primary_schema = _extract_response_output_schema(
-        response_info, schema_definitions, openapi_version
-    )
-    if primary_schema is None:
-        return None
-
-    # Every success response is JSON by now, so each one joins the union.
-    output_schemas = [primary_schema]
-    for status_code, alternative in responses.items():
-        if alternative is response_info or not status_code.startswith("2"):
-            continue
-        schema = _extract_response_output_schema(
-            alternative, schema_definitions, openapi_version
-        )
-        if schema is None:
-            return None
-        if not any(_json_values_equal(schema, existing) for existing in output_schemas):
-            output_schemas.append(schema)
+    # Every success response is JSON by now, so each of its media types joins
+    # the union. The primary response's preferred media type comes first.
+    success_responses = [response_info] + [
+        alternative
+        for status_code, alternative in responses.items()
+        if alternative is not response_info and status_code.startswith("2")
+    ]
+    output_schemas: list[dict[str, Any]] = []
+    for success in success_responses:
+        # The unmodified response yields its preferred media type's schema.
+        representations = [success]
+        if include_alternate_media_types:
+            representations += [
+                success.model_copy(update={"content_schema": {content_type: schema}})
+                for content_type, schema in success.content_schema.items()
+            ]
+        for representation in representations:
+            output_schema = _extract_response_output_schema(
+                representation, schema_definitions, openapi_version
+            )
+            if output_schema is None:
+                return None
+            if not any(
+                _json_values_equal(output_schema, existing)
+                for existing in output_schemas
+            ):
+                output_schemas.append(output_schema)
 
     if len(output_schemas) == 1:
-        return primary_schema
+        return output_schemas[0]
     return _combine_response_output_schemas(output_schemas)
 
 

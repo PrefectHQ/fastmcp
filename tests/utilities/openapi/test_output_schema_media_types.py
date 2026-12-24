@@ -51,6 +51,13 @@ def test_json_success_response_keeps_output_schema(content: dict[str, Any]):
     assert schema["properties"]["name"] == {"type": "string"}
 
 
+def test_json_media_type_without_schema_leaves_no_output_schema():
+    """Its body can be any JSON, so another media type's schema cannot apply."""
+    assert (
+        _output_schema({"application/json": ITEM, "application/geo+json": {}}) is None
+    )
+
+
 @pytest.mark.parametrize(
     "annotations",
     [

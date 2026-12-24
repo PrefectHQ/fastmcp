@@ -315,6 +315,7 @@ class OpenAPIProvider(Provider):
             responses,
             route.response_schemas,
             route.openapi_version,
+            include_alternate_media_types=self._validate_output,
         )
 
         if not self._validate_output and output_schema is not None:
