@@ -225,10 +225,17 @@ class StdioMCPServer(BaseModel):
     def to_transport(self) -> StdioTransport | FastMCPTransport:
         from fastmcp.client.transports import StdioTransport
 
+        # Node-based clients accept JSON numbers and booleans here and stringify
+        # them when they spawn the server, so shared configs can contain them.
+        env = {
+            key: json.dumps(value) if isinstance(value, bool | int | float) else value
+            for key, value in self.env.items()
+        }
+
         return StdioTransport(
             command=self.command,
             args=self.args,
-            env=self.env,
+            env=env,
             cwd=self.cwd,
             keep_alive=self.keep_alive,
         )
