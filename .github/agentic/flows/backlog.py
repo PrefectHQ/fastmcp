@@ -51,7 +51,8 @@ from flows.triage import DECISION_TYPE, live_refusal
 # - `deliver` (code) records every item's verdict as a `fastmcp-triage-disposition-<n>`
 #   artifact, carries out only upheld closes that point at something checkable
 #   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
-#   for more than 14 days) and upheld assignments (with the same checks intake uses),
+#   for more than 14 days), upheld high-confidence closes of issues that aren't worth
+#   doing and that nobody has taken up, and upheld assignments (with the same checks intake uses),
 #   and hands duplicate issues to the existing duplicate lifecycle (a `possible
 #   duplicate issue` comment plus `potential-duplicate`, which closes after three days
 #   unless a person comments or reacts 👎) instead of closing them,
@@ -81,13 +82,16 @@ SECURITY_TEXT = re.compile(
 )
 # Never closed or assigned by automation, whatever the verdict.
 PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
-# Closes the executor will carry out; the rest go to the maintainer's batch.
-CHECKABLE_CLOSES = frozenset({"duplicate", "superseded", "already_fixed", "abandoned"})
+# Closes that rest on judgment instead of another item. Only issues nobody has
+# invested in yet are closed this way; see `judgment_refusal`.
+JUDGMENT_CLOSES = frozenset({"not_planned", "low_value"})
 STATE_REASON = {
     "duplicate": "duplicate",
     "already_fixed": "completed",
     "superseded": "not_planned",
     "abandoned": "not_planned",
+    "not_planned": "not_planned",
+    "low_value": "not_planned",
 }
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
@@ -299,12 +303,17 @@ def bundle(
 ) -> dict:
     """Everything the agents read about one item, bounded."""
     number = item["number"]
+    comments = pages(f"{ROOT}/issues/{number}/comments")
     evidence = {
         **item_summary(item),
         "author_association": item.get("author_association"),
         "created_at": item.get("created_at"),
         "body": trim(item.get("body"), 4000),
-        "comments": talk(pages(f"{ROOT}/issues/{number}/comments"), 25, 1200),
+        "comments": talk(comments, 25, 1200),
+        # From every comment, since the agents only get the newest ones.
+        "maintainer_commented": any(
+            comment.get("author_association") in MAINTAINERS for comment in comments
+        ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
         "related": related[:5],
@@ -424,6 +433,26 @@ def assign_protected(item: dict) -> str | None:
     return None
 
 
+def judgment_refusal(
+    disposition: Disposition, item: dict, gathered: dict
+) -> str | None:
+    """Why a not_planned or low_value close is the maintainer's call, or None."""
+    if is_pr(item):
+        return f"a {disposition.close_reason} pull request is the maintainer's call"
+    if disposition.confidence != "high":
+        return "the verdict isn't high confidence"
+    if item.get("assignees"):
+        return "someone is assigned to it"
+    if gathered.get("maintainer_commented"):
+        return "a maintainer has commented on it"
+    if any(
+        other.get("kind") == "pr" and other.get("state") == "open"
+        for other in gathered.get("linked") or []
+    ):
+        return "an open pull request is linked to it"
+    return None
+
+
 def close_refusal(
     read: Read,
     disposition: Disposition,
@@ -433,10 +462,10 @@ def close_refusal(
 ) -> str | None:
     """Why this upheld CLOSE can't be carried out now, or None when it can."""
     reason = disposition.close_reason
-    if reason not in CHECKABLE_CLOSES:
-        return f"a {reason} close is the maintainer's call"
     if why := protected(item):
         return why
+    if reason in JUDGMENT_CLOSES:
+        return judgment_refusal(disposition, item, gathered)
     if is_pr(item):
         pull = read(f"{ROOT}/pulls/{item['number']}")
         if not isinstance(pull, dict):
