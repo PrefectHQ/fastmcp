@@ -105,14 +105,14 @@ class TestAuthorizationCodeSingleUse:
 
         # Hold both requests after they read the code so they overlap.
         barrier = asyncio.Barrier(2)
-        real_get = proxy._code_store.get
+        real_ttl = proxy._code_store.ttl
 
-        async def get_then_wait(*args, **kwargs):
-            value = await real_get(*args, **kwargs)
+        async def load_then_wait(*args, **kwargs):
+            value = await real_ttl(*args, **kwargs)
             await barrier.wait()
             return value
 
-        with patch.object(proxy._code_store, "get", side_effect=get_then_wait):
+        with patch.object(proxy._code_store, "ttl", side_effect=load_then_wait):
             results = await asyncio.gather(
                 proxy.exchange_authorization_code(client, code),
                 proxy.exchange_authorization_code(client, code),

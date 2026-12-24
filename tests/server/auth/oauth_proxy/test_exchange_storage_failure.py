@@ -1,5 +1,6 @@
 """Storage failures at the OAuth proxy's token endpoint."""
 
+import asyncio
 import hashlib
 import time
 from base64 import urlsafe_b64encode
@@ -17,7 +18,7 @@ from starlette.applications import Starlette
 from fastmcp.server.auth.auth import TokenVerifier
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
 from fastmcp.server.auth.oauth_proxy import proxy as proxy_module
-from fastmcp.server.auth.oauth_proxy.models import ClientCode
+from fastmcp.server.auth.oauth_proxy.models import ClientCode, _hash_token
 
 from .test_single_use import non_rotating_upstream
 
@@ -235,6 +236,70 @@ async def test_exchange_rejects_credential_that_expires_during_preparation(
     assert response.json()["error"] == "invalid_grant"
 
 
+@pytest.mark.parametrize("grant_type", ["authorization_code", "refresh_token"])
+async def test_recovery_preserves_the_stores_shorter_credential_lifetime(
+    token_endpoint: TokenEndpoint, grant_type: str
+) -> None:
+    proxy, storage, http, form = token_endpoint
+    if grant_type == "refresh_token":
+        form = await _refresh_form(http, form)
+        collection = "mcp-refresh-tokens"
+        key = _hash_token(form["refresh_token"])
+    else:
+        collection = "mcp-authorization-codes"
+        key = form["code"]
+
+    original = await storage.get(key, collection=collection)
+    assert original is not None
+    await storage.put(key, original, collection=collection, ttl=45)
+    original_deadline = time.time() + 45
+
+    with (
+        patch.object(
+            proxy, "_create_upstream_oauth_client", return_value=non_rotating_upstream()
+        ),
+        patch.object(
+            proxy._jti_mapping_store, "put", side_effect=ConnectionError("write failed")
+        ),
+    ):
+        response = await http.post("/token", data=form)
+    assert response.status_code == 500, response.text
+
+    restored, ttl = await storage.ttl(key, collection=collection)
+    assert restored is not None and ttl is not None
+    assert 0 < ttl <= 45
+    assert restored["expires_at"] <= original_deadline
+
+
+async def test_failed_refresh_cannot_restore_revoked_credential(
+    token_endpoint: TokenEndpoint,
+) -> None:
+    proxy, _, http, code_form = token_endpoint
+    form = await _refresh_form(http, code_form)
+    client = await proxy.get_client(form["client_id"])
+    assert client is not None
+    original = await proxy.load_refresh_token(client, form["refresh_token"])
+    assert original is not None
+
+    async def revoke_then_fail(*args: Any, **kwargs: Any) -> None:
+        await proxy.revoke_token(original)
+        raise ConnectionError("write failed while the grant was being revoked")
+
+    upstream = non_rotating_upstream()
+    with patch.object(proxy, "_create_upstream_oauth_client", return_value=upstream):
+        with patch.object(
+            proxy._jti_mapping_store, "put", side_effect=revoke_then_fail
+        ):
+            failed = await http.post("/token", data=form)
+        assert failed.status_code == 500, failed.text
+
+        retry = await http.post("/token", data=form)
+    assert retry.status_code == 401, retry.text
+    assert retry.json()["error"] == "invalid_grant"
+    upstream.refresh_token.assert_awaited_once()
+    assert await proxy.load_refresh_token(client, form["refresh_token"]) is None
+
+
 async def test_refresh_retries_with_persisted_upstream_rotation(
     token_endpoint: TokenEndpoint,
 ) -> None:
@@ -328,3 +393,59 @@ async def test_rotation_reuses_the_old_metadata_slot_in_bounded_storage(
     assert response.status_code == 200, response.text
     replacement = OAuthToken.model_validate(response.json()).refresh_token
     assert replacement is not None and replacement != form["refresh_token"]
+
+
+@pytest.mark.parametrize("grant_type", ["authorization_code", "refresh_token"])
+@pytest.mark.parametrize("token_endpoint", [2], indirect=True)
+async def test_losing_exchange_keeps_winners_jti_mappings(
+    token_endpoint: TokenEndpoint, grant_type: str
+) -> None:
+    proxy, _, http, form = token_endpoint
+    first_read = asyncio.Event()
+    second_read = asyncio.Event()
+    first_finished = asyncio.Event()
+
+    async def wait_after_read(*args: Any, **kwargs: Any) -> None:
+        if not first_read.is_set():
+            first_read.set()
+            await second_read.wait()
+        else:
+            second_read.set()
+            await first_finished.wait()
+
+    upstream = non_rotating_upstream()
+    refresh = upstream.refresh_token.side_effect
+
+    async def wait_then_refresh(**kwargs: Any) -> dict[str, Any]:
+        await wait_after_read()
+        return await refresh(**kwargs)
+
+    if grant_type == "refresh_token":
+        form = await _refresh_form(http, form)
+        upstream.refresh_token.side_effect = wait_then_refresh
+        pause = patch.object(
+            proxy, "_create_upstream_oauth_client", return_value=upstream
+        )
+    else:
+        pause = patch.object(
+            proxy, "_extract_upstream_claims", side_effect=wait_after_read
+        )
+
+    with pause:
+        first = asyncio.create_task(http.post("/token", data=form))
+        await first_read.wait()
+        second = asyncio.create_task(http.post("/token", data=form))
+        winner = await first
+        first_finished.set()
+        loser = await second
+
+    assert winner.status_code == 200, winner.text
+    assert loser.status_code == 401, loser.text
+    tokens = OAuthToken.model_validate(winner.json())
+    assert tokens.refresh_token is not None
+    access_jti = proxy.jwt_issuer.verify_token(tokens.access_token)["jti"]
+    refresh_jti = proxy.jwt_issuer.verify_token(
+        tokens.refresh_token, expected_token_use="refresh"
+    )["jti"]
+    assert await proxy._jti_mapping_store.get(key=access_jti) is not None
+    assert await proxy._jti_mapping_store.get(key=refresh_jti) is not None

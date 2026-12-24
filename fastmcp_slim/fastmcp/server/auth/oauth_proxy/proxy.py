@@ -1461,7 +1461,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         refresh_jti: str | None,
         refresh_token: str | None,
         new_grant_id: str | None = None,
-    ) -> None:
+    ) -> bool:
         """Clean up this attempt's unpublished tokens without touching the input grant."""
         jtis = [access_jti, refresh_jti] if refresh_jti else [access_jti]
         deletes = [self._jti_mapping_store.delete_many(keys=jtis)]
@@ -1478,6 +1478,8 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             logger.warning(
                 "Could not discard all unpublished OAuth proxy token records"
             )
+            return False
+        return True
 
     @override
     async def exchange_authorization_code(
@@ -1497,11 +1499,16 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         PKCE validation is handled by the MCP framework before this method is called.
         """
         self._maybe_cull_expired_state()
-        # Look up stored code data
-        code_model = await self._code_store.get(key=authorization_code.code)
+        # Keep the store's deadline as well as the model's expiry. A failed
+        # exchange can put back a code only for its remaining lifetime.
+        code_read_at = time.time()
+        code_model, code_ttl = await self._code_store.ttl(key=authorization_code.code)
         if not code_model:
             logger.error("Authorization code not found in client codes")
             raise TokenError("invalid_grant", "Authorization code not found")
+        code_expires_at = code_model.expires_at
+        if code_ttl is not None:
+            code_expires_at = min(code_expires_at, code_read_at + code_ttl)
 
         # Get stored upstream tokens
         idp_tokens = code_model.idp_tokens
@@ -1652,6 +1659,13 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             scope=" ".join(granted_scopes),
         )
 
+        if code_expires_at <= time.time():
+            raise TokenError("invalid_grant", "Authorization code expired")
+        # Only the winner may write live token mappings. An ambiguous delete
+        # propagates here, outside the block that can restore an unused code.
+        if not await self._code_store.delete(key=authorization_code.code):
+            raise TokenError("invalid_grant", "Authorization code already used")
+
         try:
             await self._upstream_token_store.put(
                 key=upstream_token_id,
@@ -1693,19 +1707,28 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 )
             await self._renew_client_registration(client)
 
-            # Publish the tokens only for the request that atomically consumes
-            # the code, after the writes that can be retried have finished.
-            if code_model.expires_at < time.time():
+            if code_expires_at <= time.time():
                 raise TokenError("invalid_grant", "Authorization code expired")
-            if not await self._code_store.delete(key=authorization_code.code):
-                raise TokenError("invalid_grant", "Authorization code already used")
         except Exception:
-            await self._discard_unissued_tokens(
+            cleaned = await self._discard_unissued_tokens(
                 access_jti=access_jti,
                 refresh_jti=refresh_jti,
                 refresh_token=fastmcp_refresh_token,
                 new_grant_id=upstream_token_id,
             )
+            remaining = code_expires_at - time.time()
+            if cleaned and remaining > 0:
+                # The claim succeeded and this request exposed no tokens.
+                try:
+                    await self._code_store.put(
+                        key=authorization_code.code,
+                        value=code_model.model_copy(
+                            update={"expires_at": code_expires_at}
+                        ),
+                        ttl=remaining,
+                    )
+                except Exception:
+                    logger.warning("Could not restore an unused authorization code")
             raise
 
         logger.debug(
@@ -2396,6 +2419,32 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
         old_refresh_hash = _hash_token(refresh_token.token)
         grant_id = upstream_token_set.upstream_token_id
+        refresh_read_at = time.time()
+        previous_metadata, previous_ttl = await self._refresh_token_store.ttl(
+            key=old_refresh_hash
+        )
+        if previous_metadata is None:
+            raise TokenError("invalid_grant", "Refresh token already used")
+        deadlines: list[float | None] = [
+            refresh_payload.get("exp"),
+            refresh_token.expires_at,
+            previous_metadata.expires_at,
+        ]
+        if previous_ttl is not None:
+            deadlines.append(refresh_read_at + previous_ttl)
+        refresh_expires_at = min(
+            (deadline for deadline in deadlines if deadline is not None), default=None
+        )
+        if await self._ended_grant_store.get(key=grant_id):
+            raise TokenError("invalid_grant", "Grant was revoked")
+        if refresh_expires_at is not None and refresh_expires_at <= time.time():
+            raise TokenError("invalid_grant", "Refresh token expired")
+        # Claim before writing either live JTI mapping. On bounded stores a
+        # losing exchange could otherwise evict the winner's mappings.
+        if not await self._refresh_token_store.delete(key=old_refresh_hash):
+            raise TokenError("invalid_grant", "Refresh token already used")
+
+        rotation_started = False
         try:
             await self._jti_mapping_store.put(
                 key=new_access_jti,
@@ -2419,21 +2468,14 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
 
             if await self._ended_grant_store.get(key=grant_id):
                 raise TokenError("invalid_grant", "Grant was revoked")
-            now = time.time()
-            jwt_expires_at = refresh_payload.get("exp")
-            if (jwt_expires_at is not None and jwt_expires_at < now) or (
-                refresh_token.expires_at is not None and refresh_token.expires_at < now
-            ):
+            if refresh_expires_at is not None and refresh_expires_at <= time.time():
                 raise TokenError("invalid_grant", "Refresh token expired")
-            # Only the request that atomically removes the old metadata can
-            # publish successors. A failed staging write leaves it untouched.
-            if not await self._refresh_token_store.delete(key=old_refresh_hash):
-                raise TokenError("invalid_grant", "Refresh token already used")
 
             # Only the winner writes the replay marker. Install the new refresh
             # metadata after the delete so a bounded store can reuse the space.
             # Both writes are idempotent, so retry them once without restoring
             # the original if a store error leaves the result uncertain.
+            rotation_started = True
             rotated_at = time.time()
             rotation = RotatedRefreshToken(
                 client_id=client.client_id,
@@ -2464,11 +2506,36 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     key=new_refresh_hash, value=metadata, ttl=refresh_ttl
                 )
         except Exception:
-            await self._discard_unissued_tokens(
+            cleaned = await self._discard_unissued_tokens(
                 access_jti=new_access_jti,
                 refresh_jti=new_refresh_jti,
                 refresh_token=new_fastmcp_refresh,
             )
+            # Only a confirmed claimant can restore the old metadata, and only
+            # before attempting to record the rotation. Never recreate its
+            # mapping or upstream grant. Revocation still wins if it races the
+            # restore, because token validation checks the ended-grant marker.
+            if cleaned and not rotation_started and refresh_expires_at is not None:
+                try:
+                    previous_mapping = await self._jti_mapping_store.get(
+                        key=refresh_jti
+                    )
+                    if (
+                        previous_mapping is not None
+                        and previous_mapping.upstream_token_id == grant_id
+                        and not await self._ended_grant_store.get(key=grant_id)
+                    ):
+                        remaining = refresh_expires_at - time.time()
+                        if remaining > 0:
+                            await self._refresh_token_store.put(
+                                key=old_refresh_hash,
+                                value=previous_metadata.model_copy(
+                                    update={"expires_at": int(refresh_expires_at)}
+                                ),
+                                ttl=remaining,
+                            )
+                except Exception:
+                    logger.warning("Could not restore an unused refresh token")
             raise
 
         # The old JTI is only a pointer. Its metadata is already gone and the
