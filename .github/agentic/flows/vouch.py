@@ -73,7 +73,6 @@ REFRESH_AFTER = timedelta(days=30)
 PASSWORD_BLOCK = "zds-sec-authority-app-password"
 
 Kind = Literal["vouch", "skeptical", "denounce", "retract", "hold"]
-StandingName = Literal["vouched", "skeptical", "denounced", "unknown"]
 # Strongest first: when several current edges disagree, the first kind here wins.
 PRECEDENCE: tuple[str, ...] = ("denounce", "skeptical", "vouch")
 STANDING_OF = {"denounce": "denounced", "skeptical": "skeptical", "vouch": "vouched"}

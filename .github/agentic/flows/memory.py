@@ -76,8 +76,7 @@ PHASES = (
 )
 # What happened to the work. Every claim ends in exactly one of these.
 OUTCOMES = ("pr", "handed_back", "abandoned")
-# Why work was handed back, named after the triage outcomes in
-# cloud-consolidation/outcome-labels.md so the two read the same.
+# Why work was handed back.
 REASONS = (
     "review_linked_pr",
     "get_more_evidence",
@@ -139,11 +138,6 @@ def rkey_of(target: str) -> str:
     if not re.match(TARGET_PATTERN, target):
         raise ValueError(f"Not a work target: {target!r}")
     return f"{REPO_KEY}:" + target.replace(":", "-")
-
-
-def target_of(rkey: str) -> str:
-    kind, _, rest = rkey.removeprefix(f"{REPO_KEY}:").partition("-")
-    return f"{kind}:{rest}"
 
 
 _TID_CHARS = "234567abcdefghijklmnopqrstuvwxyz"
@@ -670,26 +664,6 @@ def _public_entry(value: dict) -> dict:
         "createdAt",
     )
     return {key: value[key] for key in keys if key in value}
-
-
-def needs_retriage(entries: Iterable[dict]) -> list[int]:
-    """Issues whose latest attempt failed or came back from someone other than
-    triage: expired, abandoned, or handed back by an interactive agent."""
-    latest: dict[str, dict] = {}
-    for entry in entries:
-        if entry.get("kind") in {"released", "expired", "claimed"}:
-            latest[entry["target"]] = entry
-    found = []
-    for target, entry in latest.items():
-        if not target.startswith("issue:"):
-            continue
-        failed = entry["kind"] == "expired" or entry.get("outcome") == "abandoned"
-        handed = (
-            entry.get("outcome") == "handed_back" and entry.get("agent") != "triage"
-        )
-        if failed or handed:
-            found.append(int(target.split(":", 1)[1]))
-    return sorted(found)
 
 
 # ---------- the triage workflow's side: the same tools, over MCP ----------

@@ -1,4 +1,5 @@
-"""Intake: the flow that GitHub events start, the batch controller, and author assignment."""
+"""Intake: the flow GitHub events start. It admits issues, starts one item run for each,
+and carries out the labels and assignments their outcomes call for."""
 
 from __future__ import annotations
 
@@ -61,10 +62,8 @@ from flows.github import (
     retain_markdown,
     review_client,
     settle,
-    subjects,
     summary,
     triage_labels,
-    upgrade_policy_outcomes,
     writable,
 )
 from flows.plans import (
@@ -116,7 +115,7 @@ from flows.vouch import (
 #   don't already hold `MAX_OPEN_ASSIGNMENTS` open assignments.
 #
 # Every assignment made is recorded as a `fastmcp-triage-decision` artifact with its
-# evidence, and the daily audit judges each one and follows its outcome (merged,
+# evidence, and the weekday digest judges each one and follows its outcome (merged,
 # abandoned, reverted, or unassigned by a person) so a maintainer can review them.
 #
 # Anything else stays a next step for a maintainer, as before. Writes follow
@@ -686,7 +685,8 @@ def ignore_denounced(config: Intake, runtime: Runtime, owner: UUID) -> list[int]
                     for w in writes
                 ),
             )
-        return [w["issue_number"] for w in writes]
+        # Not closed (a dry run, or writes off): triage it like anyone's.
+        return [w["issue_number"] for w in writes] if current_mode == "on" else []
     except Exception as error:  # noqa: BLE001 - reported, never fatal to intake
         get_run_logger().warning("Ignoring denounced authors failed: %s", error)
         return []
@@ -710,7 +710,6 @@ def hold_burst(config: Intake, runtime: Runtime, owner: UUID) -> None:
 def admit(
     config: Intake,
     runtime: Runtime,
-    controller_id: UUID,
     owner: UUID,
     read: Callable[[str], object] = github,
 ) -> dict:
@@ -794,7 +793,6 @@ def admit(
         "batch": batch,
         "handoff": handoff,
         "runtime": runtime.model_dump(mode="json"),
-        "controller_id": str(controller_id),
     }
     retain(owner, scope + "-admitted", plan)
     return plan
@@ -903,7 +901,6 @@ def finish(
     completed = []
     pending = plan["pending"]
     receipts = []
-    issues = []
     if plan["batch"]:
         timestamp = datetime.now(UTC).isoformat()
         selected = [
@@ -936,23 +933,15 @@ def finish(
             bins[done["destination"]].append(done["result"])
             if isinstance(done.get("evidence"), dict):
                 originals[number] = done["evidence"]
-        result = upgrade_policy_outcomes(
+        result = revalidate(
             {
                 "batch_id": plan["batch"]["id"],
                 "bins": bins,
                 "agent_runs": calls,
-                "usage": {"status": "unavailable"},
-            }
-        )
-        result = revalidate(
-            result,
+            },
             originals,
             {number: plan["batch"]["groups"][0]["branch"] for number in selected},
             read_evidence,
-        )
-        issues = subjects(
-            originals,
-            [item for item in plan["pending"] if item["issue_number"] in selected],
         )
         pending, completed = settle(pending, selected, result)
         exhausted = [row["issue_number"] for row in pending if row["attempts"] >= 3]
@@ -983,7 +972,6 @@ def finish(
         "completed": completed,
         "receipts": receipts,
         "review": result,
-        "issues": issues,
     }
     metrics = {
         "published_reviews": len(published_reviews(result)) if result else 0,
@@ -1021,7 +1009,7 @@ def commit(owner: UUID, scope: str, state: dict) -> dict:
             "",
             f"Next backlog page: {state['next_page']}. A completed intake run does not mean the backlog is exhausted.",
             "",
-            "Deferred metadata is a cooldown, not proof that linked PRs are unchanged. Full evidence is refreshed when an item is handled. Schedules are not enabled.",
+            "Deferred metadata is a cooldown, not proof that linked PRs are unchanged. Full evidence is refreshed when an item is handled.",
         ]
     )
     calls = (state.get("review") or {}).get("agent_runs") or []
@@ -1043,9 +1031,7 @@ def as_deployed(runtime: Runtime, version: str | None) -> Runtime:
 
 
 @flow(name="fastmcp-triage-intake", timeout_seconds=7500)
-def triage_intake(
-    config: Intake, runtime: Runtime, controller_id: UUID
-) -> dict | State:
+def triage_intake(config: Intake, runtime: Runtime) -> dict | State:
     context = FlowRunContext.get()
     if context is None or context.flow_run is None:
         raise ValueError("Managed intake run required")
@@ -1104,13 +1090,11 @@ def triage_intake(
             message=f"Skipped: {config.sender} opened {found['count']} items",
         )
     with claim_work([config.scope()], current.id, deadline):
-        return triage(config, runtime, controller_id, current.id)
+        return triage(config, runtime, current.id)
 
 
-def triage(
-    config: Intake, runtime: Runtime, controller_id: UUID, owner: UUID
-) -> dict | State:
-    plan = admit(config, runtime, controller_id, owner)
+def triage(config: Intake, runtime: Runtime, owner: UUID) -> dict | State:
+    plan = admit(config, runtime, owner)
     if plan["phase"] == "committed":
         return plan
     if plan["batch"]:
@@ -1175,7 +1159,7 @@ def announce(owner: UUID, state: dict, assigned: dict[int, str] | None = None) -
     """
     if not state["review"]:
         return
-    steps = next_steps(state["review"], state.get("issues", []), live_item)
+    steps = next_steps(state["review"], live_item)
     steps.update(assigned or {})
     for number, line in steps.items():
         record_next_step(owner, number, line)
@@ -1185,7 +1169,7 @@ def write_assignments(
     owner: UUID, scope: str, runtime: Runtime, review: dict
 ) -> dict[int, str]:
     """Carry out the reviewer's checked proposals to assign a gate-closed PR's
-    author, as the triage GitHub App (see `flows.triage`).
+    author, as the triage GitHub App.
 
     Returns the next step for each issue it assigned. A failure here is reported
     on the run but never fails the intake.
@@ -1320,7 +1304,7 @@ def attention(review: dict, exhausted: set[int]) -> list[str]:
     reasons = []
     for item in review["bins"]["operational"]:
         number = item.get("issue_number")
-        # A controller-wide failure has no issue number and fails every selected issue.
+        # An intake-wide failure has no issue number and fails every selected issue.
         if item.get("status") in REQUEUED or not (
             number in exhausted or (number is None and exhausted)
         ):

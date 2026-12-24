@@ -12,6 +12,7 @@ from packaging.requirements import Requirement
 from prefect.server.events.schemas.automations import AutomationCore
 
 ROOT = Path(__file__).resolve().parents[1]
+REVIEW_PLAN = "workflows/fastmcp-stack-pr_review.plan.json"
 TRIGGERS = ("fastmcp-triage-on-github-issue", "fastmcp-triage-on-github-pr")
 
 FAKE_UV = """\
@@ -132,17 +133,14 @@ def automation(name: str, number: int, source_sha: str) -> dict:
                 "deployment_id": "22222222-2222-4222-8222-222222222222",
                 "job_variables": None,
                 "parameters": {
+                    # The controller id and plans are retired: deploy drops them.
                     "controller_id": "c",
                     "runtime": {
                         "source_sha": source_sha,
+                        "publish_reviews": True,
                         "plans": {
-                            role: {"flow_id": f"{role}-flow", "version_id": "old"}
-                            for role in ("assess", "reproduce", "triage_review")
+                            "triage_review": {"flow_id": "f", "version_id": "old"}
                         },
-                        "triage_plan": {"flow_id": "triage-flow", "version_id": "old"},
-                        # Retired since: deploy drops them from the runtime.
-                        "triage_verify_id": "v",
-                        "triage_finalize_id": "f",
                     },
                 },
             }
@@ -256,7 +254,9 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert len(puts) == 2
     for put in puts:
         body = json.loads(put.read_text())
-        assert body["actions"][0]["parameters"]["runtime"]["source_sha"] == revision
+        assert body["actions"][0]["parameters"] == {
+            "runtime": {"source_sha": revision, "publish_reviews": True}
+        }
         assert "id" not in body and "workspace" not in body
         AutomationCore.model_validate(body)
 
@@ -483,7 +483,7 @@ def calls(state: Path) -> list[dict]:
     ]
 
 
-def test_deploy_leaves_plans_alone_when_none_changed(stack):
+def test_deploy_leaves_the_review_plan_alone_when_it_did_not_change(stack):
     commit, deploy, state, _ = stack
     commit("workflows/stack-models.json", "{}")
 
@@ -491,99 +491,30 @@ def test_deploy_leaves_plans_alone_when_none_changed(stack):
 
     assert result.returncode == 0, result.stderr
     made = calls(state)
-    assert not any(
-        call["path"].startswith(("/flows/assess", "/flows/triage")) for call in made
-    )
+    assert not any(call["path"].startswith("/flows/pr_review") for call in made)
     # The config is read for the memory server URL, never changed.
     assert not any(
         call["path"].startswith("/variables/") and call["method"] != "GET"
         for call in made
     )
-    for put in sorted(state.glob("put-*.json")):
-        runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
-        assert runtime["plans"]["triage_review"]["version_id"] == "old"
-        assert "triage_plan" not in runtime
 
 
-def test_deploy_refuses_a_changed_plan_without_a_pinned_flow(stack):
+def test_deploy_publishes_activates_and_pins_a_changed_review_plan(stack):
     commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-newrole.plan.json", "{}")
-
-    result = deploy()
-
-    assert result.returncode == 1
-    assert (
-        "No pinned flow for workflows/fastmcp-stack-newrole.plan.json" in result.stderr
-    )
-    assert not (state / "deploy.json").exists()
-
-
-def test_deploy_skips_plans_of_retired_roles(stack):
-    commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-assess.plan.json", "{}")
+    commit(REVIEW_PLAN, '{"changed": "pr", "url": "__MEMORY_SERVER_URL__"}')
 
     result = deploy()
 
     assert result.returncode == 0, result.stderr
-    assert not any(call["path"].startswith("/flows/assess") for call in calls(state))
-
-
-def test_deploy_publishes_activates_and_pins_changed_plans(stack):
-    commit, deploy, state, _ = stack
-    commit(
-        "workflows/fastmcp-stack-triage_review.plan.json",
-        '{"changed": "review", "url": "__MEMORY_SERVER_URL__"}',
-    )
-    revision = commit(
-        "workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}'
-    )
-
-    result = deploy()
-
-    assert result.returncode == 0, result.stderr
-    made = calls(state)
-    published = {
-        call["path"].split("/")[2]: call["body"]["plan"]
-        for call in made
-        if call["path"].endswith("/execution-plan/versions")
-        and call["path"].startswith("/flows/")
-        and not call["path"].startswith("/flows/flow-")
-    }
-    assert published == {
-        "triage_review-flow": {
-            "changed": "review",
-            "url": "https://memory.example/mcp",
-        },
-        "pr_review-flow": {"changed": "pr"},
-    }
-    activated = [
-        call["path"]
-        for call in made
-        if call["path"].endswith("/activate")
-        and not call["path"].startswith("/flows/flow-")
+    made = [(call["method"], call["path"]) for call in calls(state)]
+    versions = "/flows/pr_review-flow/execution-plan/versions"
+    published = [
+        call["body"]["plan"] for call in calls(state) if call["path"] == versions
     ]
-    assert sorted(activated) == sorted(
-        f"/flows/{role}-flow/execution-plan/versions/version-of-{role}-flow/activate"
-        for role in ("triage_review", "pr_review")
-    )
-    # Plans go live only after registration, right before the repin.
-    order = [call["method"] for call in made]
-    first_activation = next(
-        i for i, call in enumerate(made) if call["path"] in activated
-    )
-    assert order.index("DEPLOY") < first_activation
-    for put in sorted(state.glob("put-*.json")):
-        runtime = json.loads(put.read_text())["actions"][0]["parameters"]["runtime"]
-        assert runtime["source_sha"] == revision
-        assert runtime["plans"] == {
-            "triage_review": {
-                "flow_id": "triage_review-flow",
-                "version_id": "version-of-triage_review-flow",
-            }
-        }
-        assert "triage_verify_id" not in runtime
-        assert "triage_finalize_id" not in runtime
-        assert "triage_plan" not in runtime
+    assert published == [{"changed": "pr", "url": "https://memory.example/mcp"}]
+    activated = ("POST", f"{versions}/version-of-pr_review-flow/activate")
+    # The plan goes live only after registration.
+    assert made.index(("DEPLOY", "")) < made.index(activated)
     config = json.loads((state / "config.json").read_text())["value"]
     assert config["pr_review"]["plan"] == {
         "flow_id": "pr_review-flow",
@@ -592,20 +523,46 @@ def test_deploy_publishes_activates_and_pins_changed_plans(stack):
     assert config["github_writes"] == "on"
 
 
-def test_deploy_refuses_an_invalid_changed_plan_before_registering(stack):
+def test_deploy_refuses_a_changed_review_plan_without_a_flow(stack):
     commit, deploy, state, _ = stack
-    commit("workflows/fastmcp-stack-pr_review.plan.json", '{"changed": "pr"}')
-    commit("workflows/fastmcp-stack-triage_review.plan.json", '{"invalid": true}')
+    commit(REVIEW_PLAN, '{"changed": "pr"}')
+    config = json.loads((state / "config.json").read_text())
+    del config["value"]["pr_review"]
+    (state / "config.json").write_text(json.dumps(config))
 
     result = deploy()
 
     assert result.returncode == 1
-    assert (
-        "workflows/fastmcp-stack-triage_review.plan.json is not a valid plan"
-        in result.stderr
-    )
+    assert "names no flow for the PR reviewer" in result.stderr
+    assert not (state / "deploy.json").exists()
+
+
+def test_deploy_refuses_an_invalid_plan_before_registering(stack):
+    commit, deploy, state, _ = stack
+    commit(REVIEW_PLAN, '{"invalid": true}')
+
+    result = deploy()
+
+    assert result.returncode == 1
+    assert f"{REVIEW_PLAN} is not a valid plan" in result.stderr
     assert not (state / "deploy.json").exists()
     assert not any(call["path"].endswith("/activate") for call in calls(state))
+
+
+def test_rolling_back_to_intake_that_takes_a_controller_pins_what_it_checks(stack):
+    commit, deploy, state, _ = stack
+    commit("flows/triage.py", "def triage_intake(config, runtime, controller_id): ...")
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    for put in state.glob("put-*.json"):
+        action = json.loads(put.read_text())["actions"][0]
+        intake = action["deployment_id"]
+        assert action["parameters"]["controller_id"] == intake
+        assert action["parameters"]["runtime"]["plans"] == {
+            "triage_review": {"flow_id": intake, "version_id": intake}
+        }
 
 
 def test_rolling_back_to_a_checkout_with_the_audit_plan_keeps_its_flow(stack):

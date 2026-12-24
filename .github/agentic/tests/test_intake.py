@@ -272,7 +272,7 @@ def test_intake_labels_admitted_issues_before_running_them(monkeypatch):
     monkeypatch.setattr(triage, "dispatch", dispatch)
     monkeypatch.setattr(triage, "finish", lambda *_: {"review": None})
 
-    triage.triage(Intake(issues=[6796]), None, uuid4(), uuid4())
+    triage.triage(Intake(issues=[6796]), None, uuid4())
 
     assert calls == [
         ("labels", True, [{"issue_number": 6796, "label": "needs:triage"}]),
@@ -336,8 +336,7 @@ def intake_run(monkeypatch, *, version, pinned, config=None):
     )
     triage.triage_intake.fn(
         config or triage.Intake(queue="events", issues=[7662]),
-        Runtime(plans={}, source_sha=pinned),
-        uuid4(),
+        Runtime(source_sha=pinned),
     )
     return used[0] if used else None
 
@@ -388,3 +387,21 @@ def test_a_maintainer_push_is_triaged_only_on_a_contributors_pr(
 def test_intake_refuses_a_deployment_without_a_commit(monkeypatch):
     with pytest.raises(ValueError, match="source_sha"):
         intake_run(monkeypatch, version=None, pinned="a" * 40)
+
+
+def test_a_denounced_persons_issue_is_still_triaged_when_closing_it_is_off(monkeypatch):
+    monkeypatch.setattr(
+        triage, "load_standing", lambda: lambda _: {"standing": "denounced"}
+    )
+    monkeypatch.setattr(
+        triage,
+        "ignored_items",
+        lambda numbers, *_: [{"issue_number": n, "author": "a"} for n in numbers],
+    )
+    monkeypatch.setattr(
+        triage.Variable, "get", lambda *_, **__: {"github_writes": "dry_run"}
+    )
+    monkeypatch.setattr(triage, "retain_markdown", lambda *_: None)
+
+    config = triage.Intake(issues=[7])
+    assert triage.ignore_denounced(config, Runtime(source_sha="b" * 40), uuid4()) == []

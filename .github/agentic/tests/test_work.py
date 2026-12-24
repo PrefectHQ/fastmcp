@@ -16,9 +16,7 @@ from flows.memory import (
     Repo,
     WorkClaims,
     holder_of,
-    needs_retriage,
     rkey_of,
-    target_of,
     work_claims,
 )
 
@@ -288,38 +286,9 @@ def test_session_is_cached_and_refreshed_on_expiry():
 
 def test_targets_are_a_fixed_shape():
     assert rkey_of("deploy:triage-stack") == "prefecthq.fastmcp:deploy-triage-stack"
-    assert target_of(rkey_of("pr:6680")) == "pr:6680"
     for bad in ("issue:0", "issue:abc", "deploy:prod", "security:1", "issue:1 x"):
         with pytest.raises(ValueError):
             rkey_of(bad)
-
-
-def test_needs_retriage_skips_triage_handbacks():
-    log = [
-        {"kind": "claimed", "target": "issue:1", "agent": "claude"},
-        {"kind": "expired", "target": "issue:1", "agent": "claude"},
-        {
-            "kind": "released",
-            "target": "issue:2",
-            "agent": "triage",
-            "outcome": "handed_back",
-        },
-        {
-            "kind": "released",
-            "target": "issue:3",
-            "agent": "codex",
-            "outcome": "handed_back",
-        },
-        {"kind": "released", "target": "issue:4", "agent": "claude", "outcome": "pr"},
-        {
-            "kind": "released",
-            "target": "issue:5",
-            "agent": "claude",
-            "outcome": "abandoned",
-        },
-        {"kind": "expired", "target": "pr:6", "agent": "claude"},
-    ]
-    assert needs_retriage(log) == [1, 3, 5]
 
 
 # ---------- the tools, through a real MCP client ----------

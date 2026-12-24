@@ -64,7 +64,7 @@ from flows.triage import DECISION_TYPE, live_refusal
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
 # default "dry_run"), at most `MAX_WRITES` a run, each re-checked against GitHub right
 # before it happens. Each write is also a `fastmcp-triage-decision` artifact, so the
-# daily audit follows it and counts a reopen as an overruled decision. The plan is
+# morning audit follows it and counts a reopen as an overruled decision. The plan is
 # built in `plans.py`; `python -m flows.backlog` gathers
 # evidence for chosen items locally without writing anything.
 
@@ -85,8 +85,8 @@ PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
 # Closes that rest on judgment instead of another item. Only issues nobody has
 # invested in yet are closed this way; see `judgment_refusal`.
 JUDGMENT_CLOSES = frozenset({"not_planned", "low_value"})
+# A duplicate is labeled, not closed here (`flag_duplicate`).
 STATE_REASON = {
-    "duplicate": "duplicate",
     "already_fixed": "completed",
     "superseded": "not_planned",
     "abandoned": "not_planned",
@@ -631,8 +631,8 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
     if entry["act"] == "flag_duplicate":
-        # The duplicate lifecycle owns the close: scripts/auto_close_duplicates.py
-        # closes after its cooldown unless a person comments or reacts 👎.
+        # scripts/close_unanswered_issues.py closes it after its cooldown unless a
+        # person comments or reacts 👎.
         request(
             f"{ROOT}/issues/{number}/comments",
             {"body": duplicate_notice(disposition)},
