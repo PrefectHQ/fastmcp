@@ -548,6 +548,22 @@ def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
         return False
 
 
+def contributed(number: int, read: Callable[[str], object] = github) -> bool:
+    """Whether this PR was opened by a person who can't write to the repository.
+
+    The PR reviewer leaves those to intake, whoever pushes to them. A failed
+    lookup counts as contributed, so an API error never drops an event.
+    """
+    try:
+        pull = read(f"repos/{REPOSITORY}/pulls/{number}")
+        if not isinstance(pull, dict):
+            raise ValueError("Invalid pull request")
+        author = pull["user"]
+        return author["type"] == "User" and not can_write(read, author["login"])
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return True
+
+
 def vouched(sender: str, lookup=None) -> bool:
     """Whether the contributor graph vouches for `sender` (and nobody denounced
     them). Vouched people skip the burst guard. Off or unreachable: False."""
@@ -1049,10 +1065,14 @@ def triage_intake(
     # A maintainer's own PR needs no triage, but an issue they file (often
     # through an agent) still gets assessed and labeled like anyone's.
     if config.sender and config.pull_requests and maintainer(config.sender):
-        return Completed(
-            data={"skipped": "maintainer_sender", "sender": config.sender},
-            message=f"Skipped: {config.sender} is a maintainer",
-        )
+        if not any(contributed(number) for number in config.pull_requests):
+            return Completed(
+                data={"skipped": "maintainer_pr", "sender": config.sender},
+                message=f"Skipped: {config.sender} is a maintainer",
+            )
+        # They pushed to a contributor's PR. The burst guard is about who opened
+        # items, so it doesn't apply to them.
+        config = config.model_copy(update={"sender": None})
     ignored = set(ignore_denounced(config, runtime, current.id))
     if ignored and ignored >= {*config.issues, *config.pull_requests}:
         return Completed(
