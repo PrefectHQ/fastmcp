@@ -504,6 +504,46 @@ async def test_proxied_file_resource_with_query_double_slash_readable(
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_proxied_file_resource_with_path_double_slash_readable(
+    mode: str,
+) -> None:
+    """Regression: a file resource whose original URI contains '//' in the path
+    (e.g. file:///tmp//report.txt) must remain readable after a namespace mount
+    and proxy round-trip.  When the namespace transform produces
+    file://ns//tmp//report.txt, AnyUrl collapses the leading '//' in the path to
+    '/' giving file://ns/tmp//report.txt.  The validator must detect that the
+    path changed (not just that the normalized path still contains '//') and
+    preserve the original advertised spelling so the client lookup succeeds.
+    """
+    child = FastMCP("Child")
+
+    @child.resource("file:///tmp//report.txt")
+    def report() -> str:
+        return "report with path double slash"
+
+    mid = FastMCP("Mid")
+    mid.mount(child, namespace="a")
+
+    outer = FastMCP("Outer")
+    outer.mount(mid)
+
+    for label, server in [
+        ("proxy", create_proxy(mid)),
+        ("outer", outer),
+    ]:
+        async with Client(server, mode=mode) as client:
+            resources = await client.list_resources()
+            assert len(resources) == 1, f"{label}: expected 1 resource"
+            uri = str(resources[0].uri)
+            contents = await client.read_resource(uri)
+            assert len(contents) == 1, f"{label}: expected 1 content item"
+            assert isinstance(contents[0], TextResourceContents)
+            assert contents[0].text == "report with path double slash", (
+                f"{label}: read advertised URI {uri!r} returned wrong content"
+            )
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize("proxy", [False, True])
 async def test_client_preserves_resource_uri_normalization(
     mode: str, proxy: bool

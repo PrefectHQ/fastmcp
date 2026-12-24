@@ -627,14 +627,19 @@ class ProxyResource(Resource):
             normalized = str(AnyUrl(raw))
         except Exception:
             return raw
-        # Preserve the original when AnyUrl removed a double-slash from the
-        # path component.  Use urlsplit to isolate the path: searching the
-        # full after-authority suffix would falsely match "//" that appears
-        # only in a query parameter (e.g. ?u=//) and prevent restoring the
-        # original when the path's double-slash was actually collapsed.
+        # Preserve the original when AnyUrl changed the path component in a
+        # way that removed a double-slash.  Use urlsplit to isolate the path:
+        # checking the full after-authority suffix would falsely match "//" that
+        # appears only in a query parameter.  Comparing the raw and normalized
+        # paths directly (rather than testing whether the normalized path still
+        # contains "//") correctly handles the case where AnyUrl removes the
+        # leading "//" from the path (e.g. file://ns//tmp//report.txt ->
+        # file://ns/tmp//report.txt) while a later "//" still remains.
         from urllib.parse import urlsplit
 
-        if "//" in urlsplit(raw).path and "//" not in urlsplit(normalized).path:
+        raw_path = urlsplit(raw).path
+        norm_path = urlsplit(normalized).path
+        if "//" in raw_path and raw_path != norm_path:
             return raw
         return normalized
 
