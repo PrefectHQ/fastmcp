@@ -182,38 +182,12 @@ class EventRegistration:
                 raise
             return instance
 
-    def _reader_from_json(self, data: dict[str, Any]) -> BaseModel:
-        # Validate the raw row before any coercion. Output serializers only
-        # apply after the subscriber's filter has run.
-        checked = self.model.model_validate_json(json.dumps(data))
-
-        def conversions(instance: BaseModel) -> set[str]:
-            changed: set[str] = set()
-            for name, field in self.model.model_fields.items():
-                key = field.validation_alias
-                if not isinstance(key, str) or key not in data:
-                    key = name
-                if key in data and type(getattr(instance, name)) is not type(data[key]):
-                    changed.add(name)
-            return changed
-
-        # JSON mode can turn a string in a datetime | str field into a timestamp.
-        # Prefer Python mode only if it preserves more input types and loses none.
-        changed = conversions(checked)
-        if not changed:
-            return checked
-        try:
-            restored = self.model.model_validate(copy.deepcopy(data), strict=False)
-        except ValidationError:
-            return checked
-        return restored if conversions(restored) < changed else checked
-
     def evaluate(
         self, data: dict[str, Any], arguments: dict[str, Any]
     ) -> dict[str, Any] | None:
         """Prepare pre-delivery JSON for one subscription."""
         if self.reader is not None:
-            instance = self._reader_from_json(data)
+            instance = self.model.model_validate_json(json.dumps(data))
         elif self._hook is None:
             return data
         else:

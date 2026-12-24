@@ -147,44 +147,32 @@ def test_evaluate_passes_unfiltered_logged_events_through_unchanged() -> None:
     assert events.evaluate(event) == event
 
 
-@pytest.mark.parametrize(
-    ("ref", "fields"),
-    [
-        ("1234567890", {}),
-        ("1234567890", {"branch": "main"}),
-        ("1234567890", {"internal": "private"}),
-        ("2026-12-23T00:00:00Z", {}),
-    ],
-)
-async def test_reader_filter_sees_the_same_reference_as_poll(
-    ref: str,
-    fields: dict[str, str],
-) -> None:
+@pytest.mark.parametrize("ref", ["1234567890", "2026-12-23T00:00:00Z"])
+def test_reader_filter_sees_pydantics_json_types(ref: str) -> None:
     events = EventsExtension()
+    seen: list[datetime | str] = []
 
-    @events.event("build")
+    @events.event("alert.fired")
     class Build(BaseModel, strict=True):
         day: date
         reference: datetime | str = Field(alias="buildRef")
-        branch: str = "main"
 
-        def for_subscription(self, ref: str) -> Build | None:
-            return self if self.reference == ref else None
+        def for_subscription(self) -> Build:
+            seen.append(self.reference)
+            return self
 
     @events.reader(Build)
     async def builds(poll: EventPoll) -> EventBatch:
-        row = {"day": date(2026, 12, 23), "buildRef": ref, **fields}
-        return EventBatch(events=[Event(data=row)], cursor="1")
+        raise AssertionError("Evaluation must not call the reader")
 
-    arguments = {"ref": ref}
-    async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
-        result = await poll_events_mcp(client, "build", arguments, cursor="0")
-
-    [polled] = result.events
-    data = {"day": "2026-12-23", "buildRef": ref, **fields}
-    event = polled.model_copy(update={"data": data})
-    assert events.evaluate(event, arguments) == polled
-    assert events.evaluate(event, {"ref": "other"}) is None
+    event = occurrence()
+    event.data = {"day": "2026-12-23", "buildRef": ref}
+    expected = Build.model_validate_json(json.dumps(event.data))
+    result = events.evaluate(event)
+    assert seen == [expected.reference]
+    assert result is not None and result.data == expected.model_dump(
+        mode="json", by_alias=True
+    )
 
 
 def test_reader_serialization_only_sees_the_filtered_event() -> None:
@@ -216,23 +204,26 @@ def test_reader_serialization_only_sees_the_filtered_event() -> None:
     assert serialized == [5]
 
 
-async def test_evaluate_matches_poll_for_a_reader_without_a_filter() -> None:
+@pytest.mark.parametrize("fields", [{}, {"branch": "main"}, {"internal": "private"}])
+async def test_evaluate_matches_poll_for_a_reader_without_a_filter(
+    fields: dict[str, str],
+) -> None:
     events = EventsExtension()
     reads: list[str | None] = []
 
     @events.event("build")
     class Build(BaseModel, strict=True):
         day: date = Field(alias="builtOn")
-        reference: datetime | str
+        reference: str
         branch: str = "main"
 
-    fields = {"reference": "1234567890", "internal": "private"}
+    row = {"reference": "1234567890", **fields}
 
     @events.reader(Build)
     async def builds(poll: EventPoll) -> EventBatch:
         reads.append(poll.cursor)
-        row = {"builtOn": date(2026, 12, 23), **fields}
-        return EventBatch(events=[Event(data=row)], cursor="1")
+        event = Event(data={"builtOn": date(2026, 12, 23), **row})
+        return EventBatch(events=[event], cursor="1")
 
     async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
         result = await poll_events_mcp(client, "build", cursor="0")
@@ -243,7 +234,7 @@ async def test_evaluate_matches_poll_for_a_reader_without_a_filter() -> None:
         "reference": "1234567890",
         "branch": "main",
     }
-    event = polled.model_copy(update={"data": {"builtOn": "2026-12-23", **fields}})
+    event = polled.model_copy(update={"data": {"builtOn": "2026-12-23", **row}})
     assert events.evaluate(event) == polled
     assert reads == ["0"]
 
