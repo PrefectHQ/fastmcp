@@ -1,0 +1,29 @@
+---
+title: "ElicitationResult"
+---
+
+Defined in: [server/context.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L73)
+
+## Properties
+
+### action
+
+```ts
+action: "accept" | "decline" | "cancel";
+```
+
+Defined in: [server/context.ts:75](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L75)
+
+How the user responded to the elicitation.
+
+***
+
+### content?
+
+```ts
+content?: Record<string, string | number | boolean>;
+```
+
+Defined in: [server/context.ts:77](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L77)
+
+Submitted form values. Present only when action is 'accept'.

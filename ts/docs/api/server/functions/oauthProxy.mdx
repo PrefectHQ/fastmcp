@@ -1,0 +1,26 @@
+---
+title: "oauthProxy"
+---
+
+```ts
+function oauthProxy(options): OAuthServerProvider;
+```
+
+Defined in: [server/auth/oauth/proxy.ts:31](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/oauth/proxy.ts#L31)
+
+Creates an OAuth provider that proxies to an existing upstream OAuth server using
+pre-registered credentials.
+
+MCP clients interact with this proxy using Dynamic Client Registration. The proxy
+presents a DCR-compliant interface while internally using its own fixed credentials
+(`upstreamCredentials`) when communicating with the upstream authorization server.
+
+## Parameters
+
+### options
+
+[`OAuthProxyOptions`](/api/server/interfaces/OAuthProxyOptions)
+
+## Returns
+
+`OAuthServerProvider`

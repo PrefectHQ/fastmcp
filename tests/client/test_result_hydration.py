@@ -33,6 +33,77 @@ class CounterCollection(BaseModel):
     counters: list[Counters]
 
 
+@pytest.mark.parametrize("explicit_type", [True, False])
+@pytest.mark.parametrize("extra_schema", [True, {}])
+async def test_unconstrained_extras_survive_tool_result_hydration(
+    explicit_type: bool, extra_schema: bool | dict[str, Any]
+) -> None:
+    mcp = FastMCP()
+    details_schema: dict[str, Any] = {
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": extra_schema,
+    }
+    if explicit_type:
+        details_schema["type"] = "object"
+    payload = {"details": {"name": "cache", "extra": {"hits": 12, "ready": True}}}
+
+    @mcp.tool(
+        output_schema={
+            "type": "object",
+            "properties": {"details": details_schema},
+            "required": ["details"],
+        }
+    )
+    def counters() -> ToolResult:
+        return ToolResult(content=[], structured_content=payload)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("counters")
+
+    assert result.structured_content == payload
+    assert result.data.details.name == "cache"
+    assert result.data.details.extra == {"hits": 12, "ready": True}
+    assert type(result.data.details.extra["hits"]) is int
+    assert type(result.data.details.extra["ready"]) is bool
+
+
+@pytest.mark.parametrize(
+    "all_of",
+    [
+        [True, {}],
+        [{"description": "A value"}, {"title": "Value"}],
+        [{"properties": {"a": {"type": "integer"}}}, {"required": ["a"]}],
+        [{"properties": {"a": {"type": "integer"}}}],
+        [{"properties": {"a": {"type": "integer"}}}, {"description": "A"}, {}],
+    ],
+    ids=["neutral", "annotation-only", "implicit-object", "single", "padded"],
+)
+@pytest.mark.parametrize("value", [None, 3, "text"])
+async def test_allof_without_object_type_keeps_non_object_values(
+    all_of: list[Any], value: Any
+) -> None:
+    """allOf members that don't require an object accept non-object values."""
+    mcp = FastMCP()
+    payload = {"value": value}
+
+    @mcp.tool(
+        output_schema={
+            "type": "object",
+            "properties": {"value": {"allOf": all_of}},
+            "required": ["value"],
+        }
+    )
+    def get_value() -> ToolResult:
+        return ToolResult(content=[], structured_content=payload)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_value")
+
+    assert result.data is not None
+    assert result.data.value == value
+
+
 @pytest.mark.parametrize("shape", ["model", "list", "nested"])
 async def test_typed_extra_fields_survive_tool_result_hydration(shape: str) -> None:
     mcp = FastMCP()

@@ -8,12 +8,13 @@ sessions and servers.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import weakref
 from collections import OrderedDict
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fastmcp_tasks.encryption import SnapshotDecryptionError, snapshot_codec
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 
     from fastmcp.server.context import Context
     from fastmcp.server.server import FastMCP
+    from fastmcp.tools.base import Tool
 
 _logger = logging.getLogger(__name__)
 
@@ -51,10 +53,14 @@ def get_task_scope() -> str | None:
     Returns the raw scope identifier for the current access token, or
     ``None`` when no auth context is present (anonymous tasks).
 
-    The scope is composed as ``client_id|sub`` when the token carries a
-    ``sub`` claim — necessary for fixed-OAuth servers where ``client_id`` is
-    shared across all users — and falls back to ``client_id`` alone for
-    DCR/CIMD flows where the client identity is already per-user.
+    When the token carries a ``sub`` claim the scope includes it — necessary
+    for fixed-OAuth servers where ``client_id`` is shared across all users —
+    together with the ``iss`` claim when present, because ``sub`` is unique
+    only per issuer. Without ``iss`` the scope is ``client_id|sub``.
+
+    A token without a subject does not say which user of the client it belongs
+    to, so the scope is narrowed to that access token, as ``current_principal``
+    does for sessions. Its tasks can't be reached with the user's next token.
 
     Encoding for Redis/Docket keys happens at the boundary in ``keys.py``;
     this function returns the raw value.
@@ -64,10 +70,17 @@ def get_task_scope() -> str | None:
     token = get_access_token()
     if token is None:
         return None
-    sub = token.claims.get("sub") if token.claims else None
-    if sub:
+    claims = token.claims or {}
+    sub = claims.get("sub") or token.subject
+    if not sub:
+        digest = hashlib.sha256(token.token.encode("utf-8", "surrogatepass"))
+        return json.dumps(
+            [token.client_id, "token", digest.hexdigest()], separators=(",", ":")
+        )
+    iss = claims.get("iss")
+    if iss is None:
         return f"{token.client_id}|{sub}"
-    return token.client_id
+    return json.dumps([token.client_id, str(iss), str(sub)], separators=(",", ":"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,10 +176,11 @@ class TaskContextSnapshot:
     Stored as a single Redis key per task, restored once in the worker.
     """
 
-    access_token_json: str | None = None
-    http_headers: dict[str, str] | None = None
+    access_token_json: str | None = field(default=None, repr=False)
+    http_headers: dict[str, str] | None = field(default=None, repr=False)
     origin_request_id: str | None = None
     session_id: str | None = None
+    session_key: str | None = None
     owning_tool_name: str | None = None
     owning_tool_version: str | None = None
 
@@ -196,8 +210,9 @@ class TaskContextSnapshot:
         request_context = ctx.request_context
         try:
             session_id = ctx.session_id
+            session_key = ctx._session_key()
         except RuntimeError:
-            session_id = None
+            session_id = session_key = None
         return cls(
             access_token_json=(
                 access_token.model_dump_json() if access_token else None
@@ -207,6 +222,7 @@ class TaskContextSnapshot:
                 str(request_context.request_id) if request_context is not None else None
             ),
             session_id=session_id,
+            session_key=session_key,
             owning_tool_name=owning_tool_name,
             owning_tool_version=owning_tool_version,
         )
@@ -225,6 +241,7 @@ class TaskContextSnapshot:
             http_headers=headers,
             origin_request_id=parsed.get("origin_request_id"),
             session_id=parsed.get("session_id"),
+            session_key=parsed.get("session_key"),
             owning_tool_name=parsed.get("owning_tool_name"),
             owning_tool_version=parsed.get("owning_tool_version"),
         )
@@ -237,6 +254,7 @@ class TaskContextSnapshot:
                 "http_headers": self.http_headers,
                 "origin_request_id": self.origin_request_id,
                 "session_id": self.session_id,
+                "session_key": self.session_key,
                 "owning_tool_name": self.owning_tool_name,
                 "owning_tool_version": self.owning_tool_version,
             }
@@ -499,6 +517,19 @@ def resolve_worker_server() -> FastMCP | None:
     return get_task_server(task_info.task_id)
 
 
+def mounted_server(tool: Tool) -> FastMCP | None:
+    """The child server a mounted tool comes from, or ``None`` if it isn't mounted.
+
+    A transformed tool comes from wherever the tool it wraps does.
+    """
+    from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
+    from fastmcp.tools.tool_transform import TransformedTool
+
+    while isinstance(tool, TransformedTool):
+        tool = tool.parent_tool
+    return tool._server if isinstance(tool, FastMCPProviderTool) else None
+
+
 async def _resolve_owning_server(
     snapshot: TaskContextSnapshot | None,
 ) -> FastMCP | None:
@@ -514,7 +545,6 @@ async def _resolve_owning_server(
         return None
     from fastmcp.exceptions import NotFoundError
     from fastmcp.server.dependencies import get_server
-    from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
     from fastmcp.utilities.versions import VersionSpec
 
     root = get_server()
@@ -530,9 +560,7 @@ async def _resolve_owning_server(
         tool = await root.get_tool(snapshot.owning_tool_name, version)
     except NotFoundError:
         return None
-    if isinstance(tool, FastMCPProviderTool):
-        return tool._server
-    return None
+    return mounted_server(tool) if tool is not None else None
 
 
 def _apply_snapshot_to_context(snapshot: TaskContextSnapshot) -> None:
@@ -562,6 +590,7 @@ def _apply_snapshot_to_context(snapshot: TaskContextSnapshot) -> None:
     from fastmcp.server.dependencies import (
         _background_task_headers,
         _background_task_session_id,
+        _background_task_session_key,
     )
 
     user: AuthenticatedUser | None = None
@@ -579,6 +608,7 @@ def _apply_snapshot_to_context(snapshot: TaskContextSnapshot) -> None:
         dict(snapshot.http_headers) if snapshot.http_headers else None
     )
     _background_task_session_id.set(snapshot.session_id)
+    _background_task_session_key.set(snapshot.session_key)
 
 
 async def make_task_context() -> Context | None:

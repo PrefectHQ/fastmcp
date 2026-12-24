@@ -1,0 +1,65 @@
+---
+title: "AccessToken"
+---
+
+Defined in: [server/auth/types.ts:3](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L3)
+
+## Properties
+
+### claims
+
+```ts
+claims: Record<string, unknown>;
+```
+
+Defined in: [server/auth/types.ts:13](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L13)
+
+All claims from the token payload.
+
+***
+
+### clientId?
+
+```ts
+clientId?: string;
+```
+
+Defined in: [server/auth/types.ts:7](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L7)
+
+The subject/client identifier from the token.
+
+***
+
+### expiresAt?
+
+```ts
+expiresAt?: number;
+```
+
+Defined in: [server/auth/types.ts:11](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L11)
+
+Unix timestamp (seconds) when the token expires.
+
+***
+
+### scopes
+
+```ts
+scopes: string[];
+```
+
+Defined in: [server/auth/types.ts:9](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L9)
+
+Scopes granted to the token.
+
+***
+
+### token
+
+```ts
+token: string;
+```
+
+Defined in: [server/auth/types.ts:5](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/types.ts#L5)
+
+The raw bearer token string.

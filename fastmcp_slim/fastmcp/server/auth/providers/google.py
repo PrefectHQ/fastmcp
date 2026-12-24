@@ -301,6 +301,7 @@ class GoogleProvider(OAuthProxy):
         http_client: httpx2.AsyncClient | None = None,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ):
         """Initialize Google OAuth provider.
 
@@ -367,6 +368,9 @@ class GoogleProvider(OAuthProxy):
                 treat a token as expired, refreshing early to avoid races. Defaults to 0.
             identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         # Parse scopes if provided as string
         # Google requires at least one scope - openid is the minimal OIDC scope
@@ -432,6 +436,7 @@ class GoogleProvider(OAuthProxy):
             valid_scopes=valid_scopes_final,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

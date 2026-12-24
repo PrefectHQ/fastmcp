@@ -7,9 +7,9 @@ import os
 import platform
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import cyclopts
 import pyperclip
@@ -23,7 +23,6 @@ from fastmcp.cli import run as run_module
 from fastmcp.cli.auth import auth_app
 from fastmcp.cli.client import call_command, discover_command, list_command
 from fastmcp.cli.deploy.command import login, logout, whoami
-from fastmcp.cli.events import events_app
 from fastmcp.cli.generate import generate_cli_command
 from fastmcp.cli.install import install_app
 from fastmcp.utilities.cli import is_already_in_uv_subprocess, load_and_merge_config
@@ -39,7 +38,41 @@ from fastmcp.utilities.version_check import check_for_newer_version
 logger = get_logger("cli")
 console = Console()
 
-app = cyclopts.App(
+
+def _configure_output_streams() -> None:
+    """Use UTF-8 for redirected standard streams on Windows.
+
+    Redirected stdout/stderr on Windows default to the legacy ANSI code page
+    (for example cp1252).  The CLI prints characters such as the checkmark in
+    success messages, which that code page cannot encode, so the command exits
+    with ``UnicodeEncodeError`` after doing its work.  Switching to UTF-8 at
+    CLI entry preserves the text instead of replacing it or emitting escapes.
+
+    Streams that cannot be reconfigured (for example test capture objects) and
+    streams that already use UTF-8 are left alone.
+    """
+    if sys.platform != "win32":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        encoding = getattr(stream, "encoding", None)
+        if not callable(reconfigure) or not isinstance(encoding, str):
+            continue
+        if encoding.lower().replace("_", "-").startswith("utf"):
+            continue
+        with suppress(OSError, ValueError):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+class _FastMCPApp(cyclopts.App):
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        # Configure streams before a command prints anything, but only when the
+        # CLI actually runs; importing the package should not change the process.
+        _configure_output_streams()
+        return super().__call__(*args, **kwargs)
+
+
+app = _FastMCPApp(
     name="fastmcp",
     help="FastMCP - The fast, Pythonic way to build MCP servers and clients.",
     version=fastmcp.__version__,
@@ -871,7 +904,7 @@ async def inspect(
         if server_spec.endswith(".json") and config is None:
             # This might be an MCPConfig, check the file
             try:
-                with open(Path(server_spec), encoding="utf-8") as f:
+                with open(Path(server_spec), encoding="utf-8-sig") as f:
                     data = json.load(f)
                 if "mcpServers" in data:
                     logger.error("MCPConfig files are not supported by inspect command")
@@ -926,7 +959,8 @@ async def inspect(
             logger.error("No configuration available")
             sys.exit(1)
         assert config is not None  # For type checker
-        server = await config.source.load_server()
+        with with_argv(config.deployment.args):
+            server = await config.source.load_server()
 
         # Get basic server information
         info = await inspect_fastmcp(server)
@@ -1130,7 +1164,22 @@ experimental_app = cyclopts.App(
     name="experimental",
     help="Experimental commands that may change in any release",
 )
-experimental_app.command(events_app)
+if importlib.util.find_spec("fastmcp_events") is not None:
+    # Lazy, so `fastmcp` startup does not import the events package; cyclopts
+    # 4.0 refuses extra settings such as `help=` on a lazily imported App.
+    experimental_app.command("fastmcp_events.cli:events_app", name="events")
+else:
+
+    @experimental_app.command(name="events")
+    def events_not_installed(*_tokens: str) -> None:
+        """Subscribe to a server's events (needs the `events` extra)."""
+        console.print(
+            "[bold red]Error:[/bold red] [cyan]fastmcp experimental events[/cyan] "
+            'needs fastmcp-events: [cyan]pip install "fastmcp\\[events]"[/cyan]'
+        )
+        sys.exit(1)
+
+
 app.command(experimental_app)
 
 # Add auth subcommand group (includes CIMD commands)

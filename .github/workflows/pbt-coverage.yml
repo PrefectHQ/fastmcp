@@ -9,6 +9,7 @@ on:
       - "tests/**"
       - "docs/**"
       - "scripts/pbt_coverage.py"
+      - ".github/workflows/pbt-coverage.yml"
       - "pyproject.toml"
       - "uv.lock"
   schedule:
@@ -36,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install dependencies
         run: uv sync --frozen
       - name: Run property-based tests under coverage

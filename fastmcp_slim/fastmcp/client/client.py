@@ -114,6 +114,7 @@ from .transports import (
     SDKServer,
     SessionKwargs,
     SSETransport,
+    StdioTransport,
     StreamableHttpTransport,
     infer_transport,
 )
@@ -359,6 +360,10 @@ class Client(
             extension's own claims. Rarely needed directly; prefer declaring claims on
             the extension itself. Claimed shapes are modern-only and inert on a legacy
             connection.
+        keep_alive: Whether a stdio transport keeps its subprocess running between
+            connections. Only stdio transports have this option, so passing it with
+            any other transport raises `ValueError`. `None` (the default) leaves the
+            transport's own setting in place, which is `True` for stdio.
 
     Examples:
         ```python
@@ -461,6 +466,7 @@ class Client(
         cache: CacheConfig | bool | None = None,
         extensions: Sequence[ClientExtension] | None = None,
         result_claims: Mapping[str, Sequence[ResultClaim[Any]]] | None = None,
+        keep_alive: bool | None = None,
     ) -> None:
         self.name = name or self.generate_name()
 
@@ -505,6 +511,14 @@ class Client(
             else:
                 raise ValueError(
                     "The 'verify' parameter is only supported for HTTP transports."
+                )
+
+        if keep_alive is not None:
+            if isinstance(self.transport, StdioTransport):
+                self.transport.keep_alive = keep_alive
+            else:
+                raise ValueError(
+                    "The 'keep_alive' parameter is only supported for stdio transports."
                 )
 
         if auth is not None:
@@ -811,8 +825,13 @@ class Client(
         `set_sampling_callback`, and `set_elicitation_callback` then reach a
         live session. A callback absent at connect stays absent: the session's
         negotiated capabilities do not change until the next connection.
+
+        The trampolines close over the `_session_kwargs` dict, not the client:
+        a kept-alive session outlives the client, and a reference back to it
+        would keep the client and its transport from ever being collected.
         """
-        kwargs: SessionKwargs = {**self._session_kwargs}
+        live = self._session_kwargs
+        kwargs: SessionKwargs = {**live}
 
         if (sampling := kwargs.get("sampling_callback")) is not None:
 
@@ -824,7 +843,7 @@ class Client(
                 | mcp_types.CreateMessageResultWithTools
                 | mcp_types.ErrorData
             ):
-                callback = self._session_kwargs.get("sampling_callback") or sampling
+                callback = live.get("sampling_callback") or sampling
                 return await callback(context, params)
 
             kwargs["sampling_callback"] = sampling_callback
@@ -835,9 +854,7 @@ class Client(
                 context: ClientRequestContext,
                 params: mcp_types.ElicitRequestParams,
             ) -> mcp_types.ElicitResult | mcp_types.ErrorData:
-                callback = (
-                    self._session_kwargs.get("elicitation_callback") or elicitation
-                )
+                callback = live.get("elicitation_callback") or elicitation
                 return await callback(context, params)
 
             kwargs["elicitation_callback"] = elicitation_callback
@@ -847,7 +864,7 @@ class Client(
             async def list_roots_callback(
                 context: ClientRequestContext,
             ) -> mcp_types.ListRootsResult | mcp_types.ErrorData:
-                callback = self._session_kwargs.get("list_roots_callback") or roots
+                callback = live.get("list_roots_callback") or roots
                 return await callback(context)
 
             kwargs["list_roots_callback"] = list_roots_callback
@@ -877,6 +894,7 @@ class Client(
             ```
         """
         new_client = copy.copy(self)
+        new_client.transport = self.transport._for_new_client()
 
         # Always reset session state so cloned clients start disconnected and do not
         # share lifecycle state with the original instance.
@@ -1261,6 +1279,7 @@ class Client(
         # while it unwinds (as when a caller runs each tool call in its own
         # task). A hold that is never released keeps the client connected for
         # good, so a nested exit finishes here without awaiting at all.
+        released = self._session_state.nesting_counter > 0
         self._session_state.nesting_counter = max(
             0, self._session_state.nesting_counter - 1
         )
@@ -1270,6 +1289,19 @@ class Client(
         held = self._session_state.session_task
         if held is None:
             return
+        if released:
+            # Every context on this session has now exited. A hold still recorded
+            # for it was released by an exit in another task; left in place, it
+            # would make its task's next exit look like it belongs to this session.
+            # A counter that was already zero means close() is still tearing the
+            # session down: contexts it cut off have yet to exit and need their
+            # holds to recognize that they are stale.
+            for task in list(self._context_session_tasks):
+                holds = [s for s in self._context_session_tasks[task] if s is not held]
+                if holds:
+                    self._context_session_tasks[task] = holds
+                else:
+                    del self._context_session_tasks[task]
         # Stop the session in its own task. The exiting context never waits on
         # the session lock itself, since another task can hold it through a
         # reconnect that is slow or never finishes: a cancelled exit returns at

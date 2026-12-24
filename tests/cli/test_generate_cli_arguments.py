@@ -1,5 +1,6 @@
 """Behavioral tests for arguments passed by generated CLI commands."""
 
+from datetime import date, datetime
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -25,6 +26,55 @@ async def generated_cli(server: FastMCP) -> dict[str, Any]:
     exec(compile(source, "<generated>", "exec"), namespace)
     namespace["CLIENT_SPEC"] = server
     return namespace
+
+
+@pytest.mark.parametrize("parameter_name", ["城市", "___", "☀"])
+async def test_parameter_without_ascii_letters_or_digits_uses_fallback(
+    parameter_name: str,
+) -> None:
+    server = FastMCP("Fallback names")
+    received: list[str] = []
+
+    @server.tool
+    def echo(value: str = Field(alias=parameter_name)) -> None:
+        received.append(value)
+
+    async with Client(server) as client:
+        tools = await client.list_tools()
+    assert "--arg" in generate_skill_content("fallback", "cli.py", tools)
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--arg", "Paris"], result_action="return_value"
+    )
+
+    assert received == ["Paris"]
+
+
+async def test_fallback_parameter_flags_do_not_collide() -> None:
+    server = FastMCP("Fallback names")
+    received: list[tuple[str, str, str]] = []
+
+    @server.tool
+    def echo(城市: str, 温度: str, arg: str) -> None:
+        received.append((城市, 温度, arg))
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        [
+            "call-tool",
+            "echo",
+            "--arg",
+            "Paris",
+            "--arg-2",
+            "warm",
+            "--arg-3",
+            "original",
+        ],
+        result_action="return_value",
+    )
+
+    assert received == [("Paris", "warm", "original")]
 
 
 @pytest.mark.parametrize(
@@ -139,15 +189,14 @@ async def test_complex_parameter_preserves_parsed_suffix_parameter(
         arguments["metadata"] = '{"role": "admin"}'
     await namespace["tool_create_user"](**arguments)
 
-    call_tool.assert_awaited_once_with(
-        "create_user",
-        {
-            "metadata": {"role": "admin"},
-            "metadata_parsed": (
-                "keep" if parsed_type == "string" else {"dept": "engineering"}
-            ),
-        },
-    )
+    expected_arguments = {
+        "metadata_parsed": (
+            "keep" if parsed_type == "string" else {"dept": "engineering"}
+        ),
+    }
+    if not use_default:
+        expected_arguments["metadata"] = {"role": "admin"}
+    call_tool.assert_awaited_once_with("create_user", expected_arguments)
 
 
 async def test_parameter_named_json_does_not_break_json_arguments() -> None:
@@ -380,4 +429,61 @@ def test_skill_documents_optional_strings_as_plain_flags() -> None:
     content = generate_skill_content("test", "cli.py", [tool])
 
     assert "| `--greeting` | string \\| null | no |  |" in content
-    assert "| `--count` | string | no | JSON string |" in content
+    assert "| `--count` | integer \\| null | no | JSON string |" in content
+
+
+async def test_skill_and_list_tools_label_unions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    server = FastMCP("Search")
+
+    @server.tool
+    def search(
+        key: str | int,
+        when: date | datetime,
+        limit: int | None = None,
+        ids: list[int] | None = None,
+    ) -> None:
+        pass
+
+    async with Client(server) as client:
+        content = generate_skill_content("search", "cli.py", await client.list_tools())
+    assert "| `--key` | string \\| integer | yes |" in content
+    assert "| `--when` | string | yes |" in content
+    assert "| `--limit` | integer \\| null | no |" in content
+    assert "| `--ids` | array[integer] \\| null | no |" in content
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(["list-tools"], result_action="return_value")
+
+    # Rich wraps long lines, so compare with whitespace collapsed.
+    listed = " ".join(capsys.readouterr().out.split())
+    assert (
+        "search(key: string | integer, when: string, "
+        "limit: integer | null = ..., ids: array | null = ...)"
+    ) in listed
+
+
+async def test_boolean_property_schema_generates_a_working_command() -> None:
+    """A property schema of `true` (any value) must not abort generation."""
+    tool = mcp_types.Tool(
+        name="echo",
+        input_schema={
+            "type": "object",
+            "properties": {"value": True, "extra": True},
+            "required": ["value"],
+        },
+    )
+    source = generate_cli_script(
+        "demo", "demo", repr("http://unused/mcp"), set(), [tool]
+    )
+    namespace: dict[str, Any] = {"__name__": "generated_cli"}
+    exec(compile(source, "<generated>", "exec"), namespace)
+    call = namespace["_call_tool"] = AsyncMock()
+
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--value", '{"a": 1}'], result_action="return_value"
+    )
+
+    call.assert_awaited_once_with("echo", {"value": {"a": 1}})
+    assert "--extra" in generate_skill_content("demo", "cli.py", [tool])

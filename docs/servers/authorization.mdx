@@ -369,6 +369,8 @@ def read_record(id: str) -> str:
     return f"Record {id}"
 ```
 
+With [versioned components](/servers/versioning), the middleware checks each version on its own. When it hides the highest version of a tool, resource, or prompt from a caller, the list shows that caller the highest version they're allowed to use, and a request that names no version runs that same version.
+
 ### Signaling Scope Shortfalls
 
 <VersionBadge version="4.0.0" />

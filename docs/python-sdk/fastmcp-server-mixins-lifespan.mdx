@@ -1,9 +1,8 @@
 ---
-title: lifespan
+title: fastmcp.server.mixins.lifespan
 sidebarTitle: lifespan
+description: "Lifespan infrastructure for FastMCP Server."
 ---
-
-# `fastmcp.server.mixins.lifespan`
 
 
 Lifespan infrastructure for FastMCP Server.
@@ -18,7 +17,29 @@ Mixin providing lifespan infrastructure for FastMCP.
 
 **Methods:**
 
-#### `docket` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/mixins/lifespan.py#L43" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `lifespan_context` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/mixins/lifespan.py#L43" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+lifespan_context(self: FastMCP) -> AsyncGenerator[None, None]
+```
+
+Own the server's resources without starting a transport.
+
+Use this context when several HTTP apps share one server. Enter it
+before starting any app lifespans, and exit it only after every app
+has stopped. The user lifespan, providers, and extensions start once
+and remain available throughout the enclosing context.
+
+Each HTTP app's lifespan must still run to manage its own transport.
+Nested entries reuse the active server resources; independent,
+overlapping contexts without an enclosing owner are not supported
+by this API. Enter and exit the context in the same async task.
+
+A single app manages the server lifespan automatically and does not
+need this explicit owner.
+
+
+#### `docket` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/mixins/lifespan.py#L63" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 docket(self: FastMCP) -> Docket | None

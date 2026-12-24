@@ -19,6 +19,8 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    Tool,
+    ToolChoice,
     ToolResultContent,
     ToolUseContent,
 )
@@ -344,8 +346,13 @@ def test_convert_tool_choice_none():
     result = AnthropicSamplingHandler._convert_tool_choice_to_anthropic(
         MagicMock(mode="none")
     )
-    # Anthropic doesn't have "none", returns None to signal tools should be omitted
-    assert result is None
+    assert result == {"type": "none"}
+
+
+def test_convert_tool_choice_without_mode_defaults_to_auto():
+    """`mode` is optional in the MCP schema; leaving it out means auto."""
+    result = AnthropicSamplingHandler._convert_tool_choice_to_anthropic(ToolChoice())
+    assert result == {"type": "auto"}
 
 
 def test_convert_tool_choice_unknown_raises():
@@ -504,6 +511,41 @@ def test_convert_tool_result_preserves_nested_images(
     ]
 
 
+@pytest.mark.parametrize(
+    "result_content",
+    [
+        pytest.param(
+            [AudioContent(type="audio", data="YWJj", mime_type="audio/wav")],
+            id="audio-only",
+        ),
+        pytest.param(
+            [
+                TextContent(type="text", text="caption"),
+                AudioContent(type="audio", data="YWJj", mime_type="audio/wav"),
+            ],
+            id="text-and-audio",
+        ),
+    ],
+)
+@pytest.mark.parametrize("as_block_list", [False, True], ids=["single", "list"])
+def test_convert_tool_result_rejects_audio(
+    result_content: list[TextContent | AudioContent],
+    as_block_list: bool,
+):
+    """Audio nested in a tool result must fail loudly instead of being dropped."""
+    tool_result = ToolResultContent(
+        type="tool_result", tool_use_id="toolu_audio", content=result_content
+    )
+    message_content = [tool_result] if as_block_list else tool_result
+
+    with pytest.raises(
+        ValueError, match="AudioContent in tool results is not supported by Anthropic"
+    ):
+        AnthropicSamplingHandler._convert_to_anthropic_messages(
+            messages=[SamplingMessage(role="user", content=message_content)]
+        )
+
+
 def test_convert_messages_raises_on_unsupported_content_type():
     """Unsupported content types should raise ValueError.
 
@@ -582,4 +624,151 @@ async def test_handler_preserves_temperature_on_the_wire(temperature: float | No
     if temperature is not None:
         expected["temperature"] = temperature
     assert requests == [expected]
+    assert result.content == TextContent(type="text", text="hi")
+
+
+async def test_handler_keeps_tools_when_tool_choice_is_none():
+    """tool_choice "none" must not strip tools from the request.
+
+    A history containing tool_use/tool_result blocks is only valid if the
+    tools are still declared; dropping them made Anthropic reject the
+    request with a 400.
+    """
+    requests: list[dict[str, Any]] = []
+    # Anthropic 0.x uses httpx; 1.x uses httpx2. Exercise the installed SDK.
+    http: Any = (
+        httpx if issubclass(DefaultAsyncHttpxClient, httpx.AsyncClient) else httpx2
+    )
+
+    def capture(request):
+        requests.append(json.loads(request.content))
+        return http.Response(
+            200,
+            json={
+                "id": "msg_123",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "hi"}],
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async with AsyncAnthropic(
+        api_key="test-key",
+        http_client=DefaultAsyncHttpxClient(transport=http.MockTransport(capture)),
+    ) as sdk:
+        handler = AnthropicSamplingHandler(
+            default_model="claude-sonnet-4-5", client=sdk
+        )
+        messages = [
+            SamplingMessage(
+                role="assistant",
+                content=ToolUseContent(
+                    type="tool_use",
+                    id="toolu_123",
+                    name="get_weather",
+                    input={"location": "NYC"},
+                ),
+            ),
+            SamplingMessage(
+                role="user",
+                content=ToolResultContent(
+                    type="tool_result",
+                    tool_use_id="toolu_123",
+                    content=[TextContent(type="text", text="72F and sunny")],
+                ),
+            ),
+            SamplingMessage(
+                role="user", content=TextContent(type="text", text="now what?")
+            ),
+        ]
+        params = CreateMessageRequestParams(
+            messages=messages,
+            max_tokens=100,
+            tools=[
+                Tool(
+                    name="get_weather",
+                    description="Get the current weather",
+                    input_schema={
+                        "type": "object",
+                        "properties": {"location": {"type": "string"}},
+                        "required": ["location"],
+                    },
+                )
+            ],
+            tool_choice=ToolChoice(mode="none"),
+        )
+        result = await handler(messages, params, context=None)
+
+    assert len(requests) == 1
+    assert requests[0]["tools"] == [
+        {
+            "name": "get_weather",
+            "description": "Get the current weather",
+            "input_schema": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        }
+    ]
+    assert requests[0]["tool_choice"] == {"type": "none"}
+    assert isinstance(result, CreateMessageResultWithTools)
+    assert result.content_as_list[0] == TextContent(type="text", text="hi")
+
+
+@pytest.mark.parametrize("tools", [None, []], ids=["tools-omitted", "tools-empty"])
+async def test_handler_omits_tool_choice_none_without_tools(tools):
+    """tool_choice "none" without tools must send neither field.
+
+    Anthropic rejects tool_choice specified without tools with a 400, so a
+    plain completion asking for toolChoice "none" (tools omitted or empty)
+    has to go out with no tool_choice at all.
+    """
+    requests: list[dict[str, Any]] = []
+    # Anthropic 0.x uses httpx; 1.x uses httpx2. Exercise the installed SDK.
+    http: Any = (
+        httpx if issubclass(DefaultAsyncHttpxClient, httpx.AsyncClient) else httpx2
+    )
+
+    def capture(request):
+        requests.append(json.loads(request.content))
+        return http.Response(
+            200,
+            json={
+                "id": "msg_123",
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "hi"}],
+                "model": "claude-sonnet-4-5",
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async with AsyncAnthropic(
+        api_key="test-key",
+        http_client=DefaultAsyncHttpxClient(transport=http.MockTransport(capture)),
+    ) as sdk:
+        handler = AnthropicSamplingHandler(
+            default_model="claude-sonnet-4-5", client=sdk
+        )
+        messages = [
+            SamplingMessage(role="user", content=TextContent(type="text", text="hello"))
+        ]
+        params = CreateMessageRequestParams(
+            messages=messages,
+            max_tokens=100,
+            tools=tools,
+            tool_choice=ToolChoice(mode="none"),
+        )
+        result = await handler(messages, params, context=None)
+
+    assert len(requests) == 1
+    assert "tools" not in requests[0]
+    assert "tool_choice" not in requests[0]
     assert result.content == TextContent(type="text", text="hi")

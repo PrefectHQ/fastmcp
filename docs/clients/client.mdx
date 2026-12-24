@@ -42,6 +42,8 @@ asyncio.run(main())
 
 All client operations require using the `async with` context manager for proper connection lifecycle management.
 
+The client runs on asyncio. Other async backends such as trio are not supported, so run client code under `asyncio.run()` or an asyncio event loop.
+
 ## Use Cases
 
 ### Applications and Scripts
@@ -60,7 +62,7 @@ Pass your server instance to `Client(server)` in a test to exercise tool discove
 
 ### Discovering and Downloading Skills
 
-An agent can also use the client to retrieve a server's skills. With `SkillsClientExtension` (see [Skills extension](#skills-extension)), `list_skills()` discovers them; for servers that publish skills only as resources, use `list_skill_resources()`. `read_skill()` fetches and verifies every file of one, and `skill.to_directory()` [installs it into a local agent](/servers/skills#install-skills-into-a-local-agent).
+Enable `SkillsClientExtension()` to discover a server's skills with `list_skills()`. Use `read_skill()` to fetch and verify each file, then `skill.to_directory()` to install a local copy. [Skills extension](#skills-extension) · [Installing skills](/servers/skills#install-skills-into-a-local-agent)
 
 ## Choosing a Transport
 
@@ -302,7 +304,7 @@ config = CacheConfig(store=store, partition="tenant-a", target_id="weather-api")
 client = Client("https://example.com/mcp", mode="auto", cache=config)
 ```
 
-The adapter serializes each result through a type-tagged envelope validated against an allowlist of cacheable result models, so a value naming an unknown type is treated as a cache miss rather than deserialized blindly. Each store reads and writes one collection, set with `collection=`, and `clear()` removes only that collection's entries. Stores created without `collection=` share the default collection, so give each tenant its own collection when one tenant's `clear()` must not drop another's entries.
+The adapter serializes each result through a type-tagged envelope validated against an allowlist of cacheable result models, so a value naming an unknown type is treated as a cache miss rather than deserialized blindly. Each store reads and writes one collection, set with `collection=`, and `clear()` removes only that collection's entries. Stores created without `collection=` share the default collection, so give each tenant its own collection when one tenant's `clear()` must not drop another's entries. `clear()` is only as complete as the backend's key listing: on Redis with `py-key-value-aio` older than 0.5.0 it can leave some entries in place, and those expire with their TTL.
 
 ## Client extensions
 

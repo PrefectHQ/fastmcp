@@ -16,7 +16,7 @@
       "dark": "#475569",
       "light": "#1e3a5f"
     },
-    "content": "FastMCP 4 is here \u2014 built for the new MCP protocol. [See what's new](/getting-started/whats-new)."
+    "content": "FastMCP 4.2 serves skills over MCP. [See what's new](/getting-started/whats-new)."
   },
   "colors": {
     "dark": "#f72585",
@@ -127,6 +127,7 @@
                       "servers/visibility",
                       "servers/transforms/resources-as-tools",
                       "servers/transforms/prompts-as-tools",
+                      "servers/agent-feedback",
                       "servers/tool-fingerprinting"
                     ]
                   },
@@ -294,6 +295,7 @@
                     "pages": [
                       "integrations/auth0",
                       "integrations/authkit",
+                      "integrations/authplane",
                       "integrations/aws-cognito",
                       "integrations/azure",
                       "integrations/descope",
@@ -328,6 +330,7 @@
                       "integrations/chatgpt",
                       "integrations/claude-code",
                       "integrations/claude-desktop",
+                      "integrations/codex-cli",
                       "integrations/cursor",
                       "integrations/gemini-cli",
                       "integrations/goose"
@@ -561,6 +564,78 @@
     {
       "source": "/servers/transforms/namespacing",
       "destination": "/servers/transforms/transforms"
+    },
+    {
+      "source": "/deployment/asgi",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/fastmcp",
+      "destination": "/servers/server"
+    },
+    {
+      "source": "/servers/auth/bearer",
+      "destination": "/servers/auth/token-verification"
+    },
+    {
+      "source": "/servers/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/openapi",
+      "destination": "/integrations/openapi"
+    },
+    {
+      "source": "/patterns/fastapi",
+      "destination": "/integrations/fastapi"
+    },
+    {
+      "source": "/patterns/http-requests",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/deployment/self-hosted",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/dependencies",
+      "destination": "/servers/dependency-injection"
+    },
+    {
+      "source": "/servers/mount",
+      "destination": "/servers/composition"
+    },
+    {
+      "source": "/servers/transport",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/servers/transports",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/deployment/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/quickstart",
+      "destination": "/getting-started/quickstart"
+    },
+    {
+      "source": "/servers/http",
+      "destination": "/deployment/http"
+    },
+    {
+      "source": "/servers/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/server/authentication",
+      "destination": "/servers/auth/authentication"
+    },
+    {
+      "source": "/servers/auth/authorization",
+      "destination": "/servers/authorization"
     }
   ],
   "search": {
@@ -570,6 +645,14 @@
     "metatags": {
       "canonical": "https://gofastmcp.com/docs"
     },
+    "paths": [
+      {
+        "path": "v2",
+        "metatags": {
+          "robots": "noindex"
+        }
+      }
+    ],
     "organization": {
       "name": "FastMCP",
       "legalName": "Prefect Technologies, Inc.",

@@ -1,0 +1,34 @@
+---
+title: "SamplingMessage"
+---
+
+Defined in: [server/context.ts:29](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L29)
+
+## Properties
+
+### content
+
+```ts
+content: 
+  | {
+  text: string;
+  type: "text";
+}
+  | {
+  data: string;
+  mimeType: string;
+  type: "image";
+};
+```
+
+Defined in: [server/context.ts:31](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L31)
+
+***
+
+### role
+
+```ts
+role: "user" | "assistant";
+```
+
+Defined in: [server/context.ts:30](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L30)

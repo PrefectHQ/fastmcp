@@ -52,6 +52,12 @@ def test_keyword_constructor_renders_skill_md():
         ({"files": {"C:/escape.md": "x"}}, "relative POSIX"),
         ({"files": {"C:escape.md": "x"}}, "relative POSIX"),
         ({"files": {"a": "x", "a/b": "y"}}, "also used as a directory"),
+        ({"files": {"A": "x", "a/b": "y"}}, "also used as a directory"),
+        ({"files": {"skill.md": "x"}}, "same file"),
+        ({"files": {"SKILL.md.": "x"}}, "same file"),
+        ({"files": {"SKILL.md ": "x"}}, "same file"),
+        ({"files": {"Scripts/run.py": "x", "scripts/run.py": "y"}}, "same file"),
+        ({"files": {"\u00e9t\u00e9.md": "x", "e\u0301te\u0301.md": "y"}}, "same file"),
     ],
 )
 def test_constructor_rejects_invalid_skills(kwargs: dict[str, object], message: str):
@@ -300,6 +306,7 @@ def test_export_retains_old_files_if_installation_fails(
         assert sorted(p.name for p in tmp_path.iterdir()) == ["review"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Symlinks need privileges")
 def test_to_directory_refuses_a_symlink(tmp_path: Path):
     skill = Skill(name="review", description="Review", instructions="# Review\n")
     elsewhere = tmp_path / "elsewhere"

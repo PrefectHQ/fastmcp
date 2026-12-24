@@ -105,6 +105,9 @@ class LocalProvider(
         self._on_duplicate = on_duplicate
         # Unified component storage - keyed by prefixed key (e.g., "tool:name", "resource:uri")
         self._components: dict[str, FastMCPComponent] = {}
+        # Components grouped by (type, name or URI), so lookups by name and the
+        # version-mixing check don't scan every registered component.
+        self._by_identity: dict[tuple[type, str], dict[str, FastMCPComponent]] = {}
 
     # =========================================================================
     # Storage methods
@@ -149,14 +152,8 @@ class LocalProvider(
         is_versioned = component.version is not None
 
         # Check all existing components of the same type and logical name
-        for existing in self._components.values():
-            if not isinstance(existing, comp_type):
-                continue
-
-            _, existing_name = self._get_component_identity(existing)
-            if existing_name != logical_name:
-                continue
-
+        same_identity = self._by_identity.get((comp_type, logical_name), {})
+        for existing in same_identity.values():
             existing_versioned = existing.version is not None
             if is_versioned != existing_versioned:
                 type_name = comp_type.__name__.lower()
@@ -191,14 +188,37 @@ class LocalProvider(
             elif self._on_duplicate == "warn":
                 logger.warning(f"Component already exists: {component.key}")
             elif self._on_duplicate == "ignore":
-                return existing  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+                return existing  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
             # "replace" and "warn" fall through to add
 
         # Check for versioned/unversioned mixing before adding
         self._check_version_mixing(component)
 
+        # A replacement has the same key, so it takes the existing entry's
+        # place in both mappings.
         self._components[component.key] = component
+        self._by_identity.setdefault(self._get_component_identity(component), {})[
+            component.key
+        ] = component
         return component
+
+    def _unindex(self, component: FastMCPComponent) -> None:
+        identity = self._get_component_identity(component)
+        group = self._by_identity.get(identity)
+        if group is None:
+            return
+        group.pop(component.key, None)
+        if not group:
+            del self._by_identity[identity]
+
+    def _clear_components(self) -> None:
+        """Remove every component from storage."""
+        self._components.clear()
+        self._by_identity.clear()
+
+    def _named(self, comp_type: type[_C], name: str) -> list[_C]:
+        """Return the components of one type registered under a name or URI."""
+        return list(self._by_identity.get((comp_type, name), {}).values())  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     def _remove_component(self, key: str) -> None:
         """Remove a component from unified storage.
@@ -214,6 +234,7 @@ class LocalProvider(
             raise KeyError(f"Component {key!r} not found")
 
         del self._components[key]
+        self._unindex(component)
 
     def remove_tool(self, name: str, version: str | None = None) -> None:
         """Remove tool(s) from this provider's storage.
@@ -346,11 +367,7 @@ class LocalProvider(
             name: The tool name.
             version: Optional version filter. If None, returns highest version.
         """
-        matching = [
-            v
-            for v in self._components.values()
-            if isinstance(v, Tool) and v.name == name
-        ]
+        matching = self._named(Tool, name)
         if version:
             matching = [t for t in matching if version.matches(t.version)]
         if not matching:
@@ -370,11 +387,7 @@ class LocalProvider(
             uri: The resource URI.
             version: Optional version filter. If None, returns highest version.
         """
-        matching = [
-            v
-            for v in self._components.values()
-            if isinstance(v, Resource) and str(v.uri) == uri
-        ]
+        matching = self._named(Resource, uri)
         if version:
             matching = [r for r in matching if version.matches(r.version)]
         if not matching:
@@ -420,11 +433,7 @@ class LocalProvider(
             name: The prompt name.
             version: Optional version filter. If None, returns highest version.
         """
-        matching = [
-            v
-            for v in self._components.values()
-            if isinstance(v, Prompt) and v.name == name
-        ]
+        matching = self._named(Prompt, name)
         if version:
             matching = [p for p in matching if version.matches(p.version)]
         if not matching:

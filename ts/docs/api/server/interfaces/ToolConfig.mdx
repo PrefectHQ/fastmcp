@@ -1,0 +1,162 @@
+---
+title: "ToolConfig"
+---
+
+Defined in: [server/FastMCP.ts:330](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L330)
+
+## Properties
+
+### annotations?
+
+```ts
+annotations?: ToolAnnotations;
+```
+
+Defined in: [server/FastMCP.ts:338](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L338)
+
+Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list.
+
+***
+
+### auth?
+
+```ts
+auth?: AuthCheck;
+```
+
+Defined in: [server/FastMCP.ts:360](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L360)
+
+***
+
+### description?
+
+```ts
+description?: string;
+```
+
+Defined in: [server/FastMCP.ts:336](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L336)
+
+Defaults to the tool name split into words (`getWeather` becomes `get weather`).
+
+***
+
+### disabled?
+
+```ts
+disabled?: boolean;
+```
+
+Defined in: [server/FastMCP.ts:357](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L357)
+
+When true the tool is hidden from listTools and cannot be invoked via tools/call.
+
+***
+
+### input?
+
+```ts
+input?: StandardSchemaV1<unknown, unknown>;
+```
+
+Defined in: [server/FastMCP.ts:340](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L340)
+
+Standard Schema validator for the tool's input arguments. Used for runtime validation.
+
+***
+
+### inputSchema?
+
+```ts
+inputSchema?: Record<string, unknown>;
+```
+
+Defined in: [server/FastMCP.ts:346](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L346)
+
+Explicit JSON Schema advertised to clients as `inputSchema`. Overrides auto-generation from
+`input`. Use when you need JSON Schema features beyond what your validator auto-generates
+(e.g. `examples`, `$comment`, per-property descriptions, or custom annotations).
+
+***
+
+### name?
+
+```ts
+name?: string;
+```
+
+Defined in: [server/FastMCP.ts:332](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L332)
+
+Defaults to the handler function's name.
+
+***
+
+### output?
+
+```ts
+output?: StandardSchemaV1<unknown, unknown>;
+```
+
+Defined in: [server/FastMCP.ts:348](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L348)
+
+Standard Schema validator for the tool's return value. Validated before result conversion.
+
+***
+
+### outputSchema?
+
+```ts
+outputSchema?: Record<string, unknown>;
+```
+
+Defined in: [server/FastMCP.ts:353](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L353)
+
+Explicit JSON Schema advertised to clients as `outputSchema`. Overrides auto-generation from
+`output`. Use when you need JSON Schema features beyond what your validator auto-generates.
+
+***
+
+### tags?
+
+```ts
+tags?: string[];
+```
+
+Defined in: [server/FastMCP.ts:359](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L359)
+
+Arbitrary tags for server-side filtering.
+
+***
+
+### timeout?
+
+```ts
+timeout?: number;
+```
+
+Defined in: [server/FastMCP.ts:355](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L355)
+
+Execution timeout in milliseconds. No timeout by default.
+
+***
+
+### title?
+
+```ts
+title?: string;
+```
+
+Defined in: [server/FastMCP.ts:334](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L334)
+
+Human-readable display name shown in UIs. Takes precedence over `name` for display purposes.
+
+***
+
+### ui?
+
+```ts
+ui?: UiToolMeta;
+```
+
+Defined in: [server/FastMCP.ts:362](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/FastMCP.ts#L362)
+
+Apps extension — links this tool to a UI resource and controls visibility.

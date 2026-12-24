@@ -423,6 +423,24 @@ class TestRateLimitingMiddleware:
         await cache.acquire("next")
         assert "active" not in cache.limiters
 
+    async def test_limiter_with_overlapping_requests_is_pruned_after_both_end(
+        self, monkeypatch
+    ):
+        current_time = 0.0
+        monkeypatch.setattr(
+            "fastmcp.server.middleware.rate_limiting.time",
+            SimpleNamespace(monotonic=lambda: current_time),
+        )
+        cache = _PerClientLimiterCache(object, idle_timeout=1)
+        await cache.acquire("busy")
+        await cache.acquire("busy")
+        await cache.release("busy")
+        await cache.release("busy")
+
+        current_time += 1.1
+        await cache.acquire("next")
+        assert "busy" not in cache.limiters
+
 
 class TestSlidingWindowRateLimitingMiddleware:
     """Test sliding window rate limiting middleware."""

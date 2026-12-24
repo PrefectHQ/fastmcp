@@ -19,6 +19,8 @@ Tools in FastMCP transform regular Python functions into capabilities that LLMs 
 This allows LLMs to perform tasks like querying databases, calling APIs, making calculations, or accessing files—extending their capabilities beyond what's in their training data.
 
 
+An agent can also use a tool to tell you where it got stuck. Add [Agent Feedback](/servers/agent-feedback) to collect reports about missing capabilities and workarounds.
+
 ## The `@tool` Decorator
 
 Creating a tool is as simple as decorating a Python function with `@mcp.tool`:
@@ -285,6 +287,33 @@ def search_products(
 
 In this example, the LLM must provide a `query` parameter, while `max_results`, `sort_by`, and `category` will use their default values if not explicitly provided.
 
+#### Optional but not nullable
+
+Sometimes a parameter may be left out, but when a client does send it, it must be a real value rather than `null`. Annotating it as `int | None` would let clients send `null`. Instead, keep the type non-nullable and set the default through `Field`:
+
+```python
+from typing import Annotated
+
+from fastmcp import FastMCP
+from pydantic import Field
+
+mcp = FastMCP()
+
+ORDERS = [{"id": 1}, {"id": 2}, {"id": 3}]
+
+
+@mcp.tool
+def list_orders(limit: Annotated[int, Field(default=None)]) -> list[dict]:
+    """List orders, optionally capped at `limit`."""
+    if limit is None:
+        return ORDERS
+    return ORDERS[:limit]
+```
+
+The schema for `limit` is `{"type": "integer"}`, and `limit` is not in the `required` list. A client can omit it, and the function receives `None`. A client that sends `"limit": null` gets a validation error. FastMCP leaves `"default": null` out of the schema whenever the parameter's type doesn't accept `None`, because that default would contradict the type.
+
+Avoid the shorter `limit: int = None`. It behaves the same at runtime, but type checkers reject a `None` default on an `int` parameter.
+
 ### Validation Modes
 
 <VersionBadge version="2.13.0" />
@@ -467,7 +496,7 @@ The following sections explain each concept in detail.
 FastMCP automatically converts tool return values into appropriate MCP content blocks:
 
 - **`str`**: Sent as `TextContent`
-- **`bytes`**: Sent as `TextContent`, decoded as UTF-8 when possible and base64-encoded otherwise. To send binary data as an embedded resource with a MIME type, return a `File` instead
+- **`bytes`**: Sent as `TextContent`, decoded as UTF-8 when possible and base64-encoded otherwise. Bytes nested in a `dict` or `list` get the same base64 fallback when the tool has no output schema; with an output schema, a `bytes` field must be valid UTF-8. To send arbitrary binary in a `dict` or `list`, annotate the values or items as pydantic's `Base64Bytes`. A pydantic model field typed `Base64Bytes` expects input that is already base64-encoded: assigning raw bytes such as `b"\xff\xfe"` to it yields an empty string, not an error. To send binary data as an embedded resource with a MIME type, return a `File` instead
 - **`fastmcp.utilities.types.Image`**: Sent as `ImageContent`
 - **`fastmcp.utilities.types.Audio`**: Sent as `AudioContent`
 - **`fastmcp.utilities.types.File`**: Sent as base64-encoded `EmbeddedResource`
@@ -515,6 +544,27 @@ Each helper class accepts either `path=` or `data=` (mutually exclusive):
 - **`format`**: Optional format override (e.g., "png", "wav", "pdf")
 - **`name`**: Optional name for `File` when using `data=`
 - **`annotations`**: Optional MCP annotations for the content
+
+#### Tables and Charts
+
+To return tabular data, return a list of records. FastMCP sends it as text and as `structuredContent`, so any client can read the rows:
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP("Orders")
+
+
+@mcp.tool
+def list_orders() -> list[dict]:
+    """Return recent orders as a list of records."""
+    return [
+        {"order_id": 1001, "customer": "Acme", "total": 249.50},
+        {"order_id": 1002, "customer": "Globex", "total": 80.00},
+    ]
+```
+
+To render records as an interactive table or chart in hosts that support it, see [MCP Apps](/apps/overview).
 
 ### Structured Output
 
@@ -745,7 +795,7 @@ from mcp.types import TextContent
 def advanced_tool() -> ToolResult:
     """Tool with full control over output."""
     return ToolResult(
-        content=[TextContent(type="text", text="Human-readable summary")],
+        content=[TextContent(type="text", text="Found 42 matches for 'value'")],
         structured_content={"data": "value", "count": 42},
         meta={"execution_time_ms": 145}
     )
@@ -753,7 +803,7 @@ def advanced_tool() -> ToolResult:
 
 `ToolResult` accepts four fields:
 
-**`content`** - The traditional MCP content blocks that clients display to users. Can be a string (automatically converted to `TextContent`), a list of MCP content blocks, or any serializable value (converted to JSON string). At least one of `content` or `structured_content` must be provided.
+**`content`** - The MCP content blocks returned to the client. Clients may show them to the user, and many clients also pass them to the model, sometimes instead of `structured_content`. Can be a string (automatically converted to `TextContent`), a list of MCP content blocks, or any serializable value (converted to JSON string). At least one of `content` or `structured_content` must be provided.
 
 ```python
 from mcp.types import ImageContent, TextContent
@@ -770,10 +820,16 @@ ToolResult(content=[
 
 **`structured_content`** - A dictionary containing structured data that matches your tool's output schema. This enables clients to programmatically process the results. If you provide `structured_content`, it must be a dictionary or `None`. If only `structured_content` is provided, it will also be used as `content` (converted to JSON string).
 
+When you set both, make `content` carry the same data, either as the serialized JSON or as text that includes the values. The MCP specification says a tool that returns structured content should also return it in a text block, and a client that reads only `content` never sees `structured_content`.
+
 ```python
+import json
+
+users = {"users": [{"name": "Alice"}, {"name": "Bob"}]}
+
 ToolResult(
-    content="Found 3 users",
-    structured_content={"users": [{"name": "Alice"}, {"name": "Bob"}]}
+    content=json.dumps(users),
+    structured_content=users,
 )
 ```
 
@@ -783,7 +839,7 @@ Runtime metadata about the tool execution. Use this for performance metrics, deb
 
 ```python
 ToolResult(
-    content="Analysis complete",
+    content="Analysis complete: positive",
     structured_content={"result": "positive"},
     meta={
         "execution_time_ms": 145,

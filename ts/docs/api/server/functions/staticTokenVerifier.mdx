@@ -1,0 +1,19 @@
+---
+title: "staticTokenVerifier"
+---
+
+```ts
+function staticTokenVerifier(map): TokenVerifier;
+```
+
+Defined in: [server/auth/verifiers/static.ts:3](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/auth/verifiers/static.ts#L3)
+
+## Parameters
+
+### map
+
+`Record`&lt;`string`, `Partial`&lt;`Omit`&lt;[`AccessToken`](/api/server/interfaces/AccessToken), `"token"`&gt;&gt;&gt;
+
+## Returns
+
+[`TokenVerifier`](/api/server/interfaces/TokenVerifier)

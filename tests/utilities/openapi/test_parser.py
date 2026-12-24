@@ -485,6 +485,78 @@ class TestErrorHandling:
         assert isinstance(routes, list)
 
 
+class TestEncodedReferencePointers:
+    """A $ref fragment is a percent-encoded JSON Pointer (RFC 6901)."""
+
+    PET_SCHEMA = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+    }
+
+    @pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            "#/paths/~1pets~1{petId}/put/requestBody/content/application~1json/schema",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema/",
+            "#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema%2F",
+        ],
+    )
+    def test_ref_into_paths(self, openapi_version: str, ref: str):
+        path_param = {
+            "name": "petId",
+            "in": "path",
+            "required": True,
+            "schema": {"type": "string"},
+        }
+        spec = {
+            "openapi": openapi_version,
+            "info": {"title": "Pets", "version": "1"},
+            "paths": {
+                "/pets/{petId}": {
+                    "put": {
+                        "operationId": "replacePet",
+                        "parameters": [path_param],
+                        "requestBody": {
+                            "content": {"application/json": {"schema": self.PET_SCHEMA}}
+                        },
+                        "responses": {"204": {"description": "Replaced"}},
+                    },
+                    "get": {
+                        "operationId": "getPet",
+                        "parameters": [path_param],
+                        "responses": {
+                            "200": {
+                                "description": "A pet",
+                                "content": {
+                                    "application/json": {"schema": {"$ref": ref}}
+                                },
+                            }
+                        },
+                    },
+                    "patch": {
+                        "operationId": "updatePet",
+                        "parameters": [path_param],
+                        "requestBody": {
+                            "content": {"application/json": {"schema": {"$ref": ref}}}
+                        },
+                        "responses": {"204": {"description": "Updated"}},
+                    },
+                }
+            },
+        }
+
+        routes = {r.operation_id: r for r in parse_openapi_to_http_routes(spec)}
+
+        patch_body = routes["updatePet"].request_body
+        assert patch_body is not None
+        assert patch_body.content_schema["application/json"] == self.PET_SCHEMA
+        get_response = routes["getPet"].responses["200"]
+        assert get_response.content_schema["application/json"] == self.PET_SCHEMA
+
+
 class TestParameterExamples:
     """Test singular parameter-level example propagation."""
 
@@ -553,7 +625,7 @@ class TestParameterExamples:
 class TestBodilessSuccessResponses:
     """Test which success responses the parser keeps for an operation."""
 
-    def test_only_primary_and_bodiless_success_responses_are_extracted(self):
+    def test_json_and_bodiless_success_responses_are_extracted(self):
         json_content = {"application/json": {"schema": {"type": "object"}}}
         spec = {
             "openapi": "3.0.0",
@@ -567,6 +639,12 @@ class TestBodilessSuccessResponses:
                             "202": {"description": "Accepted"},
                             "204": {"$ref": "#/components/responses/NoContent"},
                             "206": {"description": "Partial", "content": json_content},
+                            "207": {
+                                "description": "Other media",
+                                "content": {
+                                    "application/pdf": {"schema": {"type": "string"}}
+                                },
+                            },
                             "404": {"description": "Not found"},
                             "default": {"description": "Error"},
                         },
@@ -578,13 +656,15 @@ class TestBodilessSuccessResponses:
 
         (route,) = parse_openapi_to_http_routes(spec)
 
-        assert list(route.responses) == ["201", "202", "204"]
+        assert list(route.responses) == ["201", "202", "204", "206", "207"]
         assert route.responses["201"].content_schema == {
             "application/json": {"type": "object"}
         }
         assert route.responses["202"].content_schema == {}
         assert route.responses["204"].description == "No content"
         assert route.responses["204"].content_schema == {}
+        # Other non-JSON successes keep only their media types.
+        assert route.responses["207"].content_schema == {"application/pdf": {}}
 
 
 class TestEscapedSchemaNameReferences:
@@ -642,3 +722,43 @@ class TestEscapedSchemaNameReferences:
         assert schema["$defs"]["Alias One"] == {"type": "string"}
         assert schema["properties"]["slashed"] == {"$ref": "#/$defs/a~1b"}
         assert schema["properties"]["spaced"] == {"$ref": "#/$defs/Alias%20One"}
+
+
+def test_schema_definitions_follow_component_order():
+    """`$defs` order must not depend on the per-process string hash seed (#6839)."""
+    names = [f"Model{i}" for i in range(12)]
+    schemas: dict = {
+        name: {"type": "object", "properties": {"x": {"type": "string"}}}
+        for name in names
+    }
+    schemas["Body"] = {
+        "type": "object",
+        "properties": {
+            name.lower(): {"$ref": f"#/components/schemas/{name}"} for name in names
+        },
+    }
+    body_ref = {"schema": {"$ref": "#/components/schemas/Body"}}
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Test", "version": "1.0.0"},
+        "components": {"schemas": schemas},
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "create_item",
+                    "requestBody": {"content": {"application/json": body_ref}},
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {"application/json": body_ref},
+                        }
+                    },
+                }
+            }
+        },
+    }
+
+    route = parse_openapi_to_http_routes(spec)[0]
+
+    assert list(route.request_schemas) == names
+    assert list(route.response_schemas) == names + ["Body"]

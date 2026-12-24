@@ -1,12 +1,14 @@
 ## Description
 
-<!-- What does this PR do? Link to the issue it addresses. -->
+<!-- What does this PR do, and why? Link to the issue it addresses. Keep this section: a PR without it gets the needs:format label. -->
 
 Closes #
 
 <!-- Maintainer implementations of community issues: include the issue author's
 verified Co-authored-by trailer here and in the implementation commit. Preserve
 it in the final merged commit. See the contributor-credit policy in the guide. -->
+
+<!-- Maintainers and agents acting for one: delete the two sections below. -->
 
 ## Contribution type
 

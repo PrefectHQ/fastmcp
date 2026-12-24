@@ -981,12 +981,12 @@ class TestMalformedURITemplates:
         assert builds == first_build
 
     def test_build_regex_returns_none_for_duplicate_group_names(self):
-        assert build_regex("test://{a}/{a}/path") is None
+        assert build_regex("test://{a.b}/{a_b}/path") is None
 
     @pytest.mark.parametrize(
         "template",
         [
-            "test://{a}/{a}/path",
+            "test://{a.b}/{a_b}/path",
         ],
         ids=[
             "duplicate_groups",

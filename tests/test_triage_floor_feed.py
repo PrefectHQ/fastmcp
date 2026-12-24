@@ -54,6 +54,55 @@ def test_bot_comment_and_release():
     assert "number" not in event
 
 
+def test_opened_carries_the_authors_association():
+    payload = {
+        "action": "opened",
+        "issue": {"number": 9, "title": "x", "author_association": "FIRST_TIMER"},
+        "sender": {"login": "new", "type": "User"},
+    }
+    assert feed.to_event("issues", payload, NOW)["association"] == "FIRST_TIMER"
+
+
+def test_closed_issue_carries_its_reason():
+    payload = {
+        "action": "closed",
+        "issue": {"number": 9, "title": "x", "state_reason": "not_planned"},
+        "sender": {"login": "nate", "type": "User"},
+    }
+    event = feed.to_event("issues", payload, NOW)
+    assert event["kind"] == "closed"
+    assert event["reason"] == "not_planned"
+
+
+def test_gate_release_is_ungated_and_other_unlabels_are_recorded():
+    gate = {
+        "action": "unlabeled",
+        "label": {"name": feed.GATE_LABEL},
+        "pull_request": {"number": 8, "title": "x"},
+        "sender": {"login": "marvin[bot]", "type": "Bot"},
+    }
+    assert feed.to_event("pull_request_target", gate, NOW)["kind"] == "ungated"
+    other = {**gate, "label": {"name": "bug"}}
+    event = feed.to_event("pull_request_target", other, NOW)
+    assert event["kind"] == "unlabeled"
+    assert event["label"] == "bug"
+
+
+def test_opened_pr_carries_the_issues_it_closes():
+    payload = {
+        "action": "opened",
+        "pull_request": {
+            "number": 12,
+            "title": "x",
+            "body": "Fixes #6100, and closes: #6101. see #7",
+        },
+        "sender": {"login": "jane", "type": "User"},
+    }
+    assert feed.to_event("pull_request_target", payload, NOW)["links"] == [6100, 6101]
+    payload["pull_request"]["body"] = "no links"
+    assert "links" not in feed.to_event("pull_request_target", payload, NOW)
+
+
 def test_uninteresting_actions_are_skipped():
     assert (
         feed.to_event("issues", {"action": "edited", "issue": {"number": 1}}, NOW)
@@ -105,6 +154,20 @@ def test_stale_session_refreshes(tmp_path, monkeypatch):
     assert feed.session("https://pds", str(path), NOW) == ("did:plc:x", "a2")
     assert calls == ["com.atproto.server.refreshSession"]
     assert json.loads(path.read_text())["refreshJwt"] == "r2"
+
+
+def test_weekly_counts_cover_exactly_seven_days(monkeypatch):
+    paths = []
+
+    def fake(path, paginate=False):
+        paths.append(path)
+        return {"total_count": 0} if path.startswith("search/") else []
+
+    monkeypatch.setattr(feed, "gh", fake)
+    feed.snapshot(NOW)
+    searches = [p for p in paths if p.startswith("search/")]
+    assert searches
+    assert all(">=2026-11-15T06:00:00Z" in p for p in searches)
 
 
 def test_snapshot_gives_way_to_a_newer_one(monkeypatch):
@@ -196,7 +259,7 @@ def test_day_record_adds_this_runs_moves_to_the_days(monkeypatch):
     )
     moved = {"ready": {"in": 1, "out": 0}, "gate": {"in": 0, "out": 1}}
     feed.put_day("https://pds", "did:plc:x", "t", {"day": "2026-11-22"}, moved)
-    assert bodies[0]["rkey"] == "2026-11-22"
+    assert bodies[0]["rkey"] == "prefecthq.fastmcp:2026-11-22"
     assert bodies[0]["swapRecord"] == "c1"
     assert bodies[0]["record"]["flow"] == {
         "issues": {"in": 0, "out": 0},
@@ -245,3 +308,158 @@ def test_an_older_run_keeps_the_newer_counts(monkeypatch):
     feed.put_day("https://pds", "did:plc:x", "t", older, {"ready": {"in": 1, "out": 0}})
     assert bodies[0]["record"]["ready"] == 9
     assert bodies[0]["record"]["flow"]["ready"] == {"in": 1, "out": 0}
+
+
+def test_pr_events_carry_size_reviewer_assignee_and_draft():
+    pull = {
+        "number": 4,
+        "title": "x",
+        "additions": 10,
+        "deletions": 2,
+        "changed_files": 3,
+    }
+    sender = {"login": "jane", "type": "User"}
+    reopened = feed.to_event(
+        "pull_request_target",
+        {"action": "reopened", "pull_request": pull, "sender": sender},
+        NOW,
+    )
+    assert reopened["kind"] == "reopened"
+    assert (reopened["additions"], reopened["deletions"], reopened["files"]) == (
+        10,
+        2,
+        3,
+    )
+    requested = {
+        "action": "review_requested",
+        "pull_request": pull,
+        "requested_team": {"slug": "maintainers"},
+        "sender": sender,
+    }
+    assert (
+        feed.to_event("pull_request_target", requested, NOW)["reviewer"]
+        == "maintainers"
+    )
+    assigned = {
+        "action": "assigned",
+        "issue": {"number": 5},
+        "assignee": {"login": "nate"},
+        "sender": sender,
+    }
+    event = feed.to_event("issues", assigned, NOW)
+    assert (event["kind"], event["assignee"]) == ("assigned", "nate")
+    drafted = {"action": "converted_to_draft", "pull_request": pull, "sender": sender}
+    assert feed.to_event("pull_request_target", drafted, NOW)["kind"] == "drafted"
+
+
+LEXICONS = Path(__file__).parents[1] / "scripts" / "lexicons"
+
+
+def lexicon(nsid: str) -> dict:
+    path = LEXICONS.joinpath(*nsid.split(".")).with_suffix(".json")
+    doc = json.loads(path.read_text())
+    assert doc["id"] == nsid
+    return doc["defs"]["main"]["record"]
+
+
+def assert_fits(record: dict) -> None:
+    """The record's $type has a lexicon, and the record stays inside it."""
+    schema = lexicon(record["$type"])
+    assert set(schema["required"]) <= set(record)
+    assert set(record) - {"$type"} <= set(schema["properties"])
+    assert record["repo"] == feed.REPO
+
+
+def test_floor_records_fit_their_lexicons():
+    sender = {"login": "jane", "type": "User"}
+    pull = {"number": 7, "title": "fix", "html_url": "u", "body": "fixes #3"}
+    events = [
+        ("pull_request", {"action": "opened", "pull_request": pull, "sender": sender}),
+        ("issues", {"action": "labeled", "issue": pull, "label": {"name": "bug"}}),
+        (
+            "issue_comment",
+            {"action": "created", "issue": pull, "comment": {"body": "hi"}},
+        ),
+        (
+            "pull_request_review",
+            {"pull_request": pull, "review": {"body": "ok", "state": "APPROVED"}},
+        ),
+        ("release", {"action": "published", "release": {"tag_name": "v1"}}),
+    ]
+    for name, payload in events:
+        assert_fits(feed.to_event(name, {**payload, "sender": sender}, NOW))
+    run = {
+        "id": 123,
+        "head_branch": "main",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "name": "Tests",
+        "updated_at": "2026-11-23T07:09:00Z",
+    }
+    assert_fits(feed.to_ci({"workflow_run": run})[1])
+    flow_run = {
+        "event": "prefect.flow-run.Running",
+        "occurred": "2026-11-23T07:35:20+00:00",
+        "id": "0b6a8d2e-1111-4222-8333-444455556666",
+        "flow": "fastmcp-triage-intake",
+        "created": "2026-11-23T07:35:12+00:00",
+    }
+    assert_fits(feed.to_run(flow_run)[1])
+    stage = {
+        "event": "fastmcp.triage.stage",
+        "id": "1c2d3e4f-1111-4222-8333-444455556666",
+        "occurred": "2026-11-24T06:00:00+00:00",
+        "payload": {"number": 1, "stage": "verify", "outcome": "fixed"},
+    }
+    assert_fits(feed.to_stage(stage)[1])
+
+
+def test_every_lexicon_is_named_for_its_path():
+    for path in LEXICONS.rglob("*.json"):
+        doc = json.loads(path.read_text())
+        assert path.relative_to(LEXICONS).with_suffix("").parts == tuple(
+            doc["id"].split(".")
+        )
+        assert doc["id"].startswith(
+            (
+                "io.prefect.security.",
+                "io.prefect.triage.floor.",
+                "io.prefect.triage.work.",
+            )
+        )
+
+
+def test_slim_keeps_assignees_and_the_issues_a_pr_closes():
+    base = {
+        "number": 9,
+        "user": {"login": "jane", "type": "User"},
+        "labels": [],
+        "assignees": [{"login": "kim"}],
+        "created_at": "2026-12-01T00:00:00Z",
+        "updated_at": "2026-12-01T00:00:00Z",
+    }
+    pr = feed.slim(
+        base
+        | {
+            "pull_request": {},
+            "body": "Fixes #12, closes PrefectHQ/fastmcp#13 and "
+            "resolves https://github.com/PrefectHQ/fastmcp/issues/14; see #15",
+        }
+    )
+    assert pr["asg"] == ["kim"]
+    assert pr["links"] == [12, 13, 14]
+    issue = feed.slim(base | {"body": "fixes #12"})
+    assert issue["links"] == []
+
+
+def test_plan_record_is_the_item_plan_shape_without_scripts():
+    published = json.loads(
+        (Path(__file__).parents[1] / ".github/agentic/code-plans/item.json").read_text()
+    )
+    record = feed.plan_record(published, datetime(2026, 12, 18, tzinfo=UTC))
+    ids = [node["id"] for node in record["nodes"]]
+    assert ids[0] == "prepare" and ids[-1] == "deliver"
+    assert {"from": "review", "to": "deliver"} in record["edges"]
+    text = json.dumps(record)
+    assert "script" not in text and "connection" not in text and "__" not in text

@@ -1,0 +1,80 @@
+---
+title: "OAuthToken"
+---
+
+```ts
+type OAuthToken = {
+  access_token: string;
+  expires_at?: number;
+  expires_in?: number;
+  refresh_token?: string;
+  scope?: string;
+  token_type?: string;
+};
+```
+
+Defined in: [client/auth.ts:21](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L21)
+
+## Properties
+
+### access\_token
+
+```ts
+access_token: string;
+```
+
+Defined in: [client/auth.ts:22](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L22)
+
+***
+
+### expires\_at?
+
+```ts
+expires_at?: number;
+```
+
+Defined in: [client/auth.ts:26](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L26)
+
+Unix timestamp in milliseconds (normalized internally).
+
+***
+
+### expires\_in?
+
+```ts
+expires_in?: number;
+```
+
+Defined in: [client/auth.ts:28](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L28)
+
+Seconds until expiry — used to compute expires_at on receipt.
+
+***
+
+### refresh\_token?
+
+```ts
+refresh_token?: string;
+```
+
+Defined in: [client/auth.ts:24](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L24)
+
+***
+
+### scope?
+
+```ts
+scope?: string;
+```
+
+Defined in: [client/auth.ts:29](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L29)
+
+***
+
+### token\_type?
+
+```ts
+token_type?: string;
+```
+
+Defined in: [client/auth.ts:23](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L23)

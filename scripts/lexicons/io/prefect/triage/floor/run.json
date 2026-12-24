@@ -1,0 +1,58 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.run",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One triage flow run's state. Only the flow name, state, times and issue or PR numbers.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "flow",
+          "state",
+          "createdAt",
+          "at"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "flow": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "state": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "numbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxLength": 10
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "at": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

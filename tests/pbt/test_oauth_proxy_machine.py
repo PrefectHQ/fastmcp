@@ -16,9 +16,10 @@ The model is RFC 6749 and RFC 7009 as the proxy documents them:
   (refresh-token rotation, RFC 9700 4.14.2)
 - of two concurrent redemptions of one code or one refresh token, exactly one
   succeeds
-- a revoked refresh token never works again, and revoking a grant's live
-  refresh token ends the grant's access tokens too; a revoked access token
-  stops validating and never validates again (RFC 7009 2.1)
+- a revoked refresh token never works again, and revoking any refresh token
+  of a grant, live or already rotated, ends the grant's access tokens too; a
+  revoked access token stops validating and never validates again (RFC 7009
+  2.1)
 - revoking an access token may revoke its whole grant (RFC 7009 2.1): every
   access token of the grant stops validating until a refresh gives the grant
   a new upstream token
@@ -121,7 +122,7 @@ def _yielding(read):
 def _revocation_is_per_grant() -> bool:
     """True while revoking an access token and then refreshing revives it.
 
-    The probe runs the minimal history from FINDINGS.md: redeem a code,
+    The probe runs the minimal history from #6620: redeem a code,
     revoke the access token, refresh, and check the revoked token.
     """
     machine = OAuthMachine(probe=True)
@@ -358,14 +359,13 @@ class OAuthMachine(RuleBasedStateMachine):
         rt = RefreshToken(token=token, client_id=client, scopes=["read"])
         self.run(self.proxy.revoke_token(rt))
         event("revoke refresh token")
-        if token in self.refresh:
-            del self.refresh[token]
-            self.dead_refresh[token] = client
-            # Revoking a grant's live refresh token ends the grant, so its
-            # access tokens stop validating too (RFC 7009 2.1). A rotated
-            # refresh token no longer names the grant, so revoking it is a
-            # no-op.
-            self.grant_live[self.grant[token]] = False
+        # Revoking any refresh token of a grant, live or already rotated, ends
+        # the grant: its access tokens stop validating too (RFC 7009 2.1), and
+        # so does the refresh token a rotation put in its place.
+        grant = self.grant[token]
+        for live in [t for t in self.refresh if self.grant[t] == grant]:
+            self.dead_refresh[live] = self.refresh.pop(live)
+        self.grant_live[grant] = False
 
     @precondition(lambda self: self.access)
     @rule(data=st.data())
@@ -392,10 +392,10 @@ class OAuthMachine(RuleBasedStateMachine):
             ACCESS_REVOCATION_PER_GRANT
             and self.grant[token] in self.grants_with_revocation
         ):
-            # Known finding: every access token of a grant validates against
+            # Known finding (#6620): every access token of a grant validates against
             # the grant's latest upstream token, so revoking one revokes the
             # grant's current upstream token and a refresh revives them all.
-            event("known: access revocation is per grant and undone by refresh")
+            event("known: #6620 access revocation is per grant")
             return
         if token in self.revoked_access:
             event("check access: revoked")
@@ -408,5 +408,5 @@ class OAuthMachine(RuleBasedStateMachine):
             assert got is not None, "an issued access token does not validate"
 
 
-ACCESS_REVOCATION_PER_GRANT = still_open("F10", _revocation_is_per_grant)
+ACCESS_REVOCATION_PER_GRANT = still_open("#6620", _revocation_is_per_grant)
 TestOAuthProxy = OAuthMachine.TestCase

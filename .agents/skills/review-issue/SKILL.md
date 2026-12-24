@@ -21,7 +21,7 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
 - A linked PR stays open with a failing check until its author is assigned to that issue. Issues labeled `prs welcome` waive assignment but still need the link.
 - Assigning the author (`gh issue edit N --add-assignee <login>`) re-runs the check and reopens a gate-closed PR. If that run fails, the gate misbehaved: investigate the run rather than re-assigning.
 - Maintainer PRs are exempt, and so are authors with the `trusted-contributor` label. Reopening a PR by hand or removing `missing-issue-link` applies a sticky `bypass-issue-check`, so prefer assignment.
-- `marvin-dedupe-issues`, `auto-close-duplicates`, and `auto-close-needs-mre` have usually commented already. Read them as leads.
+- the backlog pass, `auto-close-duplicates`, and `auto-close-needs-mre` have usually commented already. Read them as leads.
 
 ## Procedure
 
@@ -36,7 +36,7 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
    gh pr view <pr> --repo PrefectHQ/fastmcp --comments
    ```
 
-2. **Decide whether the issue describes a bug.** Reproduce the MRE, then ask whether the behavior violates a contract FastMCP intends to hold. Behavior that only appears by mutating construction-time state or relying on internals is a property of the code, not a defect. The code shows what FastMCP does, not what it promises, so investigate the promised contract before escalating. Ask the maintainer only when a specific supported scenario requires a material policy choice that the protocol, docs, history, and prior decisions do not settle. Check `main`, duplicates, and prior maintainer decisions in related issues and closed PRs. If the issue is not a bug, assess its contribution category rather than treating surprising behavior alone as a defect.
+2. **Decide whether the issue describes a bug.** Reproduce the MRE with the testing skill for the issue's library (its `lang:` label: [python-tests](../python-tests/SKILL.md) or [ts-tests](../ts-tests/SKILL.md)), then ask whether the behavior violates a contract FastMCP intends to hold. Behavior that only appears by mutating construction-time state or relying on internals is a property of the code, not a defect. The code shows what FastMCP does, not what it promises, so investigate the promised contract before escalating. Ask the maintainer only when a specific supported scenario requires a material policy choice that the protocol, docs, history, and prior decisions do not settle. Check `main`, duplicates, and prior maintainer decisions in related issues and closed PRs. If the issue is not a bug, assess its contribution category rather than treating surprising behavior alone as a defect.
 
 3. **Decide whether we want the change.** A real bug with a sound PR can still be one we decline. Apply [review-pr](../review-pr/SKILL.md)'s want check, covering who hits the bug, what merging commits us to, and whether docs or closing is the better answer, before recommending assignment, since assignment commits us to review.
 
@@ -64,7 +64,7 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
 gh issue edit N --repo PrefectHQ/fastmcp --add-assignee <login>
 ```
 
-Confirm the `require-issue-link` run passes and the PR reopens, then review it and follow CI and feedback with [review-pr](../review-pr/SKILL.md). If the PR's head branch was deleted, assignment cannot reopen it; the workflow asks the author for a fresh PR.
+GitHub silently drops an assignee who has no write access and has never commented on the issue, so check that the response lists the author. If it doesn't, reopen the PR instead: that is the gate's maintainer bypass and has the same effect. Confirm the `require-issue-link` run passes and the PR reopens, then review it and follow CI and feedback with [review-pr](../review-pr/SKILL.md). If the PR's head branch was deleted, assignment cannot reopen it; the workflow asks the author for a fresh PR.
 
 **Decline:** with authorization, comment on the issue with the reason and the relevant contribution-policy section. Write the body to a file first:
 

@@ -3,6 +3,7 @@ import importlib
 import json
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -22,7 +23,7 @@ from fastmcp.server.transforms.search.base import (
     serialize_tools_for_output_json,
     serialize_tools_for_output_markdown,
 )
-from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, Tool, ToolResult
 from fastmcp.utilities.async_utils import is_coroutine_function
 from fastmcp.utilities.versions import VersionSpec
 
@@ -612,6 +613,35 @@ def _default_discovery_tools() -> list[DiscoveryToolFactory]:
     return [Search(), GetSchemas()]
 
 
+_DEFAULT_EXECUTE_DESCRIPTION = (
+    "Chain `await call_tool(...)` calls in one Python block; prefer returning the final answer from a single block.\n"
+    "Use `return` to produce output.\n"
+    "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
+)
+
+_EXECUTE_CODE_DESCRIPTION = (
+    "Python async code to execute tool calls via call_tool(name, arguments)"
+)
+
+
+def _build_discovery_tools(
+    factories: Sequence[DiscoveryToolFactory],
+    get_catalog: GetToolCatalog,
+    execute_tool_name: str,
+) -> list[Tool]:
+    """Build discovery tools and reject names that would shadow each other."""
+    tools = [factory(get_catalog) for factory in factories]
+    names = {t.name for t in tools}
+    if execute_tool_name in names:
+        raise ValueError(
+            f"Discovery tool name '{execute_tool_name}' "
+            f"collides with execute_tool_name."
+        )
+    if len(names) != len(tools):
+        raise ValueError("Discovery tools must have unique names.")
+    return tools
+
+
 class CodeMode(CatalogTransform):
     """Transform that collapses all tools into discovery + execute meta-tools.
 
@@ -649,21 +679,19 @@ class CodeMode(CatalogTransform):
         )
         self._built_discovery_tools: list[Tool] | None = None
         self._cached_execute_tool: Tool | None = None
+        # Collects the meta-tools `get_tool` serves while `_shadowing_meta_tool`
+        # resolves a name, so the check follows the server's own lookup path.
+        self._meta_tool_hits: ContextVar[list[str] | None] = ContextVar(
+            f"_code_mode_meta_tool_hits_{id(self)}", default=None
+        )
 
     def _build_discovery_tools(self) -> list[Tool]:
         if self._built_discovery_tools is None:
-            tools = [
-                factory(self.get_tool_catalog) for factory in self._discovery_factories
-            ]
-            names = {t.name for t in tools}
-            if self.execute_tool_name in names:
-                raise ValueError(
-                    f"Discovery tool name '{self.execute_tool_name}' "
-                    f"collides with execute_tool_name."
-                )
-            if len(names) != len(tools):
-                raise ValueError("Discovery tools must have unique names.")
-            self._built_discovery_tools = tools
+            self._built_discovery_tools = _build_discovery_tools(
+                self._discovery_factories,
+                self.get_tool_catalog,
+                self.execute_tool_name,
+            )
         return self._built_discovery_tools
 
     async def transform_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
@@ -676,22 +704,43 @@ class CodeMode(CatalogTransform):
         *,
         version: VersionSpec | None = None,
     ) -> Tool | None:
+        meta_tool = self._get_meta_tool(name)
+        if meta_tool is not None:
+            hits = self._meta_tool_hits.get()
+            if hits is not None:
+                hits.append(meta_tool.name)
+            return meta_tool
+        return await call_next(name, version=version)
+
+    def _get_meta_tool(self, name: str) -> Tool | None:
         for tool in self._build_discovery_tools():
             if tool.name == name:
                 return tool
         if name == self.execute_tool_name:
             return self._get_execute_tool()
-        return await call_next(name, version=version)
+        return None
+
+    async def _shadowing_meta_tool(self, ctx: Context, name: str) -> str | None:
+        """Return the meta-tool a server-level call to `name` would reach.
+
+        Catalog names are server-level: transforms added after CodeMode (a
+        `Namespace`, say) have already renamed them. Resolving the name through
+        the server walks those transforms back down to CodeMode's layer, so a
+        backend tool clashes only when CodeMode would actually serve its own
+        tool in its place.
+        """
+        hits: list[str] = []
+        token = self._meta_tool_hits.set(hits)
+        try:
+            await ctx.fastmcp.get_tool(name)
+        finally:
+            self._meta_tool_hits.reset(token)
+        return hits[0] if hits else None
 
     def _build_execute_description(self) -> str:
         if self.execute_description is not None:
             return self.execute_description
-
-        return (
-            "Chain `await call_tool(...)` calls in one Python block; prefer returning the final answer from a single block.\n"
-            "Use `return` to produce output.\n"
-            "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
-        )
+        return _DEFAULT_EXECUTE_DESCRIPTION
 
     @staticmethod
     def _find_tool(name: str, tools: Sequence[Tool]) -> Tool | None:
@@ -711,14 +760,7 @@ class CodeMode(CatalogTransform):
         max_tool_calls = self.max_tool_calls
 
         async def execute(
-            code: Annotated[
-                str,
-                Field(
-                    description=(
-                        "Python async code to execute tool calls via call_tool(name, arguments)"
-                    )
-                ),
-            ],
+            code: Annotated[str, Field(description=_EXECUTE_CODE_DESCRIPTION)],
             ctx: Context = None,  # type: ignore[assignment]  # ty:ignore[invalid-parameter-default]
         ) -> Any:
             """Execute tool calls using Python code."""
@@ -739,11 +781,35 @@ class CodeMode(CatalogTransform):
                 tool = transform._find_tool(tool_name, backend_tools)
                 if tool is None:
                     raise NotFoundError(f"Unknown tool: {tool_name}")
+                meta_name = await transform._shadowing_meta_tool(ctx, tool.name)
+                if meta_name is not None:
+                    raise ToolError(
+                        f"call_tool({tool_name!r}) can't reach the backend tool "
+                        f"{tool.name!r}: CodeMode's own {meta_name!r} tool uses "
+                        "that name. Rename the backend tool, or give CodeMode's "
+                        "tool another name (Search(name=...), "
+                        "GetSchemas(name=...), or execute_tool_name=...)."
+                    )
 
                 try:
                     result = await ctx.fastmcp.call_tool(tool.name, params)
                 except (ToolError, ValidationError) as exc:
                     raise ToolError(_legible_call_error(tool_name, tool, exc)) from exc
+                # An input-required leg is not a result the sandbox can
+                # use: its content is empty by contract, so unwrapping it
+                # would hand the script a fabricated empty success and the
+                # client would never be asked. Fail loudly instead; the ask
+                # can only be served by calling the tool outside execute().
+                if isinstance(result, InputRequiredToolResult):
+                    raise ToolError(
+                        _legible_call_error(
+                            tool_name,
+                            tool,
+                            "the tool asked the client for input "
+                            "(input_required), which execute() cannot carry; "
+                            "call the tool directly so the client can answer",
+                        )
+                    )
                 if result.is_error:
                     raise ToolError(
                         _legible_call_error(tool_name, tool, _error_detail(result))

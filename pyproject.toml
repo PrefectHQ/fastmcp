@@ -44,6 +44,10 @@ bypass-selection = true
 only-include = []
 exclude = ["/*"]
 
+[tool.hatch.build.targets.sdist]
+# The TypeScript package in ts/ ships to npm, not in the Python sdist.
+exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
@@ -57,6 +61,7 @@ anthropic = ["fastmcp-slim[anthropic]=={{ version }}"]
 apps = ["fastmcp-slim[apps]=={{ version }}"]
 azure = ["fastmcp-slim[azure]=={{ version }}"]
 code-mode = ["fastmcp-slim[code-mode]=={{ version }}"]
+events = ["fastmcp-events=={{ version }}"]
 jev = ["fastmcp-slim[jev]=={{ version }}"]
 gemini = ["fastmcp-slim[gemini]=={{ version }}"]
 openai = ["fastmcp-slim[openai]=={{ version }}"]
@@ -69,7 +74,7 @@ bump = true
 fallback-version = "0.0.0"
 
 [tool.uv.workspace]
-members = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks"]
+members = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks", "fastmcp_events"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -79,13 +84,14 @@ exclude-newer = "1 week"
 # MCP SDK, where a new major is the only version satisfying our floor and so
 # has nothing older to fall back to, and uncalled-for, the DI engine whose
 # releases we adopt deliberately. Monty 1.1.0 supplies Python 3.15 wheels.
-# Authlib is exempt so security fixes can bypass the cooldown.
-exclude-newer-package = { authlib = false, certifi = false, fastmcp = false, fastmcp-slim = false, fastmcp-remote = false, prefab-ui = false, mcp = false, mcp-types = false, uncalled-for = false, pydocket = false, pydantic-monty = false, pydantic-monty-client = false, pydantic-monty-runtime = false }
+# Authlib and urllib3 are exempt so security fixes can bypass the cooldown.
+exclude-newer-package = { authlib = false, urllib3 = false, certifi = false, fastmcp = false, fastmcp-slim = false, fastmcp-remote = false, prefab-ui = false, mcp = false, mcp-types = false, uncalled-for = false, pydocket = false, pydantic-monty = false, pydantic-monty-client = false, pydantic-monty-runtime = false }
 
 [dependency-groups]
 dev = [
     "dirty-equals>=0.9.0",
-    "fastmcp[anthropic,apps,azure,code-mode,gemini,jev,openai,tasks]",
+    "fastmcp[anthropic,apps,azure,code-mode,events,gemini,jev,openai,tasks]",
+    "fastmcp-events[redis]",
     "fastapi>=0.115.12",
     "fastmcp-remote",
     # FastMCP itself is httpx2-only, but the PEP 723 scripts in scripts/ (and
@@ -111,12 +117,13 @@ dev = [
     "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.6.1",
     "ruff>=0.12.8",
-    "ty>=0.0.100",
+    "ty>=0.0.104",
     "prek>=0.2.12",
     "loq>=0.1.0a3",
     "opentelemetry-exporter-otlp-proto-grpc>=1.39.0",
     "pytest-examples>=0.0.18",
     "hypothesis>=6.170.15",
+    "standardwebhooks>=1.3.0",
 ]
 
 [tool.uv.sources]
@@ -124,6 +131,7 @@ fastmcp = { workspace = true }
 fastmcp-slim = { workspace = true }
 fastmcp-remote = { workspace = true }
 fastmcp-tasks = { workspace = true }
+fastmcp-events = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -147,7 +155,7 @@ markers = [
     "pbt: property-based tests (select with -m pbt; HYPOTHESIS_PROFILE=campaign for long runs)",
     "pbt_smoke: a property-based test that checks the harness itself, so a time-boxed campaign runs it once",
 ]
-pythonpath = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks"]
+pythonpath = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks", "fastmcp_events"]
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*"]
@@ -155,7 +163,7 @@ python_functions = ["test_*"]
 addopts = ["--inline-snapshot=disable"]
 
 [tool.ty.src]
-include = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks", "tests", "examples"]
+include = ["fastmcp_slim", "fastmcp_remote", "fastmcp_tasks", "fastmcp_events", "tests", "examples"]
 exclude = [
     "**/node_modules",
     "**/__pycache__",
@@ -278,5 +286,8 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 ]
 
 [tool.codespell]
-ignore-words-list = "asend,shttp,te"
-ignore-regex = 'caf%C3%A9'
+# Words after "te" come from ts/: test hooks and identifiers (afterAll, clientA,
+# optIn), a deliberate typo under test (ture), and words that are spelled as meant.
+ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
+ignore-regex = "caf%C3%A9|prompts/get's"
+skip = "package-lock.json"

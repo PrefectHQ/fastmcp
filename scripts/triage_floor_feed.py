@@ -24,7 +24,10 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 
 REPO = "PrefectHQ/fastmcp"
-NSID = "io.prefect.fastmcp.floor"
+# The triage account can serve more than one repository: every record names its
+# `repo`, and the keyed records (snapshot, day) start their rkey with REPO_KEY.
+REPO_KEY = REPO.lower().replace("/", ".")
+NSID = "io.prefect.triage.floor"
 GATE_LABEL = "missing-issue-link"
 SNAPSHOT_EVENTS = {
     "issues",
@@ -48,6 +51,30 @@ def excerpt(body: str | None) -> str | None:
     return text if len(text) <= 160 else text[:159].rstrip() + "…"
 
 
+CLOSING_REF = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)#(\d+)", re.IGNORECASE
+)
+
+
+def linked_issues(body: str | None) -> list[int]:
+    """Issue numbers a PR body closes with a GitHub closing keyword."""
+    return sorted({int(n) for n in CLOSING_REF.findall(body or "")})
+
+
+def size(pull: dict) -> dict:
+    """A pull request's diff size, from the fields GitHub sends on PR events."""
+    fields = {
+        "additions": "additions",
+        "deletions": "deletions",
+        "files": "changed_files",
+    }
+    return {
+        key: pull[name]
+        for key, name in fields.items()
+        if isinstance(pull.get(name), int)
+    }
+
+
 def to_event(name: str, payload: dict, now: datetime) -> dict | None:
     """One GitHub webhook event -> one floor event record, or None to skip it."""
     action = payload.get("action", "")
@@ -55,6 +82,7 @@ def to_event(name: str, payload: dict, now: datetime) -> dict | None:
     thing = payload.get("pull_request") or payload.get("issue") or {}
     base = {
         "$type": f"{NSID}.event",
+        "repo": REPO,
         "number": thing.get("number"),
         "title": (thing.get("title") or "")[:300],
         "pr": bool(payload.get("pull_request") or thing.get("pull_request")),
@@ -67,16 +95,36 @@ def to_event(name: str, payload: dict, now: datetime) -> dict | None:
     if name in {"issues", "pull_request", "pull_request_target"}:
         if action == "closed":
             kind = "merged" if thing.get("merged") else "closed"
+            base["reason"] = thing.get("state_reason")
         elif action in {"opened", "reopened"}:
-            kind = "opened"
+            kind = action
+            base["association"] = thing.get("author_association")
+            if base["pr"]:
+                base["links"] = linked_issues(thing.get("body")) or None
+                base.update(size(thing))
         elif action == "labeled":
             label = (payload.get("label") or {}).get("name", "")
             kind = "gated" if label == GATE_LABEL else "labeled"
             base["label"] = label
+        elif action == "unlabeled":
+            label = (payload.get("label") or {}).get("name", "")
+            kind = "ungated" if label == GATE_LABEL else "unlabeled"
+            base["label"] = label
         elif action == "ready_for_review":
             kind = "updated"
+        elif action == "converted_to_draft":
+            kind = "drafted"
         elif action == "synchronize":
             kind = "pushed"
+            base.update(size(thing))
+        elif action == "review_requested":
+            kind = "review_requested"
+            reviewer = payload.get("requested_reviewer") or {}
+            team = payload.get("requested_team") or {}
+            base["reviewer"] = reviewer.get("login") or team.get("slug")
+        elif action in {"assigned", "unassigned"}:
+            kind = action
+            base["assignee"] = (payload.get("assignee") or {}).get("login")
     elif name == "issue_comment" and action == "created":
         kind = "botcomment" if base["bot"] else "comment"
         base["excerpt"] = excerpt((payload.get("comment") or {}).get("body"))
@@ -89,6 +137,21 @@ def to_event(name: str, payload: dict, now: datetime) -> dict | None:
         base["author"] = (thing.get("user") or {}).get("login", "")
         if review.get("state"):
             base["state"] = review["state"].lower()
+    elif name == "workflow_run" and action == "completed":
+        run = payload.get("workflow_run") or {}
+        # fork PRs arrive with an empty pull_requests list, so only same-repo
+        # PRs get a checks event
+        pulls = run.get("pull_requests") or []
+        if run.get("event") in {"pull_request", "pull_request_target"} and pulls:
+            kind = "checks"
+            base.update(
+                number=pulls[0].get("number"),
+                title=(run.get("display_title") or "")[:300],
+                pr=True,
+                url=run.get("html_url", ""),
+                workflow=(run.get("name") or "")[:100],
+                conclusion=run.get("conclusion"),
+            )
     elif name == "release" and action == "published":
         release = payload.get("release") or {}
         kind = "release"
@@ -135,6 +198,7 @@ def to_ci(payload: dict) -> tuple[str, dict] | None:
         return None
     record = {
         "$type": f"{NSID}.ci",
+        "repo": REPO,
         "workflow": (run.get("name") or "")[:100],
         "status": run["status"],
         "conclusion": run.get("conclusion"),
@@ -205,6 +269,7 @@ def to_run(body: dict) -> tuple[str, dict] | None:
         return None
     record = {
         "$type": f"{NSID}.run",
+        "repo": REPO,
         "flow": flow,
         "state": state.lower(),
         "numbers": item_numbers(body.get("params")),
@@ -215,6 +280,44 @@ def to_run(body: dict) -> tuple[str, dict] | None:
     # created time first, so listRecords gives the newest runs first
     rkey = created[:19].replace("-", "").replace(":", "") + "-" + run_id[:8]
     return rkey, {k: v for k, v in record.items() if v is not None}
+
+
+TRIAGE_STAGES = {"assess", "reproduce", "verify"}
+STAGE_VALUE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+
+
+def to_stage(body: dict) -> tuple[str, dict] | None:
+    """A fastmcp.triage.stage Prefect event -> (rkey, floor.event of kind "stage").
+
+    The event fires once per item when finalize records its outcome. Only the
+    number and the enum fields go out; anything that is not a short lowercase
+    token is dropped, so no free text reaches the public record.
+    """
+    payload = body.get("payload")
+    event_id = str(body.get("id") or "")
+    at = stamp(body.get("occurred"))
+    if body.get("event") != "fastmcp.triage.stage" or not isinstance(payload, dict):
+        return None
+    number = payload.get("number")
+    if not isinstance(number, int) or not 0 < number < 10**6:
+        return None
+    if payload.get("stage") not in TRIAGE_STAGES or not at:
+        return None
+    if not re.fullmatch(r"[0-9a-f-]{36}", event_id):
+        return None
+    record = {
+        "$type": f"{NSID}.event",
+        "repo": REPO,
+        "kind": "stage",
+        "number": number,
+        "stage": payload["stage"],
+        "createdAt": at,
+    }
+    for key in ("decision", "outcome", "destination"):
+        value = payload.get(key)
+        if isinstance(value, str) and STAGE_VALUE.fullmatch(value):
+            record[key] = value
+    return "st" + event_id.replace("-", ""), record
 
 
 def gh(path: str, *, paginate: bool = False, timeout: int = 60):
@@ -228,16 +331,34 @@ def gh(path: str, *, paginate: bool = False, timeout: int = 60):
     return [x for page in value for x in page] if paginate else value
 
 
+# a PR's auto-close references to issues in this repo, the same forms the
+# issue-link gate accepts
+CLOSES = re.compile(
+    r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(?:https://github\.com/PrefectHQ/fastmcp/issues/|PrefectHQ/fastmcp#|#)(\d+)\b",
+    re.IGNORECASE,
+)
+
+
 def slim(item: dict) -> dict:
     labels = [label["name"] for label in item.get("labels", [])]
+    is_pr = "pull_request" in item
+    links = (
+        sorted({int(n) for n in CLOSES.findall(item.get("body") or "")})[:5]
+        if is_pr
+        else []
+    )
     return {
         "n": item["number"],
         "t": (item.get("title") or "")[:200],
-        "pr": "pull_request" in item,
+        "pr": is_pr,
         "draft": bool(item.get("draft")),
         "bot": is_bot(item.get("user")),
         "a": (item.get("user") or {}).get("login", ""),
+        "as": item.get("author_association", ""),
         "labels": labels[:8],
+        "asg": [(u or {}).get("login", "") for u in item.get("assignees") or []][:3],
+        "links": links,
         "created": item["created_at"],
         "updated": item["updated_at"],
     }
@@ -256,7 +377,8 @@ def snapshot(now: datetime) -> dict:
         row = slim(item)
         row["draft"] = row["n"] in drafts
         open_items.append(row)
-    since = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+    # to the second: a bare date would count from midnight, up to eight days
+    since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def count(q: str, kinds: tuple[str, ...] = ("issue", "pr")) -> int:
         # the search API wants each kind asked for separately
@@ -398,7 +520,7 @@ def put_snapshot(
         current = xrpc_get(
             pds,
             "com.atproto.repo.getRecord",
-            {"repo": did, "collection": f"{NSID}.snapshot", "rkey": "self"},
+            {"repo": did, "collection": f"{NSID}.snapshot", "rkey": REPO_KEY},
         )
         previous = current["value"] if current else None
         if previous and previous.get("updatedAt", "") >= snap["updatedAt"]:
@@ -406,7 +528,7 @@ def put_snapshot(
         body = {
             "repo": did,
             "collection": f"{NSID}.snapshot",
-            "rkey": "self",
+            "rkey": REPO_KEY,
             "record": snap,
             "validate": False,
         }
@@ -432,7 +554,7 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
         current = xrpc_get(
             pds,
             "com.atproto.repo.getRecord",
-            {"repo": did, "collection": f"{NSID}.day", "rkey": record["day"]},
+            {"repo": did, "collection": f"{NSID}.day", "rkey": day_rkey(record)},
         )
         stored = (current or {}).get("value", {})
         old = stored.get("flow", {})
@@ -446,7 +568,7 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
         body = {
             "repo": did,
             "collection": f"{NSID}.day",
-            "rkey": record["day"],
+            "rkey": day_rkey(record),
             # an older run that finishes last keeps the newer counts and only
             # adds its movements
             "record": {
@@ -468,10 +590,15 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
                 raise
 
 
+def day_rkey(record: dict) -> str:
+    return f"{REPO_KEY}:{record['day']}"
+
+
 def day_record(snap: dict, now: datetime) -> dict:
     day = now.strftime("%Y-%m-%d")
     return {
         "$type": f"{NSID}.day",
+        "repo": REPO,
         "day": day,
         **day_counts(snap["open"], now),
         **day_totals(day),
@@ -537,6 +664,79 @@ def session(pds: str, path: str | None, now: datetime) -> tuple[str, str]:
     return fresh["did"], fresh["accessJwt"]
 
 
+ITEM_PLAN = "fastmcp-triage-item"
+PLAN_FILE = ".github/agentic/code-plans/item.json"
+
+
+def plan_edges(plan: dict) -> list[tuple[str, str]]:
+    """Which step feeds which in an item plan."""
+    return sorted(
+        {
+            (edge["from"]["node"], edge["to"]["node"])
+            for edge in plan["edges"]
+            if edge["from"].get("type") == "node_output"
+        }
+    )
+
+
+def plan_record(published: dict, now: datetime) -> dict:
+    """The item plan's shape -> floor.plan record, so the floor draws its map from
+    the plan triage actually runs instead of a hand-kept station list.
+
+    Only node ids, kinds, model names and edges go out: no scripts, objectives,
+    connection ids or workspace detail.
+    """
+    plan = published["plan"]
+    nodes = []
+    for node_id, node in plan["nodes"].items():
+        entry = {
+            "id": node_id,
+            "kind": "agent" if node["kind"] == "AgentNode" else "code",
+        }
+        model = (node.get("model") or {}).get("id")
+        if isinstance(model, str):
+            entry["model"] = model
+        nodes.append(entry)
+    edges = plan_edges(plan)
+    return {
+        "$type": f"{NSID}.plan",
+        "repo": REPO,
+        "flow": published["flow"],
+        "nodes": nodes,
+        "edges": [{"from": a, "to": b} for a, b in edges],
+        "updatedAt": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def put_plan(pds: str, did: str, token: str, record: dict) -> bool:
+    """Write the plan record when its shape changed; returns whether it wrote."""
+    rkey = f"{REPO_KEY}.item"
+    current = xrpc_get(
+        pds,
+        "com.atproto.repo.getRecord",
+        {"repo": did, "collection": f"{NSID}.plan", "rkey": rkey},
+    )
+    shape = {k: v for k, v in record.items() if k != "updatedAt"}
+    if (
+        current
+        and {k: v for k, v in current["value"].items() if k != "updatedAt"} == shape
+    ):
+        return False
+    xrpc(
+        pds,
+        "com.atproto.repo.putRecord",
+        {
+            "repo": did,
+            "collection": f"{NSID}.plan",
+            "rkey": rkey,
+            "record": record,
+            "validate": False,
+        },
+        token,
+    )
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -564,6 +764,11 @@ def main() -> int:
         moved = flow(previous["open"], snap["open"]) if previous else None
         put_day(pds, did, token, day_record(snap, now), moved)
     print("published snapshot" if wrote else "a newer snapshot was already published")
+    if os.path.exists(PLAN_FILE):
+        with open(PLAN_FILE) as handle:
+            record = plan_record(json.load(handle), now)
+        if put_plan(pds, did, token, record):
+            print("published plan")
     return 0
 
 

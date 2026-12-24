@@ -1,0 +1,105 @@
+---
+title: "FileTokenStorage"
+---
+
+Defined in: [client/auth.ts:83](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L83)
+
+## Implements
+
+- [`KeyValueStore`](/api/client/type-aliases/KeyValueStore)
+
+## Constructors
+
+### Constructor
+
+```ts
+new FileTokenStorage(path?): FileTokenStorage;
+```
+
+Defined in: [client/auth.ts:87](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L87)
+
+#### Parameters
+
+##### path?
+
+`string`
+
+#### Returns
+
+`FileTokenStorage`
+
+## Methods
+
+### delete()
+
+```ts
+delete(key): Promise<void>;
+```
+
+Defined in: [client/auth.ts:134](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L134)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+`KeyValueStore.delete`
+
+***
+
+### get()
+
+```ts
+get(key): Promise<string | null>;
+```
+
+Defined in: [client/auth.ts:123](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L123)
+
+#### Parameters
+
+##### key
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`string` \| `null`&gt;
+
+#### Implementation of
+
+`KeyValueStore.get`
+
+***
+
+### set()
+
+```ts
+set(key, value): Promise<void>;
+```
+
+Defined in: [client/auth.ts:128](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/auth.ts#L128)
+
+#### Parameters
+
+##### key
+
+`string`
+
+##### value
+
+`string`
+
+#### Returns
+
+`Promise`&lt;`void`&gt;
+
+#### Implementation of
+
+`KeyValueStore.set`

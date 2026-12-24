@@ -7,6 +7,7 @@ UI metadata for clients that support interactive app rendering.
 
 from __future__ import annotations
 
+from inspect import signature
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -16,6 +17,12 @@ from fastmcp.utilities.mime import UI_MIME_TYPE as UI_MIME_TYPE
 from fastmcp.utilities.mime import resolve_ui_mime_type as resolve_ui_mime_type
 
 UI_EXTENSION_ID = "io.modelcontextprotocol/ui"
+
+_PREFAB_RENDERER_OPTIONS = {
+    "prefabDisplayModes": "display_modes",
+    "prefabTitle": "title",
+    "prefabIcon": "icon",
+}
 
 
 class ResourceCSP(BaseModel):
@@ -136,7 +143,11 @@ class PrefabAppConfig(AppConfig):
 
     Like ``app=True`` but customizable. Auto-wires the Prefab renderer
     URI and merges the renderer's CSP with any additional domains you
-    specify.  The renderer resource is registered automatically.
+    specify. The renderer resource is registered automatically.
+
+    Set `display_modes` to advertise supported modes during initialization.
+    Hosts that label app views from HTML can use `title` and `icon`. These
+    options require a version of `prefab-ui` that supports them.
 
     Example::
 
@@ -147,10 +158,47 @@ class PrefabAppConfig(AppConfig):
         ))
     """
 
+    display_modes: list[Literal["inline", "fullscreen", "pip"]] | None = Field(
+        default=None,
+        min_length=1,
+        serialization_alias="prefabDisplayModes",
+        description="Modes the renderer advertises during MCP Apps initialization.",
+    )
+    title: str | None = Field(
+        default=None,
+        serialization_alias="prefabTitle",
+        description="Renderer page title.",
+    )
+    icon: str | None = Field(
+        default=None,
+        serialization_alias="prefabIcon",
+        pattern=r"^data:image/[a-zA-Z0-9.+-]+(?:;[^,]*)?,",
+        description="Renderer favicon as an image data URI.",
+    )
+
     def model_post_init(self, __context: Any) -> None:
         # Set the renderer URI if not explicitly overridden
         if self.resource_uri is None:
             self.resource_uri = "ui://prefab/renderer.html"
+
+        renderer_options = {
+            name
+            for name in _PREFAB_RENDERER_OPTIONS.values()
+            if getattr(self, name) is not None
+        }
+        if renderer_options:
+            if self.resource_uri != "ui://prefab/renderer.html":
+                raise ValueError(
+                    "Renderer options require the built-in Prefab renderer"
+                )
+            try:
+                from prefab_ui.renderer import get_renderer_html
+            except ImportError as exc:
+                raise ValueError(
+                    "Install fastmcp[apps] to configure the Prefab renderer"
+                ) from exc
+            if not renderer_options.issubset(signature(get_renderer_html).parameters):
+                raise ValueError("Upgrade prefab-ui to configure the renderer")
 
         # Merge renderer CSP with user-provided CSP
         try:

@@ -1,0 +1,66 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.ci",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One CI workflow run on a repository's default branch, rewritten as it moves from queued to done. Key: the zero-padded run id.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "workflow",
+          "status",
+          "at"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "workflow": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "status": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "conclusion": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "sha": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "title": {
+            "type": "string",
+            "maxGraphemes": 200,
+            "maxLength": 2000
+          },
+          "url": {
+            "type": "string",
+            "maxGraphemes": 500,
+            "maxLength": 5000
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "at": {
+            "type": "string",
+            "format": "datetime",
+            "description": "When GitHub last changed the run."
+          }
+        }
+      }
+    }
+  }
+}

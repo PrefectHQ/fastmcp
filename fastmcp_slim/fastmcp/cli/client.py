@@ -3,6 +3,7 @@
 import difflib
 import hashlib
 import json
+import math
 import shlex
 import sys
 import warnings
@@ -27,12 +28,19 @@ from fastmcp.cli.discovery import DiscoveredServer, discover_servers, resolve_na
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.client import CallToolResult, Client
 from fastmcp.client.elicitation import ElicitResult
+from fastmcp.client.mixins.tools import _wrapped_result_schema
 from fastmcp.client.transports.base import ClientTransport
 from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
+from fastmcp.utilities.json_schema import (
+    _MAX_ROOT_REF_HOPS,
+    _CannotInline,
+    _resolve_local_ref,
+    dereference_refs,
+)
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.client")
@@ -56,6 +64,30 @@ _JSON_SCHEMA_TYPE_MAP: dict[str, str] = {
 }
 
 
+def _fastmcp_executable() -> str:
+    """Return the ``fastmcp`` entry point installed alongside this interpreter.
+
+    Falls back to a PATH lookup when no sibling exists, e.g. when the
+    interpreter is not inside a venv that installed the console script.
+    """
+    for name in ("fastmcp", "fastmcp.exe"):
+        sibling = Path(sys.executable).with_name(name)
+        if sibling.is_file():
+            return str(sibling)
+    return "fastmcp"
+
+
+def _split_file_object(spec: str) -> tuple[str, str] | None:
+    """Split ``file.py:object`` into its path and object name.
+
+    Splitting at the last colon keeps a Windows drive colon in the path.
+    """
+    file_part, sep, obj = spec.rpartition(":")
+    if sep and obj.isidentifier() and file_part.endswith(".py"):
+        return file_part, obj
+    return None
+
+
 def resolve_server_spec(
     server_spec: str | None,
     *,
@@ -71,7 +103,8 @@ def resolve_server_spec(
        explicit transport is selected. In that case, the selected transport
        is constructed directly; SSE URLs are rewritten to end with ``/sse``
        while preserving their query and fragment.
-    2. Existing file paths, or strings ending in ``.py``/``.js``/``.json``.
+    2. Existing file paths, strings ending in ``.py``/``.js``/``.json``, or
+       ``file.py:object`` naming the server object in a Python file.
     3. Anything else — name-based resolution via ``resolve_name``.
 
     When ``command`` is provided, the string is shell-split into a
@@ -109,7 +142,14 @@ def resolve_server_spec(
             return StreamableHttpTransport(spec)
         return spec
 
-    # 2. File path (must be a file, not a directory)
+    # 2. File path (must be a file, not a directory), or ``file.py:object``.
+    if file_object := _split_file_object(spec):
+        file_part, obj = file_object
+        return StdioTransport(
+            command=_fastmcp_executable(),
+            args=["run", f"{Path(file_part).resolve()}:{obj}", "--no-banner"],
+        )
+
     path = Path(spec)
     is_file = path.is_file() or (
         not path.is_dir() and spec.endswith((".py", ".js", ".json"))
@@ -122,7 +162,7 @@ def resolve_server_spec(
             # Run via `fastmcp run` so scripts don't need mcp.run()
             resolved_path = path.resolve()
             return StdioTransport(
-                command="fastmcp",
+                command=_fastmcp_executable(),
                 args=["run", str(resolved_path), "--no-banner"],
             )
         return NodeStdioTransport(script_path=path.resolve())
@@ -138,7 +178,7 @@ def resolve_server_spec(
             )
             return resolve_name(spec)
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
@@ -147,7 +187,9 @@ def _build_stdio_from_command(command_str: str) -> StdioTransport:
     try:
         parts = shlex.split(command_str)
     except ValueError as exc:
-        console.print(f"[bold red]Error:[/bold red] Invalid command: {exc}")
+        console.print(
+            f"[bold red]Error:[/bold red] Invalid command: {escape_rich_markup(str(exc))}"
+        )
         sys.exit(1)
 
     if not parts:
@@ -162,14 +204,16 @@ def _resolve_json_spec(path: Path) -> str | dict[str, Any]:
 
     if not path.exists():
         console.print(
-            f"[bold red]Error:[/bold red] File not found: [cyan]{path}[/cyan]"
+            f"[bold red]Error:[/bold red] File not found: [cyan]{escape_rich_markup(str(path))}[/cyan]"
         )
         sys.exit(1)
 
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
-        console.print(f"[bold red]Error:[/bold red] Invalid JSON in {path}: {exc}")
+        console.print(
+            f"[bold red]Error:[/bold red] Invalid JSON in {escape_rich_markup(str(path))}: {exc}"
+        )
         sys.exit(1)
 
     if isinstance(data, dict) and "mcpServers" in data:
@@ -177,9 +221,9 @@ def _resolve_json_spec(path: Path) -> str | dict[str, Any]:
 
     # Likely a fastmcp.json (MCPServerConfig) — not directly usable as a client target.
     console.print(
-        f"[bold red]Error:[/bold red] [cyan]{path}[/cyan] is a FastMCP server config, not an MCPConfig.\n"
+        f"[bold red]Error:[/bold red] [cyan]{escape_rich_markup(str(path))}[/cyan] is a FastMCP server config, not an MCPConfig.\n"
         f"Start the server first, then query it:\n\n"
-        f"  fastmcp run {path}\n"
+        f"  fastmcp run {escape_rich_markup(str(path))}\n"
         f"  fastmcp list http://localhost:8000/mcp\n"
     )
     sys.exit(1)
@@ -256,6 +300,7 @@ async def _terminal_elicitation_handler(
             continue
 
         result[field_name] = coerce_value(raw, field_schema)
+        _reject_nonfinite(result[field_name], field_name)
 
     return ElicitResult(action="accept", content=result)
 
@@ -270,17 +315,26 @@ def _build_client(
 ) -> Client:
     """Build a ``Client`` from a resolved server spec.
 
-    Applies ``auth='oauth'`` automatically for HTTP-based targets unless
-    the caller explicitly passes ``--auth none`` to disable it. ``skills=True``
-    opts the client into the Skills extension, ``events=True`` into Events.
+    Preserves configured non-OAuth auth and applies the CLI's OAuth token storage
+    to HTTP targets that use OAuth. The caller can pass ``--auth none`` to disable
+    transport auth. ``skills=True`` opts the client into the Skills extension,
+    ``events=True`` into Events.
 
     ``auth=None`` means "not specified" (use default), ``auth="none"``
     means "explicitly disabled".
     """
     if auth == "none":
         effective_auth: str | OAuth | None = None
+        if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
+            resolved._set_auth(None)
     elif auth is not None:
         effective_auth = auth
+    elif (
+        isinstance(resolved, (StreamableHttpTransport, SSETransport))
+        and resolved.auth is not None
+        and not isinstance(resolved.auth, OAuth)
+    ):
+        effective_auth = None
     elif _is_http_target(resolved):
         effective_auth = "oauth"
     else:
@@ -336,7 +390,7 @@ def _client_extensions(*, skills: bool, events: bool) -> list[Any] | None:
     if skills:
         extensions.append(SkillsClientExtension())
     if events:
-        from fastmcp.experimental.events import EventsClientExtension
+        from fastmcp_events import EventsClientExtension
 
         extensions.append(EventsClientExtension())
     return extensions or None
@@ -347,11 +401,15 @@ def _client_extensions(*, skills: bool, events: bool) -> list[Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
+def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any] | bool:
     """Reduce an optional schema (``X | None``) to the schema for ``X``."""
 
     if "anyOf" in schema:
-        non_null = [s for s in schema["anyOf"] if s.get("type") != "null"]
+        non_null = [
+            s
+            for s in schema["anyOf"]
+            if s is not False and (s is True or s.get("type") != "null")
+        ]
         if len(non_null) == 1:
             return non_null[0]
 
@@ -364,16 +422,18 @@ def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any]] | None:
+def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any] | bool] | None:
     """Return the ``anyOf``/``oneOf`` branches of a union schema, if any."""
 
     branches = schema.get("anyOf", schema.get("oneOf"))
     return branches if isinstance(branches, list) else None
 
 
-def _schema_allows_null(schema: dict[str, Any]) -> bool:
+def _schema_allows_null(schema: dict[str, Any] | bool) -> bool:
     """Return True if the schema permits a null/None value."""
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_allows_null(s) for s in branches)
@@ -384,13 +444,15 @@ def _schema_allows_null(schema: dict[str, Any]) -> bool:
     return schema_type == "null"
 
 
-def _schema_may_be_string(schema: dict[str, Any]) -> bool:
+def _schema_may_be_string(schema: dict[str, Any] | bool) -> bool:
     """Return True if a non-null value matching ``schema`` could be a string.
 
     Branches without a ``type`` (a ``$ref``, an enum, an unconstrained schema)
     are treated as possibly strings so the raw CLI input is preserved.
     """
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_may_be_string(s) for s in branches)
@@ -403,8 +465,67 @@ def _schema_may_be_string(schema: dict[str, Any]) -> bool:
     return schema_type == "string"
 
 
-def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
-    """Coerce a string CLI value according to a JSON-Schema type hint."""
+def _resolve_local_refs(
+    schema: dict[str, Any], root_schema: dict[str, Any], depth: int = 0
+) -> dict[str, Any]:
+    """Resolve a local ``$ref`` at the top of *schema*, and in its
+    ``anyOf``/``oneOf`` branches, against *root_schema*.
+
+    Any pointer into the input schema works (``#/$defs/Node``,
+    ``#/properties/x``, ``#``), alias chains are followed up to the same hop
+    limit the schema utilities use, and keywords beside a ``$ref`` take
+    precedence over its target's. A reference that can't be resolved is left
+    as it is.
+    """
+
+    for _ in range(_MAX_ROOT_REF_HOPS):
+        ref = schema.get("$ref")
+        if not isinstance(ref, str) or not ref.startswith("#"):
+            break
+        try:
+            target = _resolve_local_ref(root_schema, ref)
+        except _CannotInline:
+            return schema
+        if not isinstance(target, dict):
+            return schema
+        siblings = {key: value for key, value in schema.items() if key != "$ref"}
+        schema = {**target, **siblings}
+
+    if depth < _MAX_ROOT_REF_HOPS:
+        for key in ("anyOf", "oneOf"):
+            branches = schema.get(key)
+            if isinstance(branches, list):
+                schema = {
+                    **schema,
+                    key: [
+                        _resolve_local_refs(branch, root_schema, depth + 1)
+                        if isinstance(branch, dict)
+                        else branch
+                        for branch in branches
+                    ],
+                }
+    return schema
+
+
+def coerce_value(
+    raw: str, schema: dict[str, Any] | bool, root_schema: dict[str, Any] | None = None
+) -> Any:
+    """Coerce a string CLI value according to a JSON-Schema type hint.
+
+    *root_schema* is the tool's input schema, which local ``$ref``s in
+    *schema* (such as ``#/$defs/Node``) are resolved against.
+    """
+
+    if schema is True:
+        return raw
+    if schema is False:
+        raise ValueError("This schema does not accept any value")
+
+    # A local ``$ref`` (a model parameter, kept as a reference for recursive
+    # models) has no ``type`` of its own. Resolve it, and any union branches
+    # that are references, before anything below looks at the types.
+    if root_schema is not None:
+        schema = _resolve_local_refs(schema, root_schema)
 
     # ``null`` means None for nullable schemas, unless the value could also be
     # the literal string "null" (e.g. ``str | None``); use --input-json there.
@@ -416,13 +537,22 @@ def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
         return None
 
     unwrapped = _unwrap_nullable(schema)
+    if unwrapped is True:
+        return raw
+    if unwrapped is False:
+        raise ValueError("This schema does not accept any value")
 
     # Unions with several non-null branches (``int | list[int]``, a
-    # discriminated ``Cat | Dog``) have no top-level type. When no branch can
-    # be a string, decode raw arrays and objects as JSON; anything else is
-    # passed through for the server to validate.
-    if _union_branches(unwrapped) is not None and "type" not in unwrapped:
-        if not _schema_may_be_string(unwrapped) and raw[:1] in ("[", "{"):
+    # discriminated ``Cat | Dog``) have no top-level type, and a ``type`` list
+    # such as ``["array", "object"]`` with no ``anyOf``/``oneOf`` beside it is
+    # the same union. When no branch can be a string, decode raw arrays and
+    # objects as JSON; anything else is passed through for the server to
+    # validate.
+    branches = _union_branches(unwrapped)
+    if (branches is not None and "type" not in unwrapped) or (
+        branches is None and isinstance(unwrapped.get("type"), list)
+    ):
+        if not _schema_may_be_string(unwrapped) and raw.lstrip()[:1] in ("[", "{"):
             try:
                 return json.loads(raw)
             except json.JSONDecodeError:
@@ -460,6 +590,23 @@ def coerce_value(raw: str, schema: dict[str, Any]) -> Any:
     return raw
 
 
+def _reject_nonfinite(value: Any, name: str) -> None:
+    """Reject NaN/Infinity CLI inputs.
+
+    JSON cannot represent them, and the JSON-RPC layer serializes a non-finite
+    float to null, so the server would silently receive None instead of the
+    value that was typed. Mirrors the tool-result guard in tools/base.py.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"JSON cannot represent {value!r}")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _reject_nonfinite(item, f"{name}.{key}")
+    elif isinstance(value, list | tuple):
+        for index, item in enumerate(value):
+            _reject_nonfinite(item, f"{name}[{index}]")
+
+
 def parse_tool_arguments(
     raw_args: tuple[str, ...],
     input_json: str | None,
@@ -473,7 +620,11 @@ def parse_tool_arguments(
     """
 
     # A single positional arg that looks like JSON → treat as input-json
-    if len(raw_args) == 1 and raw_args[0].startswith("{") and input_json is None:
+    if (
+        len(raw_args) == 1
+        and raw_args[0].lstrip().startswith("{")
+        and input_json is None
+    ):
         input_json = raw_args[0]
         raw_args = ()
 
@@ -497,16 +648,25 @@ def parse_tool_arguments(
     for arg in raw_args:
         if "=" not in arg:
             console.print(
-                f"[bold red]Error:[/bold red] Invalid argument [cyan]{arg}[/cyan] — expected key=value"
+                f"[bold red]Error:[/bold red] Invalid argument [cyan]{escape_rich_markup(arg)}[/cyan] — expected key=value"
             )
             sys.exit(1)
         key, value = arg.split("=", 1)
         prop_schema = properties.get(key, {})
         try:
-            result[key] = coerce_value(value, prop_schema)
+            result[key] = coerce_value(value, prop_schema, input_schema)
         except ValueError as exc:
             console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{key}[/cyan]: {exc}"
+                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
+            )
+            sys.exit(1)
+
+    for key, value in result.items():
+        try:
+            _reject_nonfinite(value, key)
+        except ValueError as exc:
+            console.print(
+                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
             )
             sys.exit(1)
 
@@ -518,11 +678,23 @@ def parse_tool_arguments(
 # ---------------------------------------------------------------------------
 
 
-def _json_schema_type_to_str(schema: dict[str, Any]) -> str:
+def _json_schema_type_to_str(
+    schema: dict[str, Any] | bool, defs: dict[str, Any] | None = None
+) -> str:
     """Produce a short Python-style type string from a JSON-Schema fragment."""
 
-    if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s) for s in schema["anyOf"]]
+    if isinstance(schema, bool):
+        return "any"
+
+    # Recursive models keep a local $ref; read the target's type without
+    # following refs inside it.
+    ref = schema.get("$ref")
+    if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
+        return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
+
+    branches = _union_branches(schema)
+    if branches:
+        parts = [_json_schema_type_to_str(s, defs) for s in branches]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
@@ -539,20 +711,29 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
     schema = tool.input_schema
     properties = schema.get("properties", {})
     required = set(schema.get("required", []))
+    defs = schema.get("$defs")
 
     for prop_name, prop_schema in properties.items():
-        type_str = _json_schema_type_to_str(prop_schema)
+        type_str = _json_schema_type_to_str(prop_schema, defs)
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = prop_schema.get("default")
+            default = (
+                prop_schema.get("default") if isinstance(prop_schema, dict) else None
+            )
             default_repr = repr(default) if default is not None else "..."
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
     sig = f"{tool.name}({', '.join(params)})"
 
     if tool.output_schema:
-        ret = _json_schema_type_to_str(tool.output_schema)
+        # Resolve refs while the root's $defs are in reach, then show the
+        # type that non-object returns carry as {"result": ...}.
+        output_schema = dereference_refs(tool.output_schema)
+        defs = output_schema.get("$defs")
+        if output_schema.get("x-fastmcp-wrap-result"):
+            output_schema = _wrapped_result_schema(output_schema)
+        ret = _json_schema_type_to_str(output_schema, defs)
         sig += f" -> {ret}"
 
     return sig
@@ -663,9 +844,11 @@ async def _handle_tool_call(
         close_matches = difflib.get_close_matches(
             tool_name, tool_map.keys(), n=3, cutoff=0.5
         )
-        msg = f"Tool [cyan]{tool_name}[/cyan] not found."
+        msg = f"Tool [cyan]{escape_rich_markup(tool_name)}[/cyan] not found."
         if close_matches:
-            suggestions = ", ".join(f"[cyan]{m}[/cyan]" for m in close_matches)
+            suggestions = ", ".join(
+                f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in close_matches
+            )
             msg += f" Did you mean: {suggestions}?"
         console.print(f"[bold red]Error:[/bold red] {msg}")
         sys.exit(1)
@@ -677,13 +860,15 @@ async def _handle_tool_call(
     provided = set(parsed_args.keys())
     missing = required - provided
     if missing:
-        missing_str = ", ".join(f"[cyan]{m}[/cyan]" for m in sorted(missing))
+        missing_str = ", ".join(
+            f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in sorted(missing)
+        )
         console.print(
             f"[bold red]Error:[/bold red] Missing required arguments: {missing_str}"
         )
         console.print()
         sig = format_tool_signature(tool)
-        console.print(f"  [dim]{sig}[/dim]")
+        console.print(f"  [dim]{_sanitize_untrusted_text(sig)}[/dim]")
         sys.exit(1)
 
     result = await client.call_tool(tool_name, parsed_args, raise_on_error=False)
@@ -755,9 +940,11 @@ async def _handle_prompt(
         close_matches = difflib.get_close_matches(
             prompt_name, prompt_map.keys(), n=3, cutoff=0.5
         )
-        msg = f"Prompt [cyan]{prompt_name}[/cyan] not found."
+        msg = f"Prompt [cyan]{escape_rich_markup(prompt_name)}[/cyan] not found."
         if close_matches:
-            suggestions = ", ".join(f"[cyan]{m}[/cyan]" for m in close_matches)
+            suggestions = ", ".join(
+                f"[cyan]{escape_rich_markup(m)}[/cyan]" for m in close_matches
+            )
             msg += f" Did you mean: {suggestions}?"
         console.print(f"[bold red]Error:[/bold red] {msg}")
         sys.exit(1)
@@ -860,6 +1047,7 @@ async def list_command(
     Examples:
         fastmcp list http://localhost:8000/mcp
         fastmcp list server.py
+        fastmcp list server.py:my_server
         fastmcp list mcp.json --json
         fastmcp list --command 'npx -y @mcp/server' --resources
         fastmcp list server.py --skills
@@ -870,7 +1058,12 @@ async def list_command(
     try:
         client = _build_client(resolved, timeout=timeout, auth=auth, skills=skills)
         async with client:
-            tools = await client.list_tools()
+            capabilities = client.server_capabilities
+            tools = (
+                await client.list_tools()
+                if capabilities and capabilities.tools is not None
+                else []
+            )
             skill_entries: list[MCPSkill] = []
             skills_unavailable: str | None = None
             if skills:
@@ -882,7 +1075,11 @@ async def list_command(
             if json_output:
                 data: dict[str, Any] = {"tools": _tools_to_json(tools)}
                 if resources:
-                    res = await client.list_resources()
+                    res = (
+                        await client.list_resources()
+                        if capabilities and capabilities.resources is not None
+                        else []
+                    )
                     data["resources"] = [
                         {
                             "uri": str(r.uri),
@@ -893,7 +1090,11 @@ async def list_command(
                         for r in res
                     ]
                 if prompts:
-                    prm = await client.list_prompts()
+                    prm = (
+                        await client.list_prompts()
+                        if capabilities and capabilities.prompts is not None
+                        else []
+                    )
                     data["prompts"] = [
                         {
                             "name": p.name,
@@ -930,7 +1131,11 @@ async def list_command(
                     console.print()
 
             if resources:
-                res = await client.list_resources()
+                res = (
+                    await client.list_resources()
+                    if capabilities and capabilities.resources is not None
+                    else []
+                )
                 console.print(f"[bold]Resources ({len(res)})[/bold]")
                 console.print()
                 if not res:
@@ -946,7 +1151,11 @@ async def list_command(
                 console.print()
 
             if prompts:
-                prm = await client.list_prompts()
+                prm = (
+                    await client.list_prompts()
+                    if capabilities and capabilities.prompts is not None
+                    else []
+                )
                 console.print(f"[bold]Prompts ({len(prm)})[/bold]")
                 console.print()
                 if not prm:
@@ -985,7 +1194,7 @@ async def list_command(
                 console.print()
 
     except Exception as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
@@ -1056,6 +1265,7 @@ async def call_command(
     Examples:
         ```
         fastmcp call server.py greet name=World
+        fastmcp call server.py:my_server greet name=World
         fastmcp call server.py resource://docs/readme
         fastmcp call server.py analyze --prompt data='[1,2,3]'
         fastmcp call http://server/mcp create --input-json '{"tags": ["a","b"]}'
@@ -1068,7 +1278,7 @@ async def call_command(
         # argument in `target`. A `target` that is not key=value (or a JSON
         # object) means a server spec was passed as well; leave that to
         # resolve_server_spec to reject.
-        if not target or "=" in target or target.startswith("{"):
+        if not target or "=" in target or target.lstrip().startswith("{"):
             arguments = (target, *arguments) if target else arguments
             server_spec, target = None, server_spec
 
@@ -1095,7 +1305,7 @@ async def call_command(
                 )
 
     except Exception as exc:
-        console.print(f"[bold red]Error:[/bold red] {exc}")
+        console.print(f"[bold red]Error:[/bold red] {escape_rich_markup(str(exc))}")
         sys.exit(1)
 
 
@@ -1162,15 +1372,17 @@ async def discover_command(
 
     from rich.table import Table
 
-    # Group by source
-    by_source: dict[str, list[DiscoveredServer]] = {}
+    # Group by source and configuration file.
+    by_config: dict[tuple[str, Path], list[DiscoveredServer]] = {}
     for s in servers:
-        by_source.setdefault(s.source, []).append(s)
+        by_config.setdefault((s.source, s.config_path), []).append(s)
 
-    for source_name, group in by_source.items():
+    for (source_name, config_path), group in by_config.items():
         console.print()
         console.print(f"[bold]Source:[/bold]  {source_name}")
-        console.print(f"[bold]Config:[/bold]  [dim]{group[0].config_path}[/dim]")
+        console.print(
+            f"[bold]Config:[/bold]  [dim]{escape_rich_markup(str(config_path))}[/dim]"
+        )
         console.print()
 
         table = Table(

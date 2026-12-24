@@ -6,6 +6,783 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v4.2.11" description="2026-12-22">
+
+**[v4.2.11: Mistaken Identity](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11)**
+
+This release ships security fixes for the client, background tasks, OAuth servers, resource templates and response caching. Upgrade `fastmcp-tasks` along with `fastmcp` if you run tools as tasks. FastMCP 3.x users should upgrade to 3.4.17.
+
+**Background tasks on mounted servers** now go through the same middleware, tool version and name lookup as a direct call. Two setups are refused as tasks and still work as direct calls: mounted middleware that rewrites a transformed tool's arguments or switches its version, and a call that resolves to a tool other than the first of several sharing a name. Mount with a `namespace` to keep names apart.
+
+**Tokens without a subject** no longer share anything between users of one OAuth client. Their sessions and tasks belong to that exact token, so a client that gets a new token starts a new session. Tokens that carry `sub` are unaffected.
+
+**OAuth.** FastMCP's `/token`, `/authorize`, `/register` and `/consent` routes answer request bodies over 4 MiB with 413. The client refreshes a stored token only at the server that issued it, and starts a new login when it can't discover that server after a restart.
+
+`ResponseCachingMiddleware` looks a component up again before serving its cached result, so disabling or hiding it takes effect immediately. A proxy refuses resource URIs with `.` or `..` path segments. A template that uses one wildcard name twice, like `x://{a*}/{b*}/{a*}`, no longer matches URIs longer than a few hundred characters. Generative UI code runs in its own sandbox for each call and stops after 60 seconds.
+
+The `mcp` extra now requires `truststore` 0.10.5 or newer, and `fastmcp-tasks` requires `pydocket` 0.34.0 or newer, so a list or dict default can't stop the worker. OpenAPI tools return `text/plain` responses as text even when they look like numbers or booleans, and code mode raises an error when a tool asks the client for input. `fastmcp-events` adds `RemoteEventLog` for sharing events between servers over HTTP; a custom event log that runs sources must now subclass `SourceLog`. `OAuthProxy` can accept workload authorization grants, an experimental way for an unattended agent to call a server as itself. The proxy session change in 4.2.11a1 is not part of this release.
+
+Thanks to our 30 contributors, including 21 first-time contributors.
+
+### Enhancements ✨
+* Exempt urllib3 from the dependency cooldown and lock 2.8.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7512](https://github.com/PrefectHQ/fastmcp/pull/7512)
+* Show one current triage review per PR by [@zzstoatzz](https://github.com/zzstoatzz) in [#7449](https://github.com/PrefectHQ/fastmcp/pull/7449)
+* Accept workload authorization grants on the OAuth proxy by [@zzstoatzz](https://github.com/zzstoatzz) in [#7517](https://github.com/PrefectHQ/fastmcp/pull/7517)
+* Show SDK conformance as a grid of cells by [@zzstoatzz](https://github.com/zzstoatzz) in [#7557](https://github.com/PrefectHQ/fastmcp/pull/7557)
+* Support the MCP Events extension in the TypeScript client by [@jakekaplan](https://github.com/jakekaplan) in [#7574](https://github.com/PrefectHQ/fastmcp/pull/7574)
+* Release fastmcp-ts 1.20.0 by [@jakekaplan](https://github.com/jakekaplan) in [#7576](https://github.com/PrefectHQ/fastmcp/pull/7576)
+* Add RemoteEventLog for sharing emitted events over HTTP by [@jakekaplan](https://github.com/jakekaplan) in [#7546](https://github.com/PrefectHQ/fastmcp/pull/7546)
+* Limit request bodies on every OAuth route by [@zzstoatzz](https://github.com/zzstoatzz), [@visionxstack](https://github.com/visionxstack), [@frostyhand](https://github.com/frostyhand), and [@gmyuval](https://github.com/gmyuval) in [#7615](https://github.com/PrefectHQ/fastmcp/pull/7615)
+* Match resource templates in linear time and screen the URI a proxy forwards by [@zzstoatzz](https://github.com/zzstoatzz), [@visionxstack](https://github.com/visionxstack), [@alpaylan](https://github.com/alpaylan), and [@rishid](https://github.com/rishid) in [#7616](https://github.com/PrefectHQ/fastmcp/pull/7616)
+### Fixes 🐞
+* ts: bound the introspection body read with the verifier's deadline by [@zzstoatzz](https://github.com/zzstoatzz) in [#7439](https://github.com/PrefectHQ/fastmcp/pull/7439)
+* Release fastmcp-ts 1.19.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7441](https://github.com/PrefectHQ/fastmcp/pull/7441)
+* Coerce type-list CLI values like the equivalent anyOf by [@1SS28](https://github.com/1SS28) in [#7387](https://github.com/PrefectHQ/fastmcp/pull/7387)
+* Do not return an empty OpenAPI response body as a blob by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+* Require truststore 0.10.5 or newer with the mcp extra by [@zzstoatzz](https://github.com/zzstoatzz) in [#7509](https://github.com/PrefectHQ/fastmcp/pull/7509)
+* Include inputSchema for events without subscription parameters by [@jakekaplan](https://github.com/jakekaplan) in [#7580](https://github.com/PrefectHQ/fastmcp/pull/7580)
+* Accept object variants in alternate OpenAPI success responses by [@asts-top](https://github.com/asts-top) in [#7584](https://github.com/PrefectHQ/fastmcp/pull/7584)
+* Refuse cached results for components disabled after caching by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7592](https://github.com/PrefectHQ/fastmcp/pull/7592)
+* Fix proxy ping for 2025-11-25 clients against a modern backend (#7082) by [@ar70n](https://github.com/ar70n) in [#7454](https://github.com/PrefectHQ/fastmcp/pull/7454)
+* fix(tasks): revalidate leg before inlining completed result by [@BlueX888](https://github.com/BlueX888) in [#7409](https://github.com/PrefectHQ/fastmcp/pull/7409)
+* fix(code_mode): fail loudly when a tool returns input_required by [@Mandy8639](https://github.com/Mandy8639) and [@jacob-villar](https://github.com/jacob-villar) in [#7301](https://github.com/PrefectHQ/fastmcp/pull/7301)
+* Send one-option elicitation choices as a one-item enum by [@zzstoatzz](https://github.com/zzstoatzz) in [#7310](https://github.com/PrefectHQ/fastmcp/pull/7310)
+* Require pydocket 0.33.1 so a list or dict default cannot stop the worker by [@azain47](https://github.com/azain47) in [#6935](https://github.com/PrefectHQ/fastmcp/pull/6935)
+* Keep namespaced file URIs readable through proxies and re-mounts by [@AshtonScalise](https://github.com/AshtonScalise) in [#7473](https://github.com/PrefectHQ/fastmcp/pull/7473)
+* Handle boolean property schemas in the CLI by [@zzstoatzz](https://github.com/zzstoatzz) and [@lj1166](https://github.com/lj1166) in [#7609](https://github.com/PrefectHQ/fastmcp/pull/7609)
+* Fix client exits ignored after contexts cross long-lived tasks by [@zzstoatzz](https://github.com/zzstoatzz), [@cavalcanticampos](https://github.com/cavalcanticampos), and [@dsfaccini](https://github.com/dsfaccini) in [#7606](https://github.com/PrefectHQ/fastmcp/pull/7606)
+* Return text OpenAPI responses that look like JSON scalars as text by [@zzstoatzz](https://github.com/zzstoatzz) and [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7607](https://github.com/PrefectHQ/fastmcp/pull/7607)
+* Accept the updated issuer in AWSCognitoProvider by [@zzstoatzz](https://github.com/zzstoatzz) and [@ItsSpirax](https://github.com/ItsSpirax) in [#7608](https://github.com/PrefectHQ/fastmcp/pull/7608)
+* Let the events client list events from 4.2.10 servers by [@zzstoatzz](https://github.com/zzstoatzz) in [#7611](https://github.com/PrefectHQ/fastmcp/pull/7611)
+* Resolve root schema references to the generated class by [@zzstoatzz](https://github.com/zzstoatzz) and [@ar-ramchandra](https://github.com/ar-ramchandra) in [#7613](https://github.com/PrefectHQ/fastmcp/pull/7613)
+* Refresh stored OAuth tokens at the server that issued them by [@zzstoatzz](https://github.com/zzstoatzz) and [@yedlurisrinu](https://github.com/yedlurisrinu) in [#7614](https://github.com/PrefectHQ/fastmcp/pull/7614)
+* Check that a component is still visible before serving results derived from it by [@zzstoatzz](https://github.com/zzstoatzz), [@ZSH402](https://github.com/ZSH402), [@DavitGamtenadze](https://github.com/DavitGamtenadze), [@andivlad-talentia](https://github.com/andivlad-talentia), [@Prawira97](https://github.com/Prawira97), and [@Epsilon0xCell](https://github.com/Epsilon0xCell) in [#7617](https://github.com/PrefectHQ/fastmcp/pull/7617)
+* Keep sessions and background tasks with the caller and tool they belong to by [@zzstoatzz](https://github.com/zzstoatzz), [@visionxstack](https://github.com/visionxstack), [@deepakrbharadwaj](https://github.com/deepakrbharadwaj), [@adityasunny06help-coder](https://github.com/adityasunny06help-coder), and [@lukmansaputra](https://github.com/lukmansaputra) in [#7612](https://github.com/PrefectHQ/fastmcp/pull/7612)
+### Docs 📚
+* Docs: compare FastMCP authorization and Arcade tool permissions (CON-272) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7432](https://github.com/PrefectHQ/fastmcp/pull/7432)
+* Docs: connect FastMCP tools to Microsoft Copilot Studio (CON-274) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7434](https://github.com/PrefectHQ/fastmcp/pull/7434)
+* Revert the Arcade comparison docs page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7510](https://github.com/PrefectHQ/fastmcp/pull/7510)
+* Remove the Copilot Studio page and trim Tools page app examples by [@zzstoatzz](https://github.com/zzstoatzz) in [#7511](https://github.com/PrefectHQ/fastmcp/pull/7511)
+* docs: say what the docs are for by [@zzstoatzz](https://github.com/zzstoatzz) in [#7514](https://github.com/PrefectHQ/fastmcp/pull/7514)
+* Update docs banner for FastMCP 4.2 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7447](https://github.com/PrefectHQ/fastmcp/pull/7447)
+* Trim the client timeout tutorial and a pinned version from the docs by [@zzstoatzz](https://github.com/zzstoatzz) in [#7513](https://github.com/PrefectHQ/fastmcp/pull/7513)
+* docs: add v4.2.11a1 changelog entries by [@jakekaplan](https://github.com/jakekaplan) in [#7595](https://github.com/PrefectHQ/fastmcp/pull/7595)
+### Other Changes 🦾
+* Flag issues and PRs that miss the issue and PR format by [@zzstoatzz](https://github.com/zzstoatzz) in [#7465](https://github.com/PrefectHQ/fastmcp/pull/7465)
+* Refresh example, triage and CI dependency pins by [@zzstoatzz](https://github.com/zzstoatzz) in [#7508](https://github.com/PrefectHQ/fastmcp/pull/7508)
+* Cut unused triage pieces and move every plan to schema 0.5 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7527](https://github.com/PrefectHQ/fastmcp/pull/7527)
+* Show the SDK conformance table on the status page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7556](https://github.com/PrefectHQ/fastmcp/pull/7556)
+
+## New Contributors
+* @1SS28 made their first contribution in [#7387](https://github.com/PrefectHQ/fastmcp/pull/7387)
+* @DavitGamtenadze made their first contribution in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+* @ar70n made their first contribution in [#7454](https://github.com/PrefectHQ/fastmcp/pull/7454)
+* @Mandy8639 made their first contribution in [#7301](https://github.com/PrefectHQ/fastmcp/pull/7301)
+* @azain47 made their first contribution in [#6935](https://github.com/PrefectHQ/fastmcp/pull/6935)
+* @AshtonScalise made their first contribution in [#7473](https://github.com/PrefectHQ/fastmcp/pull/7473)
+* @jacob-villar made their first contribution in [#7301](https://github.com/PrefectHQ/fastmcp/pull/7301)
+* @lj1166 made their first contribution in [#7609](https://github.com/PrefectHQ/fastmcp/pull/7609)
+* @cavalcanticampos made their first contribution in [#7606](https://github.com/PrefectHQ/fastmcp/pull/7606)
+* @ItsSpirax made their first contribution in [#7608](https://github.com/PrefectHQ/fastmcp/pull/7608)
+* @visionxstack made their first contribution in [#7612](https://github.com/PrefectHQ/fastmcp/pull/7612)
+* @deepakrbharadwaj made their first contribution in [#7612](https://github.com/PrefectHQ/fastmcp/pull/7612)
+* @adityasunny06help-coder made their first contribution in [#7612](https://github.com/PrefectHQ/fastmcp/pull/7612)
+* @lukmansaputra made their first contribution in [#7612](https://github.com/PrefectHQ/fastmcp/pull/7612)
+* @yedlurisrinu made their first contribution in [#7614](https://github.com/PrefectHQ/fastmcp/pull/7614)
+* @frostyhand made their first contribution in [#7615](https://github.com/PrefectHQ/fastmcp/pull/7615)
+* @gmyuval made their first contribution in [#7615](https://github.com/PrefectHQ/fastmcp/pull/7615)
+* @ZSH402 made their first contribution in [#7617](https://github.com/PrefectHQ/fastmcp/pull/7617)
+* @andivlad-talentia made their first contribution in [#7617](https://github.com/PrefectHQ/fastmcp/pull/7617)
+* @Prawira97 made their first contribution in [#7617](https://github.com/PrefectHQ/fastmcp/pull/7617)
+* @Epsilon0xCell made their first contribution in [#7617](https://github.com/PrefectHQ/fastmcp/pull/7617)
+
+**Full Changelog**: [v4.2.10...v4.2.11](https://github.com/PrefectHQ/fastmcp/compare/v4.2.10...v4.2.11)
+
+</Update>
+
+<Update label="v3.4.17" description="2026-12-22">
+
+**[v3.4.17: Special Delivery](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.17)**
+
+This release ships security fixes for the client, OAuth servers, background tasks, resource templates and response caching. FastMCP's OAuth routes answer request bodies over 4 MiB with 413. The client refreshes a stored token only at the server that issued it, and starts a new login when it can't discover that server after a restart. `ResponseCachingMiddleware` looks a component up again before serving its cached result, so disabling or hiding it takes effect immediately.
+
+**When two mounts share a name for a task component**, a background task now runs the first one, as a direct call does. It used to run the last. Mount with a `namespace` to keep names apart. Generative UI code runs in its own sandbox for each call and stops after 60 seconds.
+
+Thanks to our 7 contributors.
+
+### Enhancements ✨
+* [3.x] Limit request bodies on every OAuth route by [@zzstoatzz](https://github.com/zzstoatzz) and [@visionxstack](https://github.com/visionxstack) in [#7620](https://github.com/PrefectHQ/fastmcp/pull/7620)
+* [3.x] Match resource templates in linear time by [@zzstoatzz](https://github.com/zzstoatzz) and [@visionxstack](https://github.com/visionxstack) in [#7621](https://github.com/PrefectHQ/fastmcp/pull/7621)
+### Fixes 🐞
+* [3.x] Resolve root schema references to the generated class by [@zzstoatzz](https://github.com/zzstoatzz) and [@ar-ramchandra](https://github.com/ar-ramchandra) in [#7618](https://github.com/PrefectHQ/fastmcp/pull/7618)
+* [3.x] Look components up again before serving cached results by [@zzstoatzz](https://github.com/zzstoatzz), [@ZSH402](https://github.com/ZSH402), [@DavitGamtenadze](https://github.com/DavitGamtenadze), and [@andivlad-talentia](https://github.com/andivlad-talentia) in [#7622](https://github.com/PrefectHQ/fastmcp/pull/7622)
+* [3.x] Run the task component a call resolves to when mounts share a name by [@zzstoatzz](https://github.com/zzstoatzz) and [@visionxstack](https://github.com/visionxstack) in [#7623](https://github.com/PrefectHQ/fastmcp/pull/7623)
+* [3.x] Refresh stored OAuth tokens at the server that issued them by [@zzstoatzz](https://github.com/zzstoatzz) and [@yedlurisrinu](https://github.com/yedlurisrinu) in [#7619](https://github.com/PrefectHQ/fastmcp/pull/7619)
+
+
+**Full Changelog**: [v3.4.16...v3.4.17](https://github.com/PrefectHQ/fastmcp/compare/v3.4.16...v3.4.17)
+
+</Update>
+
+<Update label="v4.2.11a1" description="2026-12-21">
+
+**[v4.2.11a1: Event Horizon](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11a1)**
+
+Events can now span processes. `RemoteEventLog` points `emit()` and `events/poll` at one HTTP service, so a client resumes from its cursor whichever replica answers and across restarts. Set `FASTMCP_EVENTS_REMOTE_URL` to select it without changing server code; an explicit `log=` still wins. Events without subscription parameters now advertise an empty `inputSchema`, which the TypeScript client requires, and the Python client now rejects an `events/list` entry that omits `inputSchema` or `payloadSchema`, as the spec does.
+
+**`ProxyProvider` now holds one backend session per frontend request.** A proxied call with a cold component cache connects to the backend once instead of twice, and concurrent requests get separate sessions. If your client factory returns the same disconnected client to every request and you relied on concurrent requests sharing its session, pass `session_scope="operation"` to keep the old behavior.
+
+`OAuthProxy` accepts workload authorization grants, so an unattended agent can call a server as itself without client registration: configure `workload_grant=WorkloadGrant(...)` from `fastmcp.experimental.auth`. The `mcp` extra now requires truststore 0.10.5 or newer, which closes a certificate verification gap in earlier versions on macOS and Windows. This prerelease also decodes `type`-list arguments in `fastmcp call` the way it decodes `anyOf`, and returns an empty OpenAPI response body as empty text instead of a blob.
+
+Thanks to our 5 contributors, including 1 first-time contributor.
+
+### Breaking Changes ⚠️
+* Reuse proxy backend sessions within requests by [@jakekaplan](https://github.com/jakekaplan) in [#4860](https://github.com/PrefectHQ/fastmcp/pull/4860)
+### Enhancements ✨
+* Exempt urllib3 from the dependency cooldown and lock 2.8.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7512](https://github.com/PrefectHQ/fastmcp/pull/7512)
+* Show one current triage review per PR by [@zzstoatzz](https://github.com/zzstoatzz) in [#7449](https://github.com/PrefectHQ/fastmcp/pull/7449)
+* Accept workload authorization grants on the OAuth proxy by [@zzstoatzz](https://github.com/zzstoatzz) in [#7517](https://github.com/PrefectHQ/fastmcp/pull/7517)
+* Show SDK conformance as a grid of cells by [@zzstoatzz](https://github.com/zzstoatzz) in [#7557](https://github.com/PrefectHQ/fastmcp/pull/7557)
+* Support the MCP Events extension in the TypeScript client by [@jakekaplan](https://github.com/jakekaplan) in [#7574](https://github.com/PrefectHQ/fastmcp/pull/7574)
+* Release fastmcp-ts 1.20.0 by [@jakekaplan](https://github.com/jakekaplan) in [#7576](https://github.com/PrefectHQ/fastmcp/pull/7576)
+* Add RemoteEventLog for sharing emitted events over HTTP by [@jakekaplan](https://github.com/jakekaplan) in [#7546](https://github.com/PrefectHQ/fastmcp/pull/7546)
+### Fixes 🐞
+* ts: bound the introspection body read with the verifier's deadline by [@zzstoatzz](https://github.com/zzstoatzz) in [#7439](https://github.com/PrefectHQ/fastmcp/pull/7439)
+* Release fastmcp-ts 1.19.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7441](https://github.com/PrefectHQ/fastmcp/pull/7441)
+* Coerce type-list CLI values like the equivalent anyOf by [@1SS28](https://github.com/1SS28) in [#7387](https://github.com/PrefectHQ/fastmcp/pull/7387)
+* Do not return an empty OpenAPI response body as a blob by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+* Require truststore 0.10.5 or newer with the mcp extra by [@zzstoatzz](https://github.com/zzstoatzz) in [#7509](https://github.com/PrefectHQ/fastmcp/pull/7509)
+* Include inputSchema for events without subscription parameters by [@jakekaplan](https://github.com/jakekaplan) in [#7580](https://github.com/PrefectHQ/fastmcp/pull/7580)
+### Docs 📚
+* Docs: compare FastMCP authorization and Arcade tool permissions (CON-272) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7432](https://github.com/PrefectHQ/fastmcp/pull/7432)
+* Docs: connect FastMCP tools to Microsoft Copilot Studio (CON-274) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7434](https://github.com/PrefectHQ/fastmcp/pull/7434)
+* Revert the Arcade comparison docs page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7510](https://github.com/PrefectHQ/fastmcp/pull/7510)
+* Remove the Copilot Studio page and trim Tools page app examples by [@zzstoatzz](https://github.com/zzstoatzz) in [#7511](https://github.com/PrefectHQ/fastmcp/pull/7511)
+* docs: say what the docs are for by [@zzstoatzz](https://github.com/zzstoatzz) in [#7514](https://github.com/PrefectHQ/fastmcp/pull/7514)
+* Update docs banner for FastMCP 4.2 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7447](https://github.com/PrefectHQ/fastmcp/pull/7447)
+* Trim the client timeout tutorial and a pinned version from the docs by [@zzstoatzz](https://github.com/zzstoatzz) in [#7513](https://github.com/PrefectHQ/fastmcp/pull/7513)
+### Other Changes 🦾
+* Flag issues and PRs that miss the issue and PR format by [@zzstoatzz](https://github.com/zzstoatzz) in [#7465](https://github.com/PrefectHQ/fastmcp/pull/7465)
+* Refresh example, triage and CI dependency pins by [@zzstoatzz](https://github.com/zzstoatzz) in [#7508](https://github.com/PrefectHQ/fastmcp/pull/7508)
+* Cut unused triage pieces and move every plan to schema 0.5 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7527](https://github.com/PrefectHQ/fastmcp/pull/7527)
+* Show the SDK conformance table on the status page by [@zzstoatzz](https://github.com/zzstoatzz) in [#7556](https://github.com/PrefectHQ/fastmcp/pull/7556)
+
+## New Contributors
+* @DavitGamtenadze made their first contribution in [#7488](https://github.com/PrefectHQ/fastmcp/pull/7488)
+
+**Full Changelog**: [v4.2.10...v4.2.11a1](https://github.com/PrefectHQ/fastmcp/compare/v4.2.10...v4.2.11a1)
+
+</Update>
+
+<Update label="v4.2.10" description="2026-12-15">
+
+**[v4.2.10: Hang Ten](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.10)**
+
+This release ships security fixes, and two of them change behavior. OpenAPI tools now reject path parameter values that contain slashes, as they already rejected dot segments; APIs that need slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `from_openapi`, `from_fastapi` or `OpenAPIProvider`. Object arguments sent as separate query parameters or cookies can no longer carry keys their schema forbids, or undeclared keys that would override another parameter of the request, including one pinned on the HTTP client. Multi-round-trip `input_responses` and `request_state` are read only by their wire names, and the `fastmcp dev apps` host keeps the app frame on the app's page.
+
+A few other changes may need a look when you upgrade. `email-validator` moved from fastmcp-slim's core dependencies to the `[client]` extra, so slim users whose own code uses `pydantic.EmailStr` without that extra install `pydantic[email]` themselves. A client with no timeout used to hit a 300 second read limit over Streamable HTTP that closed the session; it now waits. `environment.project` and `environment.editable` in `fastmcp.json` resolve against the file's directory rather than the working directory, and a transformed tool called with missing or unknown arguments raises `ValidationError` instead of `TypeError`.
+
+It also adds `fastmcp install codex-cli`, an explicit `description` option on `FastMCP`, and display modes, titles and icons for Prefab tools at registration.
+
+Thanks to our 65 contributors, including 40 first-time contributors.
+
+### Enhancements ✨
+* Triage assigns authors of gate-closed PRs its reviewer cleared by [@zzstoatzz](https://github.com/zzstoatzz) in [#7279](https://github.com/PrefectHQ/fastmcp/pull/7279)
+* Configure Prefab display modes, titles and icons at tool registration by [@jlowin](https://github.com/jlowin) and [@pamelafox](https://github.com/pamelafox) in [#7298](https://github.com/PrefectHQ/fastmcp/pull/7298)
+* Move email-validator from fastmcp-slim core into the client extra by [@zzstoatzz](https://github.com/zzstoatzz) and [@lindeskar](https://github.com/lindeskar) in [#7338](https://github.com/PrefectHQ/fastmcp/pull/7338)
+* Let componentFn set a title on generated OpenAPI tools by [@jakekaplan](https://github.com/jakekaplan) in [#7375](https://github.com/PrefectHQ/fastmcp/pull/7375)
+* Make triage aware of every library in the repo by [@zzstoatzz](https://github.com/zzstoatzz) in [#7376](https://github.com/PrefectHQ/fastmcp/pull/7376)
+* Serve title, description, websiteUrl, and icons in TS serverInfo by [@jakekaplan](https://github.com/jakekaplan) in [#7357](https://github.com/PrefectHQ/fastmcp/pull/7357)
+* ts: evaluate generate_ui expressions in QuickJS by [@zzstoatzz](https://github.com/zzstoatzz) and [@antoinegaubil](https://github.com/antoinegaubil) in [#7364](https://github.com/PrefectHQ/fastmcp/pull/7364)
+* ts: add an issuer option for pre-registered OAuth clients by [@zzstoatzz](https://github.com/zzstoatzz) and [@TonyCrane](https://github.com/TonyCrane) in [#7366](https://github.com/PrefectHQ/fastmcp/pull/7366)
+* ts: validate OpenAPI path parameter values by [@zzstoatzz](https://github.com/zzstoatzz) in [#7368](https://github.com/PrefectHQ/fastmcp/pull/7368)
+* apps dev: keep the app frame on its own page by [@zzstoatzz](https://github.com/zzstoatzz) and [@yjhannis](https://github.com/yjhannis) in [#7372](https://github.com/PrefectHQ/fastmcp/pull/7372)
+* Release fastmcp-ts 1.19.0 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7360](https://github.com/PrefectHQ/fastmcp/pull/7360)
+* Name the TS release PR and surface npm trusted-publishing errors by [@zzstoatzz](https://github.com/zzstoatzz) in [#7384](https://github.com/PrefectHQ/fastmcp/pull/7384)
+* Add fastmcp install codex-cli by [@andreivince](https://github.com/andreivince) and [@nick-youngblut](https://github.com/nick-youngblut) in [#6806](https://github.com/PrefectHQ/fastmcp/pull/6806)
+* Support shared server lifespans across authenticated HTTP apps by [@lancy69](https://github.com/lancy69) and [@stephaneberle9](https://github.com/stephaneberle9) in [#6447](https://github.com/PrefectHQ/fastmcp/pull/6447)
+* Index LocalProvider components by name so registration isn't quadratic by [@zzstoatzz](https://github.com/zzstoatzz) and [@deadstrobe5](https://github.com/deadstrobe5) in [#7397](https://github.com/PrefectHQ/fastmcp/pull/7397)
+* Add an explicit description option to FastMCP by [@zzstoatzz](https://github.com/zzstoatzz), [@AkilsuryaS](https://github.com/AkilsuryaS), and [@gavincrossv1](https://github.com/gavincrossv1) in [#7406](https://github.com/PrefectHQ/fastmcp/pull/7406)
+* Omit null defaults that a parameter's type rejects by [@zzstoatzz](https://github.com/zzstoatzz) and [@lgacnik](https://github.com/lgacnik) in [#7403](https://github.com/PrefectHQ/fastmcp/pull/7403)
+### Fixes 🐞
+* Accept opentelemetry-sdk 1.46 keeping span creation attributes by [@zzstoatzz](https://github.com/zzstoatzz) in [#7277](https://github.com/PrefectHQ/fastmcp/pull/7277)
+* Anchor environment.project and environment.editable to fastmcp.json's directory by [@asasemahmed](https://github.com/asasemahmed) and [@chuenchen309](https://github.com/chuenchen309) in [#6638](https://github.com/PrefectHQ/fastmcp/pull/6638)
+* Reject non-finite CLI arguments before they reach the wire by [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#6676](https://github.com/PrefectHQ/fastmcp/pull/6676)
+* Fix missing docstring parameter descriptions by [@Chanuth412-pixel](https://github.com/Chanuth412-pixel) in [#6778](https://github.com/PrefectHQ/fastmcp/pull/6778)
+* Guard JSON-RPC ids in the dev log against unhashable values by [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#6879](https://github.com/PrefectHQ/fastmcp/pull/6879)
+* fix: handle watch --command positional args (#6890) by [@VasylMyklash](https://github.com/VasylMyklash) in [#6892](https://github.com/PrefectHQ/fastmcp/pull/6892)
+* Decode JSON for $ref parameters in fastmcp call by [@AarnavNoble](https://github.com/AarnavNoble) in [#6932](https://github.com/PrefectHQ/fastmcp/pull/6932)
+* fix(events): surface HTTP disconnects in push subscriptions by [@wufei-png](https://github.com/wufei-png) and [@1SS28](https://github.com/1SS28) in [#7039](https://github.com/PrefectHQ/fastmcp/pull/7039)
+* fix(anthropic): keep tools when tool_choice is none by [@mia03ther](https://github.com/mia03ther) and [@pcbeingused33](https://github.com/pcbeingused33) in [#7044](https://github.com/PrefectHQ/fastmcp/pull/7044)
+* fix(cli): make fallback parameter flags callable in generated CLIs by [@askadityapandey](https://github.com/askadityapandey) in [#7241](https://github.com/PrefectHQ/fastmcp/pull/7241)
+* Read the type field of remote MCP config entries as the transport by [@anh-nguyenn](https://github.com/anh-nguyenn) in [#7269](https://github.com/PrefectHQ/fastmcp/pull/7269)
+* Resolve `$ref` parameters in `fastmcp list` signatures by [@yosefther](https://github.com/yosefther) in [#7275](https://github.com/PrefectHQ/fastmcp/pull/7275)
+* Print resource links and embedded resources in generated CLIs by [@GunjanPatel359](https://github.com/GunjanPatel359) in [#7291](https://github.com/PrefectHQ/fastmcp/pull/7291)
+* Report invalid transformed tool arguments as ValidationError by [@JiachenJasonZhong](https://github.com/JiachenJasonZhong) in [#7292](https://github.com/PrefectHQ/fastmcp/pull/7292)
+* Stop the TS HTTP server's close() hanging on ended responses by [@zzstoatzz](https://github.com/zzstoatzz) in [#7194](https://github.com/PrefectHQ/fastmcp/pull/7194)
+* Match resource templates that repeat a parameter by [@zzstoatzz](https://github.com/zzstoatzz), [@ningmao-hlyz](https://github.com/ningmao-hlyz), and [@EnesKartal](https://github.com/EnesKartal) in [#7336](https://github.com/PrefectHQ/fastmcp/pull/7336)
+* Start the server lifespan once for concurrent first entries by [@zzstoatzz](https://github.com/zzstoatzz) and [@mikamikasuki](https://github.com/mikamikasuki) in [#7337](https://github.com/PrefectHQ/fastmcp/pull/7337)
+* Revert Prefab renderer options until prefab-ui supports them by [@zzstoatzz](https://github.com/zzstoatzz) in [#7348](https://github.com/PrefectHQ/fastmcp/pull/7348)
+* Fix the TypeScript release workflow's version step by [@zzstoatzz](https://github.com/zzstoatzz) in [#7192](https://github.com/PrefectHQ/fastmcp/pull/7192)
+* Let Gemini project settings override same-name user servers by [@zzstoatzz](https://github.com/zzstoatzz) and [@RoryGlenn](https://github.com/RoryGlenn) in [#7306](https://github.com/PrefectHQ/fastmcp/pull/7306)
+* Keep tool results when an OpenAI sampling user message also has text or images by [@zzstoatzz](https://github.com/zzstoatzz), [@yc2bgr8](https://github.com/yc2bgr8), and [@BlueX888](https://github.com/BlueX888) in [#7307](https://github.com/PrefectHQ/fastmcp/pull/7307)
+* Read XREAD replies in every redis-py shape in RedisEventLog by [@zzstoatzz](https://github.com/zzstoatzz) in [#7308](https://github.com/PrefectHQ/fastmcp/pull/7308)
+* Fix the CodeMode example's search step and run instructions by [@zzstoatzz](https://github.com/zzstoatzz), [@Aley3567](https://github.com/Aley3567), and [@chenyangsu](https://github.com/chenyangsu) in [#7309](https://github.com/PrefectHQ/fastmcp/pull/7309)
+* Fix generate-cli crash on boolean array items schemas by [@zzstoatzz](https://github.com/zzstoatzz), [@tanvir-ux](https://github.com/tanvir-ux), and [@BichengWang](https://github.com/BichengWang) in [#7311](https://github.com/PrefectHQ/fastmcp/pull/7311)
+* Keep the final line break of SKILL.md frontmatter so block scalars parse as YAML by [@zzstoatzz](https://github.com/zzstoatzz) and [@sdklein](https://github.com/sdklein) in [#7312](https://github.com/PrefectHQ/fastmcp/pull/7312)
+* Flatten OpenAPI discriminator subtypes when mapping is implicit by [@zzstoatzz](https://github.com/zzstoatzz) and [@alialrikabi313](https://github.com/alialrikabi313) in [#7313](https://github.com/PrefectHQ/fastmcp/pull/7313)
+* Keep prose heading blocks in docstring descriptions by [@zzstoatzz](https://github.com/zzstoatzz), [@edonado2](https://github.com/edonado2), and [@samtin0x](https://github.com/samtin0x) in [#7316](https://github.com/PrefectHQ/fastmcp/pull/7316)
+* Escape Rich markup in generated-CLI output and fastmcp call errors by [@zzstoatzz](https://github.com/zzstoatzz) and [@alialrikabi313](https://github.com/alialrikabi313) in [#7319](https://github.com/PrefectHQ/fastmcp/pull/7319)
+* Send objects and arrays nested in OpenAPI query parameters as JSON by [@zzstoatzz](https://github.com/zzstoatzz) and [@1AbdullahButt](https://github.com/1AbdullahButt) in [#7321](https://github.com/PrefectHQ/fastmcp/pull/7321)
+* Stop client callback trampolines from keeping a dropped client alive by [@zzstoatzz](https://github.com/zzstoatzz), [@dsfaccini](https://github.com/dsfaccini), and [@jcd1991](https://github.com/jcd1991) in [#7322](https://github.com/PrefectHQ/fastmcp/pull/7322)
+* Send multipart object properties as JSON parts in OpenAPI tools by [@zzstoatzz](https://github.com/zzstoatzz) and [@leopranzl](https://github.com/leopranzl) in [#7325](https://github.com/PrefectHQ/fastmcp/pull/7325)
+* Accept a UTF-8 BOM in JSON config files by [@zzstoatzz](https://github.com/zzstoatzz) and [@alialrikabi313](https://github.com/alialrikabi313) in [#7326](https://github.com/PrefectHQ/fastmcp/pull/7326)
+* Let @mcp.tool and @mcp.prompt accept functools.partial by [@zzstoatzz](https://github.com/zzstoatzz) in [#7328](https://github.com/PrefectHQ/fastmcp/pull/7328)
+* Keep the Apps dev log strict JSON when a body holds NaN or Infinity by [@zzstoatzz](https://github.com/zzstoatzz) and [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#7329](https://github.com/PrefectHQ/fastmcp/pull/7329)
+* Spawn the fastmcp beside the interpreter for .py server specs by [@zzstoatzz](https://github.com/zzstoatzz), [@jay23606](https://github.com/jay23606), and [@WJDdidi-1](https://github.com/WJDdidi-1) in [#7330](https://github.com/PrefectHQ/fastmcp/pull/7330)
+* Fix two flaky events tests and the webhook index race behind one by [@zzstoatzz](https://github.com/zzstoatzz) in [#7382](https://github.com/PrefectHQ/fastmcp/pull/7382)
+* ts: staticTokenVerifier accepts only the tokens in its map by [@zzstoatzz](https://github.com/zzstoatzz), [@antoinegaubil](https://github.com/antoinegaubil), and [@urriz065](https://github.com/urriz065) in [#7365](https://github.com/PrefectHQ/fastmcp/pull/7365)
+* ts: open OAuth URLs on Windows through the URL handler by [@zzstoatzz](https://github.com/zzstoatzz) and [@TonyCrane](https://github.com/TonyCrane) in [#7367](https://github.com/PrefectHQ/fastmcp/pull/7367)
+* server: read multi-round-trip fields by wire name by [@zzstoatzz](https://github.com/zzstoatzz) and [@jza609851-gif](https://github.com/jza609851-gif) in [#7369](https://github.com/PrefectHQ/fastmcp/pull/7369)
+* openapi: reject slashes in path parameter values by [@zzstoatzz](https://github.com/zzstoatzz) and [@ToAntifragile](https://github.com/ToAntifragile) in [#7370](https://github.com/PrefectHQ/fastmcp/pull/7370)
+* openapi: check the keys of object query and cookie arguments by [@zzstoatzz](https://github.com/zzstoatzz) and [@ar-ramchandra](https://github.com/ar-ramchandra) in [#7371](https://github.com/PrefectHQ/fastmcp/pull/7371)
+* fix(proxy): preserve component versions on proxied tools, resources and prompts by [@BlueX888](https://github.com/BlueX888) in [#5865](https://github.com/PrefectHQ/fastmcp/pull/5865)
+* Match `{&...}` continuations after a literal ? in resource templates by [@zzstoatzz](https://github.com/zzstoatzz) and [@aymanmali](https://github.com/aymanmali) in [#7399](https://github.com/PrefectHQ/fastmcp/pull/7399)
+* Accept every declared JSON success response from OpenAPI tools by [@zzstoatzz](https://github.com/zzstoatzz) and [@PennEwan](https://github.com/PennEwan) in [#7401](https://github.com/PrefectHQ/fastmcp/pull/7401)
+* Base64-encode non-UTF-8 bytes nested in schema-less tool results by [@zzstoatzz](https://github.com/zzstoatzz) and [@BlueX888](https://github.com/BlueX888) in [#6719](https://github.com/PrefectHQ/fastmcp/pull/6719)
+* Clear every key in KeyValueResponseCacheStore by [@zzstoatzz](https://github.com/zzstoatzz) and [@MayankTamakuwala](https://github.com/MayankTamakuwala) in [#7404](https://github.com/PrefectHQ/fastmcp/pull/7404)
+* Compare pinned tool versions against the listed version PEP 440-normalized by [@zzstoatzz](https://github.com/zzstoatzz) and [@AP24110011695](https://github.com/AP24110011695) in [#7407](https://github.com/PrefectHQ/fastmcp/pull/7407)
+* Handle allOf and oneOf in json_schema_to_type by [@strawgate](https://github.com/strawgate) in [#3840](https://github.com/PrefectHQ/fastmcp/pull/3840)
+* Return non-JSON OpenAPI tool responses as text or binary content by [@zzstoatzz](https://github.com/zzstoatzz) and [@ekarankow](https://github.com/ekarankow) in [#7405](https://github.com/PrefectHQ/fastmcp/pull/7405)
+### Docs 📚
+* docs: add v3.4.15 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#7280](https://github.com/PrefectHQ/fastmcp/pull/7280)
+* docs: warn that the Gemini SDK example fails on current google-genai by [@Xrg360](https://github.com/Xrg360) in [#7179](https://github.com/PrefectHQ/fastmcp/pull/7179)
+* Say which releases get security fixes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6950](https://github.com/PrefectHQ/fastmcp/pull/6950)
+* docs: have ToolResult content carry the structured data it accompanies by [@zzstoatzz](https://github.com/zzstoatzz) and [@hboon](https://github.com/hboon) in [#7315](https://github.com/PrefectHQ/fastmcp/pull/7315)
+* Document the shape FastMCP's extensions follow by [@zzstoatzz](https://github.com/zzstoatzz) in [#7201](https://github.com/PrefectHQ/fastmcp/pull/7201)
+* Document that FastMCPApp backend tool names must be unique per server by [@zzstoatzz](https://github.com/zzstoatzz) in [#7402](https://github.com/PrefectHQ/fastmcp/pull/7402)
+### Other Changes 🦾
+* Leave Streamable HTTP request timeouts to the session by [@Koobi33](https://github.com/Koobi33) in [#7043](https://github.com/PrefectHQ/fastmcp/pull/7043)
+* test(ping): widen ping-loop test window to tolerate CI runner stalls by [@uhhgxg](https://github.com/uhhgxg) in [#7054](https://github.com/PrefectHQ/fastmcp/pull/7054)
+* Run every language's CI from one workflow with one required check by [@zzstoatzz](https://github.com/zzstoatzz) in [#7356](https://github.com/PrefectHQ/fastmcp/pull/7356)
+
+## New Contributors
+* @Koobi33 made their first contribution in [#7043](https://github.com/PrefectHQ/fastmcp/pull/7043)
+* @Chanuth412-pixel made their first contribution in [#6778](https://github.com/PrefectHQ/fastmcp/pull/6778)
+* @VasylMyklash made their first contribution in [#6892](https://github.com/PrefectHQ/fastmcp/pull/6892)
+* @wufei-png made their first contribution in [#7039](https://github.com/PrefectHQ/fastmcp/pull/7039)
+* @mia03ther made their first contribution in [#7044](https://github.com/PrefectHQ/fastmcp/pull/7044)
+* @askadityapandey made their first contribution in [#7241](https://github.com/PrefectHQ/fastmcp/pull/7241)
+* @yosefther made their first contribution in [#7275](https://github.com/PrefectHQ/fastmcp/pull/7275)
+* @GunjanPatel359 made their first contribution in [#7291](https://github.com/PrefectHQ/fastmcp/pull/7291)
+* @JiachenJasonZhong made their first contribution in [#7292](https://github.com/PrefectHQ/fastmcp/pull/7292)
+* @Xrg360 made their first contribution in [#7179](https://github.com/PrefectHQ/fastmcp/pull/7179)
+* @pamelafox made their first contribution in [#7298](https://github.com/PrefectHQ/fastmcp/pull/7298)
+* @lindeskar made their first contribution in [#7338](https://github.com/PrefectHQ/fastmcp/pull/7338)
+* @antoinegaubil made their first contribution in [#7364](https://github.com/PrefectHQ/fastmcp/pull/7364)
+* @TonyCrane made their first contribution in [#7366](https://github.com/PrefectHQ/fastmcp/pull/7366)
+* @yjhannis made their first contribution in [#7372](https://github.com/PrefectHQ/fastmcp/pull/7372)
+* @deadstrobe5 made their first contribution in [#7397](https://github.com/PrefectHQ/fastmcp/pull/7397)
+* @AkilsuryaS made their first contribution in [#7406](https://github.com/PrefectHQ/fastmcp/pull/7406)
+* @gavincrossv1 made their first contribution in [#7406](https://github.com/PrefectHQ/fastmcp/pull/7406)
+* @lgacnik made their first contribution in [#7403](https://github.com/PrefectHQ/fastmcp/pull/7403)
+* @chuenchen309 made their first contribution in [#6638](https://github.com/PrefectHQ/fastmcp/pull/6638)
+* @1SS28 made their first contribution in [#7039](https://github.com/PrefectHQ/fastmcp/pull/7039)
+* @EnesKartal made their first contribution in [#7336](https://github.com/PrefectHQ/fastmcp/pull/7336)
+* @RoryGlenn made their first contribution in [#7306](https://github.com/PrefectHQ/fastmcp/pull/7306)
+* @yc2bgr8 made their first contribution in [#7307](https://github.com/PrefectHQ/fastmcp/pull/7307)
+* @Aley3567 made their first contribution in [#7309](https://github.com/PrefectHQ/fastmcp/pull/7309)
+* @chenyangsu made their first contribution in [#7309](https://github.com/PrefectHQ/fastmcp/pull/7309)
+* @tanvir-ux made their first contribution in [#7311](https://github.com/PrefectHQ/fastmcp/pull/7311)
+* @BichengWang made their first contribution in [#7311](https://github.com/PrefectHQ/fastmcp/pull/7311)
+* @sdklein made their first contribution in [#7312](https://github.com/PrefectHQ/fastmcp/pull/7312)
+* @alialrikabi313 made their first contribution in [#7313](https://github.com/PrefectHQ/fastmcp/pull/7313)
+* @edonado2 made their first contribution in [#7316](https://github.com/PrefectHQ/fastmcp/pull/7316)
+* @1AbdullahButt made their first contribution in [#7321](https://github.com/PrefectHQ/fastmcp/pull/7321)
+* @WJDdidi-1 made their first contribution in [#7330](https://github.com/PrefectHQ/fastmcp/pull/7330)
+* @urriz065 made their first contribution in [#7365](https://github.com/PrefectHQ/fastmcp/pull/7365)
+* @jza609851-gif made their first contribution in [#7369](https://github.com/PrefectHQ/fastmcp/pull/7369)
+* @ToAntifragile made their first contribution in [#7370](https://github.com/PrefectHQ/fastmcp/pull/7370)
+* @ar-ramchandra made their first contribution in [#7371](https://github.com/PrefectHQ/fastmcp/pull/7371)
+* @aymanmali made their first contribution in [#7399](https://github.com/PrefectHQ/fastmcp/pull/7399)
+* @ekarankow made their first contribution in [#7405](https://github.com/PrefectHQ/fastmcp/pull/7405)
+* @hboon made their first contribution in [#7315](https://github.com/PrefectHQ/fastmcp/pull/7315)
+
+**Full Changelog**: [v4.2.9...v4.2.10](https://github.com/PrefectHQ/fastmcp/compare/v4.2.9...v4.2.10)
+
+</Update>
+
+<Update label="v3.4.15" description="2026-12-12">
+
+**[v3.4.15: Token Resistance](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.15)**
+
+**A 3.x proxy that authenticates its callers no longer forwards the client's `Authorization` header to the backend server.** If your backend relied on receiving that token, give it its own credentials by setting `auth` or `headers` on the proxy's backend transport. Proxies without authentication still forward the header.
+
+Thanks to our 2 contributors.
+
+### Fixes 🐞
+* [3.x] Don't pass the client's token through an authenticated proxy by [@zzstoatzz](https://github.com/zzstoatzz) and [@kanywst](https://github.com/kanywst) in [#7263](https://github.com/PrefectHQ/fastmcp/pull/7263)
+
+
+**Full Changelog**: [v3.4.14...v3.4.15](https://github.com/PrefectHQ/fastmcp/compare/v3.4.14...v3.4.15)
+
+</Update>
+
+<Update label="v4.2.9" description="2026-12-11">
+
+**[v4.2.9: The Whole Nine Yards](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.9)**
+
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+This release also ships security fixes. A task submitted to a mounted server now runs through that server's middleware. Resource templates that split one path segment among several variables reject long non-matching URIs quickly, and a value that ends in its own delimiter (`a.b.` against `{name}.{ext}`) no longer matches. OpenAPI tools reject an object for a parameter whose schema doesn't allow one. Webhook receivers' responses are read only up to a size limit. ID-JAG principals and task scopes are keyed by the asserting issuer, which changes the task keys of tokens that carry both `iss` and `sub`, so tasks started before the upgrade can't be looked up after it. Tokens without a subject no longer share session state.
+
+It also adds an Authplane auth provider and a feedback submission tool, and `fastmcp-slim[client]` now installs `pyyaml`.
+
+Thanks to our 32 contributors, including 18 first-time contributors.
+
+### Enhancements ✨
+* Import fastmcp-ts history under ts/ (3 of 3) by [@zzstoatzz](https://github.com/zzstoatzz), [@TylerWanner](https://github.com/TylerWanner), [@tdubbdoteth](https://github.com/tdubbdoteth), [@dcheepurupalli](https://github.com/dcheepurupalli), [@Juupeee](https://github.com/Juupeee), and [@pcbeingused33](https://github.com/pcbeingused33) in [#7178](https://github.com/PrefectHQ/fastmcp/pull/7178)
+* Wire the TypeScript package in ts/ into the repository by [@zzstoatzz](https://github.com/zzstoatzz) in [#7182](https://github.com/PrefectHQ/fastmcp/pull/7182)
+* Add a feedback submission tool by [@jlowin](https://github.com/jlowin) in [#6858](https://github.com/PrefectHQ/fastmcp/pull/6858)
+* Add Authplane auth provider by [@zzstoatzz](https://github.com/zzstoatzz) and [@muralx](https://github.com/muralx) in [#6729](https://github.com/PrefectHQ/fastmcp/pull/6729)
+* Check skill files against one resource listing per skills/list by [@zzstoatzz](https://github.com/zzstoatzz), [@juanluisdb](https://github.com/juanluisdb), and [@vinod-codes](https://github.com/vinod-codes) in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* Log how to allow a Host the loopback guard rejects by [@zzstoatzz](https://github.com/zzstoatzz) in [#7251](https://github.com/PrefectHQ/fastmcp/pull/7251)
+* events: cap how much of a webhook receiver's answer is read by [@zzstoatzz](https://github.com/zzstoatzz) and [@SaaSforUS](https://github.com/SaaSforUS) in [#7256](https://github.com/PrefectHQ/fastmcp/pull/7256)
+* auth: key ID-JAG principals and task scopes by the asserting issuer by [@zzstoatzz](https://github.com/zzstoatzz) and [@SaaSforUS](https://github.com/SaaSforUS) in [#7257](https://github.com/PrefectHQ/fastmcp/pull/7257)
+### Fixes 🐞
+* server: guard Host and Origin by default when run() binds to loopback by [@zzstoatzz](https://github.com/zzstoatzz) and [@prajoti-rane](https://github.com/prajoti-rane) in [#7193](https://github.com/PrefectHQ/fastmcp/pull/7193)
+* Give a naive emit timestamp its offset when it is emitted by [@zzstoatzz](https://github.com/zzstoatzz) and [@chrikrah](https://github.com/chrikrah) in [#7207](https://github.com/PrefectHQ/fastmcp/pull/7207)
+* Honor version pins on hashed app-backend tool calls by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7211](https://github.com/PrefectHQ/fastmcp/pull/7211)
+* Name the clash when CodeMode call_tool hits a shadowed backend tool by [@zzstoatzz](https://github.com/zzstoatzz) and [@xiaoyuCR7](https://github.com/xiaoyuCR7) in [#7215](https://github.com/PrefectHQ/fastmcp/pull/7215)
+* Send extra OpenAPI arguments to JSON bodies that allow additionalProperties by [@zzstoatzz](https://github.com/zzstoatzz) and [@juemimgcd](https://github.com/juemimgcd) in [#7216](https://github.com/PrefectHQ/fastmcp/pull/7216)
+* Fix uv init call in UVEnvironment.prepare and clean up ephemeral env on failure by [@jay23606](https://github.com/jay23606) in [#7151](https://github.com/PrefectHQ/fastmcp/pull/7151)
+* Replay stored events without the fields the live stream left unset by [@AarnavNoble](https://github.com/AarnavNoble) in [#6933](https://github.com/PrefectHQ/fastmcp/pull/6933)
+* Treat an omitted sampling tool_choice mode as auto in the OpenAI and Anthropic handlers by [@Caezarr](https://github.com/Caezarr) in [#6913](https://github.com/PrefectHQ/fastmcp/pull/6913)
+* Install pyyaml with fastmcp-slim[client] so read_skill works by [@RjyavardhanSingh](https://github.com/RjyavardhanSingh) in [#6922](https://github.com/PrefectHQ/fastmcp/pull/6922)
+* fix(events): validate webhook URL/port and clamp large ttl_ms without overflow by [@nizamudheenti](https://github.com/nizamudheenti) in [#7093](https://github.com/PrefectHQ/fastmcp/pull/7093)
+* Convert OpenAPI subschemas under Draft 2020-12 applicator keywords by [@xgbtxy](https://github.com/xgbtxy) in [#7101](https://github.com/PrefectHQ/fastmcp/pull/7101)
+* Preserve binary downloads in HttpResource by [@snehp2307](https://github.com/snehp2307) in [#7096](https://github.com/PrefectHQ/fastmcp/pull/7096)
+* fix(cli): avoid UnicodeEncodeError on redirected Windows output by [@vineoy](https://github.com/vineoy) in [#6854](https://github.com/PrefectHQ/fastmcp/pull/6854)
+* tasks: run mounted servers' middleware around task submission by [@zzstoatzz](https://github.com/zzstoatzz) and [@0xCoDSnet](https://github.com/0xCoDSnet) in [#7254](https://github.com/PrefectHQ/fastmcp/pull/7254)
+* resources: bound matching of segments split among variables by [@zzstoatzz](https://github.com/zzstoatzz), [@Taihei-Shimamine](https://github.com/Taihei-Shimamine), and [@YusefSyed](https://github.com/YusefSyed) in [#7255](https://github.com/PrefectHQ/fastmcp/pull/7255)
+* sessions: key subjectless tokens' principal to the access token by [@zzstoatzz](https://github.com/zzstoatzz) and [@jm424](https://github.com/jm424) in [#7258](https://github.com/PrefectHQ/fastmcp/pull/7258)
+* openapi: reject object arguments for parameters whose schema excludes objects by [@zzstoatzz](https://github.com/zzstoatzz) and [@gh0stsh3ll56](https://github.com/gh0stsh3ll56) in [#7259](https://github.com/PrefectHQ/fastmcp/pull/7259)
+### Docs 📚
+* Docs: add a quotable OAuth capability summary to the client OAuth page (CON-213) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7224](https://github.com/PrefectHQ/fastmcp/pull/7224)
+* Docs: add a tested two-second timeout handler to Calling Tools (CON-215) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7226](https://github.com/PrefectHQ/fastmcp/pull/7226)
+* Docs: state the in-process testing answer at the top of the testing guide (CON-212) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7223](https://github.com/PrefectHQ/fastmcp/pull/7223)
+* Docs: add table, chart and form examples to the Tools page (CON-214) by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7225](https://github.com/PrefectHQ/fastmcp/pull/7225)
+* Document deploying a server from a repository subdirectory to FastMCP Gateway by [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#6940](https://github.com/PrefectHQ/fastmcp/pull/6940)
+* Make the new testing and tools examples runnable on their own by [@zzstoatzz](https://github.com/zzstoatzz) and [@C00ldudeNoonan](https://github.com/C00ldudeNoonan) in [#7232](https://github.com/PrefectHQ/fastmcp/pull/7232)
+### Other Changes 🦾
+* Prepare for importing fastmcp-ts under ts/ by [@zzstoatzz](https://github.com/zzstoatzz) in [#7172](https://github.com/PrefectHQ/fastmcp/pull/7172)
+* Import fastmcp-ts history under ts/ (1 of 3) by [@zzstoatzz](https://github.com/zzstoatzz) in [#7173](https://github.com/PrefectHQ/fastmcp/pull/7173)
+* Import fastmcp-ts history under ts/ (2 of 3) by [@zzstoatzz](https://github.com/zzstoatzz), [@kisg](https://github.com/kisg), and [@andreafspeziale](https://github.com/andreafspeziale) in [#7174](https://github.com/PrefectHQ/fastmcp/pull/7174)
+* docs: Fix Host and Origin protection default in HTTP guide by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7242
+
+## New Contributors
+* @0xCoDSnet made their first contribution in [#7254](https://github.com/PrefectHQ/fastmcp/pull/7254)
+* @C00ldudeNoonan made their first contribution in [#6940](https://github.com/PrefectHQ/fastmcp/pull/6940)
+* @Caezarr made their first contribution in [#6913](https://github.com/PrefectHQ/fastmcp/pull/6913)
+* @gh0stsh3ll56 made their first contribution in [#7259](https://github.com/PrefectHQ/fastmcp/pull/7259)
+* @jay23606 made their first contribution in [#7151](https://github.com/PrefectHQ/fastmcp/pull/7151)
+* @jm424 made their first contribution in [#7258](https://github.com/PrefectHQ/fastmcp/pull/7258)
+* @juanluisdb made their first contribution in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* @juemimgcd made their first contribution in [#7216](https://github.com/PrefectHQ/fastmcp/pull/7216)
+* @muralx made their first contribution in [#6729](https://github.com/PrefectHQ/fastmcp/pull/6729)
+* @nizamudheenti made their first contribution in [#7093](https://github.com/PrefectHQ/fastmcp/pull/7093)
+* @prajoti-rane made their first contribution in [#7193](https://github.com/PrefectHQ/fastmcp/pull/7193)
+* @RjyavardhanSingh made their first contribution in [#6922](https://github.com/PrefectHQ/fastmcp/pull/6922)
+* @SaaSforUS made their first contribution in [#7256](https://github.com/PrefectHQ/fastmcp/pull/7256)
+* @snehp2307 made their first contribution in [#7096](https://github.com/PrefectHQ/fastmcp/pull/7096)
+* @Taihei-Shimamine made their first contribution in [#7255](https://github.com/PrefectHQ/fastmcp/pull/7255)
+* @vineoy made their first contribution in [#6854](https://github.com/PrefectHQ/fastmcp/pull/6854)
+* @vinod-codes made their first contribution in [#7218](https://github.com/PrefectHQ/fastmcp/pull/7218)
+* @xgbtxy made their first contribution in [#7101](https://github.com/PrefectHQ/fastmcp/pull/7101)
+
+**Full Changelog**: [v4.2.8...v4.2.9](https://github.com/PrefectHQ/fastmcp/compare/v4.2.8...v4.2.9)
+
+</Update>
+
+<Update label="v3.4.14" description="2026-12-11">
+
+**[v3.4.14: Life of Pi](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.14)**
+
+**A server started with `run()` on `127.0.0.1` or `localhost` now rejects requests whose `Host` or `Origin` names another host, with a `421`.** Tunnels such as ngrok and reverse proxies that forward their public hostname are refused until you allow them: list the hostname in `FASTMCP_HTTP_ALLOWED_HOSTS` (or pass `allowed_hosts`), or set `host_origin_protection=False` to turn the check off. Servers bound to other addresses, and apps served through `http_app()`, behave as before.
+
+This release also ships security fixes from 4.2.9. Resource templates that split one path segment among several variables reject long non-matching URIs quickly, and a value that ends in its own delimiter no longer matches. OpenAPI tools reject an object for a parameter whose schema doesn't allow one.
+
+Thanks to our 5 contributors.
+
+### Enhancements ✨
+* [3.x] server: guard Host and Origin by default when run() binds to loopback by [@zzstoatzz](https://github.com/zzstoatzz) and [@prajoti-rane](https://github.com/prajoti-rane) in [#7260](https://github.com/PrefectHQ/fastmcp/pull/7260)
+### Fixes 🐞
+* [3.x] resources: bound matching of segments split among variables by [@zzstoatzz](https://github.com/zzstoatzz), [@Taihei-Shimamine](https://github.com/Taihei-Shimamine), and [@YusefSyed](https://github.com/YusefSyed) in [#7261](https://github.com/PrefectHQ/fastmcp/pull/7261)
+* [3.x] openapi: reject object arguments for parameters whose schema excludes objects by [@zzstoatzz](https://github.com/zzstoatzz) and [@gh0stsh3ll56](https://github.com/gh0stsh3ll56) in [#7262](https://github.com/PrefectHQ/fastmcp/pull/7262)
+
+
+**Full Changelog**: [v3.4.13...v3.4.14](https://github.com/PrefectHQ/fastmcp/compare/v3.4.13...v3.4.14)
+
+</Update>
+
+<Update label="v4.2.8" description="2026-12-09">
+
+**[v4.2.8: You Shall Not Passthrough](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.8)**
+
+This patch fixes a long list of smaller bugs across the CLI, sampling, events, auth and proxies. Server discovery now finds Claude Code's shared project configuration, merges global Cursor servers into workspace discovery, skips unreadable JSON configs and lists each server under the file it came from. `fastmcp list` and `fastmcp call` resolve `file.py:object` specs as files, stateless stdio servers answer clients that skip the handshake, `Client.new()` clones get their own HTTP session, and stdio clients can set `keep_alive` on the `Client` itself. When `AuthMiddleware` hides a component's highest version from a caller, a call that names no version now runs the version that caller's list shows instead of being refused.
+
+**Authenticated proxies no longer forward the client's token.** A proxy built with `create_proxy(..., auth=...)` used to accept the client's bearer token and then send that same `Authorization` header to the backend, which the MCP spec forbids. It now drops the header when its own auth accepted the request. If the backend needs credentials, set them on the backend transport with `headers=` or `auth=`. Proxies without `auth` keep forwarding headers as before.
+
+A few things that used to fail silently now say so. Components declared with `enabled=False` in `ToolMeta`, `ResourceMeta` or `PromptMeta` are now hidden and can't be called. Audio inside a sampling tool result raises a `ValueError` on the Anthropic and OpenAI handlers instead of being dropped, and event payloads that don't serialize are rejected before they're recorded or delivered.
+
+Thanks to our 14 contributors, including 11 first-time contributors.
+
+### Enhancements ✨
+* Use full module titles and descriptions in SDK reference by [@zzstoatzz](https://github.com/zzstoatzz) in [#7103](https://github.com/PrefectHQ/fastmcp/pull/7103)
+* Add a Client-level keep_alive option for stdio transports by [@aliamanatali](https://github.com/aliamanatali) in [#6225](https://github.com/PrefectHQ/fastmcp/pull/6225)
+### Fixes 🐞
+* fix(auth): forward client_registration_ttl_seconds to OAuthProxy from providers by [@vwfm76b4dw-code](https://github.com/vwfm76b4dw-code) and [@Infinnerty](https://github.com/Infinnerty) in [#7070](https://github.com/PrefectHQ/fastmcp/pull/7070)
+* Respect optional server capabilities in CLI listings by [@Kiko0301](https://github.com/Kiko0301) in [#6986](https://github.com/PrefectHQ/fastmcp/pull/6986)
+* Reject AudioContent in sampling tool results instead of dropping it by [@xiaoyuCR7](https://github.com/xiaoyuCR7) in [#6881](https://github.com/PrefectHQ/fastmcp/pull/6881)
+* fix: honour enabled metadata when building components by [@oucheer](https://github.com/oucheer) in [#7098](https://github.com/PrefectHQ/fastmcp/pull/7098)
+* Use a valid resource prefix in the MCPMixin example by [@Kiko0301](https://github.com/Kiko0301) in [#7032](https://github.com/PrefectHQ/fastmcp/pull/7032)
+* Accept nested JSON arguments in single-tool bulk calls by [@Kiko0301](https://github.com/Kiko0301) in [#7005](https://github.com/PrefectHQ/fastmcp/pull/7005)
+* Preserve versions when materializing resource templates by [@Kiko0301](https://github.com/Kiko0301) in [#7017](https://github.com/PrefectHQ/fastmcp/pull/7017)
+* Apply configured server arguments during inspection by [@Kiko0301](https://github.com/Kiko0301) in [#7022](https://github.com/PrefectHQ/fastmcp/pull/7022)
+* Preserve Gemini tool-result errors in sampling by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7123](https://github.com/PrefectHQ/fastmcp/pull/7123)
+* Preserve Gemini endpoint transport selection during discovery by [@Kiko0301](https://github.com/Kiko0301) in [#7020](https://github.com/PrefectHQ/fastmcp/pull/7020)
+* Honor CLI auth overrides for configured HTTP transports by [@Kiko0301](https://github.com/Kiko0301) in [#6970](https://github.com/PrefectHQ/fastmcp/pull/6970)
+* Validate serialized event payloads before recording and delivery by [@Kiko0301](https://github.com/Kiko0301) in [#7030](https://github.com/PrefectHQ/fastmcp/pull/7030)
+* Discover Claude Code shared project MCP configuration by [@Kiko0301](https://github.com/Kiko0301) in [#7008](https://github.com/PrefectHQ/fastmcp/pull/7008)
+* Keep existing env vars when reinstalling into Cursor by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7124](https://github.com/PrefectHQ/fastmcp/pull/7124)
+* Leave omitted generated-CLI options to the server's defaults by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7125](https://github.com/PrefectHQ/fastmcp/pull/7125)
+* Show each discovered server under its actual configuration file by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7127](https://github.com/PrefectHQ/fastmcp/pull/7127)
+* Load lazily imported request modules when the lifespan starts by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kludex](https://github.com/Kludex) in [#7153](https://github.com/PrefectHQ/fastmcp/pull/7153)
+* Give Client.new() clones their own HTTP session id by [@zzstoatzz](https://github.com/zzstoatzz) and [@alex-raw](https://github.com/alex-raw) in [#7154](https://github.com/PrefectHQ/fastmcp/pull/7154)
+* Serve requests without a handshake on stateless stdio by [@zzstoatzz](https://github.com/zzstoatzz) and [@AarnavNoble](https://github.com/AarnavNoble) in [#7155](https://github.com/PrefectHQ/fastmcp/pull/7155)
+* Don't pass the client's token through an authenticated proxy by [@zzstoatzz](https://github.com/zzstoatzz) and [@kanywst](https://github.com/kanywst) in [#7156](https://github.com/PrefectHQ/fastmcp/pull/7156)
+* Skip unreadable JSON configs during CLI discovery by [@shashank231](https://github.com/shashank231) in [#7080](https://github.com/PrefectHQ/fastmcp/pull/7080)
+* Show the wrapped return type in `fastmcp list` signatures by [@vivekkushalch](https://github.com/vivekkushalch) in [#6852](https://github.com/PrefectHQ/fastmcp/pull/6852)
+* Resolve `file.py:object` specs as files in `fastmcp list` and `fastmcp call` by [@vivekkushalch](https://github.com/vivekkushalch) in [#6850](https://github.com/PrefectHQ/fastmcp/pull/6850)
+* Merge global Cursor servers into workspace discovery by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7126](https://github.com/PrefectHQ/fastmcp/pull/7126)
+* Run the listed version when AuthMiddleware hides the highest one by [@zzstoatzz](https://github.com/zzstoatzz) and [@PCTEJA](https://github.com/PCTEJA) in [#7139](https://github.com/PrefectHQ/fastmcp/pull/7139)
+### Docs 📚
+* docs: add v3.4.13 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#7065](https://github.com/PrefectHQ/fastmcp/pull/7065)
+* Make the server authoring skill cover TypeScript and other languages by [@zzstoatzz](https://github.com/zzstoatzz) in [#7110](https://github.com/PrefectHQ/fastmcp/pull/7110)
+* Say which events helpers retry on HeaderMismatch by [@zzstoatzz](https://github.com/zzstoatzz) and [@Kiko0301](https://github.com/Kiko0301) in [#7128](https://github.com/PrefectHQ/fastmcp/pull/7128)
+* docs: point v3 canonicals at current pages, noindex v2 by [@zzstoatzz](https://github.com/zzstoatzz) in [#6589](https://github.com/PrefectHQ/fastmcp/pull/6589)
+### Other Changes 🦾
+* Review backports into release branches with main's skills by [@zzstoatzz](https://github.com/zzstoatzz) in [#7157](https://github.com/PrefectHQ/fastmcp/pull/7157)
+* Review any PR head left unreviewed for an hour from follow-through by [@zzstoatzz](https://github.com/zzstoatzz) in [#7158](https://github.com/PrefectHQ/fastmcp/pull/7158)
+* Fix broken links by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7102
+* chore(deps): Update dependency semver to v3.1.3 [SECURITY] by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7105
+* chore(deps): Update python dependencies by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6926
+* chore(deps): Update dependency ruff to v0.17.6 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6927
+* chore(deps): Update actions/cache action to v6 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6928
+* chore(deps): Update dependency d3 to v7.9.2 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7106
+* chore(deps): Update github actions by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6925
+* docs: redirect old URLs that still 404 by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/6945
+
+## New Contributors
+* @vwfm76b4dw-code made their first contribution in [#7070](https://github.com/PrefectHQ/fastmcp/pull/7070)
+* @xiaoyuCR7 made their first contribution in [#6881](https://github.com/PrefectHQ/fastmcp/pull/6881)
+* @oucheer made their first contribution in [#7098](https://github.com/PrefectHQ/fastmcp/pull/7098)
+* @Kiko0301 made their first contribution in [#7032](https://github.com/PrefectHQ/fastmcp/pull/7032)
+* @shashank231 made their first contribution in [#7080](https://github.com/PrefectHQ/fastmcp/pull/7080)
+* @aliamanatali made their first contribution in [#6225](https://github.com/PrefectHQ/fastmcp/pull/6225)
+* @vivekkushalch made their first contribution in [#6852](https://github.com/PrefectHQ/fastmcp/pull/6852)
+* @Infinnerty made their first contribution in [#7070](https://github.com/PrefectHQ/fastmcp/pull/7070)
+* @alex-raw made their first contribution in [#7154](https://github.com/PrefectHQ/fastmcp/pull/7154)
+* @kanywst made their first contribution in [#7156](https://github.com/PrefectHQ/fastmcp/pull/7156)
+* @PCTEJA made their first contribution in [#7139](https://github.com/PrefectHQ/fastmcp/pull/7139)
+
+**Full Changelog**: [v4.2.7...v4.2.8](https://github.com/PrefectHQ/fastmcp/compare/v4.2.7...v4.2.8)
+
+</Update>
+
+<Update label="v3.4.13" description="2026-12-04">
+
+**[v3.4.13: Spelling Bee](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.13)**
+
+This release backports one fix to the 3.x line. Resource reads through a mount or proxy now resolve other spellings of a URI, such as `docs://reports/q%33`, to the URI the template forwards before authorization, so that resource's visibility, `auth` and `AuthMiddleware` rules apply. All 3.x users who mount or proxy servers with gated resources are encouraged to upgrade. Thanks to our 2 contributors, including 1 first-time contributor.
+
+### Fixes 🐞
+* [3.x] Resolve respelled resource URIs to the URI a template forwards by [@zzstoatzz](https://github.com/zzstoatzz) and [@YusefSyed](https://github.com/YusefSyed) in [#7056](https://github.com/PrefectHQ/fastmcp/pull/7056)
+### Docs 📚
+* [3.x] docs: add v3.4.12 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6952](https://github.com/PrefectHQ/fastmcp/pull/6952)
+
+
+## New Contributors
+* @YusefSyed made their first contribution in [#7056](https://github.com/PrefectHQ/fastmcp/pull/7056)
+
+**Full Changelog**: [v3.4.12...v3.4.13](https://github.com/PrefectHQ/fastmcp/compare/v3.4.12...v3.4.13)
+
+</Update>
+
+<Update label="v4.2.7" description="2026-12-04">
+
+**[v4.2.7: Hooked on a Feeling](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7)**
+
+Events can now come from streams outside the server and go out to webhooks. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that the server runs once however many clients subscribe, restarts from its last saved position when it fails, and runs on one replica at a time when replicas share an event log; on hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run them in a worker with `events.run_sources()`. A client can also subscribe with an `https` URL and a secret, and the server POSTs each event there, signed with Standard Webhooks, which works on stateless hosts. Fixes cover OAuthProxy refresh token revocation races, skills listed through a proxy, generate-cli labels, parameter names and skill names, OpenAPI schema ordering, cookies and explicit nulls, resource links in a mounted server's prompt results, literal `$ref` values in tool schema defaults, and elicitation responses, which are now sent under the schema's property names. `http_app()` now accepts `max_request_body_size`.
+
+**Resource reads resolve other spellings of a URI before authorization.** A read such as `docs://reports/q%33` or `docs://reports/q3#x` that a template matches now resolves to the URI the template forwards, `docs://reports/q3`, so that resource's visibility, `auth` and `AuthMiddleware` rules apply, and middleware sees that URI. On a single server, such a read now returns the concrete resource at that URI instead of calling the template.
+
+**`DocketEventLog` is now `RedisEventLog`.** Import it from `fastmcp_events.redis_log` and install `fastmcp-events[redis]` instead of `fastmcp-events[docket]`. The old name has no alias. The Redis keys are unchanged, so existing events and client cursors carry over.
+
+**Some invalid setups now raise instead of misbehaving.** Mounting servers into each other raises `ValueError` at `mount()` instead of `RecursionError` when a client connects. A background task whose result doesn't match the tool's output schema raises, as `call_tool` already did.
+
+Thanks to our 23 contributors, including 14 first-time contributors.
+
+### Enhancements ✨
+* Require the triage reviewer on every PR head by [@zzstoatzz](https://github.com/zzstoatzz) in [#6897](https://github.com/PrefectHQ/fastmcp/pull/6897)
+* Add webhook delivery to fastmcp-events by [@zzstoatzz](https://github.com/zzstoatzz) in [#6846](https://github.com/PrefectHQ/fastmcp/pull/6846)
+* Exempt PrefectHQ org members from the issue-link gate by [@zzstoatzz](https://github.com/zzstoatzz) in [#6942](https://github.com/PrefectHQ/fastmcp/pull/6942)
+* Run outside-stream listeners as event sources by [@zzstoatzz](https://github.com/zzstoatzz) in [#7014](https://github.com/PrefectHQ/fastmcp/pull/7014)
+* Link the ambient HTTP span when MCP _meta owns the server span's parent by [@kephale](https://github.com/kephale) in [#6766](https://github.com/PrefectHQ/fastmcp/pull/6766)
+### Fixes 🐞
+* Skip legacy backends and omit invalid entries in proxied skills/list by [@parkedwards](https://github.com/parkedwards) in [#6828](https://github.com/PrefectHQ/fastmcp/pull/6828)
+* Accept percent-encoded slashes in skill path prefixes by [@parkedwards](https://github.com/parkedwards) in [#6827](https://github.com/PrefectHQ/fastmcp/pull/6827)
+* fix(skills): sanitize proxy validation warnings by [@jlowin](https://github.com/jlowin) in [#6830](https://github.com/PrefectHQ/fastmcp/pull/6830)
+* Refuse subscription arguments for event types without for_subscription by [@zzstoatzz](https://github.com/zzstoatzz) in [#6847](https://github.com/PrefectHQ/fastmcp/pull/6847)
+* Close refresh token revocation races in OAuthProxy by [@zzstoatzz](https://github.com/zzstoatzz), [@Pipe5linger](https://github.com/Pipe5linger), and [@Mirabis](https://github.com/Mirabis) in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* Hide credentials in TaskContextSnapshot repr by [@zzstoatzz](https://github.com/zzstoatzz), [@abhishekrajv7-cmd](https://github.com/abhishekrajv7-cmd), and [@soarkit](https://github.com/soarkit) in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* Fix lifespan shutdown crash when a lifespan holds a task group by [@zzstoatzz](https://github.com/zzstoatzz) in [#6864](https://github.com/PrefectHQ/fastmcp/pull/6864)
+* Fix generate-cli type labels for optional and union parameters by [@andreivince](https://github.com/andreivince) in [#6403](https://github.com/PrefectHQ/fastmcp/pull/6403)
+* test: skip symlink privilege tests on Windows (#6365) by [@mohitdixit02](https://github.com/mohitdixit02) in [#6381](https://github.com/PrefectHQ/fastmcp/pull/6381)
+* Send elicitation responses under the schema's property names by [@AarnavNoble](https://github.com/AarnavNoble) in [#6567](https://github.com/PrefectHQ/fastmcp/pull/6567)
+* Order OpenAPI schema definitions by component order by [@hanneslipusch](https://github.com/hanneslipusch) in [#6842](https://github.com/PrefectHQ/fastmcp/pull/6842)
+* Reject circular server mounts before attachment by [@its-amann](https://github.com/its-amann) in [#6784](https://github.com/PrefectHQ/fastmcp/pull/6784)
+* Validate explicit task results against output schemas by [@GoldArowana](https://github.com/GoldArowana) in [#6467](https://github.com/PrefectHQ/fastmcp/pull/6467)
+* fix: suffix colliding sanitized parameter names in generate-cli by [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#6670](https://github.com/PrefectHQ/fastmcp/pull/6670)
+* fix: preserve untyped object extras with an empty schema by [@qyf700](https://github.com/qyf700) in [#6569](https://github.com/PrefectHQ/fastmcp/pull/6569)
+* Accept max_request_body_size in http_app() by [@andreivince](https://github.com/andreivince) in [#6804](https://github.com/PrefectHQ/fastmcp/pull/6804)
+* Resolve respelled resource URIs to the URI a template forwards by [@zzstoatzz](https://github.com/zzstoatzz) and [@YusefSyed](https://github.com/YusefSyed) in [#7055](https://github.com/PrefectHQ/fastmcp/pull/7055)
+* Rewrite resource links in namespaced prompt results by [@AarnavNoble](https://github.com/AarnavNoble) in [#6836](https://github.com/PrefectHQ/fastmcp/pull/6836)
+* Preserve client session cookies when OpenAPI calls supply cookie parameters by [@gulagala001](https://github.com/gulagala001) in [#6464](https://github.com/PrefectHQ/fastmcp/pull/6464)
+* fix(cli): generate valid skill names by [@anticipate218](https://github.com/anticipate218) in [#6445](https://github.com/PrefectHQ/fastmcp/pull/6445)
+* Preserve explicit null in OpenAPI whole-body JSON requests by [@wang1299](https://github.com/wang1299) in [#6363](https://github.com/PrefectHQ/fastmcp/pull/6363)
+* Skip tool discovery when Prefab is unavailable by [@andreivince](https://github.com/andreivince) in [#6270](https://github.com/PrefectHQ/fastmcp/pull/6270)
+### Docs 📚
+* Say what changed for events since 4.2.5 in the v4.2.6 notes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6811](https://github.com/PrefectHQ/fastmcp/pull/6811)
+* docs: explain dynamic skills over MCP by [@jlowin](https://github.com/jlowin) in [#6829](https://github.com/PrefectHQ/fastmcp/pull/6829)
+* docs: add v4.2.7a1 changelog entries by [@jlowin](https://github.com/jlowin) in [#6831](https://github.com/PrefectHQ/fastmcp/pull/6831)
+* Explain the automatic PR review in plain words by [@zzstoatzz](https://github.com/zzstoatzz) in [#6901](https://github.com/PrefectHQ/fastmcp/pull/6901)
+* Release skill: send a direct link to every approval by [@zzstoatzz](https://github.com/zzstoatzz) in [#6919](https://github.com/PrefectHQ/fastmcp/pull/6919)
+* docs: add v4.2.7a2 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6921](https://github.com/PrefectHQ/fastmcp/pull/6921)
+* docs: add v3.4.12 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6951](https://github.com/PrefectHQ/fastmcp/pull/6951)
+* docs: add v4.2.7a3 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#7034](https://github.com/PrefectHQ/fastmcp/pull/7034)
+* Describe the Jetstream example in atproto terms by [@zzstoatzz](https://github.com/zzstoatzz) in [#7035](https://github.com/PrefectHQ/fastmcp/pull/7035)
+### Other Changes 🦾
+* fix: skip yanked releases in the PyPI version check by [@AP24110011695](https://github.com/AP24110011695) in [#6585](https://github.com/PrefectHQ/fastmcp/pull/6585)
+* Hold burst issues with needs:triage instead of skipping them by [@zzstoatzz](https://github.com/zzstoatzz) in [#7051](https://github.com/PrefectHQ/fastmcp/pull/7051)
+* Sweep open PRs hourly in the issue-link gate by [@zzstoatzz](https://github.com/zzstoatzz) in [#7050](https://github.com/PrefectHQ/fastmcp/pull/7050)
+* Keep literal $ref values in tool schema defaults by [@samtin0x](https://github.com/samtin0x) and [@hulkbig](https://github.com/hulkbig) in [#7048](https://github.com/PrefectHQ/fastmcp/pull/7048)
+
+## New Contributors
+* @Pipe5linger made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @Mirabis made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @abhishekrajv7-cmd made their first contribution in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* @YusefSyed made their first contribution in [#7055](https://github.com/PrefectHQ/fastmcp/pull/7055)
+* @hanneslipusch made their first contribution in [#6842](https://github.com/PrefectHQ/fastmcp/pull/6842)
+* @its-amann made their first contribution in [#6784](https://github.com/PrefectHQ/fastmcp/pull/6784)
+* @GoldArowana made their first contribution in [#6467](https://github.com/PrefectHQ/fastmcp/pull/6467)
+* @IhateStomachProblems made their first contribution in [#6670](https://github.com/PrefectHQ/fastmcp/pull/6670)
+* @qyf700 made their first contribution in [#6569](https://github.com/PrefectHQ/fastmcp/pull/6569)
+* @samtin0x made their first contribution in [#7048](https://github.com/PrefectHQ/fastmcp/pull/7048)
+* @kephale made their first contribution in [#6766](https://github.com/PrefectHQ/fastmcp/pull/6766)
+* @gulagala001 made their first contribution in [#6464](https://github.com/PrefectHQ/fastmcp/pull/6464)
+* @anticipate218 made their first contribution in [#6445](https://github.com/PrefectHQ/fastmcp/pull/6445)
+* @wang1299 made their first contribution in [#6363](https://github.com/PrefectHQ/fastmcp/pull/6363)
+
+**Full Changelog**: [v4.2.6...v4.2.7](https://github.com/PrefectHQ/fastmcp/compare/v4.2.6...v4.2.7)
+
+</Update>
+
+<Update label="v4.2.7a3" description="2026-12-02">
+
+**[v4.2.7a3: Consider the Source](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a3)**
+
+Events can now come from streams outside the server. `@events.source` registers a long-lived listener, such as a websocket to a firehose, that emits events as they arrive. The server runs one copy of it however many clients subscribe, restarts it from the position it last saved when it fails, and, when replicas share an event log, runs it on one replica at a time. On hosts that can't keep work running between requests, pass `EventsExtension(sources=False)` and run the sources in a worker with `events.run_sources()`.
+
+**`DocketEventLog` is now `RedisEventLog`.** Import it from `fastmcp_events.redis_log` and install it with `fastmcp-events[redis]` instead of `fastmcp-events[docket]`. The old name has no alias, so change the import and the extra. The log uses the same Redis keys as before, so existing events and client cursors carry over.
+
+This prerelease also rejects mounts that would make a server contain itself, raises when a background task's result doesn't match the tool's output schema (as `call_tool` already did), sends elicitation responses under the schema's property names, and adds `max_request_body_size` to `http_app()`.
+
+Thanks to our 16 contributors, including 8 first-time contributors.
+
+### Enhancements ✨
+* Require the triage reviewer on every PR head by [@zzstoatzz](https://github.com/zzstoatzz) in [#6897](https://github.com/PrefectHQ/fastmcp/pull/6897)
+* Add webhook delivery to fastmcp-events by [@zzstoatzz](https://github.com/zzstoatzz) in [#6846](https://github.com/PrefectHQ/fastmcp/pull/6846)
+* Exempt PrefectHQ org members from the issue-link gate by [@zzstoatzz](https://github.com/zzstoatzz) in [#6942](https://github.com/PrefectHQ/fastmcp/pull/6942)
+* Run outside-stream listeners as event sources by [@zzstoatzz](https://github.com/zzstoatzz) in [#7014](https://github.com/PrefectHQ/fastmcp/pull/7014)
+### Fixes 🐞
+* Skip legacy backends and omit invalid entries in proxied skills/list by [@parkedwards](https://github.com/parkedwards) in [#6828](https://github.com/PrefectHQ/fastmcp/pull/6828)
+* Accept percent-encoded slashes in skill path prefixes by [@parkedwards](https://github.com/parkedwards) in [#6827](https://github.com/PrefectHQ/fastmcp/pull/6827)
+* fix(skills): sanitize proxy validation warnings by [@jlowin](https://github.com/jlowin) in [#6830](https://github.com/PrefectHQ/fastmcp/pull/6830)
+* Refuse subscription arguments for event types without for_subscription by [@zzstoatzz](https://github.com/zzstoatzz) in [#6847](https://github.com/PrefectHQ/fastmcp/pull/6847)
+* Close refresh token revocation races in OAuthProxy by [@zzstoatzz](https://github.com/zzstoatzz), [@Pipe5linger](https://github.com/Pipe5linger), and [@Mirabis](https://github.com/Mirabis) in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* Hide credentials in TaskContextSnapshot repr by [@zzstoatzz](https://github.com/zzstoatzz), [@abhishekrajv7-cmd](https://github.com/abhishekrajv7-cmd), and [@soarkit](https://github.com/soarkit) in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* Fix lifespan shutdown crash when a lifespan holds a task group by [@zzstoatzz](https://github.com/zzstoatzz) in [#6864](https://github.com/PrefectHQ/fastmcp/pull/6864)
+* Fix generate-cli type labels for optional and union parameters by [@andreivince](https://github.com/andreivince) in [#6403](https://github.com/PrefectHQ/fastmcp/pull/6403)
+* test: skip symlink privilege tests on Windows (#6365) by [@mohitdixit02](https://github.com/mohitdixit02) in [#6381](https://github.com/PrefectHQ/fastmcp/pull/6381)
+* Send elicitation responses under the schema's property names by [@AarnavNoble](https://github.com/AarnavNoble) in [#6567](https://github.com/PrefectHQ/fastmcp/pull/6567)
+* Order OpenAPI schema definitions by component order by [@hanneslipusch](https://github.com/hanneslipusch) in [#6842](https://github.com/PrefectHQ/fastmcp/pull/6842)
+* Reject circular server mounts before attachment by [@its-amann](https://github.com/its-amann) in [#6784](https://github.com/PrefectHQ/fastmcp/pull/6784)
+* Validate explicit task results against output schemas by [@GoldArowana](https://github.com/GoldArowana) in [#6467](https://github.com/PrefectHQ/fastmcp/pull/6467)
+* fix: suffix colliding sanitized parameter names in generate-cli by [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#6670](https://github.com/PrefectHQ/fastmcp/pull/6670)
+* fix: preserve untyped object extras with an empty schema by [@qyf700](https://github.com/qyf700) in [#6569](https://github.com/PrefectHQ/fastmcp/pull/6569)
+* Accept max_request_body_size in http_app() by [@andreivince](https://github.com/andreivince) in [#6804](https://github.com/PrefectHQ/fastmcp/pull/6804)
+### Docs 📚
+* Say what changed for events since 4.2.5 in the v4.2.6 notes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6811](https://github.com/PrefectHQ/fastmcp/pull/6811)
+* docs: explain dynamic skills over MCP by [@jlowin](https://github.com/jlowin) in [#6829](https://github.com/PrefectHQ/fastmcp/pull/6829)
+* docs: add v4.2.7a1 changelog entries by [@jlowin](https://github.com/jlowin) in [#6831](https://github.com/PrefectHQ/fastmcp/pull/6831)
+* Explain the automatic PR review in plain words by [@zzstoatzz](https://github.com/zzstoatzz) in [#6901](https://github.com/PrefectHQ/fastmcp/pull/6901)
+* Release skill: send a direct link to every approval by [@zzstoatzz](https://github.com/zzstoatzz) in [#6919](https://github.com/PrefectHQ/fastmcp/pull/6919)
+* docs: add v4.2.7a2 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6921](https://github.com/PrefectHQ/fastmcp/pull/6921)
+* docs: add v3.4.12 changelog entries by [@zzstoatzz](https://github.com/zzstoatzz) in [#6951](https://github.com/PrefectHQ/fastmcp/pull/6951)
+### Other Changes 🦾
+* fix: skip yanked releases in the PyPI version check by [@AP24110011695](https://github.com/AP24110011695) in [#6585](https://github.com/PrefectHQ/fastmcp/pull/6585)
+
+## New Contributors
+* @Pipe5linger made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @Mirabis made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @abhishekrajv7-cmd made their first contribution in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* @hanneslipusch made their first contribution in [#6842](https://github.com/PrefectHQ/fastmcp/pull/6842)
+* @its-amann made their first contribution in [#6784](https://github.com/PrefectHQ/fastmcp/pull/6784)
+* @GoldArowana made their first contribution in [#6467](https://github.com/PrefectHQ/fastmcp/pull/6467)
+* @IhateStomachProblems made their first contribution in [#6670](https://github.com/PrefectHQ/fastmcp/pull/6670)
+* @qyf700 made their first contribution in [#6569](https://github.com/PrefectHQ/fastmcp/pull/6569)
+
+**Full Changelog**: [v4.2.6...v4.2.7a3](https://github.com/PrefectHQ/fastmcp/compare/v4.2.6...v4.2.7a3)
+
+</Update>
+
+<Update label="v4.2.7a2" description="2026-11-29">
+
+**[v4.2.7a2: We'll Call You](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a2)**
+
+An MCP server can now call you. `fastmcp-events` adds webhook delivery: a client hands the server an `https` URL and a secret, and the server POSTs signed events to it, retried with the same `webhook-id` until they land, so clients that can't hold a connection open still get events. Webhooks are opt-in with `EventsExtension(webhooks=WebhookDelivery(...))`; the receiver must answer a verification challenge first, and each client's subscriptions and each host's challenges are capped, so a server can't be used to flood someone else's endpoint.
+
+This prerelease also closes refresh-token revocation races in `OAuthProxy`, hides credentials in `TaskContextSnapshot`'s repr, and fixes a shutdown crash for lifespans that hold a task group.
+
+Thanks to our 8 contributors, including 3 first-time contributors.
+
+### Enhancements ✨
+* Require the triage reviewer on every PR head by [@zzstoatzz](https://github.com/zzstoatzz) in [#6897](https://github.com/PrefectHQ/fastmcp/pull/6897)
+* Add webhook delivery to fastmcp-events by [@zzstoatzz](https://github.com/zzstoatzz) in [#6846](https://github.com/PrefectHQ/fastmcp/pull/6846)
+### Fixes 🐞
+* Skip legacy backends and omit invalid entries in proxied skills/list by [@parkedwards](https://github.com/parkedwards) in [#6828](https://github.com/PrefectHQ/fastmcp/pull/6828)
+* Accept percent-encoded slashes in skill path prefixes by [@parkedwards](https://github.com/parkedwards) in [#6827](https://github.com/PrefectHQ/fastmcp/pull/6827)
+* fix(skills): sanitize proxy validation warnings by [@jlowin](https://github.com/jlowin) in [#6830](https://github.com/PrefectHQ/fastmcp/pull/6830)
+* Refuse subscription arguments for event types without for_subscription by [@zzstoatzz](https://github.com/zzstoatzz) in [#6847](https://github.com/PrefectHQ/fastmcp/pull/6847)
+* Close refresh token revocation races in OAuthProxy by [@zzstoatzz](https://github.com/zzstoatzz), [@Pipe5linger](https://github.com/Pipe5linger), and [@Mirabis](https://github.com/Mirabis) in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* Hide credentials in TaskContextSnapshot repr by [@zzstoatzz](https://github.com/zzstoatzz), [@abhishekrajv7-cmd](https://github.com/abhishekrajv7-cmd), and [@soarkit](https://github.com/soarkit) in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+* Fix lifespan shutdown crash when a lifespan holds a task group by [@zzstoatzz](https://github.com/zzstoatzz) in [#6864](https://github.com/PrefectHQ/fastmcp/pull/6864)
+* Fix generate-cli type labels for optional and union parameters by [@andreivince](https://github.com/andreivince) in [#6403](https://github.com/PrefectHQ/fastmcp/pull/6403)
+### Docs 📚
+* Say what changed for events since 4.2.5 in the v4.2.6 notes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6811](https://github.com/PrefectHQ/fastmcp/pull/6811)
+* docs: explain dynamic skills over MCP by [@jlowin](https://github.com/jlowin) in [#6829](https://github.com/PrefectHQ/fastmcp/pull/6829)
+* docs: add v4.2.7a1 changelog entries by [@jlowin](https://github.com/jlowin) in [#6831](https://github.com/PrefectHQ/fastmcp/pull/6831)
+* Explain the automatic PR review in plain words by [@zzstoatzz](https://github.com/zzstoatzz) in [#6901](https://github.com/PrefectHQ/fastmcp/pull/6901)
+* Release skill: send a direct link to every approval by [@zzstoatzz](https://github.com/zzstoatzz) in [#6919](https://github.com/PrefectHQ/fastmcp/pull/6919)
+
+## New Contributors
+* @Pipe5linger made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @Mirabis made their first contribution in [#6840](https://github.com/PrefectHQ/fastmcp/pull/6840)
+* @abhishekrajv7-cmd made their first contribution in [#6851](https://github.com/PrefectHQ/fastmcp/pull/6851)
+
+**Full Changelog**: [v4.2.6...v4.2.7a2](https://github.com/PrefectHQ/fastmcp/compare/v4.2.6...v4.2.7a2)
+
+</Update>
+
+<Update label="v4.2.7a1" description="2026-11-25">
+
+**[v4.2.7a1: Slashdance](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.7a1)**
+
+Skills proxies now skip discovery on backends that use older MCP protocol versions and keep valid skills when a backend returns malformed entries. FastMCP also accepts percent-encoded slashes in skill URI prefixes, so clients can discover and read skills published under those URIs.
+
+Thanks to our 3 contributors.
+
+### Fixes 🐞
+* Skip legacy backends and omit invalid entries in proxied skills/list by [@parkedwards](https://github.com/parkedwards) in [#6828](https://github.com/PrefectHQ/fastmcp/pull/6828)
+* Accept percent-encoded slashes in skill path prefixes by [@parkedwards](https://github.com/parkedwards) in [#6827](https://github.com/PrefectHQ/fastmcp/pull/6827)
+* fix(skills): sanitize proxy validation warnings by [@jlowin](https://github.com/jlowin) in [#6830](https://github.com/PrefectHQ/fastmcp/pull/6830)
+### Docs 📚
+* Say what changed for events since 4.2.5 in the v4.2.6 notes by [@zzstoatzz](https://github.com/zzstoatzz) in [#6811](https://github.com/PrefectHQ/fastmcp/pull/6811)
+* docs: explain dynamic skills over MCP by [@jlowin](https://github.com/jlowin) in [#6829](https://github.com/PrefectHQ/fastmcp/pull/6829)
+
+
+**Full Changelog**: [v4.2.6...v4.2.7a1](https://github.com/PrefectHQ/fastmcp/compare/v4.2.6...v4.2.7a1)
+
+</Update>
+
+<Update label="v4.2.6" description="2026-11-25">
+
+**[v4.2.6: Turn of Events](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.6)**
+
+This release adds an experimental `CodeModeClient`, which wraps a `Client` or `ClientGroup` and runs CodeMode on the client side, so an agent gets the search, schema and execute meta-tools over servers that don't run CodeMode themselves, and one `execute` block can chain tools across servers. Server spans now carry `network.transport` and, over HTTP, `network.protocol.name` and `network.protocol.version`. Fixes cover client callbacks and results, OpenAPI schemas and path parameters, resource links returned by a mounted server's tools (now namespaced like the rest of the mount), and response limiting, which now keeps truncated results within `max_size` as serialized.
+
+**Authlib is no longer installed with fastmcp.** The client and server no longer use it, so code that imports `authlib` directly must declare it as its own dependency.
+
+**Experimental events are now their own package, `fastmcp-events`, with a new API.** In 4.2.5 the Events extension lived in `fastmcp.experimental.events` and each event type was a check function. That module is gone: install the `events` extra (`pip install "fastmcp[events]"`) and import from `fastmcp_events`. Each event type is now a Pydantic model: register it with `@events.event("name")`, then feed it with `await events.emit(...)` or with a reader registered by `@events.reader(Model)`, so port each check function to a model and a reader. An optional `for_subscription` method on the model takes the subscription arguments and decides what each subscription receives. Emitted events can be kept in Redis through Docket with `DocketEventLog` (add `fastmcp-events[docket]`), so they survive restarts and reach every replica.
+
+Thanks to our 28 contributors, including 12 first-time contributors.
+
+### Enhancements ✨
+* Land reviewed community fixes by [@zzstoatzz](https://github.com/zzstoatzz), [@DivyaNarahari97](https://github.com/DivyaNarahari97), [@linhongyu510](https://github.com/linhongyu510), [@himanshuchawla0807-gif](https://github.com/himanshuchawla0807-gif), [@asasemahmed](https://github.com/asasemahmed), [@mikamikasuki](https://github.com/mikamikasuki), [@Larry-Labs](https://github.com/Larry-Labs), [@PennEwan](https://github.com/PennEwan), [@Premvkmishra](https://github.com/Premvkmishra), and [@pvliesdonk](https://github.com/pvliesdonk) in [#6723](https://github.com/PrefectHQ/fastmcp/pull/6723)
+* Add client-side CodeMode via CodeModeClient by [@strawgate](https://github.com/strawgate) in [#5585](https://github.com/PrefectHQ/fastmcp/pull/5585)
+* Show a remote url server in the mcp.json docs by [@zzstoatzz](https://github.com/zzstoatzz) and [@eric-burel](https://github.com/eric-burel) in [#6750](https://github.com/PrefectHQ/fastmcp/pull/6750)
+* Add network transport attributes to server spans by [@zzstoatzz](https://github.com/zzstoatzz) in [#6751](https://github.com/PrefectHQ/fastmcp/pull/6751)
+* Remove Authlib from client and server dependencies by [@zzstoatzz](https://github.com/zzstoatzz), [@mikamikasuki](https://github.com/mikamikasuki), and [@zhuweid](https://github.com/zhuweid) in [#6794](https://github.com/PrefectHQ/fastmcp/pull/6794)
+* Declare event types as models, with emit or a reader by [@zzstoatzz](https://github.com/zzstoatzz) in [#6762](https://github.com/PrefectHQ/fastmcp/pull/6762)
+* Keep emitted events in Redis via Docket by [@zzstoatzz](https://github.com/zzstoatzz) in [#6763](https://github.com/PrefectHQ/fastmcp/pull/6763)
+* Split events into a fastmcp-events package by [@zzstoatzz](https://github.com/zzstoatzz) in [#6807](https://github.com/PrefectHQ/fastmcp/pull/6807)
+### Fixes 🐞
+* Hydrate binary-format strings to bytes in client results by [@zzstoatzz](https://github.com/zzstoatzz) and [@Vanity-1](https://github.com/Vanity-1) in [#6716](https://github.com/PrefectHQ/fastmcp/pull/6716)
+* Make Client callback setters reach a live session by [@zzstoatzz](https://github.com/zzstoatzz) and [@dgenio](https://github.com/dgenio) in [#6717](https://github.com/PrefectHQ/fastmcp/pull/6717)
+* Flatten discriminated OpenAPI schemas nested below the request body by [@zzstoatzz](https://github.com/zzstoatzz) and [@tobias-bahls](https://github.com/tobias-bahls) in [#6718](https://github.com/PrefectHQ/fastmcp/pull/6718)
+* Namespace resource links returned by tools by [@zzstoatzz](https://github.com/zzstoatzz), [@Liu8Can](https://github.com/Liu8Can), and [@ldlda](https://github.com/ldlda) in [#6720](https://github.com/PrefectHQ/fastmcp/pull/6720)
+* Keep a config client's live clone connected when another client closes by [@zzstoatzz](https://github.com/zzstoatzz), [@dayan02dev](https://github.com/dayan02dev), and [@BlueX888](https://github.com/BlueX888) in [#6721](https://github.com/PrefectHQ/fastmcp/pull/6721)
+* Document that the client runs on asyncio by [@zzstoatzz](https://github.com/zzstoatzz) and [@CNSeniorious000](https://github.com/CNSeniorious000) in [#6724](https://github.com/PrefectHQ/fastmcp/pull/6724)
+* Keep a shared keep_alive=False stdio subprocess until its last client exits by [@zzstoatzz](https://github.com/zzstoatzz) and [@Aurelucien](https://github.com/Aurelucien) in [#6727](https://github.com/PrefectHQ/fastmcp/pull/6727)
+* Serialize label and matrix OpenAPI path parameters by [@zzstoatzz](https://github.com/zzstoatzz) and [@BlueX888](https://github.com/BlueX888) in [#6725](https://github.com/PrefectHQ/fastmcp/pull/6725)
+* Report the inner session ID from a single-server MCPConfigTransport by [@zzstoatzz](https://github.com/zzstoatzz) and [@67-luck](https://github.com/67-luck) in [#6738](https://github.com/PrefectHQ/fastmcp/pull/6738)
+* Apply an AggregateProvider's own transforms in get_tasks() by [@zzstoatzz](https://github.com/zzstoatzz) and [@67-luck](https://github.com/67-luck) in [#6739](https://github.com/PrefectHQ/fastmcp/pull/6739)
+* Raise the ty floor to 0.0.104 and use its renamed ignore rules by [@zzstoatzz](https://github.com/zzstoatzz) in [#6740](https://github.com/PrefectHQ/fastmcp/pull/6740)
+* generate-cli: keep SKILL.md parameter rows on one line by [@zzstoatzz](https://github.com/zzstoatzz) and [@3urek4](https://github.com/3urek4) in [#6742](https://github.com/PrefectHQ/fastmcp/pull/6742)
+* apps dev: close the proxy client when a request fails by [@zzstoatzz](https://github.com/zzstoatzz) and [@soarkit](https://github.com/soarkit) in [#6743](https://github.com/PrefectHQ/fastmcp/pull/6743)
+* Set each client redirect response parameter once by [@zzstoatzz](https://github.com/zzstoatzz) in [#6744](https://github.com/PrefectHQ/fastmcp/pull/6744)
+* Recreate OpenAPIProvider's default client on each lifespan by [@zzstoatzz](https://github.com/zzstoatzz) and [@BlueX888](https://github.com/BlueX888) in [#6745](https://github.com/PrefectHQ/fastmcp/pull/6745)
+* Bound truncated responses by their serialized size by [@zzstoatzz](https://github.com/zzstoatzz) and [@Harcend](https://github.com/Harcend) in [#6746](https://github.com/PrefectHQ/fastmcp/pull/6746)
+* Bound $ref alias chains in is_object_schema by [@zzstoatzz](https://github.com/zzstoatzz) and [@3urek4](https://github.com/3urek4) in [#6741](https://github.com/PrefectHQ/fastmcp/pull/6741)
+* Forward security= from @mcp_resource to resource templates by [@zzstoatzz](https://github.com/zzstoatzz), [@jcd1991](https://github.com/jcd1991), and [@finngladstone](https://github.com/finngladstone) in [#6749](https://github.com/PrefectHQ/fastmcp/pull/6749)
+### Docs 📚
+* docs: Keycloak and RemoteAuthProvider work with CIMD, not only DCR by [@zzstoatzz](https://github.com/zzstoatzz) in [#6752](https://github.com/PrefectHQ/fastmcp/pull/6752)
+### Other Changes 🦾
+* chore(deps): Update github actions by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6507
+* chore(deps): Update dependency prefect to v3.9.3 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6508
+* chore(deps): Update dependency ruff to v0.17.5 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6509
+* chore(deps): Update python Docker tag to v3.15 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/6735
+
+
+## New Contributors
+* @Vanity-1 made their first contribution in [#6716](https://github.com/PrefectHQ/fastmcp/pull/6716)
+* @tobias-bahls made their first contribution in [#6718](https://github.com/PrefectHQ/fastmcp/pull/6718)
+* @Liu8Can made their first contribution in [#6720](https://github.com/PrefectHQ/fastmcp/pull/6720)
+* @dayan02dev made their first contribution in [#6721](https://github.com/PrefectHQ/fastmcp/pull/6721)
+* @linhongyu510 made their first contribution in [#6723](https://github.com/PrefectHQ/fastmcp/pull/6723)
+* @Premvkmishra made their first contribution in [#6723](https://github.com/PrefectHQ/fastmcp/pull/6723)
+* @3urek4 made their first contribution in [#6741](https://github.com/PrefectHQ/fastmcp/pull/6741)
+* @soarkit made their first contribution in [#6743](https://github.com/PrefectHQ/fastmcp/pull/6743)
+* @Harcend made their first contribution in [#6746](https://github.com/PrefectHQ/fastmcp/pull/6746)
+* @finngladstone made their first contribution in [#6749](https://github.com/PrefectHQ/fastmcp/pull/6749)
+* @jcd1991 made their first contribution in [#6749](https://github.com/PrefectHQ/fastmcp/pull/6749)
+* @eric-burel made their first contribution in [#6750](https://github.com/PrefectHQ/fastmcp/pull/6750)
+
+**Full Changelog**: [v4.2.5...v4.2.6](https://github.com/PrefectHQ/fastmcp/compare/v4.2.5...v4.2.6)
+
+</Update>
+
 <Update label="v4.2.5" description="2026-11-23">
 
 **[v4.2.5: Smoke Signals](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.5)**
@@ -1687,6 +2464,22 @@ Component authorization now applies after transforms, denied resources cannot fa
 * @LHMisme420 made their first contribution in [#5933](https://github.com/PrefectHQ/fastmcp/pull/5933)
 
 **Full Changelog**: [v4.1.1...v4.1.2](https://github.com/PrefectHQ/fastmcp/compare/v4.1.1...v4.1.2)
+
+</Update>
+
+<Update label="v3.4.12" description="2026-12-02">
+
+**[v3.4.12: Old Faithful](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.12)**
+
+This release backports three fixes to the 3.x line. Tool names and descriptions are now quoted safely in generated SKILL.md files, provider `required_scopes` are kept when you pass a custom token verifier, and `OAuth` clients with a pre-registered `client_id` can pass `issuer` so their credentials are only sent to that authorization server; set `issuer` to get this protection, since upgrading alone does not turn it on. All 3.x users are encouraged to upgrade. Thanks to our 1 contributor, with no first-time contributors in this release.
+
+### Fixes 🐞
+* [3.x] Backport generate-cli quoting, provider required_scopes, and OAuth issuer binding by [@zzstoatzz](https://github.com/zzstoatzz) in [#6949](https://github.com/PrefectHQ/fastmcp/pull/6949)
+
+### Other Changes 🦾
+* [3.x] Gate PyPI publishing behind environments and drop manual dispatch by [@zzstoatzz](https://github.com/zzstoatzz) in [#6598](https://github.com/PrefectHQ/fastmcp/pull/6598)
+
+**Full Changelog**: [v3.4.11...v3.4.12](https://github.com/PrefectHQ/fastmcp/compare/v3.4.11...v3.4.12)
 
 </Update>
 
@@ -5529,7 +6322,7 @@ FastMCP 2.8.0 introduces powerful new ways to customize and control your MCP ser
 The highlight of this release is first-class [**Tool Transformation**](/servers/transforms/tool-transformation), a new feature that lets you create enhanced variations of existing tools. You can now easily rename arguments, hide parameters, modify descriptions, and even wrap tools with custom validation or post-processing logic—all without rewriting the original code. This makes it easier than ever to adapt generic tools for specific LLM use cases or to simplify complex APIs. Huge thanks to [@strawgate](https://github.com/strawgate) for partnering on this, starting with [#591](https://github.com/PrefectHQ/fastmcp/discussions/591) and [#599](https://github.com/PrefectHQ/fastmcp/pull/599) and continuing offline.
 
 ### Component Control
-This release also gives you more granular control over which components are exposed to clients. With new [**tag-based filtering**](/servers/server#tag-based-filtering), you can selectively enable or disable tools, resources, and prompts based on tags, perfect for managing different environments or user permissions. Complementing this, every component now supports being [programmatically enabled or disabled](/servers/tools#disabling-tools), offering dynamic control over your server's capabilities.
+This release also gives you more granular control over which components are exposed to clients. With new [**tag-based filtering**](/servers/server#tag-based-filtering), you can selectively enable or disable tools, resources, and prompts based on tags, perfect for managing different environments or user permissions. Complementing this, every component now supports being [programmatically enabled or disabled](/servers/tools#component-visibility), offering dynamic control over your server's capabilities.
 
 ### Tools-by-Default
 Finally, to improve compatibility with a wider range of LLM clients, this release changes the default behavior for OpenAPI integration: all API endpoints are now converted to `Tools` by default. This is a **breaking change** but pragmatically necessitated by the fact that the majority of MCP clients available today are, sadly, only compatible with MCP tools. Therefore, this change significantly simplifies the out-of-the-box experience and ensures your entire API is immediately accessible to any tool-using agent.

@@ -1,0 +1,31 @@
+---
+title: "UiToolMeta"
+---
+
+Defined in: [server/apps/types.ts:53](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/types.ts#L53)
+
+## Properties
+
+### resourceUri?
+
+```ts
+resourceUri?: string;
+```
+
+Defined in: [server/apps/types.ts:55](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/types.ts#L55)
+
+Explicit resource URI. Auto-derived from tool name when omitted.
+
+***
+
+### visibility?
+
+```ts
+visibility?: Visibility[];
+```
+
+Defined in: [server/apps/types.ts:61](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/apps/types.ts#L61)
+
+Who can see and call this tool. Defaults to `['model', 'app']` per SEP-1865
+(visible to the model, and callable by the app served from this same
+connection) when omitted.

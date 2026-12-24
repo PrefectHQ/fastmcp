@@ -11,6 +11,7 @@ from fastmcp.utilities.json_schema import (
     _strip_remote_refs,
     compress_schema,
     dereference_refs,
+    is_object_schema,
     ref_target_name,
     resolve_root_ref,
 )
@@ -279,6 +280,33 @@ class TestDereferenceRefs:
         assert country["enum"] == ["US", "UK", "CA"]
         assert country["default"] == "US"
         assert "$defs" not in result
+
+    def test_required_beside_ref_adds_to_the_definition(self):
+        """Both `required` lists apply, so the sibling must not replace the other."""
+        schema = {
+            "$defs": {
+                "Card": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "card", "type": "string"},
+                        "number": {"type": "string"},
+                    },
+                    "required": ["number"],
+                },
+            },
+            "type": "object",
+            "properties": {
+                "added": {"$ref": "#/$defs/Card", "required": ["kind"]},
+                "repeated": {"$ref": "#/$defs/Card", "required": ["number"]},
+                "alone": {"$ref": "#/$defs/Card"},
+            },
+        }
+        result = dereference_refs(schema)
+
+        properties = result["properties"]
+        assert properties["added"]["required"] == ["number", "kind"]
+        assert properties["repeated"]["required"] == ["number"]
+        assert properties["alone"]["required"] == ["number"]
 
     def test_strips_discriminator_mapping_after_inlining(self):
         """Discriminator.mapping refs dangle after $defs are inlined (#3679)."""
@@ -1433,3 +1461,95 @@ class TestDereferenceRefsRemoteRefSafety:
         # Remote ref should be stripped
         assert "$ref" not in result["properties"]["evil"]
         assert "$defs" not in result
+
+
+class TestDereferenceRefsLiteralRefs:
+    """A `$ref` key inside literal data is a value, not a reference."""
+
+    @pytest.mark.parametrize("ref", ["https://example.com/customer.json", "#/$defs/A"])
+    def test_literal_ref_is_kept_and_real_refs_are_processed(self, ref: str):
+        literal = {"$ref": ref}
+        config = {
+            "type": "object",
+            "default": literal,
+            "enum": [literal],
+            "examples": [{"properties": literal}],
+        }
+        schema = {
+            "$defs": {"A": {"type": "string", "default": literal}},
+            "type": "object",
+            "properties": {
+                "config": config,
+                "a": {"$ref": "#/$defs/A"},
+                "b": {"$ref": "#/$defs/A"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
+            },
+        }
+        original = copy.deepcopy(schema)
+
+        result = dereference_refs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {
+                "config": config,
+                "a": {"type": "string", "default": literal},
+                "b": {"type": "string", "default": literal},
+                "remote": {"description": "r"},
+            },
+        }
+        assert schema == original
+
+    def test_ref_into_literal_data_keeps_defs(self):
+        literal = {"$ref": "#/$defs/Text"}
+        schema = {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"$ref": "https://example.com/r.json", "description": "r"},
+            },
+        }
+
+        result = dereference_refs(copy.deepcopy(schema))
+
+        assert result == {
+            "$defs": {"Text": {"type": "string"}},
+            "type": "object",
+            "properties": {
+                "a": {"type": "object", "default": literal},
+                "b": {"$ref": "#/properties/a/default"},
+                "remote": {"description": "r"},
+            },
+        }
+
+    def test_property_named_like_a_literal_keyword_is_inlined(self):
+        schema = {
+            "$defs": {"A": {"type": "string"}},
+            "type": "object",
+            "properties": {"default": {"$ref": "#/$defs/A"}},
+        }
+
+        result = dereference_refs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {"default": {"type": "string"}},
+        }
+
+
+def _ref_alias_chain(hops: int) -> dict[str, Any]:
+    defs: dict[str, Any] = {
+        f"D{i}": {"$ref": f"#/$defs/D{i + 1}"} for i in range(hops - 1)
+    }
+    defs[f"D{hops - 1}"] = {"type": "object"}
+    return {"$ref": "#/$defs/D0", "$defs": defs}
+
+
+class TestIsObjectSchemaRefChains:
+    def test_short_alias_chain_resolves(self):
+        assert is_object_schema(_ref_alias_chain(5)) is True
+
+    def test_long_alias_chain_is_bounded(self):
+        assert is_object_schema(_ref_alias_chain(40)) is False

@@ -1,0 +1,59 @@
+---
+title: "SizeLimitingMiddleware"
+---
+
+Defined in: [server/middleware.ts:325](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L325)
+
+Rejects responses whose JSON serialisation exceeds maxBytes.
+
+## Implements
+
+- [`Middleware`](/api/server/interfaces/Middleware)
+
+## Constructors
+
+### Constructor
+
+```ts
+new SizeLimitingMiddleware(maxBytes): SizeLimitingMiddleware;
+```
+
+Defined in: [server/middleware.ts:326](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L326)
+
+#### Parameters
+
+##### maxBytes
+
+`number`
+
+#### Returns
+
+`SizeLimitingMiddleware`
+
+## Methods
+
+### onRequest()
+
+```ts
+onRequest(ctx, next): Promise<unknown>;
+```
+
+Defined in: [server/middleware.ts:328](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L328)
+
+#### Parameters
+
+##### ctx
+
+[`MiddlewareContext`](/api/server/interfaces/MiddlewareContext)
+
+##### next
+
+[`Next`](/api/server/type-aliases/Next)
+
+#### Returns
+
+`Promise`&lt;`unknown`&gt;
+
+#### Implementation of
+
+[`Middleware`](/api/server/interfaces/Middleware).[`onRequest`](/api/server/interfaces/Middleware#onrequest)

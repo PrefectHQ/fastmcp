@@ -1,9 +1,8 @@
 ---
-title: identity_assertion
+title: fastmcp.server.auth.identity_assertion
 sidebarTitle: identity_assertion
+description: "Server-side identity assertion (ID-JAG) support for FastMCP (SEP-990)."
 ---
-
-# `fastmcp.server.auth.identity_assertion`
 
 
 Server-side identity assertion (ID-JAG) support for FastMCP (SEP-990).
@@ -34,7 +33,7 @@ This module provides:
 
 ## Functions
 
-### `normalize_resource_url` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L474" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `normalize_resource_url` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L543" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 normalize_resource_url(url: str) -> str
@@ -48,7 +47,7 @@ the server's configured resource URL typically doesn't include them. This
 normalizes both sides for comparison by stripping query and fragment.
 
 
-### `server_url_has_query` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L487" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `server_url_has_query` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L556" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 server_url_has_query(url: str) -> bool
@@ -60,10 +59,24 @@ Check if a URL has query parameters.
 
 ## Classes
 
-### `IdentityAssertion` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L60" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `TrustedIssuerConfig` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L60" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+Issuer trust shared by the JWT-bearer grants the OAuth proxy accepts.
+
+Both SEP-990 identity assertions (`IdentityAssertion`) and workload
+authorization grants (`WorkloadGrant`) are JWTs signed by a third party the
+server trusts ahead of time. This holds that trust: which issuers are
+accepted, where their signing keys live, and how long the access tokens
+minted from their assertions last.
+
+
+### `IdentityAssertion` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L168" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Configuration for server-side identity assertion (ID-JAG) support.
+
+Beta: this API may change in a future release.
 
 When attached to an :class:`~fastmcp.server.auth.oauth_proxy.OAuthProxy` via the
 ``identity_assertion`` parameter, the proxy's token endpoint accepts the RFC 7523
@@ -71,24 +84,25 @@ When attached to an :class:`~fastmcp.server.auth.oauth_proxy.OAuthProxy` via the
 and mints a short-lived FastMCP access token for the asserted subject.
 
 
-### `IdentityAssertionError` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L183" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `IdentityAssertionError` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L197" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
-Raised when an ID-JAG fails validation.
+Raised when an ID-JAG or a workload authorization grant fails validation.
 
 The message is for server-side logging only; the token endpoint maps this to a
 generic OAuth error response and does not leak the detail to the client.
 
 
-### `IdentityAssertionValidator` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L191" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `TrustedIssuerValidator` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L205" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
-Validates ID-JAG assertions for the SEP-990 jwt-bearer grant.
+Verifies JWT-bearer assertions signed by a configured trusted issuer.
 
 Reuses :class:`JWTVerifier` for signature, issuer, audience, and expiry checks
-(with JWKS fetching and caching), and layers on the SEP-990 processing rules
-that the generic verifier does not cover: the ``typ`` JOSE header, a mandatory
-``sub``, and ``jti`` replay rejection.
+(with JWKS fetching and caching), and layers on the checks the generic
+verifier does not cover: the ``typ`` JOSE header, assertion lifetime, a
+mandatory ``sub``, and ``jti`` replay rejection. Subclasses add the rules of
+their grant profile on top.
 
 JTI replay protection mirrors :class:`CIMDAssertionValidator`: seen ``jti``
 values are cached until the assertion would expire anyway, with periodic
@@ -97,9 +111,19 @@ replay protection is not shared across horizontally-scaled workers or
 replicas; see the identity-assertion docs for the deployment caveat.
 
 
+### `IdentityAssertionValidator` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L459" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+Validates ID-JAG assertions for the SEP-990 jwt-bearer grant.
+
+On top of the shared trusted-issuer checks, enforces the SEP-990 rules: the
+`oauth-id-jag+jwt` type, required scopes, and the signed `client_id` and
+`resource` bindings.
+
+
 **Methods:**
 
-#### `validate` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L327" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `validate` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/identity_assertion.py#L473" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 validate(self, assertion: str) -> dict

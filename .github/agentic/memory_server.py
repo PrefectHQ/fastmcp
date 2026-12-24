@@ -8,8 +8,8 @@ Horizon service-account key and the server itself has no auth of its own.
 
 Environment:
     TURBOPUFFER_API_KEY   turbopuffer key (server side only)
-    WORK_ATPROTO_PASSWORD  app password for prefect.io, where claims are kept
-                          (see flows/agentic_work.py); without it the claim
+    WORK_ATPROTO_PASSWORD  app password for fastmcp-triage.prefect.io, where claims are kept
+                          (see flows/memory.py); without it the claim
                           tools answer that claims are off
     GITHUB_TOKEN          optional, raises GitHub's rate limit for `read`
 
@@ -21,34 +21,34 @@ from __future__ import annotations
 import os
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
 from fastmcp import FastMCP
-from pydantic import Field
+from fastmcp_events import Event, EventBatch, EventPoll, EventsExtension
+from pydantic import BaseModel, Field
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from flows.agentic_memory import (  # noqa: E402
+from flows.memory import (  # noqa: E402  # noqa: E402
+    REASONS,
     REPOSITORY,
+    TARGET_PATTERN,
+    Agent,
+    Board,
     Index,
     MemoryConfig,
+    Outcome,
+    Phase,
+    Reason,
+    Repo,
     best_per_item,
     is_bot,
     render,
     status_of,
     url_of,
-)
-from flows.agentic_work import (  # noqa: E402
-    REASONS,
-    TARGET_PATTERN,
-    Agent,
-    Board,
-    Outcome,
-    Phase,
-    Reason,
-    Repo,
 )
 
 SNIPPET = 600
@@ -104,6 +104,7 @@ def search(
             "state": row.get("state", ""),
             "url": url_of(row["number"], kind),
             "snippet": (row.get("text") or "")[:SNIPPET],
+            "triage_outcome": row.get("outcome") or "",
         }
         for row in best_per_item(rows, limit)
     ]
@@ -114,7 +115,40 @@ def read(
     number: Annotated[int, Field(description="Issue or PR number.", ge=1)],
 ) -> dict:
     """The current issue or PR, read live from GitHub: state, labels, body and
-    human comments."""
+    human comments, with what triage last settled on for it. If GitHub's rate
+    limit is reached, the last indexed copy, with a note saying so."""
+    try:
+        data, comments = _live(number)
+    except httpx.HTTPStatusError as error:
+        # The repository is public, so GitHub refuses a read only for its rate limit.
+        if error.response.status_code not in {403, 429}:
+            raise
+        found = index().item(number)
+        if found is None:
+            raise
+        return {
+            "number": number,
+            "url": url_of(number, found["kind"]),
+            **found,
+            "triage_outcome": index().outcome(number),
+            "note": (
+                "GitHub's rate limit was reached, so this is the indexed copy, "
+                "normally at most about 30 minutes old."
+            ),
+        }
+    kind = "pr" if data.get("pull_request") else "issue"
+    return {
+        "number": number,
+        "kind": kind,
+        "state": status_of(data),
+        "url": url_of(number, kind),
+        "text": render(data, comments),
+        "triage_outcome": index().outcome(number),
+    }
+
+
+def _live(number: int) -> tuple[dict, list[dict]]:
+    """The issue or PR and its human comments, from GitHub."""
     headers = {"Accept": "application/vnd.github+json"}
     if token := os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
@@ -131,14 +165,7 @@ def read(
             comments.extend(c for c in batch if not is_bot(c.get("user")))
             if len(batch) < PAGE:
                 break
-    kind = "pr" if data.get("pull_request") else "issue"
-    return {
-        "number": number,
-        "kind": kind,
-        "state": status_of(data),
-        "url": url_of(number, kind),
-        "text": render(data, comments),
-    }
+    return data, comments
 
 
 # ---------- work claims: who is working on what ----------
@@ -360,61 +387,62 @@ def active_work() -> list[dict]:
     return [claim.public() for claim in work.claims()] if work else []
 
 
-try:
-    from fastmcp.experimental.events import (
-        Event,
-        EventBatch,
-        EventPoll,
-        EventsExtension,
-    )
-except ImportError:  # fastmcp without the events extension (#6489)
-    EventsExtension = None
+ActivityKind = Literal["claimed", "progress", "released", "expired"]
 
-if EventsExtension is not None:
-    events = EventsExtension(poll_interval_ms=10_000)
-    mcp.add_extension(events)
+events = EventsExtension(poll_interval_ms=10_000)
+mcp.add_extension(events)
 
-    @events.event(
-        name="work.activity",
-        description=(
-            "Someone claimed, reported progress on, released, or let lapse a claim "
-            "on fastmcp work. Events are notices, not authority: call claim_work "
-            "before acting on one."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "target": {"type": "string", "pattern": TARGET_PATTERN},
-                "kinds": {
-                    "type": "array",
-                    "items": {"enum": ["claimed", "progress", "released", "expired"]},
-                },
-            },
-            "additionalProperties": False,
-        },
+
+@events.event("work.activity")
+class WorkActivity(BaseModel):
+    """Someone claimed, reported progress on, released, or let lapse a claim
+    on fastmcp work. Events are notices, not authority: call claim_work
+    before acting on one."""
+
+    kind: ActivityKind
+    target: str
+    createdAt: str
+    holder: str | None = None
+    agent: str | None = None
+    phase: str | None = None
+    fence: int | None = None
+    pr: int | None = None
+    outcome: str | None = None
+    reason: str | None = None
+    usedRelated: list[int] | None = None
+
+    def for_subscription(
+        self,
+        target: Annotated[str | None, Field(pattern=TARGET_PATTERN)] = None,
+        kinds: list[ActivityKind] | None = None,
+    ) -> WorkActivity | None:
+        if target is not None and self.target != target:
+            return None
+        if kinds is not None and self.kind not in kinds:
+            return None
+        return self
+
+
+@events.reader(WorkActivity)
+def work_activity(poll: EventPoll) -> EventBatch:
+    work = board()
+    if work is None:
+        return EventBatch(cursor=poll.cursor or "")
+    limit = min(poll.max_events or 100, 100)
+    entries, cursor = work.activity(poll.cursor, limit)
+    return EventBatch(
+        events=[
+            Event(
+                data=entry,
+                event_id=entry["id"],
+                timestamp=datetime.fromisoformat(entry["createdAt"]),
+            )
+            for entry in entries
+        ],
+        cursor=cursor,
+        # the log page held nothing older than the cursor: some may be missing
+        truncated=len(entries) >= limit,
     )
-    def work_activity(poll: EventPoll) -> EventBatch:
-        work = board()
-        if work is None:
-            return EventBatch(cursor=poll.cursor or "")
-        limit = min(poll.max_events or 100, 100)
-        entries, cursor = work.activity(poll.cursor, limit)
-        target = poll.arguments.get("target")
-        kinds = set(poll.arguments.get("kinds") or ())
-        return EventBatch(
-            events=[
-                Event(
-                    data={k: v for k, v in entry.items() if k != "id"},
-                    event_id=entry["id"],
-                )
-                for entry in entries
-                if (not target or entry.get("target") == target)
-                and (not kinds or entry.get("kind") in kinds)
-            ],
-            cursor=cursor,
-            # the log page held nothing older than the cursor: some may be missing
-            truncated=len(entries) >= limit,
-        )
 
 
 if __name__ == "__main__":

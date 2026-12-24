@@ -1,6 +1,9 @@
 """Tests for fastmcp generate-cli command."""
 
 import ast
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -11,10 +14,11 @@ import pytest
 
 from fastmcp import FastMCP
 from fastmcp.cli import generate as generate_module
-from fastmcp.cli.client import Client
+from fastmcp.cli.client import Client, _fastmcp_executable, resolve_server_spec
 from fastmcp.cli.generate import (
     _derive_server_name,
     _param_to_cli_flag,
+    _portable_transport,
     _resolve_tool_param_flags,
     _schema_to_python_type,
     _schema_type_label,
@@ -84,6 +88,16 @@ class TestSchemaToPythonType:
         assert py_type == "str | None"
         assert needs_json is False
 
+    def test_array_with_boolean_items_schema(self):
+        py_type, needs_json = _schema_to_python_type({"type": "array", "items": True})
+        assert py_type == "str"
+        assert needs_json is True
+
+    def test_array_with_false_items_schema(self):
+        py_type, needs_json = _schema_to_python_type({"type": "array", "items": False})
+        assert py_type == "str"
+        assert needs_json is True
+
 
 # ---------------------------------------------------------------------------
 # _to_python_identifier
@@ -128,6 +142,30 @@ class TestSerializeTransport:
         assert "command='fastmcp'" in code
         assert "args=['run', 'server.py']" in code
         assert "from fastmcp.client.transports import StdioTransport" in imports
+
+    def test_py_spec_does_not_pin_the_generating_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        venv_bin = tmp_path / "bin"
+        venv_bin.mkdir()
+        (venv_bin / "python").write_text("")
+        (venv_bin / "fastmcp").write_text("")
+        monkeypatch.setattr(sys, "executable", str(venv_bin / "python"))
+        server = tmp_path / "server.py"
+        server.write_text("")
+
+        transport = resolve_server_spec(str(server))
+        assert isinstance(transport, StdioTransport)
+        assert transport.command == str(venv_bin / "fastmcp")
+
+        code, _ = serialize_transport(_portable_transport(str(server), transport))
+        assert "command='fastmcp'" in code
+
+    def test_configured_fastmcp_path_is_preserved(self):
+        transport = StdioTransport(command=_fastmcp_executable(), args=["run"])
+        assert _portable_transport("demo", transport) is transport
+        code, _ = serialize_transport(transport)
+        assert f"command={_fastmcp_executable()!r}" in code
 
     def test_stdio_transport_with_env(self):
         transport = StdioTransport(
@@ -196,8 +234,9 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        assert "timeout: Annotated[int" in source
-        assert "= 30" in source
+        assert "timeout: Annotated[int | None" in source
+        assert "show_default=lambda _: '30'" in source
+        assert "= None" in source
 
     def test_no_params(self):
         tool = mcp_types.Tool(
@@ -341,6 +380,23 @@ class TestToolFunctionSource:
         assert "_arguments['batches'] = json.loads(_arguments['batches'])" in source
         compile(source, "<test>", "exec")
 
+    def test_array_parameter_with_boolean_items_schema(self):
+        tool = mcp_types.Tool(
+            name="echo",
+            description="Echo values.",
+            input_schema={
+                "properties": {
+                    "values": {"type": "array", "items": True},
+                },
+                "required": ["values"],
+            },
+        )
+        source = _tool_function_source(tool)
+        assert "values: Annotated[str" in source
+        assert "JSON Schema:" in source
+        assert "_arguments['values'] = json.loads(_arguments['values'])" in source
+        compile(source, "<test>", "exec")
+
     def test_complex_type_with_default(self):
         """Test that complex types with defaults are JSON-serialized."""
         tool = mcp_types.Tool(
@@ -355,15 +411,15 @@ class TestToolFunctionSource:
             },
         )
         source = _tool_function_source(tool)
-        # Default should be JSON string, not Python dict
-        # pydantic_core.to_json produces compact JSON
-        assert '= \'{"timeout":30,"retry":true}\'' in source
-        # Should parse safely even with default
+        # The default is shown in help only; omitted options are not sent.
+        assert 'show_default=lambda _: \'{"timeout":30,"retry":true}\'' in source
+        assert "= None" in source
         assert "isinstance(_arguments['options'], str)" in source
         compile(source, "<test>", "exec")
 
-    def test_name_collision_detection(self):
-        """Test that parameter name collisions are detected."""
+    def test_name_collision_disambiguation(self):
+        """Properties that sanitize to the same parameter name are disambiguated
+        like colliding flags are, instead of aborting the whole script."""
         tool = mcp_types.Tool(
             name="test",
             input_schema={
@@ -373,9 +429,13 @@ class TestToolFunctionSource:
                 },
             },
         )
-        # Should raise ValueError for collision
-        with pytest.raises(ValueError, match="both sanitize to 'content_type'"):
-            _tool_function_source(tool)
+        source = _tool_function_source(tool)
+        # Both properties survive under distinct parameter names, and the
+        # call dict keeps the original schema names.
+        assert "content_type_2" in source
+        assert "'content-type':" in source
+        assert "'content_type':" in source
+        compile(source, "<test>", "exec")
 
 
 # ---------------------------------------------------------------------------
@@ -799,6 +859,9 @@ class TestSchemaTypeLabel:
             == "array[string]"
         )
 
+    def test_array_with_boolean_items_schema(self):
+        assert _schema_type_label({"type": "array", "items": True}) == "array"
+
     def test_union_types(self):
         result = _schema_type_label({"type": ["string", "null"]})
         assert "string" in result
@@ -1126,3 +1189,76 @@ class TestResolveToolParamFlags:
         assert "--userId <value>" in content
         assert "| `--user-id` |" in content
         assert "| `--userId` |" in content
+
+
+class TestSkillParameterTableRows:
+    def _rows(self, properties: dict) -> list[str]:
+        tool = mcp_types.Tool(
+            name="t", input_schema={"type": "object", "properties": properties}
+        )
+        content = generate_skill_content(
+            server_name="s", cli_filename="cli.py", tools=[tool]
+        )
+        return [line for line in content.splitlines() if line.startswith("| `--")]
+
+    def test_crlf_description_stays_on_one_row(self):
+        rows = self._rows({"city": {"type": "string", "description": "A.\r\nB.\rC."}})
+        assert rows == ["| `--city` | string | no | A. B. C. |"]
+
+    def test_newline_in_type_stays_on_one_row(self):
+        rows = self._rows({"units": {"type": "metric\nimperial"}})
+        assert len(rows) == 1
+        assert "\r" not in rows[0] and "metric imperial" in rows[0]
+
+    def test_non_string_type_does_not_crash(self):
+        rows = self._rows({"z": {"type": {"nested": "string"}}, "w": {"type": [{}]}})
+        assert len(rows) == 2
+        assert all("| any |" in row for row in rows)
+
+
+class TestGenerateCliPreservesConfiguredCommand:
+    @pytest.mark.timeout(30)
+    @pytest.mark.skipif(
+        _fastmcp_executable() == "fastmcp",
+        reason="needs a fastmcp entry point beside the interpreter",
+    )
+    async def test_named_server_keeps_its_absolute_fastmcp_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A configured command is the user's choice and must not become a PATH lookup."""
+        fastmcp_path = _fastmcp_executable()
+        server = tmp_path / "server.py"
+        server.write_text(
+            "from fastmcp import FastMCP\n"
+            "mcp = FastMCP('demo')\n"
+            "@mcp.tool\n"
+            "def greet(name: str) -> str:\n"
+            "    return name\n"
+        )
+        config = {
+            "mcpServers": {
+                "demo": {
+                    "command": fastmcp_path,
+                    "args": ["run", str(server), "--no-banner"],
+                }
+            }
+        }
+        (tmp_path / "mcp.json").write_text(json.dumps(config))
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+
+        output = tmp_path / "cli.py"
+        await generate_cli_command("demo", str(output), no_skill=True)
+        assert f"command={fastmcp_path!r}" in output.read_text(encoding="utf-8")
+
+        # The generated CLI must start the server without fastmcp on PATH.
+        env = {**os.environ, "PATH": os.defpath}
+        result = subprocess.run(
+            [sys.executable, str(output), "list-tools"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "greet" in result.stdout

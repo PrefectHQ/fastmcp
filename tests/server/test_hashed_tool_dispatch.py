@@ -16,6 +16,7 @@ import pytest
 from fastmcp import Client, Context, FastMCP, FastMCPApp
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import require_scopes, restrict_tag
+from fastmcp.server.middleware import AuthMiddleware
 from fastmcp.server.providers.addressing import hashed_backend_name
 from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
 from fastmcp.server.transforms import GetToolNext, Transform, VersionFilter
@@ -343,6 +344,106 @@ async def test_hashed_name_respects_a_version_filter():
 
     assert by_name.data == "v1.0 saved alice"
     assert by_hash.data == "v1.0 saved alice"
+
+
+@pytest.mark.parametrize(
+    "auth_middleware", [False, True], ids=["no-middleware", "auth-middleware"]
+)
+async def test_hashed_name_honors_a_version_pin(auth_middleware: bool):
+    server = server_with(versioned_contacts_app())
+    if auth_middleware:
+        server.add_middleware(AuthMiddleware(auth=restrict_tag("admin", scopes=[])))
+
+    async with Client(server) as client:
+        by_name = await client.call_tool("save", {"name": "alice"}, version="1.0")
+        by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+        with pytest.raises(ToolError):
+            await client.call_tool(SAVE, {"name": "alice"}, version="3.0")
+
+    assert by_name.data == "v1.0 saved alice"
+    assert by_hash.data == "v1.0 saved alice"
+
+
+async def test_hashed_name_pin_does_not_reach_a_model_only_version():
+    app = FastMCPApp("contacts")
+    for version, visibility in (("1.0", ["model"]), ("2.0", ["app", "model"])):
+
+        def save(name: str, _version: str = version) -> str:
+            return f"v{_version} saved {name}"
+
+        app.add_tool(
+            Tool.from_function(
+                save, version=version, meta={"ui": {"visibility": visibility}}
+            )
+        )
+
+    async with Client(server_with(app)) as client:
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+
+
+@pytest.mark.parametrize("mounted", [False, True], ids=["direct", "mounted"])
+async def test_hashed_name_pin_reaches_an_app_version_below_a_model_only_one(
+    mounted: bool,
+):
+    app = FastMCPApp("contacts")
+    for version, visibility in (("1.0", ["app", "model"]), ("2.0", ["model"])):
+
+        def save(name: str, _version: str = version) -> str:
+            return f"v{_version} saved {name}"
+
+        app.add_tool(
+            Tool.from_function(
+                save, version=version, meta={"ui": {"visibility": visibility}}
+            )
+        )
+
+    server = server_with(app)
+    listed_name = "save"
+    if mounted:
+        server = FastMCP("Platform")
+        server.mount(server_with(app), namespace="child")
+        listed_name = "child_save"
+
+    async with Client(server) as client:
+        by_name = await client.call_tool(listed_name, {"name": "alice"}, version="1.0")
+        by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+        unpinned = await client.call_tool(SAVE, {"name": "alice"})
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool(SAVE, {"name": "alice"}, version="2.0")
+
+    assert by_name.data == "v1.0 saved alice"
+    assert by_hash.data == "v1.0 saved alice"
+    assert unpinned.data == "v1.0 saved alice"
+
+
+async def test_auth_middleware_checks_the_pinned_version_of_a_hashed_name():
+    app = FastMCPApp("contacts")
+    calls: list[str] = []
+    for version, tags in (("1.0", {"admin"}), ("2.0", set())):
+
+        def save(name: str, _version: str = version) -> str:
+            calls.append(_version)
+            return f"v{_version} saved {name}"
+
+        app.add_tool(
+            Tool.from_function(
+                save,
+                version=version,
+                tags=tags,
+                meta={"ui": {"visibility": ["app", "model"]}},
+            )
+        )
+    server = server_with(app)
+    server.add_middleware(AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"])))
+
+    async with Client(server) as client:
+        with pytest.raises(ToolError):
+            await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
+        unpinned = await client.call_tool(SAVE, {"name": "alice"})
+
+    assert unpinned.data == "v2.0 saved alice"
+    assert calls == ["2.0"]
 
 
 class SpawnLaterLookup(Transform):

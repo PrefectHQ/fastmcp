@@ -3,6 +3,7 @@ import pytest
 from fastmcp.server.mixins.transport import (
     _format_host_for_url,
     _resolve_allowed_hosts_for_run,
+    _resolve_host_origin_protection_for_run,
 )
 
 
@@ -48,3 +49,27 @@ def test_resolve_allowed_hosts_for_run_preserves_explicit_hosts():
         allowed_hosts=["mcp.example.com"],
         configured_allowed_hosts=["settings.example.com"],
     ) == ["mcp.example.com"]
+
+
+@pytest.mark.parametrize(
+    ("host", "argument", "configured", "expected"),
+    [
+        ("127.0.0.1", None, None, "auto"),
+        ("localhost", None, None, "auto"),
+        ("::1", None, None, "auto"),
+        ("0.0.0.0", None, None, False),
+        ("mcp.example.com", None, None, False),
+        ("127.0.0.1", None, False, False),
+        ("127.0.0.1", False, None, False),
+        ("127.0.0.1", False, True, False),
+        ("0.0.0.0", None, True, True),
+        ("0.0.0.0", "auto", False, "auto"),
+    ],
+)
+def test_resolve_host_origin_protection_for_run(host, argument, configured, expected):
+    assert (
+        _resolve_host_origin_protection_for_run(
+            host=host, host_origin_protection=argument, configured=configured
+        )
+        == expected
+    )

@@ -81,3 +81,6 @@ plans/
 
 # hypothesis example database (property-based test campaigns)
 .hypothesis/
+
+# npm workspace (ts/)
+node_modules/

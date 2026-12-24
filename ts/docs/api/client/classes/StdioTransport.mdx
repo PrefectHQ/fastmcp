@@ -1,0 +1,83 @@
+---
+title: "StdioTransport"
+---
+
+Defined in: [client/transports.ts:104](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L104)
+
+## Constructors
+
+### Constructor
+
+```ts
+new StdioTransport(
+   command, 
+   args?, 
+   options?
+): StdioTransport;
+```
+
+Defined in: [client/transports.ts:110](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L110)
+
+#### Parameters
+
+##### command
+
+`string`
+
+##### args?
+
+`string`[] = `[]`
+
+##### options?
+
+###### cwd?
+
+`string`
+
+###### env?
+
+`Record`&lt;`string`, `string`&gt;
+
+#### Returns
+
+`StdioTransport`
+
+## Properties
+
+### args
+
+```ts
+readonly args: string[];
+```
+
+Defined in: [client/transports.ts:106](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L106)
+
+***
+
+### command
+
+```ts
+readonly command: string;
+```
+
+Defined in: [client/transports.ts:105](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L105)
+
+***
+
+### cwd?
+
+```ts
+readonly cwd?: string;
+```
+
+Defined in: [client/transports.ts:108](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L108)
+
+***
+
+### env?
+
+```ts
+readonly env?: Record<string, string>;
+```
+
+Defined in: [client/transports.ts:107](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/transports.ts#L107)

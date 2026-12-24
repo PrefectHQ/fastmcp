@@ -3,24 +3,32 @@ name = "fastmcp-agentic-maintenance"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-    "prefect==3.9.1",
-    "httpx>=0.28,<0.29",
+    # Cloud's image ships Prefect's OpenTelemetry packages, whose versions must match
+    # each other, so they are locked here too.
+    "prefect[otel]>=3.9.8,<4",
+    "httpx>=0.29,<1",
     "pyjwt[crypto]>=2.10,<3",
-    "turbopuffer>=3.1,<4",
+    "turbopuffer>=3.2.2,<4",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8,<10",
-    "ruff==0.17.2",
+    "ruff==0.17.6",
     "ty>=0.0.1",
     { include-group = "memory-server" },
 ]
-memory-server = ["fastmcp>=4.2,<5"]
+memory-server = [
+    "fastmcp[events]>=4.2.6,<5",
+]
 
 [tool.uv]
 package = false
-constraint-dependencies = ["fastapi==0.141.1"]
+# Ignore releases younger than a week: most malicious uploads are found and pulled
+# within days. FastMCP's own releases are exempt. To take another security fix sooner,
+# add its package here as `false` and remove it a week later.
+exclude-newer = "1 week"
+exclude-newer-package = { fastmcp = false, fastmcp-slim = false, fastmcp-events = false }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

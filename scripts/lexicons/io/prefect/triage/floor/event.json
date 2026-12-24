@@ -1,0 +1,178 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.event",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One public thing that happened on a repository's issues or PRs, for the triage floor.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "kind",
+          "createdAt"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "kind": {
+            "type": "string",
+            "knownValues": [
+              "opened",
+              "reopened",
+              "closed",
+              "merged",
+              "gated",
+              "ungated",
+              "labeled",
+              "unlabeled",
+              "updated",
+              "drafted",
+              "pushed",
+              "review_requested",
+              "assigned",
+              "unassigned",
+              "comment",
+              "botcomment",
+              "review",
+              "checks",
+              "release",
+              "stage"
+            ],
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "maxGraphemes": 300,
+            "maxLength": 3000
+          },
+          "pr": {
+            "type": "boolean"
+          },
+          "actor": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "bot": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "maxGraphemes": 500,
+            "maxLength": 5000
+          },
+          "reason": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "association": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxLength": 50
+          },
+          "additions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deletions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "label": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "reviewer": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "assignee": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "The start of a public comment, on one line.",
+            "maxGraphemes": 200,
+            "maxLength": 2000
+          },
+          "author": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "state": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "workflow": {
+            "type": "string",
+            "maxGraphemes": 100,
+            "maxLength": 1000
+          },
+          "conclusion": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "stage": {
+            "type": "string",
+            "knownValues": [
+              "assess",
+              "reproduce",
+              "verify"
+            ],
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "decision": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "outcome": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "destination": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

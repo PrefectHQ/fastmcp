@@ -111,22 +111,6 @@ def install_claude_desktop(
     )
 
     try:
-        # Handle environment variable merging manually since we need to preserve existing config
-        if config_file.exists():
-            import json
-
-            content = config_file.read_text(encoding="utf-8").strip()
-            if content:
-                config = json.loads(content)
-                if "mcpServers" in config and name in config["mcpServers"]:
-                    existing_env = config["mcpServers"][name].get("env", {})
-                    if env_vars:
-                        # New vars take precedence over existing ones
-                        merged_env = {**existing_env, **env_vars}
-                    else:
-                        merged_env = existing_env
-                    server_config.env = merged_env
-
         # Update configuration with correct function signature
         update_config_file(config_file, name, server_config)
         print(f"[green]Successfully installed '{name}' in Claude Desktop[/green]")

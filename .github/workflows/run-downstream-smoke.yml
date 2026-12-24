@@ -27,6 +27,7 @@ on:
     paths:
       - "fastmcp_slim/**"
       - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
       - "tests/downstream/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -36,6 +37,7 @@ on:
     paths:
       - "fastmcp_slim/**"
       - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
       - "tests/downstream/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -82,12 +84,12 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Build wheels
         id: build
         run: |
-          for package in . fastmcp_slim fastmcp_tasks; do
+          for package in . fastmcp_slim fastmcp_tasks fastmcp_events; do
             uv build --quiet --wheel --out-dir dist "$package"
           done
           version=$(basename dist/fastmcp_slim-*.whl | cut -d- -f2)
@@ -172,7 +174,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -182,7 +184,9 @@ jobs:
       # environment, with FastMCP overlaid from the wheels under test.
       # The OpenTelemetry packages release in lockstep and pin each other exactly,
       # so fastmcp's opentelemetry-api floor drags the whole family along, as a
-      # real resolve would.
+      # real resolve would. The family is capped below 1.46 because logfire
+      # 6.2.0 imports `opentelemetry.sdk._logs._internal`, which 1.46 removed;
+      # drop the cap once a logfire release supports 1.46.
       - name: Resolve environment
         working-directory: pydantic-ai
         run: |
@@ -190,9 +194,9 @@ jobs:
           echo "UV_RUN=uv run --all-extras --no-extra mcp-tasks --all-packages \
             --exclude-newer-package authlib=false \
             --exclude-newer-package certifi=false \
-            --exclude-newer-package pydocket=2026-11-19T00:00:00Z \
+            --exclude-newer-package pydocket=2026-12-12T00:00:00Z \
             --exclude-newer-package uncalled-for=false \
-            $otel_with \
+            $otel_with --with opentelemetry-sdk<1.46 \
             --with fastmcp@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp-4*.whl) \
             --with fastmcp-slim@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl) \
             --with fastmcp-tasks@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_tasks-*.whl)" >> "$GITHUB_ENV"
@@ -243,7 +247,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -303,7 +307,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
 
@@ -378,7 +382,7 @@ jobs:
 
       # Phoenix pins the uv version its lockfile needs.
       - name: Install uv
-        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: phoenix/pyproject.toml
           python-version: "3.11"
@@ -393,9 +397,14 @@ jobs:
       # from the wheels under test.
       - name: Resolve environment
         working-directory: phoenix
+        # fastmcp-slim needs a newer opentelemetry-api than Phoenix locks, so the
+        # overlay resolves it fresh. opentelemetry-api 1.46.0 made `get_logger`'s
+        # arguments keyword-only, which breaks the positional call in FastAPI's
+        # telemetry; 1.46.1 restored them.
         run: |
           echo "UV_RUN=uv run --frozen --all-packages \
-            --with fastmcp-slim[client,server]@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl)" >> "$GITHUB_ENV"
+            --with fastmcp-slim[client,server]@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp_slim-*.whl) \
+            --with opentelemetry-api!=1.46.0" >> "$GITHUB_ENV"
 
       - name: Check the build under test is installed
         working-directory: phoenix/tests

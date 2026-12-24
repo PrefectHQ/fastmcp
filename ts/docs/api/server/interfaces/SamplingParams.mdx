@@ -1,0 +1,100 @@
+---
+title: "SamplingParams"
+---
+
+Defined in: [server/context.ts:36](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L36)
+
+## Properties
+
+### maxTokens?
+
+```ts
+maxTokens?: number;
+```
+
+Defined in: [server/context.ts:40](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L40)
+
+Maximum tokens to generate. Defaults to 1024.
+
+***
+
+### messages
+
+```ts
+messages: SamplingMessage[];
+```
+
+Defined in: [server/context.ts:37](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L37)
+
+***
+
+### modelPreferences?
+
+```ts
+modelPreferences?: {
+  costPriority?: number;
+  hints?: {
+     name?: string;
+  }[];
+  intelligencePriority?: number;
+  speedPriority?: number;
+};
+```
+
+Defined in: [server/context.ts:43](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L43)
+
+#### costPriority?
+
+```ts
+costPriority?: number;
+```
+
+#### hints?
+
+```ts
+hints?: {
+  name?: string;
+}[];
+```
+
+#### intelligencePriority?
+
+```ts
+intelligencePriority?: number;
+```
+
+#### speedPriority?
+
+```ts
+speedPriority?: number;
+```
+
+***
+
+### stopSequences?
+
+```ts
+stopSequences?: string[];
+```
+
+Defined in: [server/context.ts:42](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L42)
+
+***
+
+### systemPrompt?
+
+```ts
+systemPrompt?: string;
+```
+
+Defined in: [server/context.ts:38](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L38)
+
+***
+
+### temperature?
+
+```ts
+temperature?: number;
+```
+
+Defined in: [server/context.ts:41](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L41)

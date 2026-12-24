@@ -391,3 +391,112 @@ async def test_strict_validation_accepts_suffix_on_manual_route() -> None:
                 await client.call_tool("get_user", {"id": 1, "debug": True})
 
     assert [str(r.url) for r in requests] == [f"{BASE_URL}/users/123"]
+
+
+def _extra_fields_spec(body_schema: dict[str, Any]) -> dict[str, Any]:
+    limit = {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+    request_body = {
+        "required": True,
+        "content": {"application/json": {"schema": body_schema}},
+    }
+    return _spec(
+        "/settings", "put", {"parameters": [limit], "requestBody": request_body}
+    )
+
+
+@pytest.mark.parametrize(
+    "additional_properties",
+    [
+        pytest.param(True, id="true"),
+        pytest.param({"type": "string"}, id="schema"),
+    ],
+)
+async def test_body_allowing_additional_properties_receives_extra_arguments(
+    additional_properties: bool | dict[str, Any],
+) -> None:
+    body_schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name"],
+        "additionalProperties": additional_properties,
+    }
+    spec = _extra_fields_spec(body_schema)
+    requests: list[httpx2.Request] = []
+
+    async with _upstream_client(requests) as http_client:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http_client)
+        async with Client(server) as client:
+            [tool] = await client.list_tools()
+            await client.call_tool(
+                "operation",
+                {
+                    "name": "build",
+                    "limit": 5,
+                    "team": "infra",
+                    "Authorization__header": "body data",
+                },
+            )
+
+    assert tool.input_schema["additionalProperties"] == additional_properties
+    [request] = requests
+    _assert_sent_as_configured(request)
+    assert dict(request.url.params) == {"limit": "5"}
+    assert json.loads(request.content) == {
+        "name": "build",
+        "team": "infra",
+        "Authorization__header": "body data",
+    }
+
+
+async def test_body_allowing_additional_properties_receives_extra_null() -> None:
+    body_schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "additionalProperties": True,
+    }
+
+    [request] = await _call_tool(
+        _extra_fields_spec(body_schema), {"name": "build", "team": None}
+    )
+
+    assert json.loads(request.content) == {"name": "build", "team": None}
+
+
+async def test_body_forbidding_additional_properties_drops_extra_arguments() -> None:
+    body_schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "additionalProperties": False,
+    }
+    spec = _extra_fields_spec(body_schema)
+    requests: list[httpx2.Request] = []
+
+    async with _upstream_client(requests) as http_client:
+        server = FastMCP.from_openapi(openapi_spec=spec, client=http_client)
+        async with Client(server) as client:
+            [tool] = await client.list_tools()
+            await client.call_tool("operation", {"name": "build", "team": "infra"})
+
+    assert "additionalProperties" not in tool.input_schema
+    [request] = requests
+    assert json.loads(request.content) == {"name": "build"}
+
+
+async def test_strict_validation_accepts_extra_body_arguments() -> None:
+    body_schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "additionalProperties": True,
+    }
+    spec = _extra_fields_spec(body_schema)
+    requests: list[httpx2.Request] = []
+
+    async with _upstream_client(requests) as http_client:
+        server = FastMCP.from_openapi(
+            openapi_spec=spec, client=http_client, strict_input_validation=True
+        )
+        async with Client(server) as client:
+            await client.call_tool("operation", {"name": "build", "team": "infra"})
+
+    [request] = requests
+    assert json.loads(request.content) == {"name": "build", "team": "infra"}

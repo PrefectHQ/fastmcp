@@ -24,7 +24,7 @@ Example:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from key_value.aio.protocols import AsyncKeyValue
 from pydantic import AnyHttpUrl
@@ -54,6 +54,24 @@ class AWSCognitoTokenVerifier(JWTVerifier):
     def __init__(self, *, audience: str | list[str] | None = None, **kwargs):
         self._expected_client_id = audience
         super().__init__(audience=None, **kwargs)
+
+    def _validate_issuer(self, issuer: Any) -> bool:
+        """Accept either issuer AWS can sign the configured pool's tokens with.
+
+        A pool uses its original issuer (`cognito-idp`) or its updated issuer
+        (`issuer-cognito-idp`), and both publish the same signing keys.
+        `self.issuer` stays the original one, because `MultiAuth` derives a
+        source's identity from it.
+        """
+        if super()._validate_issuer(issuer):
+            return True
+        original = "https://cognito-idp."
+        return (
+            isinstance(self.issuer, str)
+            and self.issuer.startswith(original)
+            and issuer
+            == self.issuer.replace(original, "https://issuer-cognito-idp.", 1)
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token and filter claims to Cognito-specific subset."""
@@ -148,6 +166,7 @@ class AWSCognitoProvider(OIDCProxy):
         token_expiry_threshold_seconds: int = 0,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ):
         """Initialize AWS Cognito OAuth provider.
 
@@ -197,6 +216,9 @@ class AWSCognitoProvider(OIDCProxy):
                 client IDs (default True). Set to False to disable.
             identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         # Parse scopes if provided as string
         required_scopes_final = (
@@ -234,6 +256,7 @@ class AWSCognitoProvider(OIDCProxy):
             token_expiry_threshold_seconds=token_expiry_threshold_seconds,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

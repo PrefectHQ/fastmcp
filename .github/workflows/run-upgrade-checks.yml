@@ -34,7 +34,7 @@ jobs:
         uses: ./.github/actions/setup-gitleaks
 
       - name: Run prek
-        uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         env:
           SKIP: no-commit-to-branch
 
@@ -104,15 +104,47 @@ jobs:
           FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID: ${{ secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID }}
           FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET: ${{ secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET }}
 
+  run_tests_mcp_main:
+    name: "Tests: MCP SDK main"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: ./.github/actions/setup-uv
+        with:
+          python-version: "3.12"
+
+      - name: Install mcp and mcp-types from the SDK's main branch
+        shell: bash
+        run: |
+          uv pip install \
+            "mcp-types @ git+https://github.com/modelcontextprotocol/python-sdk@main#subdirectory=src/mcp-types" \
+            "mcp @ git+https://github.com/modelcontextprotocol/python-sdk@main"
+          uv run --no-sync python -c "import importlib.metadata as m; print('mcp', m.version('mcp'))"
+
+      - name: Run unit tests
+        uses: ./.github/actions/run-pytest
+
+      - name: Run serial subprocess tests
+        uses: ./.github/actions/run-pytest
+        with:
+          test-type: client_process
+
   notify:
     name: Notify on failure
-    needs: [static_analysis, run_tests, run_integration_tests]
+    needs:
+      [static_analysis, run_tests, run_integration_tests, run_tests_mcp_main]
     if: failure() && github.event.pull_request == null
     runs-on: ubuntu-latest
 
     steps:
       - name: Create or update failure issue
-        uses: jayqi/failed-build-issue-action@940568ce50eeef3f31a920614cefcc6102d2f930 # v1
+        uses: jayqi/failed-build-issue-action@20c082d7b8ad9e32464211b83fe07b1175164335 # v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           label: "build failed"
@@ -132,6 +164,7 @@ jobs:
             - **ty (type checker)**: New ty releases frequently add stricter checks that flag previously-accepted code. Run `uv run ty check` locally with the latest ty to reproduce. Fix the type errors or bump the ty version floor in `pyproject.toml`.
             - **ruff**: New lint rules or stricter defaults in a ruff upgrade.
             - **MCP SDK**: Breaking changes in the `mcp` package (new method signatures, renamed types).
+            - **MCP SDK main**: The `Tests: MCP SDK main` job runs against the SDK's unreleased main branch, so it can fail on a change that hasn't shipped yet. Fix it before the next `mcp` release reaches users.
 
             ### What to do
 
@@ -144,7 +177,8 @@ jobs:
 
   close-on-success:
     name: Close issue on success
-    needs: [static_analysis, run_tests, run_integration_tests]
+    needs:
+      [static_analysis, run_tests, run_integration_tests, run_tests_mcp_main]
     if: success() && github.event.pull_request == null && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 

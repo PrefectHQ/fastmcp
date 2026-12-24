@@ -3,20 +3,9 @@ name: Run static analysis
 env:
   PY_COLORS: 1
 
+# Called by ci.yml on every run: these checks cover the whole repository.
 on:
-  push:
-    branches: ["main"]
-
-  # run on all pull requests because these checks are required and will block merges otherwise
-  pull_request:
-
-  workflow_dispatch:
-
-# Only newer revisions of the same PR supersede a run. Main and manual runs
-# use unique groups so they always complete.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 permissions:
   contents: read
@@ -46,6 +35,6 @@ jobs:
         run: node --test .github/scripts/test-*.mjs
 
       - name: Run prek
-        uses: j178/prek-action@44924fe9ef4a6f88253c4b6b1bf11c689d3ce53d # v3.1.0
+        uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
         env:
           SKIP: no-commit-to-branch

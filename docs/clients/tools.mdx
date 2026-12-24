@@ -75,6 +75,25 @@ async with client:
     )
 ```
 
+### Handling Timeouts
+
+When a call exceeds its `timeout`, the client raises `MCPError` with the JSON-RPC code `REQUEST_TIMEOUT`. `ToolError` is reserved for failures the tool itself reports. Catch `MCPError`, check the code, and re-raise other errors:
+
+```python
+from mcp import MCPError
+from mcp_types import REQUEST_TIMEOUT
+
+async with client:
+    try:
+        result = await client.call_tool("long_running_task", timeout=2.0)
+    except MCPError as exc:
+        if exc.code != REQUEST_TIMEOUT:
+            raise
+        print(f"Timed out: {exc.message}")
+```
+
+`Client(..., timeout=2.0)` sets a default timeout for every request. A per-call `timeout` overrides it.
+
 ## Structured Results
 
 <VersionBadge version="2.10.0" />
@@ -82,6 +101,12 @@ async with client:
 Tool execution returns a `CallToolResult` object. The `.data` property provides fully hydrated Python objects including complex types like datetimes and UUIDs, reconstructed from the server's output schema.
 
 Pydantic models can combine named fields with typed additional properties. The client retains those additional fields in `.data` and hydrates their values using the advertised schema, including inside nested objects and lists.
+
+Output schemas built from `anyOf`, `oneOf`, or `allOf`, such as a Pydantic discriminated union, are hydrated too: `anyOf` and `oneOf` become a union of the branch types, and `allOf` becomes one type with the merged fields.
+
+<Note>
+**Upgrading to 4.3:** before 4.3, a tool whose output schema used `oneOf` or `allOf` returned a plain `dict` in `.data`. It now returns a typed object, as `anyOf` already did, so `result.data["value"]` becomes `result.data.value`. The raw JSON is still available as a dictionary in `.structured_content`.
+</Note>
 
 ```python
 from datetime import datetime

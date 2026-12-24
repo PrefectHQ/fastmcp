@@ -4,8 +4,9 @@ import importlib.util
 import json
 from typing import Any, cast
 
+import mcp_types
 import pytest
-from mcp_types import ImageContent, TextContent
+from mcp_types import ElicitRequest, ImageContent, InputRequiredResult, TextContent
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -19,6 +20,7 @@ from fastmcp.experimental.transforms.code_mode import (
     _ensure_async,
 )
 from fastmcp.server.context import Context
+from fastmcp.server.transforms.namespace import Namespace
 from fastmcp.tools.base import Tool, ToolResult
 
 requires_monty = pytest.mark.skipif(
@@ -595,6 +597,113 @@ async def test_code_mode_shadows_colliding_tool_names() -> None:
     assert _unwrap_result(result) == {"result": "pong"}
 
 
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("search", {"query": "invoices"}),
+        ("get_schema", {"tools": ["search"]}),
+        ("execute", {"sql": "SELECT 1"}),
+    ],
+)
+async def test_code_mode_call_tool_names_meta_tool_clash(
+    name: str, params: dict[str, Any]
+) -> None:
+    """call_tool on a backend tool shadowed by a meta-tool names the clash."""
+    mcp = FastMCP("CodeMode Clash")
+
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    def get_schema(tools: list[str]) -> str:
+        return f"schemas:{tools}"
+
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    backends = {"search": search, "get_schema": get_schema, "execute": execute}
+    mcp.tool(backends[name])
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    code = f"return await call_tool({name!r}, {params!r})"
+    with pytest.raises(
+        ToolError, match=rf"CodeMode's own '{name}' tool uses that name"
+    ):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+async def test_code_mode_call_tool_reaches_backend_after_meta_tool_rename() -> None:
+    """Renaming CodeMode's tools frees the name for the backend tool."""
+    mcp = FastMCP("CodeMode Renamed")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    @mcp.tool
+    def execute(sql: str) -> str:
+        return f"rows:{sql}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="find_tools"), GetSchemas()],
+            execute_tool_name="run_code",
+        )
+    )
+
+    code = (
+        "docs = await call_tool('search', {'query': 'invoices'})\n"
+        "rows = await call_tool('execute', {'sql': 'SELECT 1'})\n"
+        "return [docs, rows]"
+    )
+    result = await _run_tool(mcp, "run_code", {"code": code})
+    assert _unwrap_result(result) == [
+        {"result": "docs:invoices"},
+        {"result": "rows:SELECT 1"},
+    ]
+
+
+async def test_code_mode_call_tool_compares_names_below_a_namespace() -> None:
+    """A renamed meta-tool under a namespace doesn't shadow a backend tool.
+
+    The discovery tool is published as `api_api_search`, so the backend
+    `search`, published as `api_search`, stays reachable.
+    """
+    mcp = FastMCP("CodeMode Namespaced")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(
+        CodeMode(
+            sandbox_provider=_UnsafeTestSandboxProvider(),
+            discovery_tools=[Search(name="api_search"), GetSchemas()],
+        )
+    )
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    result = await _run_tool(mcp, "api_execute", {"code": code})
+    assert _unwrap_result(result) == {"result": "docs:invoices"}
+
+
+async def test_code_mode_call_tool_names_clash_below_a_namespace() -> None:
+    """A clash still raises when a namespace renames both tools alike."""
+    mcp = FastMCP("CodeMode Namespaced Clash")
+
+    @mcp.tool
+    def search(query: str) -> str:
+        return f"docs:{query}"
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+    mcp.add_transform(Namespace("api"))
+
+    code = "return await call_tool('api_search', {'query': 'invoices'})"
+    with pytest.raises(ToolError, match="CodeMode's own 'search' tool uses that name"):
+        await _run_tool(mcp, "api_execute", {"code": code})
+
+
 # ---------------------------------------------------------------------------
 # get_tool pass-through
 # ---------------------------------------------------------------------------
@@ -1118,6 +1227,58 @@ async def test_code_mode_is_error_result_raises_in_sandbox() -> None:
     assert caught is not None
     assert "call_tool('flaky') failed" in caught
     assert "backend exploded" in caught
+
+
+@requires_monty
+async def test_code_mode_input_required_result_raises_in_sandbox() -> None:
+    """A backend tool's input_required ask must not become an empty success.
+
+    Regression (issue #7246): a guard tool returning an InputRequiredResult
+    works when called directly, but through CodeMode the sandbox checked
+    only `is_error` and then unwrapped the result. An
+    InputRequiredToolResult has is_error=False and empty content by
+    contract, so the script saw a successful empty string and the client
+    was never asked.
+    """
+    mcp = FastMCP("CodeMode InputRequired")
+
+    @mcp.tool
+    def guarded() -> str | InputRequiredResult:
+        return InputRequiredResult(
+            result_type="input_required",
+            input_requests={
+                "confirm": ElicitRequest(
+                    method="elicitation/create",
+                    params=mcp_types.ElicitRequestFormParams(
+                        message="Are you sure?",
+                        requested_schema={
+                            "type": "object",
+                            "properties": {"confirm": {"type": "boolean"}},
+                            "required": ["confirm"],
+                        },
+                    ),
+                )
+            },
+            request_state=None,
+        )
+
+    mcp.add_transform(CodeMode(sandbox_provider=MontySandboxProvider()))
+
+    code = (
+        "caught = None\n"
+        "value = 'unset'\n"
+        "try:\n"
+        "    value = await call_tool('guarded', {})\n"
+        "except Exception as exc:\n"
+        "    caught = str(exc)\n"
+        "return {'caught': caught, 'value': value}"
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    unwrapped = _unwrap_result(result)
+    assert unwrapped["value"] == "unset"
+    assert unwrapped["caught"] is not None
+    assert "call_tool('guarded') failed" in unwrapped["caught"]
+    assert "input_required" in unwrapped["caught"]
 
 
 @requires_monty

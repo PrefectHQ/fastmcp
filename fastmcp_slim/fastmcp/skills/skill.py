@@ -6,6 +6,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import unicodedata
 import warnings
 from collections.abc import Mapping
 from pathlib import Path, PureWindowsPath
@@ -67,16 +68,34 @@ def _validate_relative_path(path: str) -> str:
     return path
 
 
+def _filesystem_key(path: str) -> str:
+    """Return the name a path has on disk where file names ignore case and
+    Unicode normalization (macOS, Windows), or trailing dots and spaces (Windows)."""
+    return "/".join(
+        unicodedata.normalize("NFC", part).rstrip(". ").casefold()
+        for part in path.split("/")
+    )
+
+
 def _validate_files(sizes: Mapping[str, int]) -> None:
     for path in sizes:
         _validate_relative_path(path)
     if "SKILL.md" not in sizes:
         raise ValueError("A skill must contain SKILL.md")
     _validate_limits(len(sizes), sum(sizes.values()))
+    keys: dict[str, str] = {}
     for path in sizes:
-        parts = path.split("/")
+        key = _filesystem_key(path)
+        if key in keys:
+            raise ValueError(
+                f"Skill files {keys[key]!r} and {path!r} would be the same file on "
+                "some file systems"
+            )
+        keys[key] = path
+    for key, path in keys.items():
+        parts = key.split("/")
         for index in range(1, len(parts)):
-            if "/".join(parts[:index]) in sizes:
+            if "/".join(parts[:index]) in keys:
                 raise ValueError(f"Skill file is also used as a directory: {path!r}")
 
 

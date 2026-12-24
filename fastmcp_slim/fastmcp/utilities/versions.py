@@ -327,23 +327,39 @@ def dedupe_with_versions(
     for versions in by_key.values():
         highest: C = max(versions, key=version_sort_key)
         if any(c.version is not None for c in versions):
+            # Keep versions already advertised by an upstream component. A
+            # proxy copies the backend's meta.fastmcp.versions onto a single
+            # component whose `version` is the highest one; recomputing the
+            # list from component versions alone would drop the older versions
+            # the backend advertised.
+            existing: set[str] = set()
+            for c in versions:
+                meta = c.meta or {}
+                fastmcp_meta = meta.get("fastmcp")
+                if isinstance(fastmcp_meta, dict):
+                    advertised = fastmcp_meta.get("versions")
+                    if isinstance(advertised, list):
+                        existing.update(v for v in advertised if isinstance(v, str))
             # Mirror version_sort_key's (VersionKey, raw) tuple so PEP 440-
             # equivalent spellings ("1" vs "1.0") order by raw string instead
             # of registration order — same determinism rule as selection.
             # Two providers can list the same version string; list it once.
             # PEP 440-equivalent spellings ("1" and "1.0") stay separate.
             all_versions = sorted(
-                {c.version for c in versions if c.version is not None},
+                {c.version for c in versions if c.version is not None} | existing,
                 key=lambda v: (parse_version_key(v), v),
                 reverse=True,
             )
             meta = highest.meta or {}
+            fastmcp_meta = meta.get("fastmcp")
+            if not isinstance(fastmcp_meta, dict):
+                fastmcp_meta = {}
             highest = highest.model_copy(
                 update={
                     "meta": {
                         **meta,
                         "fastmcp": {
-                            **meta.get("fastmcp", {}),
+                            **fastmcp_meta,
                             "versions": all_versions,
                         },
                     }

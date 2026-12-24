@@ -1035,3 +1035,143 @@ class TestGrantTypeEnforcement:
 
         assert resp.status_code == 200
         assert resp.json()["access_token"]
+
+
+ISSUER_B = "https://sso.other-corp.com"
+JWKS_URI_B = "https://sso.other-corp.com/jwks"
+
+
+class TestCrossIssuerPrincipalIsolation:
+    """`sub` is unique only per issuer, so two trusted issuers asserting the same
+    `sub` must yield distinct principals."""
+
+    @pytest.fixture
+    def two_issuers(self) -> IdentityAssertion:
+        return IdentityAssertion(
+            trusted_issuers=[ISSUER, ISSUER_B],
+            jwks_uris={ISSUER: JWKS_URI, ISSUER_B: JWKS_URI_B},
+        )
+
+    async def _tokens(
+        self,
+        proxy: OAuthProxy,
+        key_a: RSAKeyPair,
+        key_b: RSAKeyPair,
+        httpx_mock: HTTPXMock,
+    ) -> tuple[str, str]:
+        httpx_mock.add_response(url=JWKS_URI, json=_idp_jwks(key_a))
+        httpx_mock.add_response(url=JWKS_URI_B, json=_idp_jwks(key_b))
+        proxy.set_mcp_path("/mcp")
+        tokens = []
+        for key, issuer, jti in ((key_a, ISSUER, "jti-a"), (key_b, ISSUER_B, "jti-b")):
+            assertion = _mint_id_jag(
+                key, issuer=issuer, subject="alice", jti=jti, scope="read write"
+            )
+            resp = await _post_token(proxy, assertion)
+            assert resp.status_code == 200, resp.text
+            tokens.append(resp.json()["access_token"])
+        return tokens[0], tokens[1]
+
+    async def test_same_sub_from_two_issuers_yields_distinct_principals(
+        self,
+        rsa_key_pair: RSAKeyPair,
+        rsa_key_pair_2: RSAKeyPair,
+        two_issuers: IdentityAssertion,
+        httpx_mock: HTTPXMock,
+    ):
+        from fastmcp_tasks.context import get_task_scope
+        from mcp.server.auth.middleware.auth_context import auth_context_var
+        from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+        from mcp.server.auth.provider import principal_components
+
+        proxy = _make_proxy(two_issuers)
+        token_a, token_b = await self._tokens(
+            proxy, rsa_key_pair, rsa_key_pair_2, httpx_mock
+        )
+        loaded_a = await proxy.load_access_token(token_a)
+        loaded_b = await proxy.load_access_token(token_b)
+        assert loaded_a is not None and loaded_b is not None
+        assert loaded_a.subject == loaded_b.subject == "alice"
+        assert principal_components(loaded_a) == ("mcp-client", ISSUER, "alice")
+        assert principal_components(loaded_b) == ("mcp-client", ISSUER_B, "alice")
+
+        task_scopes = []
+        for loaded in (loaded_a, loaded_b):
+            marker = auth_context_var.set(AuthenticatedUser(loaded))
+            try:
+                task_scopes.append(get_task_scope())
+            finally:
+                auth_context_var.reset(marker)
+        assert task_scopes[0] != task_scopes[1]
+
+    async def test_user_session_and_session_id_isolated_across_issuers(
+        self,
+        rsa_key_pair: RSAKeyPair,
+        rsa_key_pair_2: RSAKeyPair,
+        two_issuers: IdentityAssertion,
+        httpx_mock: HTTPXMock,
+    ):
+        from starlette.testclient import TestClient
+
+        from fastmcp.server.sessions import UserSession
+        from tests.server.http.test_session_owner_enforcement import (
+            INITIALIZE_REQUEST,
+            MCP_HEADERS,
+            TOOLS_LIST_REQUEST,
+        )
+
+        proxy = _make_proxy(two_issuers)
+        token_a, token_b = await self._tokens(
+            proxy, rsa_key_pair, rsa_key_pair_2, httpx_mock
+        )
+        server = FastMCP("Cross-issuer", auth=proxy)
+
+        @server.tool
+        async def store(value: str, session: UserSession) -> str:
+            await session.set("value", value)
+            return value
+
+        @server.tool
+        async def read(session: UserSession) -> str | None:
+            return await session.get("value")
+
+        def call(client: TestClient, token: str, name: str, args: dict) -> object:
+            response = client.post(
+                "/mcp",
+                headers={**MCP_HEADERS, "authorization": "Bearer " + token},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": args},
+                },
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["result"]["structuredContent"]["result"]
+
+        app = server.http_app(stateless_http=True, json_response=True)
+        with TestClient(app, base_url=BASE_URL) as client:
+            assert call(client, token_a, "store", {"value": "issuer-a"}) == "issuer-a"
+            assert call(client, token_b, "read", {}) is None
+            assert call(client, token_b, "store", {"value": "issuer-b"}) == "issuer-b"
+            assert call(client, token_a, "read", {}) == "issuer-a"
+
+        app = server.http_app(stateless_http=False, json_response=True)
+        with TestClient(app, base_url=BASE_URL) as client:
+            initialized = client.post(
+                "/mcp",
+                headers={**MCP_HEADERS, "authorization": "Bearer " + token_a},
+                json=INITIALIZE_REQUEST,
+            )
+            assert initialized.status_code == 200
+            response = client.post(
+                "/mcp",
+                headers={
+                    **MCP_HEADERS,
+                    "authorization": "Bearer " + token_b,
+                    "mcp-session-id": initialized.headers["mcp-session-id"],
+                    "mcp-protocol-version": "2024-11-05",
+                },
+                json=TOOLS_LIST_REQUEST,
+            )
+            assert response.status_code == 404

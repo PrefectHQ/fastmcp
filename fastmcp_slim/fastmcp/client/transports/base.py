@@ -2,7 +2,7 @@ import abc
 import contextlib
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal, Self, TypeVar
 
 import httpx2
 import mcp_types
@@ -19,6 +19,7 @@ from mcp.shared._httpx_utils import McpHttpClientFactory
 from typing_extensions import TypedDict, Unpack
 
 from fastmcp.client._version_pin import pinned_call
+from fastmcp.utilities.versions import parse_version_key
 
 # TypeVar for preserving specific ClientTransport subclass types
 ClientTransportT = TypeVar("ClientTransportT", bound="ClientTransport")
@@ -109,7 +110,9 @@ class VersionAwareClientSession(ClientSession):
         if pin is not None and pin.session is self:
             if name not in self._tool_output_schemas:
                 await self.list_tools()
-            if self._tool_listed_versions.get(name) != pin.version:
+            if parse_version_key(
+                self._tool_listed_versions.get(name)
+            ) != parse_version_key(pin.version):
                 return
         await super().validate_tool_result(name, result)
 
@@ -220,6 +223,14 @@ class ClientTransport(abc.ABC):
     def get_session_id(self) -> str | None:
         """Get the session ID for this transport, if available."""
         return None
+
+    def _for_new_client(self) -> Self:
+        """The transport a `Client.new()` clone uses.
+
+        Transports that keep per-session state return a copy without it, so a
+        clone doesn't report or overwrite the original's state.
+        """
+        return self
 
     def _set_auth(self, auth: httpx2.Auth | Literal["oauth"] | str | None):
         if auth is not None:

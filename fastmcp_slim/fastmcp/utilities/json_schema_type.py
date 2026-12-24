@@ -53,6 +53,7 @@ Example:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import keyword
 import math
@@ -66,6 +67,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass, make_dataclass
 from datetime import date, datetime, time, timedelta
+from fractions import Fraction
 from functools import lru_cache
 from types import MappingProxyType
 from typing import (
@@ -245,6 +247,31 @@ _MAX_CONVERSION_DEPTH = 64
 _MAX_NESTING = 4 * _MAX_CONVERSION_DEPTH
 _MAX_CONVERSION_STEPS = 50_000
 
+_COMPOSITION_KEYWORDS = frozenset({"allOf", "anyOf", "oneOf"})
+# Keywords that describe a schema without restricting the values it accepts.
+_ANNOTATION_KEYWORDS = frozenset(
+    {
+        "$anchor",
+        "$comment",
+        "$defs",
+        "$id",
+        "$schema",
+        "default",
+        "definitions",
+        "deprecated",
+        "description",
+        "discriminator",
+        "examples",
+        "readOnly",
+        "title",
+        "writeOnly",
+    }
+)
+# Object keywords that allOf members merge on.
+_MERGEABLE_OBJECT_KEYWORDS = frozenset(
+    {"type", "properties", "required", "additionalProperties"}
+)
+
 
 @dataclass
 class _Conversion:
@@ -257,7 +284,8 @@ class _Conversion:
     # than a class (a union, a `$ref`, a dict), where "#" binds to the enclosing
     # class being built instead.
     root_class_name: str | None
-    enclosing_class_name: str | None = None
+    enclosing_class: tuple[str, str] | None = None
+    root_reference_name: str | None = None
     resolved_refs: dict[str, Any] = field(default_factory=dict)
     building: set[tuple[str, str]] = field(default_factory=set)
     classes: dict[tuple[str, str], type] = field(default_factory=dict)
@@ -274,6 +302,20 @@ class _Conversion:
         name = f"_FastMCPRef_{digest}"
         self.recursive_refs[name] = key
         return ForwardRef(name)
+
+    def root_reference(self) -> Any:
+        """Refer to the class that `"$ref": "#"` resolves to.
+
+        The schema chooses the class name, so a reference by that name could
+        resolve to anything in this module's globals. Like `reference`, this
+        uses a generated name that only `_resolve_recursive_types` binds.
+        """
+        if self.root_class_name is None:
+            if self.enclosing_class is None:
+                return Any
+            return self.reference(self.enclosing_class)
+        self.root_reference_name = f"_FastMCPRoot_{self.root_hash}"
+        return ForwardRef(self.root_reference_name)
 
 
 _conversion: ContextVar[_Conversion] = ContextVar("json_schema_conversion")
@@ -328,10 +370,18 @@ def json_schema_to_type(
     Returns:
         A Python type (typically a dataclass for objects) with Pydantic validation
 
+        Explicit `additionalProperties: true` or a schema preserves extra
+        object fields. This includes `additionalProperties: {}` on objects
+        that omit `type`.
+
         Positional arrays validate each present ``prefixItems`` position and
         apply ``items`` only to the tail. Arrays pinned to the prefix length
         hydrate as tuples; other arrays remain lists. Unrestricted tails preserve
         prefix values for compatibility; constrained tails hydrate each position.
+
+        `allOf` members are merged into one schema. `oneOf` converts like
+        `anyOf`, to a Union of its branches, so a value matching more than
+        one branch is accepted even though JSON Schema's `oneOf` rejects it.
 
     Raises:
         ValueError: If a name is provided for a non-object schema, or if the
@@ -381,7 +431,7 @@ def json_schema_to_type(
     if schema is True:
         return Any
     if schema is False:
-        return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     _check_nesting(schema)
 
@@ -400,7 +450,12 @@ def _convert_normalized(schema: dict[str, Any], name: str | None) -> type:
     token = _conversion.set(conversion)
     try:
         # Always use the top-level schema for references
-        if schema.get("type") == "object":
+        composed = bool(_COMPOSITION_KEYWORDS & schema.keys())
+        if _is_object_union(schema):
+            # An object root whose shape comes only from anyOf converts like
+            # any nested anyOf, so each branch keeps its own class.
+            result = _schema_to_type(schema, schemas=schema)
+        elif schema.get("type") == "object" and not composed:
             result = _object_schema_to_type(schema, schemas=schema, name=name)
             if not schema.get("properties") and ("const" in schema or "enum" in schema):
                 result = Annotated[
@@ -409,18 +464,32 @@ def _convert_normalized(schema: dict[str, Any], name: str | None) -> type:
                         lambda value: _validate_object_literals(value, schema)
                     ),
                 ]
-        elif name:
+        elif name and schema.get("type") != "object":
             raise ValueError(f"Can not apply name to non-object schema: {name}")
         else:
+            if name:
+                schema = {**schema, "title": name}
             result = _schema_to_type(schema, schemas=schema)
         _resolve_recursive_types(conversion)
         # Publish only complete graphs: another conversion must not reuse a
         # class whose recursive fields still depend on this conversion's namespace.
         for key, cls in conversion.classes.items():
             _classes.put(key, cls, conversion.root_size)
-        return result  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return result  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
     finally:
         _conversion.reset(token)
+
+
+def _is_object_union(schema: Mapping[str, Any]) -> bool:
+    """Whether an object root takes its shape only from its anyOf branches."""
+    return (
+        schema.get("type") == "object"
+        and "anyOf" in schema
+        and not schema.get("properties")
+        and "additionalProperties" not in schema
+        and "const" not in schema
+        and "enum" not in schema
+    )
 
 
 def _root_class_name(schema: Mapping[str, Any], name: str | None) -> str | None:
@@ -440,33 +509,31 @@ def _root_class_name(schema: Mapping[str, Any], name: str | None) -> str | None:
 
 def _resolve_recursive_types(conversion: _Conversion) -> None:
     """Bind recursive fields after every class in the conversion has been built."""
-    if not conversion.recursive_refs and not conversion.unchecked_defaults:
-        return
-    namespace = {
-        name: conversion.classes[key] for name, key in conversion.recursive_refs.items()
+    # A reference whose schema did not convert to a class accepts any value.
+    namespace: dict[str, Any] = {
+        name: conversion.classes.get(key, Any)
+        for name, key in conversion.recursive_refs.items()
     }
-    # Root references use the root's public name, including when a nested
-    # mutually recursive class also points back to the conversion root.
-    root_class_name = conversion.root_class_name
-    if root_class_name is not None:
-        for cls in conversion.classes.values():
-            if cls.__name__ == root_class_name:
-                namespace[root_class_name] = cls
+    if conversion.root_reference_name is not None:
+        namespace[conversion.root_reference_name] = next(
+            (
+                cls
+                for cls in conversion.classes.values()
+                if cls.__name__ == conversion.root_class_name
+            ),
+            Any,
+        )
+    if not namespace and not conversion.unchecked_defaults:
+        return
     for cls in conversion.classes.values():
-        if conversion.recursive_refs and is_dataclass(cls):
-            hints = get_type_hints(
-                cls,
-                localns={cls.__name__: cls, **namespace},
-                include_extras=True,
-            )
+        if namespace and is_dataclass(cls):
+            hints = get_type_hints(cls, localns=namespace, include_extras=True)
             cls.__annotations__.update(hints)
             for dataclass_field in fields(cls):
                 dataclass_field.type = hints[dataclass_field.name]
     for cls in conversion.classes.values():
-        if conversion.recursive_refs and issubclass(cls, BaseModel):
-            cls.model_rebuild(
-                force=True, _types_namespace={cls.__name__: cls, **namespace}
-            )
+        if namespace and issubclass(cls, BaseModel):
+            cls.model_rebuild(force=True, _types_namespace=namespace)
     rechecked: set[type[BaseModel]] = set()
     for cls, field_name in conversion.unchecked_defaults:
         if issubclass(cls, BaseModel):
@@ -487,16 +554,12 @@ def _resolve_recursive_types(conversion: _Conversion) -> None:
         dataclass_field = cls.__dataclass_fields__[field_name]  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
         factory = dataclass_field.default_factory
         default = factory() if callable(factory) else dataclass_field.default
-        # A `"#"` reference in a nested dataclass stays a forward reference
-        # to the root, so the probe needs the namespace.
         if _default_is_valid(dataclass_field.type, default, namespace):
             dataclass_field.metadata = MappingProxyType(
                 {**dataclass_field.metadata, "validate_default": True}
             )
     for model in rechecked:
-        model.model_rebuild(
-            force=True, _types_namespace={model.__name__: model, **namespace}
-        )
+        model.model_rebuild(force=True, _types_namespace=namespace)
 
 
 def _default_is_valid(
@@ -596,6 +659,10 @@ def _create_string_type(schema: Mapping[str, Any]) -> type | Annotated[Any, ...]
 
     fmt = schema.get("format")
     base: Any = FORMAT_TYPES.get(fmt, str) if fmt else str
+    if base is EmailStr and importlib.util.find_spec("email_validator") is None:
+        # EmailStr needs the optional email-validator package (installed with
+        # the client extra); without it, accept the value as plain text.
+        base = str
 
     constraints = {
         k: v
@@ -727,6 +794,33 @@ def _create_numeric_type(
         }.items()
         if v is not None
     }
+
+    if base is int:
+        # JSON Schema permits fractional bounds and multipleOf on integer schemas,
+        # which Pydantic's int validator rejects at build time.
+        for key, fn in (
+            ("ge", math.ceil),
+            ("gt", math.floor),
+            ("le", math.floor),
+            ("lt", math.ceil),
+        ):
+            val = constraints.get(key)
+            if isinstance(val, float) and math.isfinite(val):
+                constraints[key] = fn(val)
+
+        multiple_of = constraints.get("multiple_of")
+        if (
+            isinstance(multiple_of, float)
+            and math.isfinite(multiple_of)
+            and multiple_of > 0
+        ):
+            # An integer n is divisible by p/q (in lowest terms) iff p | n. A float that
+            # already holds an integer keeps it: str() rounds large ones to another value.
+            constraints["multiple_of"] = (
+                int(multiple_of)
+                if multiple_of.is_integer()
+                else Fraction(str(multiple_of)).numerator
+            )
 
     return Annotated[base, Field(**constraints)] if constraints else base  # type: ignore[return-value]  # ty:ignore[invalid-type-form]
 
@@ -1056,6 +1150,10 @@ def _object_schema_to_type(
     """
     has_properties = bool(schema.get("properties"))
     additional_props = schema.get("additionalProperties")
+    # Per JSON Schema, an empty schema {} means "accept anything" —
+    # equivalent to additionalProperties: true.
+    if isinstance(additional_props, dict) and not additional_props:
+        additional_props = True
     class_name = name if name is not None else _schema_title(schema)
 
     if not has_properties and additional_props:
@@ -1126,16 +1224,24 @@ def _convert_schema(
     if schema is True:
         return Any
     if schema is False:
-        return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     if not schema:
         return object
 
-    if "type" not in schema and "properties" in schema:
+    if (
+        "type" not in schema
+        and "properties" in schema
+        and not _COMPOSITION_KEYWORDS & schema.keys()
+    ):
         # A schema with properties but no "type" is still an object schema. When
         # it allows additional properties, take the object path so unknown keys
         # are kept, exactly as if "type": "object" were spelled out.
-        if schema.get("additionalProperties"):
+        additional_props = schema.get("additionalProperties")
+        # Empty schemas must not bypass the dataclass path's $ref resolution.
+        if additional_props or (
+            isinstance(additional_props, Mapping) and "$ref" not in schema
+        ):
             return _object_schema_to_type(
                 schema, schemas, resolving_refs=resolving_refs
             )
@@ -1146,12 +1252,7 @@ def _convert_schema(
         ref = schema["$ref"]
         # Handle self-reference
         if ref == "#":
-            conversion = _conversion.get()
-            return ForwardRef(
-                conversion.root_class_name
-                or conversion.enclosing_class_name
-                or _sanitize_name(_schema_title(schema, "Root"))
-            )
+            return _conversion.get().root_reference()
         if ref in resolving_refs:
             resolved = _resolve_ref(ref, schemas)
             if isinstance(resolved, Mapping) and (
@@ -1166,7 +1267,59 @@ def _convert_schema(
             resolved_refs[ref] = _schema_to_type(
                 _resolve_ref(ref, schemas), schemas, resolving_refs | {ref}
             )
-        return resolved_refs[ref]
+        ref_type = resolved_refs[ref]
+        if _ref_siblings_ignored(schemas):
+            return ref_type
+        siblings = {
+            k: v
+            for k, v in schema.items()
+            if k
+            in (
+                "type",
+                "format",
+                "const",
+                "enum",
+                "minLength",
+                "maxLength",
+                "pattern",
+                "minimum",
+                "maximum",
+                "exclusiveMinimum",
+                "exclusiveMaximum",
+                "multipleOf",
+            )
+        }
+        if not siblings:
+            return ref_type
+        resolved = _resolve_ref(ref, schemas)
+        seen = {ref}
+        while isinstance(resolved, Mapping) and "$ref" in resolved:
+            next_ref = resolved["$ref"]
+            if next_ref in seen:
+                return ref_type
+            seen.add(next_ref)
+            resolved = _resolve_ref(next_ref, schemas)
+        if not isinstance(resolved, Mapping) or resolved.get("type") not in (
+            "string",
+            "integer",
+            "number",
+            "boolean",
+            "null",
+        ):
+            return ref_type
+        sibling_type = _schema_to_type(
+            {"type": resolved["type"], **siblings}, schemas, resolving_refs
+        )
+        sibling_adapter = TypeAdapter(cast(Any, sibling_type))
+
+        def validate_siblings(value: Any) -> Any:
+            # Validate the original input, before formats turn strings into
+            # dates/URLs. Keep both validators intact: merging their metadata
+            # could replace a stricter constraint on the referenced type.
+            sibling_adapter.validate_python(value)
+            return value
+
+        return cast(type, Annotated[ref_type, BeforeValidator(validate_siblings)])  # ty:ignore[invalid-type-form]
 
     if "const" in schema:
         return _create_enum(f"Const_{len(_classes)}", [schema["const"]])
@@ -1174,29 +1327,17 @@ def _convert_schema(
     if "enum" in schema:
         return _create_enum(f"Enum_{len(_classes)}", schema["enum"])
 
-    # Handle anyOf unions
     if "anyOf" in schema:
-        types: list[type | Any] = [
-            _schema_to_type(subschema, schemas, resolving_refs)
-            for subschema in schema["anyOf"]
-        ]
+        return _convert_union(schema, "anyOf", schemas, resolving_refs)
 
-        # Check if one of the types is None (null)
-        has_null = type(None) in types
-        types = [t for t in types if t is not type(None)]
+    if "allOf" in schema:
+        return _convert_all_of(schema, schemas, resolving_refs)
 
-        if len(types) == 0:
-            return type(None)
-        elif len(types) == 1:
-            if has_null:
-                return Union[types[0], type(None)]  # type: ignore # noqa: UP007
-            else:
-                return types[0]
-        else:
-            if has_null:
-                return Union[(*types, type(None))]  # type: ignore
-            else:
-                return Union[tuple(types)]  # type: ignore # noqa: UP007
+    # Treat oneOf like anyOf. A Union accepts values that match more than one
+    # branch, which JSON Schema's oneOf rejects; the conversion may accept more
+    # than the schema does, but must never reject a valid value.
+    if "oneOf" in schema:
+        return _convert_union(schema, "oneOf", schemas, resolving_refs)
 
     schema_type = schema.get("type")
     if not schema_type:
@@ -1229,6 +1370,245 @@ def _convert_schema(
         return Union[tuple(types)]  # type: ignore # noqa: UP007
 
     return _get_from_type_handler(schema, schemas, resolving_refs)(schema)
+
+
+def _ref_siblings_ignored(schemas: Mapping[str, Any]) -> bool:
+    """Draft 4-7 treat a $ref object as a reference only. In newer drafts,
+    constraints next to a reference also apply to that use of the type."""
+    return (
+        schemas.get("$schema", "")
+        .rstrip("#")
+        .endswith(("/draft-04/schema", "/draft-06/schema", "/draft-07/schema"))
+    )
+
+
+def _without(schema: Mapping[str, Any], keyword: str) -> dict[str, Any]:
+    return {k: v for k, v in schema.items() if k != keyword}
+
+
+def _only_annotates(schema: Any) -> bool:
+    """Whether a schema accepts every value (`true`, or annotations only)."""
+    if isinstance(schema, bool):
+        return schema
+    return isinstance(schema, Mapping) and set(schema) <= _ANNOTATION_KEYWORDS
+
+
+def _convert_union(
+    schema: Mapping[str, Any],
+    keyword: str,
+    schemas: Mapping[str, Any],
+    resolving_refs: frozenset[str],
+) -> type | ForwardRef:
+    """Convert anyOf or oneOf to a Union of its branches."""
+    branches = schema[keyword]
+    parent = _without(schema, keyword)
+    if not set(parent) <= _ANNOTATION_KEYWORDS | {"type"}:
+        # Sibling keywords such as properties and required apply alongside
+        # every branch, so each branch becomes the allOf of both. Properties
+        # without a type make an object schema here, as they do on their own.
+        if "properties" in parent and "type" not in parent:
+            parent = {**parent, "type": "object"}
+        branches = [
+            {**parent, "allOf": [*parent.get("allOf", []), branch]}
+            for branch in branches
+        ]
+    types: list[type | Any] = [
+        _schema_to_type(branch, schemas, resolving_refs) for branch in branches
+    ]
+
+    # Check if one of the types is None (null)
+    has_null = type(None) in types
+    types = [t for t in types if t is not type(None)]
+
+    if len(types) == 0:
+        return type(None)
+    elif len(types) == 1:
+        if has_null:
+            return Union[types[0], type(None)]  # type: ignore # noqa: UP007
+        else:
+            return types[0]
+    else:
+        if has_null:
+            return Union[(*types, type(None))]  # type: ignore
+        else:
+            return Union[tuple(types)]  # type: ignore # noqa: UP007
+
+
+class _Unmergeable(Exception):
+    """An allOf member that cannot be merged into a single object schema."""
+
+
+def _convert_all_of(
+    schema: Mapping[str, Any],
+    schemas: Mapping[str, Any],
+    resolving_refs: frozenset[str],
+) -> type | ForwardRef:
+    """Convert allOf by merging its members into one object schema.
+
+    The result must never reject a value the composition accepts. When the
+    members can't be merged faithfully, the schema converts without its allOf,
+    which accepts everything the full schema accepts.
+    """
+    parent = _without(schema, "allOf")
+
+    def convert(merged: dict[str, Any]) -> type | ForwardRef:
+        if schema is schemas:
+            # Keep the root's identity so "$ref": "#" still names its class.
+            root = {**parent, **merged}
+            return _schema_to_type(root, root, resolving_refs)
+        return _schema_to_type(merged, schemas, resolving_refs)
+
+    def without_all_of() -> type | ForwardRef:
+        return Any if _only_annotates(parent) else convert(parent)
+
+    members = schema["allOf"]
+    if not isinstance(members, list):
+        return without_all_of()
+    if any(member is False for member in members):
+        return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
+
+    # allOf wrapping a single schema, often a $ref with a description beside it.
+    # Untyped properties don't make the composition an object schema; that
+    # case goes through the merge below, which requires "type": "object".
+    constraining = [member for member in members if not _only_annotates(member)]
+    if (
+        len(constraining) == 1
+        and not (
+            isinstance(constraining[0], Mapping)
+            and "properties" in constraining[0]
+            and "type" not in constraining[0]
+        )
+        and set(parent) <= _ANNOTATION_KEYWORDS | {"type"}
+        and parent.get("type", "object") == "object"
+    ):
+        return _schema_to_type(constraining[0], schemas, resolving_refs)
+
+    try:
+        flattened: list[Mapping[str, Any] | bool] = [parent]
+        for member in members:
+            flattened.extend(_all_of_members(member, schemas, resolving_refs))
+        if any(member is False for member in flattened):
+            return _UnsatisfiableType  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
+        merged = _merge_object_members(flattened)
+    except _Unmergeable:
+        return without_all_of()
+
+    for annotation in ("title", "description"):
+        if annotation in parent:
+            merged[annotation] = parent[annotation]
+    return convert(merged)
+
+
+def _all_of_members(
+    member: Any,
+    schemas: Mapping[str, Any],
+    resolving_refs: frozenset[str],
+    seen_refs: frozenset[str] = frozenset(),
+) -> list[Mapping[str, Any] | bool]:
+    """Flatten an allOf member, resolving $refs and nested allOf."""
+    conversion = _conversion.get()
+    conversion.steps += 1
+    if conversion.steps > _MAX_CONVERSION_STEPS:
+        raise ValueError("JSON schema is too large to convert")
+    if isinstance(member, bool):
+        return [member]
+    if not isinstance(member, Mapping):
+        raise _Unmergeable
+    members: list[Mapping[str, Any] | bool] = []
+    if "$ref" in member:
+        ref = member["$ref"]
+        if (
+            not isinstance(ref, str)
+            or ref == "#"
+            or ref in seen_refs
+            or ref in resolving_refs
+        ):
+            raise _Unmergeable
+        try:
+            resolved = _resolve_ref(ref, schemas)
+        except (AttributeError, TypeError) as e:
+            raise _Unmergeable from e
+        members.extend(
+            _all_of_members(resolved, schemas, resolving_refs, seen_refs | {ref})
+        )
+        if _ref_siblings_ignored(schemas):
+            return members
+        member = _without(member, "$ref")
+    if "allOf" in member:
+        nested = member["allOf"]
+        if not isinstance(nested, list):
+            raise _Unmergeable
+        for item in nested:
+            members.extend(_all_of_members(item, schemas, resolving_refs, seen_refs))
+        member = _without(member, "allOf")
+    members.append(member)
+    return members
+
+
+def _merge_object_members(
+    members: list[Mapping[str, Any] | bool],
+) -> dict[str, Any]:
+    """Merge object schemas that must all hold into one object schema.
+
+    A property declared by several members must satisfy each declaration, so
+    it becomes the allOf of them. The merged schema forbids additional
+    properties when any member does: a key outside every member's properties
+    fails that member too.
+
+    Object keywords only apply to objects, so the members merge only when one
+    of them declares `"type": "object"`; otherwise non-object values still
+    satisfy every member and the composition can't be merged.
+    """
+    properties: dict[str, list[Any]] = {}
+    required: list[str] = []
+    additional: bool | None = None
+    is_object = False
+    for member in members:
+        if member is True:
+            continue
+        if isinstance(member, bool) or not set(member) <= (
+            _ANNOTATION_KEYWORDS | _MERGEABLE_OBJECT_KEYWORDS
+        ):
+            raise _Unmergeable
+        if member.get("type", "object") != "object":
+            raise _Unmergeable
+        is_object = is_object or member.get("type") == "object"
+        member_properties = member.get("properties", {})
+        member_required = member.get("required", [])
+        if not isinstance(member_properties, Mapping) or not isinstance(
+            member_required, list
+        ):
+            raise _Unmergeable
+        for prop_name, prop_schema in member_properties.items():
+            declarations = properties.setdefault(prop_name, [])
+            if prop_schema not in declarations:
+                declarations.append(prop_schema)
+        required.extend(member_required)
+        additional_props = member.get("additionalProperties")
+        if additional_props is False:
+            additional = False
+        elif additional_props is True or additional_props == {}:
+            if additional is None:
+                additional = True
+        elif additional_props is not None:
+            raise _Unmergeable
+    if not is_object:
+        raise _Unmergeable
+
+    merged: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            prop_name: declarations[0]
+            if len(declarations) == 1
+            else {"allOf": declarations}
+            for prop_name, declarations in properties.items()
+        },
+    }
+    if required:
+        merged["required"] = list(dict.fromkeys(required))
+    if additional is not None:
+        merged["additionalProperties"] = additional
+    return merged
 
 
 @overload
@@ -1397,17 +1777,17 @@ def _create_pydantic_model(
         return existing
     # A recursive reference to a class that is still being built
     if cache_key in conversion.building:
-        return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     conversion.building.add(cache_key)
-    enclosing_class_name = conversion.enclosing_class_name
-    conversion.enclosing_class_name = sanitized_name
+    enclosing_class = conversion.enclosing_class
+    conversion.enclosing_class = cache_key
     try:
         cls = _build_pydantic_model(
             schema, sanitized_name, schemas or {}, resolving_refs
         )
     finally:
-        conversion.enclosing_class_name = enclosing_class_name
+        conversion.enclosing_class = enclosing_class
         conversion.building.discard(cache_key)
     conversion.classes[cache_key] = cls
     return cls
@@ -1431,7 +1811,7 @@ def _build_pydantic_model(
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
             prop_schema = {}
         elif prop_schema.get("$ref") == "#":
-            field_type = ForwardRef(_conversion.get().root_class_name or name)
+            field_type = _conversion.get().root_reference()
         else:
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
 
@@ -1514,15 +1894,15 @@ def _create_dataclass(
         return existing
     # A recursive reference to a class that is still being built
     if cache_key in conversion.building:
-        return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-return-type]
+        return conversion.reference(cache_key)  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
     conversion.building.add(cache_key)
-    enclosing_class_name = conversion.enclosing_class_name
-    conversion.enclosing_class_name = sanitized_name
+    enclosing_class = conversion.enclosing_class
+    conversion.enclosing_class = cache_key
     try:
         cls = _build_dataclass(schema, sanitized_name, schemas or {}, resolving_refs)
     finally:
-        conversion.enclosing_class_name = enclosing_class_name
+        conversion.enclosing_class = enclosing_class
         conversion.building.discard(cache_key)
     if isinstance(cls, type):
         conversion.classes[cache_key] = cls
@@ -1541,7 +1921,7 @@ def _build_dataclass(
         ref = schema["$ref"]
         if ref == "#":
             # "#" resolves to the conversion root, not to this class.
-            return ForwardRef(_conversion.get().root_class_name or sanitized_name)
+            return _conversion.get().root_reference()
         if ref in resolving_refs:
             return Any
         schema = _resolve_ref(ref, schemas)
@@ -1572,7 +1952,7 @@ def _build_dataclass(
         elif prop_schema.get("$ref") == "#":
             # A direct "#" reference points at the conversion root, which
             # may be a different class than the one being built here.
-            field_type = ForwardRef(_conversion.get().root_class_name or sanitized_name)
+            field_type = _conversion.get().root_reference()
         else:
             field_type = _schema_to_type(prop_schema, schemas, resolving_refs)
 

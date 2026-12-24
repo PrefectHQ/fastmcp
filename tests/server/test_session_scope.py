@@ -15,6 +15,7 @@ from fastmcp import Client, Context, FastMCP
 from fastmcp.apps.file_upload import FileUpload
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from fastmcp.server.sessions import UserSession
 from fastmcp.utilities.tests import run_server_async
 
 UPLOAD = {
@@ -142,6 +143,63 @@ class TestAuthenticatedHttp:
 
         assert not visible_to_a
         assert visible_to_b
+
+
+class TestSubjectlessTokens:
+    """Tokens with no `sub` claim cannot be told apart by user, only by token."""
+
+    @pytest.fixture
+    def verifier(self) -> StaticTokenVerifier:
+        return StaticTokenVerifier(
+            {
+                "token-a": {"client_id": "c", "scopes": []},
+                "token-b": {"client_id": "c", "scopes": []},
+            }
+        )
+
+    async def test_uploads_are_not_shared_between_tokens(
+        self, verifier: StaticTokenVerifier
+    ):
+        async with run_server_async(build_server(auth=verifier)) as url:
+            async with Client(url, auth="token-a") as user_a:
+                store, list_files = await upload_tool_names(user_a)
+                await user_a.call_tool(store, {"files": [UPLOAD]})
+                files_a = await listed_files(user_a, list_files)
+
+            async with Client(url, auth="token-b") as user_b:
+                files_b = await listed_files(user_b, list_files)
+
+            async with Client(url, auth="token-a") as user_a_again:
+                files_a_again = await listed_files(user_a_again, list_files)
+
+        assert [f["name"] for f in files_a] == ["a.txt"]
+        assert files_b == []
+        assert [f["name"] for f in files_a_again] == ["a.txt"]
+
+    async def test_user_session_is_not_shared_between_tokens(
+        self, verifier: StaticTokenVerifier
+    ):
+        server = FastMCP("scope", auth=verifier)
+
+        @server.tool
+        async def remember(fact: str, session: UserSession) -> list[str]:
+            facts = await session.get("facts", [])
+            facts.append(fact)
+            await session.set("facts", facts)
+            return facts
+
+        async with run_server_async(server) as url:
+            async with Client(url, auth="token-a") as user_a:
+                await user_a.call_tool("remember", {"fact": "a-secret"})
+
+            async with Client(url, auth="token-b") as user_b:
+                seen_by_b = await user_b.call_tool("remember", {"fact": "b"})
+
+            async with Client(url, auth="token-a") as user_a_again:
+                seen_by_a = await user_a_again.call_tool("remember", {"fact": "a2"})
+
+        assert seen_by_b.structured_content == {"result": ["b"]}
+        assert seen_by_a.structured_content == {"result": ["a-secret", "a2"]}
 
 
 async def test_state_store_failure_is_not_read_as_no_rules(

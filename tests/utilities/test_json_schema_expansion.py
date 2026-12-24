@@ -84,11 +84,8 @@ def test_schema_is_inlined(defs_key: str, pointer: str) -> None:
 
 @pytest.mark.parametrize("keyword", ["default", "const", "examples", "enum"])
 def test_inlined_reference_instance_data_is_independent(keyword: str) -> None:
-    value: Any = {
-        "items": [1],
-        "a": {"$ref": "#/$defs/Item"},
-        "b": {"$ref": "#/$defs/Item"},
-    }
+    item = {"type": "object"}
+    value: Any = {"items": [1], "a": item, "b": item}
     if keyword in {"examples", "enum"}:
         value = [value]
     definition = {"type": "object", keyword: value}
@@ -98,7 +95,7 @@ def test_inlined_reference_instance_data_is_independent(keyword: str) -> None:
             "left": {"$ref": "#/$defs/Record"},
             "right": {"$ref": "#/$defs/Record"},
         },
-        "$defs": {"Record": definition, "Item": {"type": "object"}},
+        "$defs": {"Record": definition},
     }
     original = deepcopy(schema)
     result = dereference_refs(schema)

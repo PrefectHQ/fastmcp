@@ -10,7 +10,7 @@ the current major and `release/<major>.<minor>` or `release/<major>.x` for maint
 Notes are generated against that branch, but every changelog entry lands on `main`,
 the only lineage gofastmcp.com/docs serves. Merging that docs PR drafts the release
 (`draft-release.yml`); publishing the draft makes the tag. The tag triggers `Publish fastmcp-slim to PyPI`;
-its success fans out to `fastmcp-tasks`, `fastmcp-remote`, and `fastmcp`, and the
+its success fans out to `fastmcp-tasks`, `fastmcp-events`, `fastmcp-remote`, and `fastmcp`, and the
 `fastmcp` publish job opens the `published-docs` PR for stable release-triggered
 publication when the release SHA is an ancestor of the default branch. Prereleases
 do not open that PR. The slim job waits in the `pypi` environment for a required
@@ -21,6 +21,25 @@ from `published-docs` at `https://gofastmcp.com/docs`; the separate
 page and `/docs` proxy. Two hand-maintained docs files mirror every release and must be on the
 tagged commit, so the docs PR always lands first. PyPI releases are immutable; a bad
 one gets a follow-up patch, never a re-tag.
+
+## Security fixes
+
+A fix for an unpublished advisory stays in the advisory's private fork until the
+release that ships it is being cut. Land it on the release branch only as part of
+that release, then publish the release and the advisory the same day. A security
+fix merged to a public branch with no release behind it tells everyone where the
+hole is while users still have no version to upgrade to. If the private fork is
+broken and the fix has to go up as a public PR, open it only once the maintainer
+has agreed to the release that ships it, and cut that release right after it merges.
+This applies to `@prefecthq/fastmcp-ts` the same way, with npm in place of PyPI.
+
+## Approvals
+
+Whenever a release needs the maintainer to act (sign off on the title and notes,
+publish a draft, approve the `pypi` deployment, merge a docs PR), send them the
+direct link to that exact item: the specific release, pull request, or Actions run,
+never a listing page such as the releases or Actions tab. Send it the moment the
+item is waiting, along with one line on what approving it does.
 
 ## Procedure
 
@@ -70,15 +89,28 @@ one gets a follow-up patch, never a re-tag.
    and bots. The helper's `total_contributors` is the proposed total; its
    `generated_first_time_count` is only the original baseline, not the final count.
    Resolve unknown identities and opt-outs before finalizing totals. Include the
-   final counts in the release introduction (for example, `Thanks to our 12
-   contributors, including 3 first-time contributors.`), and update any other
-   contributor totals in the notes to agree. These counts and shared attribution
-   must appear in both the GitHub release and the docs changelog.
+   total contributor count in the release introduction. Include the first-time
+   count only when it is greater than zero. For example, write `Thanks to our 12
+   contributors, including 3 first-time contributors.` or `Thanks to our 3
+   contributors.` when everyone has contributed before. Keep contributor totals
+   and shared attribution consistent across the GitHub release and docs changelog.
    Follow [Contributor credit](../../../docs/development/contributing.mdx#contributor-credit),
    honor opt-outs, and deduplicate entries. Save the completed generated notes to
    `/tmp/generated-notes.md`.
 
-2. **Classify and smoke before proposing anything.** For every user-facing entry in the preview, take the compatibility line from its review verdict (or write one per [review-pr](../review-pr/SKILL.md) step 4) and sort the release into: fixes only, tightening, loosening, new defaults, new capabilities, dependency floor changes. List public symbols added or removed since the last tag on the target line. For each tightening, loosening, or new default, `search` the triage memory for past reports and reverts in that area, so the notes can name the setups that broke last time. Recommend patch or minor against the versioning policy in [releases](../../../docs/development/releases.mdx) and prior releases; the maintainer decides. Every tightening, loosening, and new default gets a sentence in the handwritten notes with its opt-out or workaround.
+   **Check the security advisory inbox.** Run
+   `uv run .agents/skills/release/scripts/advisory_check.py v<new>` with a
+   maintainer's `gh` login. Unpublished advisories are invisible to other tokens,
+   which get an empty list instead of an error; the script exits 2 when it can't
+   confirm the token sees them, and a release check from such a token has not
+   happened. Put its counts in the release proposal: reports still waiting for a
+   first read (review them with [review-security-report](../review-security-report/SKILL.md)
+   before the next release, not this one), and drafts whose patched version this
+   release reaches. The maintainer's go on the release covers publishing those
+   drafts in step 7. Never put advisory ids or details in public text before
+   publication.
+
+2. **Classify and smoke before proposing anything.** For every user-facing entry in the preview, take the compatibility line from its review verdict (or write one per [review-pr](../review-pr/SKILL.md) step 4) and sort the release into: fixes only, tightening, loosening, new defaults, new capabilities, dependency floor changes. Run `uv run .agents/skills/release/scripts/compat_diff.py v<prev> origin/<branch>` for what changed about the installed surface: third-party requirements each install target no longer pulls in, newly pulls in, or re-pins, and names dropped from public `__all__`s. Labels and verdicts miss these: a dependency FastMCP stops installing breaks users who imported it without declaring it, even when no FastMCP API changed. Every line gets a sentence in the handwritten notes with what to do, or a stated reason it reaches no user. For each tightening, loosening, or new default, `search` the triage memory for past reports and reverts in that area, so the notes can name the setups that broke last time. Recommend patch or minor against the versioning policy in [releases](../../../docs/development/releases.mdx) and prior releases; the maintainer decides. Every tightening, loosening, and new default gets a sentence in the handwritten notes with its opt-out or workaround.
 
    Then build the wheels (`uv build --all-packages`), install them into a fresh venv outside the repository, and run a smoke script against them, kept at `scripts/smoke.py` in this skill's directory so each release extends the last one instead of rewriting it: a server and client over stdio and HTTP in both protocol eras, a proxy, the OAuth proxy flow, and the CLI. Add one probe per tightening or new default and run it against both the previous release from PyPI and the new wheels, so the notes describe observed behavior. A smoke failure stops the release; a smoke pass does not settle compatibility.
 
@@ -154,7 +186,10 @@ one gets a follow-up patch, never a re-tag.
 7. **Watch the fan-out.** The slim run is keyed to the tag; the others are
    `workflow_run` events on the default branch, so select them by workflow name.
    The slim run appears within a minute of the tag and waits for the maintainer to
-   approve the `pypi` deployment; the `fastmcp` run is queued the
+   approve the `pypi` deployment. As soon as it appears, send the maintainer the
+   run's own page, `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`,
+   where the **Review deployments** button is, and nothing else for them to
+   find. The `fastmcp` run is queued the
    moment slim succeeds, so watch slim to completion first and the newest `fastmcp`
    run is the right one.
 
@@ -165,6 +200,16 @@ one gets a follow-up patch, never a re-tag.
 
    Confirm each package with `curl -fsS https://pypi.org/pypi/<pkg>/<new>/json | jq .info.version`;
    the unversioned endpoint lags a few minutes.
+
+   If step 1 found drafts this release patches, publish them as soon as every
+   fixed package is on the registry; don't wait for another go. A fix that is
+   public in the repository and installable is a disclosed vulnerability, so a
+   delay here leaves users exposed without the advisory that tells them to
+   upgrade. Before publishing, check that each advisory names only the packages of
+   one language (PyPI or npm, never both), that its patched version is the one
+   just released, and that the CVE is requested. Then report the advisory links.
+   The same applies to `@prefecthq/fastmcp-ts`: publish its npm advisories once
+   the version is on npm.
 
 8. **Publish docs** (eligible stable releases from the default-branch lineage only;
    maintenance releases leave gofastmcp.com/docs on the current major). After a
@@ -194,6 +239,8 @@ one gets a follow-up patch, never a re-tag.
    Verify through the markdown endpoints, which bypass the HTML edge cache:
    `curl -fsS https://gofastmcp.com/docs/changelog.md | grep -c "<pun>"`, and the same
    for `updates.md` and any page the release touched.
+
+9. **Check new reports against it first.** For two weeks after a release, a report that touches a dependency, symbol, or behavior named in that release's compatibility sentences (step 2) is checked against that change before anything else. A confirmed regression gets a patch, and the next release's notes say what changed back.
 
 ## Publishing docs by hand
 
@@ -249,6 +296,10 @@ connections instead of raising.
 
 ## Gotchas
 
+- Every package the fan-out publishes needs its PyPI trusted publisher (workflow
+  file and `pypi-fanout` environment) before its first release. A missing one
+  fails that package's upload, and `fastmcp` then refuses to publish because its
+  pinned extra would be uninstallable, after `fastmcp-slim` is already on PyPI.
 - `--generate-notes` copies PR titles verbatim; a title containing `<1`, `{`, or `}`
   breaks MDX, and `__name__` renders as bold. `scripts/changelog_entry.py` wraps
   those in backticks; the validator in step 5 catches anything else.

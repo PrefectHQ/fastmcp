@@ -144,6 +144,7 @@ class OCIProvider(OIDCProxy):
         token_expiry_threshold_seconds: int = 0,
         enable_cimd: bool = True,
         identity_assertion: IdentityAssertion | None = None,
+        client_registration_ttl_seconds: int | None = None,
     ) -> None:
         """Initialize OCI OIDC provider.
 
@@ -181,6 +182,9 @@ class OCIProvider(OIDCProxy):
                 client IDs (default True). Set to False to disable.
             identity_assertion: Beta. Optional SEP-990 ID-JAG configuration for
                 identity-bound token exchange. Disabled by default.
+            client_registration_ttl_seconds: How long a dynamically registered client is
+                kept before it expires. Defaults to None (never expires). See `OAuthProxy`
+                for details.
         """
         # Parse scopes if provided as string
         oci_required_scopes = (
@@ -209,6 +213,7 @@ class OCIProvider(OIDCProxy):
             token_expiry_threshold_seconds=token_expiry_threshold_seconds,
             enable_cimd=enable_cimd,
             identity_assertion=identity_assertion,
+            client_registration_ttl_seconds=client_registration_ttl_seconds,
         )
 
         logger.debug(

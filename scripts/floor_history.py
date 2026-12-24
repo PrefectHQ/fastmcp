@@ -1,4 +1,4 @@
-"""Backfill `io.prefect.fastmcp.floor.day` records from GitHub history.
+"""Backfill `io.prefect.triage.floor.day` records from GitHub history.
 
 The feed workflow writes one history record per UTC day from then on. This
 script writes the days before that, so the floor's charts have a baseline from
@@ -29,6 +29,7 @@ from triage_floor_feed import (  # noqa: E402
     REPO,
     STAGES,
     STALE_AFTER,
+    day_rkey,
     gh,
     is_bot,
     parse_time,
@@ -175,6 +176,7 @@ def records(items: list[Item], days: int, now: datetime) -> list[dict]:
         out.append(
             {
                 "$type": f"{NSID}.day",
+                "repo": REPO,
                 "day": start.strftime("%Y-%m-%d"),
                 "issues": count("issues"),
                 "ready": count("ready"),
@@ -214,7 +216,7 @@ def main() -> int:
         body = {
             "repo": did,
             "collection": f"{NSID}.day",
-            "rkey": day["day"],
+            "rkey": day_rkey(day),
             "record": day,
             "validate": False,
         }

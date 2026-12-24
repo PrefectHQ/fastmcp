@@ -113,7 +113,7 @@ class BulkToolCaller(MCPMixin):
     async def call_tool_bulk(
         self,
         tool: str,
-        tool_arguments: list[dict[str, str | int | float | bool | None]],
+        tool_arguments: list[dict[str, Any]],
         continue_on_error: bool = True,
     ) -> list[CallToolRequestResult]:
         """

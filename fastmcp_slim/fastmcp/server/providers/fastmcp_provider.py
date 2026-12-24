@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Generator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from pydantic import AnyUrl
 
@@ -150,9 +151,10 @@ class FastMCPProviderResource(Resource):
     @classmethod
     def wrap(cls, server: Any, resource: Resource) -> FastMCPProviderResource:
         """Wrap a Resource to delegate reading to the server's middleware."""
-        return cls(
+        uri = str(resource.uri)
+        wrapped = cls(
             server=server,
-            original_uri=str(resource.uri),
+            original_uri=uri,
             uri=resource.uri,
             version=resource.version,
             name=resource.name,
@@ -165,6 +167,12 @@ class FastMCPProviderResource(Resource):
             title=resource.title,
             icons=resource.icons,
         )
+        # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
+        # namespace can't reverse. Put the listed string back for that form only.
+        listed = urlsplit(uri)
+        if listed.scheme == "file" and listed.netloc and listed.path.startswith("//"):
+            wrapped = wrapped.model_copy(update={"uri": uri})
+        return wrapped
 
     async def _read(self) -> ResourceResult:
         """Delegate to the child server's read_resource().
@@ -328,6 +336,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
             original_uri=original_uri,
             uri=AnyUrl(uri),
             name=self.name,
+            version=self.version,
             description=self.description,
             mime_type=self.mime_type,
             tags=self.tags,

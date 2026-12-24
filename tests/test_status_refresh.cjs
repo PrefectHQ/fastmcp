@@ -109,7 +109,7 @@ test("older successful responses cannot replace a newer refresh", async () => {
   await newer;
   await flush();
   const latestTriage = h.elements.get("triage-freshness").textContent;
-  assert.match(latestTriage, /Collection began/);
+  assert.match(latestTriage, /^collected /);
   h.respond(h.requests("triage")[0].index, triage(oldAt));
   h.respond(h.requests("backlog")[0].index, backlog(oldAt));
   await flush();
@@ -125,7 +125,7 @@ test("older failed requests cannot clear newer results", async () => {
   await newer;
   await flush();
   const latestTriage = h.elements.get("triage-freshness").textContent;
-  assert.match(latestTriage, /Collection began/);
+  assert.match(latestTriage, /^collected /);
   h.requests("triage")[0].reject(new Error("old failure"));
   h.requests("backlog")[0].reject(new Error("old failure"));
   await flush();
@@ -140,9 +140,8 @@ function textContent(element) {
   ].join(" ");
 }
 for (const [matching, expected] of [
-  [true, "marker matches snapshot head and target baseline"],
-  [false, "Historical or unbound triage-app review"],
-  [null, "target baseline unavailable"],
+  [true, "triage review is on the current commit"],
+  [false, "triage review is on an older commit"],
 ]) {
   test(`review display respects revision match ${matching}`, async () => {
     const h = harness();
@@ -153,24 +152,21 @@ for (const [matching, expected] of [
         title: "Fixture",
         age_days: 10,
         head_sha: "a".repeat(40),
-        baseline_sha: matching === null ? null : "b".repeat(40),
+        baseline_sha: "b".repeat(40),
         target: "main",
         activity: {
           status: "collected",
           triage_app_review_seen: true,
           triage_app_review_on_snapshot_revision: matching,
         },
-        collection_diagnostics:
-          matching === null
-            ? [
-                {
-                  stage: "target_baseline",
-                  kind: "http_error",
-                  http_status: 403,
-                  attempts: 1,
-                },
-              ]
-            : [],
+        collection_diagnostics: [
+          {
+            stage: "target_baseline",
+            kind: "http_error",
+            http_status: 403,
+            attempts: 1,
+          },
+        ],
       },
     ];
     h.respond(h.requests("triage")[0].index, report);
@@ -178,8 +174,7 @@ for (const [matching, expected] of [
     await flush();
     const text = textContent(h.elements.get("triage-leads"));
     assert.ok(text.includes(expected), text);
-    if (matching !== true) assert.ok(!text.includes("marker matches"));
-    if (matching === null)
-      assert.ok(text.includes("target_baseline: http_error (HTTP 403)"));
+    if (matching !== true) assert.ok(!text.includes("current commit"));
+    assert.ok(text.includes("couldn't read target baseline (HTTP 403)"));
   });
 }

@@ -108,13 +108,26 @@ session and that session's timeout, and FastMCP logs a warning; use separate
 transports when concurrent clients need different defaults. Per-call `timeout`
 overrides do not restart the session.
 
-For complete isolation between connections, disable session persistence:
+To start a fresh subprocess for each connection, disable session persistence:
 
 ```python
 transport = StdioTransport(command="python", args=["server.py"], keep_alive=False)
 ```
 
+Clients connected to the transport at the same time share its subprocess, which stops when the last of them disconnects.
+
 A persisted session belongs to the event loop that created it, so reuse from a different loop transparently starts a fresh subprocess instead. Sharing one transport between loops still works, but only reuses the subprocess within a single loop — and it raises if two loops try to hold overlapping sessions on the same transport, which needs one transport per loop. The old subprocess is shut down on the loop that started it, so that loop must still be running or already closed: if it is stopped but still open (as after `loop.run_until_complete(...)`), reuse from another loop raises until you close the client on the original loop.
+
+When the client infers a stdio transport from a script path, there is no transport to configure, so pass `keep_alive` to the `Client` instead. It sets the option on the transport, overriding any value the transport was created with:
+
+```python
+from pathlib import Path
+from fastmcp import Client
+
+client = Client(Path("server.py"), keep_alive=False)
+```
+
+Only stdio transports keep a subprocess alive, so passing `keep_alive` with an HTTP, SSE, in-memory, or MCP config transport raises a `ValueError`. In an [MCP config](/integrations/mcp-json-configuration), set `keep_alive` on each stdio server entry instead.
 
 ## HTTP Transport
 
@@ -208,7 +221,7 @@ client = Client(transport)
 
 For anything beyond SSL settings — proxies, mTLS, event hooks — pass an `httpx_client_factory`. The factory receives `headers`, `auth`, and `follow_redirects`, plus `timeout` when the client has one configured (for example `Client(transport, timeout=60)`). Accept `**kwargs` so the factory stays forward-compatible.
 
-When no client timeout is configured, the factory **owns the timeout**: none is passed, and an `httpx2.AsyncClient` built without one uses httpx's 5 second default, which is too short for many MCP tool calls. Set a default with `setdefault`, so an explicit client timeout still wins:
+When no client timeout is configured, the factory **owns the timeout**: none is passed, and an `httpx2.AsyncClient` built without one uses httpx's 5 second default, which is too short for many MCP tool calls. Set a default with `setdefault`, so an explicit client timeout still wins. Leave the read timeout unset: an httpx `ReadTimeout` on a request closes the whole MCP session, so request timeouts belong to the client (`Client(timeout=...)` or a per-call `timeout`):
 
 ```python
 import httpx2
@@ -216,7 +229,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 def httpx_client_factory(**kwargs):
-    kwargs.setdefault("timeout", httpx2.Timeout(30.0, read=300.0))
+    kwargs.setdefault("timeout", httpx2.Timeout(30.0, read=None))
     return httpx2.AsyncClient(verify=False, **kwargs)
 
 transport = StreamableHttpTransport(
@@ -226,7 +239,7 @@ transport = StreamableHttpTransport(
 client = Client(transport)
 ```
 
-These 30s connect / 300s read values match the defaults FastMCP applies when no factory is used.
+This 30s connect timeout with no read limit matches what FastMCP applies when no factory is used.
 
 ### SSE Transport
 

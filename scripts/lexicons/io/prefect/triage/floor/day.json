@@ -1,0 +1,82 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.triage.floor.day",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One day of a repository's triage counts. Key: the repository key, a colon, and the day.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "repo",
+          "day"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "day": {
+            "type": "string",
+            "description": "YYYY-MM-DD, UTC.",
+            "maxGraphemes": 10,
+            "maxLength": 100
+          },
+          "issues": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ready": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "drafts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "readyWaitDays": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stalePermille": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "opened": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "closed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "merged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "flow": {
+            "type": "unknown",
+            "description": "Per stage, how many items moved in and out that day."
+          },
+          "backfilled": {
+            "type": "boolean"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

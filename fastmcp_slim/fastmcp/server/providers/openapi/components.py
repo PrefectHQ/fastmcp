@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -9,7 +10,13 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 import httpx2
-from mcp_types import ToolAnnotations
+from mcp_types import (
+    AudioContent,
+    BlobResourceContents,
+    EmbeddedResource,
+    ImageContent,
+    ToolAnnotations,
+)
 from pydantic.networks import AnyUrl
 
 from fastmcp.exceptions import ValidationError
@@ -30,6 +37,10 @@ from fastmcp.utilities.openapi.director import (
     RequestDirector,
     _missing_path_arguments,
     _prepare_parameter_map,
+)
+from fastmcp.utilities.openapi.schemas import (
+    _is_json_media_type,
+    _json_body_accepts_extra_properties,
 )
 from fastmcp.utilities.tasks import TaskConfig
 
@@ -269,9 +280,12 @@ class OpenAPITool(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the HTTP request using RequestDirector."""
         _, parameter_map = _prepare_parameter_map(self._route)
-        # The director drops arguments outside its parameter map; strict
-        # servers reject them instead, using the same key set.
-        if _strict_input_validation():
+        # The director drops arguments outside its parameter map unless the
+        # JSON body accepts extra fields; strict servers reject them instead,
+        # using the same key set.
+        if _strict_input_validation() and not _json_body_accepts_extra_properties(
+            self._route
+        ):
             accepted = {*self.parameters.get("properties", {}), *parameter_map}
             if unknown := sorted(arguments.keys() - accepted):
                 raise ValidationError(
@@ -291,7 +305,13 @@ class OpenAPITool(Tool):
         # not HTTP failures, so we catch them separately.
         try:
             base_url = str(self._client.base_url) or "http://localhost"
-            directed_request = self._director.build(self._route, arguments, base_url)
+            directed_request = self._director.build(
+                self._route,
+                arguments,
+                base_url,
+                client_cookies=self._client.cookies,
+                client=self._client,
+            )
 
             # Rebuild through the configured client so its default headers are
             # merged with the directed headers taking priority.
@@ -307,6 +327,8 @@ class OpenAPITool(Tool):
             )
 
             _forward_client_headers(request, self._forward_client_headers)
+        except ValidationError:
+            raise
         except Exception as e:
             raise ValueError(
                 f"Error building request for {self._route.method.upper()} "
@@ -322,35 +344,145 @@ class OpenAPITool(Tool):
         response = await _send_request(self._client, request)
         _raise_for_status(response)
 
-        # Try to parse as JSON first
+        return self._build_result(response)
+
+    def _build_result(self, response: httpx2.Response) -> ToolResult:
+        """Convert a successful response into a tool result.
+
+        JSON bodies become structured content. Other bodies are returned as text
+        when they are text, and as base64 image, audio, or blob content otherwise.
+        """
+        wrap_result = bool(
+            self.output_schema and self.output_schema.get("x-fastmcp-wrap-result")
+        )
         try:
             result = response.json()
+        except ValueError:
+            # Not JSON: JSONDecodeError, or UnicodeDecodeError for binary bodies.
+            pass
+        else:
+            if not self._is_text_scalar(response, result):
+                structured_output, wrapped = self._structure_json(result)
+                return ToolResult(
+                    structured_content=structured_output,
+                    meta={"fastmcp": {"wrap_result": True}} if wrapped else None,
+                )
 
-            # Handle structured content based on output schema
-            wrap_result = False
-            if self.output_schema is not None:
-                if self.output_schema.get("x-fastmcp-wrap-result"):
-                    structured_output = {"result": result}
-                else:
-                    structured_output = result
-            elif not isinstance(result, dict):
+        media_type = _response_media_type(response)
+        text = _decode_text_body(response, media_type)
+        if text is not None:
+            return ToolResult(
+                content=text,
+                structured_content={"result": text} if wrap_result else None,
+            )
+
+        data = base64.b64encode(response.content).decode("ascii")
+        mime_type = media_type or "application/octet-stream"
+        return ToolResult(
+            content=[_binary_content(response, data, mime_type)],
+            structured_content={"result": data} if wrap_result else None,
+        )
+
+    def _is_text_scalar(self, response: httpx2.Response, result: Any) -> bool:
+        """Whether a body that parsed as JSON is really text that looks like it.
+
+        A text body such as `1.10`, `true` or `null` is also a JSON scalar, and
+        parsing it changes what the API sent. It stays text when the server
+        labels it as text and the operation declares no JSON document. Objects
+        and arrays are still parsed, so a JSON body served as `text/plain`
+        keeps its structured content.
+        """
+        if isinstance(result, dict | list) or self.output_schema is not None:
+            return False
+        media_type = _response_media_type(response)
+        return _is_text_media_type(media_type) and not _is_json_media_type(media_type)
+
+    def _structure_json(self, result: Any) -> tuple[dict[str, Any], bool]:
+        """Return structured content and whether the client must unwrap it."""
+        wrapped = False
+        # Handle structured content based on output schema
+        if self.output_schema is not None:
+            if self.output_schema.get("x-fastmcp-wrap-result"):
                 structured_output = {"result": result}
-                wrap_result = True
             else:
                 structured_output = result
+        elif not isinstance(result, dict):
+            structured_output = {"result": result}
+            wrapped = True
+        else:
+            structured_output = result
 
-            # Structured content must be a dict for the MCP protocol.
-            # Wrap non-dict values that slipped through (e.g. a backend
-            # returning an array when the schema declared an object).
-            if not isinstance(structured_output, dict):
-                structured_output = {"result": structured_output}
+        # Structured content must be a dict for the MCP protocol.
+        # Wrap non-dict values that slipped through (e.g. a backend
+        # returning an array when the schema declared an object).
+        if not isinstance(structured_output, dict):
+            structured_output = {"result": structured_output}
+        return structured_output, wrapped
 
-            return ToolResult(
-                structured_content=structured_output,
-                meta={"fastmcp": {"wrap_result": True}} if wrap_result else None,
-            )
-        except json.JSONDecodeError:
-            return ToolResult(content=response.text)
+
+# Media types that say nothing about the body; such bodies are checked for text.
+_UNTYPED_MEDIA_TYPES = frozenset({"", "application/octet-stream"})
+
+_TEXT_MEDIA_TYPES = frozenset(
+    {
+        "application/xml",
+        "application/yaml",
+        "application/x-yaml",
+        "application/javascript",
+        "application/x-ndjson",
+    }
+)
+
+
+def _response_media_type(response: httpx2.Response) -> str:
+    return response.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+def _is_text_media_type(media_type: str) -> bool:
+    """Whether a media type names text content."""
+    return (
+        media_type.startswith("text/")
+        or media_type in _TEXT_MEDIA_TYPES
+        or media_type.endswith(("+xml", "+yaml"))
+    )
+
+
+def _decode_text_body(response: httpx2.Response, media_type: str) -> str | None:
+    """Return the body as text when it is text, or None when it is binary."""
+    if not response.content:
+        # An empty body (e.g. 204 labelled application/json) has no bytes to keep.
+        return ""
+    if _is_text_media_type(media_type):
+        try:
+            return response.content.decode(response.encoding or "utf-8")
+        except (UnicodeDecodeError, LookupError):
+            return None
+    if media_type in _UNTYPED_MEDIA_TYPES:
+        # Files are often served untyped; strict UTF-8 without NUL bytes is text.
+        try:
+            text = response.content.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return None if "\x00" in text else text
+    return None
+
+
+def _binary_content(
+    response: httpx2.Response, data: str, mime_type: str
+) -> ImageContent | AudioContent | EmbeddedResource:
+    if mime_type.startswith("image/"):
+        return ImageContent(type="image", data=data, mime_type=mime_type)
+    if mime_type.startswith("audio/"):
+        return AudioContent(type="audio", data=data, mime_type=mime_type)
+    # Credentials and the query string are dropped: they should not be echoed.
+    url = response.request.url.copy_with(
+        username=None, password=None, query=None, fragment=None
+    )
+    uri = str(url)
+    return EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(uri=uri, mime_type=mime_type, blob=data),
+    )
 
 
 class OpenAPIResource(Resource):
@@ -390,7 +522,13 @@ class OpenAPIResource(Resource):
     async def read(self) -> ResourceResult:
         """Fetch the resource data by making an HTTP request."""
         base_url = str(self._client.base_url) or "http://localhost"
-        directed_request = self._director.build(self._route, self._arguments, base_url)
+        directed_request = self._director.build(
+            self._route,
+            self._arguments,
+            base_url,
+            client_cookies=self._client.cookies,
+            client=self._client,
+        )
         # Build through the configured client so its defaults are applied.
         request = self._client.build_request(
             method=directed_request.method,
@@ -414,11 +552,13 @@ class OpenAPIResource(Resource):
 
         # RFC 6839: a "+json" suffix marks a JSON media type
         if media_type == "application/json" or media_type.endswith("+json"):
-            result = response.json()
+            # FastAPI can send a JSON content type on an empty 204 response.
+            if response.status_code == 204 and not response.content:
+                text = ""
+            else:
+                text = json.dumps(response.json())
             return ResourceResult(
-                contents=[
-                    ResourceContent(content=json.dumps(result), mime_type=media_type)
-                ]
+                contents=[ResourceContent(content=text, mime_type=media_type)]
             )
         elif any(ct in content_type for ct in ["text/", "application/xml"]):
             return ResourceResult(

@@ -27,9 +27,7 @@ jobs:
       run:
         working-directory: source/.github/agentic
     env:
-      # prefect-technologies/marvin-bot
-      PREFECT_WORKSPACE_ID: cafa2ffa-f6cc-4ed6-ab76-eaa4ba1ad40e
-      PREFECT_WORKSPACE_HANDLE: prefect-technologies/marvin-bot
+      PREFECT_WORKSPACE_ID: b2ae5e38-e3b3-420c-a774-60b1b582b581
     steps:
       # The driver always comes from main's tip so older targets can be deployed
       # (rollback) even when they predate it.
@@ -45,7 +43,7 @@ jobs:
           persist-credentials: false
       - name: Require a commit on main
         run: git merge-base --is-ancestor HEAD origin/main
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
           enable-cache: true
@@ -57,11 +55,9 @@ jobs:
         run: |
           url=$(curl -fsS -H "Authorization: Bearer $PREFECT_API_KEY" \
             https://api.prefect.cloud/api/me/workspaces | jq -er \
-            --arg id "$PREFECT_WORKSPACE_ID" --arg handle "$PREFECT_WORKSPACE_HANDLE" '
+            --arg id "$PREFECT_WORKSPACE_ID" '
               [.[] | select(.workspace_id == $id)]
               | if length != 1 then error("Workspace not visible to PREFECT_API_KEY")
-                elif .[0].account_handle + "/" + .[0].workspace_handle != $handle
-                then error("Workspace handle mismatch")
                 else "https://api.prefect.cloud/api/accounts/\(.[0].account_id)/workspaces/\(.[0].workspace_id)" end')
           echo "PREFECT_API_URL=$url" >> "$GITHUB_ENV"
       - name: Deploy
