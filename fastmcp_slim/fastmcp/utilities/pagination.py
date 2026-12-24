@@ -75,6 +75,9 @@ def paginate_sequence(
     Raises:
         ValueError: If the cursor is invalid.
     """
+    if page_size <= 0:
+        raise ValueError(f"page_size must be a positive integer, got {page_size!r}")
+
     offset = 0
     if cursor:
         state = CursorState.decode(cursor)

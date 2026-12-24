@@ -121,6 +121,12 @@ class TestPaginateSequence:
         with pytest.raises(ValueError, match="Invalid cursor"):
             paginate_sequence([1, 2, 3], "invalid!", 10)
 
+    @pytest.mark.parametrize("page_size", [0, -1])
+    def test_non_positive_page_size_raises(self, page_size: int) -> None:
+        """Zero or negative page_size would loop or invert slices."""
+        with pytest.raises(ValueError, match="page_size"):
+            paginate_sequence([1, 2, 3], None, page_size)
+
 
 class TestMalformedCursorParams:
     """A tampered cursor is invalid parameters, not an internal error."""
