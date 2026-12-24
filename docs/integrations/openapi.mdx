@@ -555,6 +555,8 @@ Cookie: prefs=theme,dark
 
 ### Multipart Request Bodies
 
+For a multipart file field, pass the file's text as the tool argument. FastMCP recognizes `format: binary` on a string and the `contentMediaType: application/octet-stream` string schema FastAPI generates for `UploadFile`. FastMCP sends the text as a UTF-8 file part, using the property name as the filename and the property's `encoding.contentType` if set. The default content type is `application/octet-stream`.
+
 For `multipart/form-data`, non-empty string arrays use one form field per element. Calling a tool with `{"tags": ["a", "b"]}` sends two `tags` fields, so a backend reading repeated fields receives `["a", "b"]`.
 
 This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.

@@ -19,6 +19,7 @@ from fastmcp.utilities.logging import get_logger
 from .models import HTTPRoute, ParameterInfo
 from .schemas import (
     _combine_schemas_and_map_params,
+    _is_binary_string_schema,
     _json_body_accepts_extra_properties,
     _ref_is_mergeable_object,
 )
@@ -139,6 +140,16 @@ def _resolve_schema_ref(
             return {}, active_refs
         schema = target
     return (schema if isinstance(schema, dict) else {}), active_refs
+
+
+def _is_multipart_file_schema(schema: Any, definitions: dict[str, Any]) -> bool:
+    schema, _ = _resolve_schema_ref(schema, definitions)
+    return _is_binary_string_schema(schema) or (
+        # FastAPI uses this schema for UploadFile in OpenAPI 3.1.
+        schema.get("type") == "string"
+        and schema.get("contentMediaType") == "application/octet-stream"
+        and "contentEncoding" not in schema
+    )
 
 
 def _schema_type_includes(schema: dict[str, Any], type_name: str) -> bool:
@@ -606,11 +617,12 @@ class RequestDirector:
                 )
                 for k, v in body.items():
                     prop_schema = properties.get(k, additional_properties or {})
+                    part_encoding = encoding.get(k, {})
                     if (
                         isinstance(v, list)
                         and v
                         and all(isinstance(item, str) for item in v)
-                        and _uses_default_multipart_encoding(encoding.get(k, {}))
+                        and _uses_default_multipart_encoding(part_encoding)
                     ):
                         files.extend((k, (None, item)) for item in v)
                     elif isinstance(v, tuple):
@@ -620,8 +632,15 @@ class RequestDirector:
                         # httpx can transmit them as binary parts without
                         # stringifying to their Python repr.
                         files.append((k, (None, v)))
+                    elif isinstance(v, str) and _is_multipart_file_schema(
+                        prop_schema, definitions
+                    ):
+                        content_type = part_encoding.get("contentType")
+                        files.append(
+                            (k, (k, v, content_type or "application/octet-stream"))
+                        )
                     elif json_parts := _multipart_json_parts(
-                        v, prop_schema, encoding.get(k, {}), definitions
+                        v, prop_schema, part_encoding, definitions
                     ):
                         files.extend((k, part) for part in json_parts)
                     else:
