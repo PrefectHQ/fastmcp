@@ -184,7 +184,6 @@ def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
         ({"moved": True}, "changed since the evidence"),
         ({"held": True}, "someone else claimed it"),
         ({"canonical_closed": True}, "closed without landing"),
-        ({"reason": "not_planned"}, "maintainer's call"),
         ({"security": True}, "security"),
     ],
 )
@@ -219,6 +218,82 @@ def test_closes_are_held_unless_every_check_passes(change, held):
     )
     assert plans[0]["act"] is None
     assert held in plans[0]["held"]
+
+
+@pytest.mark.parametrize("reason", ["not_planned", "low_value"])
+@pytest.mark.parametrize(
+    "proposed, item, gathered, held",
+    [
+        ({}, {}, {}, None),
+        ({}, {}, {"comments": [{"association": "NONE"}]}, None),
+        ({}, {}, {"linked": [{"kind": "pr", "state": "closed"}]}, None),
+        ({"confidence": "medium"}, {}, {}, "high confidence"),
+        ({}, {"pull_request": {"merged_at": None}}, {}, "maintainer's call"),
+        ({}, {"assignees": [{"login": "someone"}]}, {}, "assigned"),
+        ({}, {"author_association": "MEMBER"}, {}, "a maintainer opened it"),
+        ({}, {}, {"comments": [{"association": "MEMBER"}]}, "has commented"),
+        ({}, {}, {"linked": [{"kind": "pr", "state": "open"}]}, "open pull request"),
+    ],
+)
+def test_judgment_closes_are_only_for_issues_nobody_took_up(
+    reason, proposed, item, gathered, held
+):
+    target = issue(10, **item)
+    evidence = context(target)
+    evidence["items"][0].update(gathered)
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/pulls/10": {"draft": False, "labels": [], "title": "x"},
+    }
+    proposal = disposition(
+        close_reason=reason,
+        canonical=None,
+        public_note="FastMCP already rejects this input.",
+        **proposed,
+    )
+    [plan] = plan_writes(
+        evidence,
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    if held is None:
+        assert plan["act"] == "close" and plan["held"] is None
+    else:
+        assert plan["act"] is None and held in plan["held"]
+
+
+def test_low_value_close_tells_github_it_is_not_planned():
+    target = issue(10)
+    state = {f"{ROOT}/issues/10": target}
+    sent = []
+
+    def request(path, body, method="POST"):
+        sent.append((path, body))
+        if method == "PATCH":
+            state[path] = {**target, **body}
+
+    proposal = disposition(
+        close_reason="low_value", canonical=None, public_note="Nothing to change here."
+    )
+    plans = plan_writes(
+        context(target),
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    records, _ = deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
+    assert records[0]["done"]
+    assert sent == [
+        (f"{ROOT}/issues/10/comments", {"body": "Nothing to change here."}),
+        (f"{ROOT}/issues/10", {"state": "closed", "state_reason": "not_planned"}),
+    ]
 
 
 def test_already_fixed_needs_a_merged_fix():
