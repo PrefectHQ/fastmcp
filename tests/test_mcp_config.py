@@ -410,7 +410,14 @@ def test_parse_single_stdio_config():
 
 def test_stdio_config_stringifies_scalar_env_values():
     """Node-based clients stringify env values, so JSON scalars must work too."""
-    env = {"PORT": 8080, "RATIO": 0.5, "DEBUG": True, "VERBOSE": False, "NAME": "x"}
+    env = {
+        "PORT": 8080,
+        "WHOLE": 8080.0,
+        "RATIO": 0.5,
+        "DEBUG": True,
+        "VERBOSE": False,
+        "NAME": "x",
+    }
     server = StdioMCPServer(command="echo", env=env)
 
     transport = server.to_transport()
@@ -418,6 +425,7 @@ def test_stdio_config_stringifies_scalar_env_values():
     assert isinstance(transport, StdioTransport)
     assert transport.env == {
         "PORT": "8080",
+        "WHOLE": "8080",
         "RATIO": "0.5",
         "DEBUG": "true",
         "VERBOSE": "false",
