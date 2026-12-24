@@ -308,8 +308,10 @@ def test_a_burst_is_held_on_github_not_dropped(monkeypatch):
     assert Intake(issues=[7004]).sender is None
 
 
-def intake_run(monkeypatch, *, version, pinned):
-    """Run intake as deployed from `version` with an automation pinned to `pinned`."""
+def intake_run(monkeypatch, *, version, pinned, config=None):
+    """Run intake as deployed from `version` with an automation pinned to `pinned`.
+
+    Returns what reached triage: (config, runtime), or None when intake skipped it."""
     run = SimpleNamespace(
         id=uuid4(),
         deployment_id=uuid4(),
@@ -328,19 +330,59 @@ def intake_run(monkeypatch, *, version, pinned):
     monkeypatch.setattr(triage, "ignore_denounced", lambda *_: [])
     monkeypatch.setattr(triage, "claim_work", lambda *_: nullcontext())
     monkeypatch.setattr(
-        triage, "triage", lambda config, runtime, *_: used.append(runtime) or {}
+        triage,
+        "triage",
+        lambda config, runtime, *_: used.append((config, runtime)) or {},
     )
     triage.triage_intake.fn(
-        triage.Intake(queue="events", issues=[7662]),
+        config or triage.Intake(queue="events", issues=[7662]),
         Runtime(plans={}, source_sha=pinned),
         uuid4(),
     )
-    return used[0].source_sha
+    return used[0] if used else None
 
 
 def test_an_event_during_a_deploy_runs_on_the_new_commit(monkeypatch):
     new, old = "b" * 40, "a" * 40
-    assert intake_run(monkeypatch, version=new, pinned=old) == new
+    _, runtime = intake_run(monkeypatch, version=new, pinned=old)
+    assert runtime.source_sha == new
+
+
+@pytest.mark.parametrize(
+    ("author", "triaged"),
+    [
+        ({"login": "contributor", "type": "User"}, True),
+        ({"login": "maintainer", "type": "User"}, False),
+        ({"login": "dependabot[bot]", "type": "Bot"}, False),
+        (None, True),  # GitHub couldn't say whose PR it is
+    ],
+)
+def test_a_maintainer_push_is_triaged_only_on_a_contributors_pr(
+    monkeypatch, author, triaged
+):
+    """The PR reviewer leaves a contributor's PR to intake (seen on #7745)."""
+
+    def read(path):
+        if path.endswith("/permission"):
+            role = "write" if "/maintainer/" in path else "read"
+            return {"permission": role, "role_name": role}
+        return author and {"user": author}
+
+    contributed, maintainer = triage.contributed, triage.maintainer
+    monkeypatch.setattr(triage, "contributed", lambda number: contributed(number, read))
+    monkeypatch.setattr(triage, "maintainer", lambda login: maintainer(login, read))
+    sha = "b" * 40
+    reached = intake_run(
+        monkeypatch,
+        version=sha,
+        pinned=sha,
+        config=triage.Intake(queue="events", pull_requests=[7745], sender="maintainer"),
+    )
+
+    assert (reached is not None) == triaged
+    if reached:
+        # The burst guard counts what a sender opened, so it doesn't apply here.
+        assert reached[0].sender is None
 
 
 def test_intake_refuses_a_deployment_without_a_commit(monkeypatch):
