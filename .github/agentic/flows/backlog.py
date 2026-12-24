@@ -16,18 +16,17 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from flows import settings
 from flows.github import (
     DUPLICATE_LABEL,
     GATE_LABEL,
-    BurstConfig,
     followed,
     hold_reason,
     labels_of,
     referenced_issues,
 )
 from flows.plans import Challenges, Disposition, Dispositions
+from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
 from flows.triage import DECISION_TYPE, live_refusal
 
 # Work through the open backlog a few items at a time, to an end state for each.
@@ -64,7 +63,7 @@ from flows.triage import DECISION_TYPE, live_refusal
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
 # default "dry_run"), at most `MAX_WRITES` a run, each re-checked against GitHub right
 # before it happens. Each write is also a `fastmcp-triage-decision` artifact, so the
-# daily audit follows it and counts a reopen as an overruled decision. The plan is
+# morning audit follows it and counts a reopen as an overruled decision. The plan is
 # built in `plans.py`; `python -m flows.backlog` gathers
 # evidence for chosen items locally without writing anything.
 
@@ -85,8 +84,8 @@ PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
 # Closes that rest on judgment instead of another item. Only issues nobody has
 # invested in yet are closed this way; see `judgment_refusal`.
 JUDGMENT_CLOSES = frozenset({"not_planned", "low_value"})
+# A duplicate is labeled, not closed here (`flag_duplicate`).
 STATE_REASON = {
-    "duplicate": "duplicate",
     "already_fixed": "completed",
     "superseded": "not_planned",
     "abandoned": "not_planned",
@@ -107,13 +106,6 @@ POLICY_CHARS = 16000
 
 Read = Callable[[str], object]
 Pages = Callable[[str], list[dict]]
-
-
-class BacklogConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    per_run: int = Field(default=4, ge=1, le=8)
-    # A recorded verdict is looked at again after this long, even if nothing changed.
-    revisit_days: int = Field(default=14, ge=1)
 
 
 def parse_time(value: str) -> datetime:
@@ -631,8 +623,8 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
     if entry["act"] == "flag_duplicate":
-        # The duplicate lifecycle owns the close: scripts/auto_close_duplicates.py
-        # closes after its cooldown unless a person comments or reacts 👎.
+        # scripts/close_unanswered_issues.py closes it after its cooldown unless a
+        # person comments or reacts 👎.
         request(
             f"{ROOT}/issues/{number}/comments",
             {"body": duplicate_notice(disposition)},
@@ -813,16 +805,6 @@ def deliver_plans(
 # --- code node entry points --------------------------------------------------------
 
 
-def _config() -> tuple[dict, BacklogConfig]:
-    from prefect.variables import Variable
-
-    from flows.github import CONFIG_VARIABLE
-
-    raw = Variable.get(CONFIG_VARIABLE, default={})
-    raw = raw if isinstance(raw, dict) else {}
-    return raw, BacklogConfig.model_validate(raw.get("backlog") or {})
-
-
 def latest_records() -> dict[int, dict]:
     """The latest disposition record per item."""
     from prefect.client.orchestration import get_client
@@ -851,11 +833,11 @@ def latest_records() -> dict[int, dict]:
             offset += 200
 
 
-def claimed(raw: dict) -> set[int]:
+def claimed(config: Settings) -> set[int]:
     """Items someone else holds a work claim on, when claims are on."""
     from flows.memory import work_claims
 
-    claims = work_claims(raw, "backlog")
+    claims = work_claims(config, "backlog")
     result = claims._try("active_work", {})
     rows = result.get("result") if isinstance(result, dict) else None
     held = set()
@@ -866,17 +848,16 @@ def claimed(raw: dict) -> set[int]:
     return held
 
 
-def memory_leads(raw: dict) -> Callable[[dict], list[dict]]:
+def memory_leads(config: Settings) -> Callable[[dict], list[dict]]:
     """Nearest past items from triage memory, or nothing when it's off or down."""
     from flows.memory import work_claims
 
-    settings = raw.get("memory")
-    if not isinstance(settings, dict) or settings.get("mode") != "on":
+    if config.memory.mode != "on":
         return lambda item: []
     # The memory search tools live on the same triage MCP server as claims, behind
     # the same key, so reuse its caller (which turns itself off on a failure).
     claims = work_claims(
-        {"work": {"mode": "on"}, "memory_server": raw.get("memory_server")},
+        config.model_copy(update={"work": WorkConfig(mode="on")}),
         "backlog-memory",
     )
 
@@ -906,20 +887,21 @@ def gather_context(numbers: list[int]) -> dict:
     from flows.github import GitHub
     from flows.runtime import secret_sync
 
-    raw, config = _config()
+    current = settings.load()
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
 
     def next_steps(number: int) -> str | None:
         found = artifacts(next_key(number), 1)
         return found[0].get("line") if found else None
 
-    settings = fix_batch.settings_in(raw)
-    reviewer = fix_batch.reviewer_in(raw)
+    parked = current.fix_batch
 
     def ready_fix(item: dict) -> bool:
         number = item["number"]
         return (
-            fix_batch.why_not(read.request, read.pages, number, settings, reviewer)
+            fix_batch.why_not(
+                read.request, read.pages, number, parked, current.reviewer
+            )
             is None
         )
 
@@ -928,11 +910,11 @@ def gather_context(numbers: list[int]) -> dict:
             read.request,
             read.pages,
             datetime.now(UTC),
-            config,
+            current.backlog,
             latest_records(),
-            claimed(raw) | set(settings.parked),
+            claimed(current) | set(parked.parked),
             next_steps,
-            memory_leads(raw),
+            memory_leads(current),
             numbers,
             ready_fix,
         )
@@ -944,13 +926,12 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import ArtifactCreate
 
-    from flows.github import LABEL_PERMISSIONS, GitHub, ReviewApp, review_client
-    from flows.github import mode as write_mode
+    from flows.github import LABEL_PERMISSIONS, GitHub, review_client
     from flows.runtime import secret_sync
     from flows.vouch import load_standing
 
-    raw, _ = _config()
-    current = write_mode(raw, "backlog")
+    config = settings.load()
+    current = config.github_writes.backlog
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
     lookup = load_standing()
@@ -958,16 +939,13 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
     def standing(login: str) -> str:
         return lookup(login)["standing"] if lookup else "unknown"
 
-    burst_raw = raw.get("burst") if isinstance(raw.get("burst"), dict) else {}
     plans = plan_writes(
         context,
         Dispositions.model_validate(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(
-            read.request, standing, BurstConfig.model_validate(burst_raw), now
-        ),
-        claimed(raw),
+        assign_checker(read.request, standing, config.burst, now),
+        claimed(config),
         now,
     )
     for entry in plans:
@@ -978,7 +956,9 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
         for entry in plans:
             entry["act"] = None
     if current == "on" and any(entry["act"] for entry in plans):
-        app = ReviewApp.model_validate((raw.get("pr_review") or {})["app"])
+        if config.pr_review is None:
+            raise ValueError("The backlog pass writes as the reviewer's GitHub App")
+        app = config.pr_review.app
         with review_client(
             app,
             secret_sync(app.private_key_block),

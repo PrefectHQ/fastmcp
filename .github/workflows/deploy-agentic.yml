@@ -1,7 +1,9 @@
 name: Deploy agentic triage
 
-# Registers the triage deployments in Prefect Cloud at a commit on main and
-# repins both triage automations to it. Dispatching an older commit rolls back.
+# Merging a triage change does not put it live; this does. It registers the triage
+# deployments in Prefect Cloud at a commit on main, publishes the agents' plans that
+# changed, and repins both triage automations to it. Dispatching an older commit rolls
+# back.
 
 on:
   workflow_dispatch:

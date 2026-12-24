@@ -8,7 +8,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from flows.plans import SOURCE_SHA, build_code_plans, pin
+from flows.plans import SOURCE_SHA, build_code_plans
 
 ROOT = Path(__file__).resolve().parents[1]
 # The steps that run contributor code, which get no credentials.
@@ -56,14 +56,6 @@ def test_code_node_entry_points_exist():
             module = node["script"].split('import_module("', 1)[1].split('")', 1)[0]
             function = call.split("(", 1)[0]
             assert callable(getattr(importlib.import_module(module), function))
-
-
-def test_pin_loads_the_deployed_commit():
-    sha = "a" * 40
-    for entry in build_code_plans(ROOT / "workflows").values():
-        pinned = json.dumps(pin(entry["plan"], sha))
-        assert SOURCE_SHA not in pinned
-        assert f'SOURCE_SHA = \\"{sha}\\"' in pinned
 
 
 def test_schedules_match_their_plan_inputs():

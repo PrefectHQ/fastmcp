@@ -36,7 +36,7 @@ deployments:
     parameters: {}
     schedules:
       # Hourly: send handed-off issues whose state changed back through intake.
-      # No model runs here; each intake it starts is one an issue event would start.
+      # No model runs here; it starts the intakes and PR reviews an event should have.
       - cron: "45 * * * *"
         timezone: UTC
     work_pool:

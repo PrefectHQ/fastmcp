@@ -1,13 +1,12 @@
 import json
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
 import flows.pr_review as pr_review
 from flows.github import MARKER
-from flows.plans import OUTPUTS, STANDALONE_ROLES, PrReview
+from flows.plans import OUTPUTS, PrReview
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -51,23 +50,6 @@ class Reviews:
     def pages(self, path: str) -> list[dict]:
         assert path.endswith("/pulls/7/reviews")
         return self.reviews
-
-
-def test_config_reads_plan_and_app():
-    config = pr_review.review_config(
-        {
-            "pr_review": {
-                "plan": {"flow_id": str(uuid4()), "version_id": str(uuid4())},
-                "app": {
-                    "app_id": 1,
-                    "slug": "fastmcp-triage-reviewer",
-                    "private_key_block": "key",
-                },
-            }
-        }
-    )
-    assert config is not None and config.app.slug == "fastmcp-triage-reviewer"
-    assert pr_review.review_config({}) is None
 
 
 @pytest.mark.parametrize(
@@ -175,19 +157,6 @@ def test_catch_up_reviews_contributor_prs_but_still_honors_holds():
     assert pr_review.skip_reason(bot, catch_up=True) == "bot author"
 
 
-def test_reviewed_at_reads_the_reviewers_latest_head():
-    bot = {"login": "fastmcp-triage-reviewer[bot]"}
-    github = Reviews(
-        [
-            {"id": 1, "user": bot, "commit_id": BASE},
-            {"id": 3, "user": bot, "commit_id": HEAD},
-            {"id": 4, "user": {"login": "someone"}, "commit_id": BASE},
-        ]
-    )
-    assert pr_review.reviewed_at(github, 7, bot["login"]) == HEAD
-    assert pr_review.reviewed_at(Reviews([]), 7, bot["login"]) is None
-
-
 def test_review_text_carries_marker_tier_and_change():
     body = pr_review.review_text(
         7,
@@ -229,9 +198,8 @@ def test_an_inconclusive_review_can_say_what_would_settle_it():
     assert "Rebase onto main." in body
 
 
-def test_role_is_standalone_and_its_plan_is_built():
+def test_the_committed_plan_runs_the_reviewer():
     assert OUTPUTS["pr_review"] is PrReview
-    assert "pr_review" in STANDALONE_ROLES
     plan = json.loads((WORKFLOWS / "fastmcp-stack-pr_review.plan.json").read_text())
     node = plan["nodes"]["pr_review"]
     assert node["model"]["id"] == "gpt-6.1-sol"
