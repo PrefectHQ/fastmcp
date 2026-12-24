@@ -29,6 +29,8 @@ paths = [
   '''(^|/)go/.+_test\.go$''',
   # The same fixtures in the Rust port's integration tests.
   '''(^|/)rust/crates/[^/]+/tests/''',
+  # The Zig port's recorded test tokens, signed with keys made for the tests.
+  '''(^|/)zig/src/testdata/''',
   # Zig's fetched dependencies and build cache.
   '''(^|/)zig-pkg/''',
   '''(^|/)\.zig-cache/''',
