@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from datetime import date
 from typing import Any
 
 import httpx2
@@ -12,7 +13,7 @@ import pytest
 from fastmcp_events.remote_log import RemoteEventLog
 from fastmcp_events.webhooks import signed_headers
 from mcp.shared.exceptions import MCPError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import AccessToken
@@ -101,6 +102,21 @@ def test_evaluate_uses_no_log_or_request_and_preserves_the_event() -> None:
     assert get_access_token() is None
 
 
+def test_evaluate_rebuilds_strict_dates_and_serialization_aliases() -> None:
+    events = EventsExtension()
+
+    @events.event("alert.fired")
+    class Scheduled(BaseModel, strict=True):
+        day: date = Field(alias="scheduledFor")
+
+        def for_subscription(self) -> Scheduled | None:
+            return self if self.day.weekday() < 5 else None
+
+    event = occurrence()
+    event.data = {"scheduledFor": "2026-12-23"}
+    assert events.evaluate(event) == event
+
+
 async def test_route_is_opt_in_and_is_not_inherited_by_mounts(
     server: FastMCP, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,8 +153,20 @@ async def test_unsigned_or_modified_requests_are_rejected(
         assert modified.status_code == 401
 
 
-async def test_batch_isolates_subscribers_and_errors(
+async def test_batch_rejects_ids_that_cannot_be_echoed(
     server: FastMCP, secret: str
+) -> None:
+    item = {
+        "event": occurrence().model_dump(by_alias=True),
+        "subscriptions": [{"id": "\ud800"}],
+    }
+    async with asgi_server(server) as app, app.http_client() as client:
+        response = await post(client, secret, item)
+    assert response.status_code == 400
+
+
+async def test_batch_isolates_subscribers_and_errors(
+    server: FastMCP, secret: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     event = occurrence().model_dump(by_alias=True)
     identity = {"client_id": "ci", "scopes": ["details"], "claims": {"name": "CI"}}
@@ -162,6 +190,8 @@ async def test_batch_isolates_subscribers_and_errors(
             {"event": {**event, "name": "unknown"}, "subscriptions": [{"id": "f"}]},
         )
     assert response.status_code == 200
+    assert "RuntimeError" in caplog.text
+    assert "private diagnostics" not in caplog.text
     assert response.json()["results"] == [
         {"id": "a", "status": "deliver", "data": {"topic": "ops", "fields": {}}},
         {"id": "b", "status": "skip"},
@@ -197,6 +227,55 @@ async def test_batch_isolates_subscribers_and_errors(
     ]
 
 
+@pytest.mark.parametrize("failure", ["bad_error_data", "bad_error_text", "overflow"])
+async def test_invalid_output_only_fails_its_subscription(
+    secret: str, failure: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    events = EventsExtension()
+
+    @events.event("reading")
+    class Reading(BaseModel):
+        value: float
+
+        def for_subscription(self, mode: str) -> Reading:
+            if mode == "bad_error_data":
+                raise MCPError(
+                    code=-32024,
+                    message="private diagnostics",
+                    data={"cause": ValueError()},
+                )
+            if mode == "bad_error_text":
+                raise MCPError(code=-32024, message="invalid UTF-8: \ud800")
+            if mode == "overflow":
+                return Reading(value=self.value * 1e308)
+            return self
+
+    server = FastMCP("readings")
+    server.add_extension(events)
+    event = occurrence()
+    event.name = "reading"
+    event.data = {"value": 2}
+    item = {
+        "event": event.model_dump(by_alias=True),
+        "subscriptions": [
+            {"id": "bad", "arguments": {"mode": failure}},
+            {"id": "good", "arguments": {"mode": "pass"}},
+        ],
+    }
+    async with asgi_server(server) as app, app.http_client() as client:
+        response = await post(client, secret, item)
+    assert response.status_code == 200
+    assert "private diagnostics" not in caplog.text
+    assert response.json()["results"] == [
+        {
+            "id": "bad",
+            "status": "error",
+            "error": {"code": -32603, "message": "Evaluation failed", "data": None},
+        },
+        {"id": "good", "status": "deliver", "data": {"value": 2.0}},
+    ]
+
+
 async def test_one_subscription_can_replay_several_events(
     server: FastMCP, secret: str
 ) -> None:
@@ -220,7 +299,7 @@ async def test_filter_errors_reach_the_worker_unchanged(secret: str) -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
-    class Retired(BaseModel):
+    class Retired(BaseModel, extra="allow"):
         def for_subscription(self) -> Retired | None:
             raise MCPError(code=-32026, message="No longer supported")
 
@@ -281,7 +360,7 @@ async def test_filters_leave_the_server_loop_free(secret: str) -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
-    class WaitingFilter(BaseModel):
+    class WaitingFilter(BaseModel, extra="allow"):
         def for_subscription(self) -> WaitingFilter | None:
             ready = threading.Event()
             loop.call_soon_threadsafe(ready.set)

@@ -64,8 +64,6 @@ A client that subscribes with `{"project": "api"}` receives only that project's 
 
 FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
 
-The event log stores an emitted event as JSON, and FastMCP rebuilds the model from that JSON to call `for_subscription`. If a model with this method can't load its own JSON back unchanged, for example because a custom serializer turns dollars into cents, `events.emit()` raises a `ValueError`. Store the value in the form you want to send instead.
-
 ## Where events come from
 
 Events happen in some upstream system, and how you get them into your server depends on what that upstream offers.
@@ -316,6 +314,8 @@ Push streams check the remote log at the poll interval. The HTTP API has no sour
 
 If a worker already has an occurrence and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the arguments, runs `for_subscription` on a fresh copy, and returns the occurrence that subscriber should receive, or `None` to skip it. An invalid argument or a failed hook raises an exception. Evaluation never reads the log, advances a cursor, or runs a reader.
 
+For a filtered event, send the complete serialized payload. If rebuilding the model would fill in missing fields from defaults or change the payload, evaluation raises an exception before calling the filter. For example, a filter can't rely on a `private` field excluded from the JSON. Keep fields the filter needs in the stored event and redact them in `for_subscription`. Events without a filter pass through unchanged.
+
 ```python
 from typing import Self
 
@@ -403,7 +403,9 @@ Only `deliver` supplies data. The worker retains the original event ID, timestam
 }
 ```
 
-An error affects only its own subscription. It is the same MCP error a poll with those arguments would return, such as `NotFound` (`-32023`), `Forbidden` (`-32024`) or `Unsupported` (`-32026`). A filter that fails with any other exception returns an internal error (`-32603`), and the server logs the traceback. A malformed batch returns HTTP 400, and a missing, invalid or stale signature returns 401. A request over 1 MiB or 100 event/subscription pairs returns 413. The response repeats the payload for every match, so size batches for what your transport can return.
+An error affects only its own subscription. FastMCP passes through MCP errors such as `NotFound` (`-32023`), `Forbidden` (`-32024`) and `Unsupported` (`-32026`). Other exceptions and results that can't be encoded as JSON return an internal error (`-32603`). For those failures the evaluator logs only the event name and exception type.
+
+A malformed batch returns HTTP 400, and a missing, invalid or stale signature returns 401. A request over 1 MiB or 100 event/subscription pairs returns 413. The response repeats the payload for every match, so size batches for what your transport can return.
 
 ## Rejecting and ending subscriptions
 

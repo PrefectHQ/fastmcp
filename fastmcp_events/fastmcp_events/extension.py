@@ -402,19 +402,15 @@ class EventsExtension(ServerExtension):
         subscriber when omitted. The caller owns authorization and delivery:
         no reader runs, even for an event type that has one.
 
-        Returns `None` when the filter skips the event. Invalid arguments and
-        filter failures raise.
+        Returns `None` when the filter skips the event. Invalid arguments,
+        lossy reconstruction of a filtered payload, and filter failures raise.
         """
         from fastmcp_events._subscriber import as_subscriber
 
         registration = self._registration(event.name)
         with as_subscriber(identity):
-            view = registration.deliver(
-                Event(data=event.data),
-                registration.arguments(arguments or {}),
-                from_reader=False,
-            )
-        return None if view is None else event.model_copy(update={"data": view.data})
+            data = registration.evaluate(event.data, arguments or {})
+        return None if data is None else event.model_copy(update={"data": data})
 
     def _http_routes(self) -> Sequence[BaseRoute]:
         secret = _EventsSettings().evaluator_secret

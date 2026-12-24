@@ -1,6 +1,7 @@
 from typing import Any
 
 import pytest
+from fastmcp_events.log import InMemoryEventLog
 from mcp.shared.exceptions import MCPError
 from pydantic import (
     BaseModel,
@@ -13,6 +14,7 @@ from pydantic import (
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
+    EventOccurrence,
     EventPoll,
     EventsClientExtension,
     EventsExtension,
@@ -80,6 +82,21 @@ class FilteredAlias(BaseModel):
 
     def for_subscription(self) -> "FilteredAlias":
         return self
+
+
+class Note(BaseModel):
+    body: str
+    private: bool = Field(default=False, exclude=True)
+
+    def for_subscription(self) -> "Note | None":
+        return None if self.private else self
+
+
+class Notes(BaseModel):
+    notes: list[Note]
+
+    def for_subscription(self) -> "Notes | None":
+        return None if any(note.private for note in self.notes) else self
 
 
 class Reversible(BaseModel):
@@ -160,22 +177,36 @@ async def test_emit_preserves_object_roots_and_serializers(
 
 @pytest.mark.parametrize(
     "payload",
-    [FilteredPrice(amount=5), FilteredLabel(amount=5), FilteredAlias(count=1)],
+    [
+        FilteredPrice(amount=5),
+        FilteredLabel(amount=5),
+        FilteredAlias(count=1),
+        Note(body="hidden", private=True),
+        Notes(notes=[Note(body="hidden", private=True)]),
+    ],
 )
-async def test_emit_rejects_filtered_events_that_do_not_survive_json(
-    payload: BaseModel,
-):
+def test_evaluate_rejects_lossy_reconstruction(payload: BaseModel):
     events = EventsExtension()
     events.event("payload.ready")(type(payload))
-    server = FastMCP("Events")
-    server.add_extension(events)
-    async with Client(server, extensions=[EventsClientExtension()]) as client:
-        start = await poll_events_mcp(client, "payload.ready")
-        with pytest.raises(ValueError, match="payload.ready.*for_subscription"):
-            await events.emit(payload)
-        unchanged = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
+    occurrence = EventOccurrence(
+        name="payload.ready",
+        eventId="already-stored",
+        timestamp="2026-12-23T12:00:00Z",
+        data=payload.model_dump(mode="json", by_alias=True),
+    )
+    with pytest.raises(ValueError):
+        events.evaluate(occurrence)
 
-    assert unchanged.events == []
+
+async def test_evaluator_does_not_change_what_emit_stores():
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
+    events.event("payload.ready")(FilteredPrice)
+    start = await log.head("payload.ready")
+    await events.emit(FilteredPrice(amount=5))
+    page = await log.read("payload.ready", start, count=1)
+    [(_, event)] = page.entries
+    assert event.data == {"amount": 500}
 
 
 async def test_filtered_events_keep_sets_computed_and_excluded_fields():
