@@ -1,0 +1,106 @@
+name: SDK conformance
+on:
+  # Runs whenever an implementation or a case changes, on a pull request to stop
+  # new failures and on main to publish the table. The daily run catches
+  # anything else.
+  push:
+    branches: [main]
+    paths:
+      - "fastmcp_slim/fastmcp/**"
+      - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
+      - "ts/src/**"
+      - "conformance/**"
+      - ".github/workflows/conformance.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "package-lock.json"
+  schedule:
+    - cron: "41 12 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "fastmcp_slim/fastmcp/**"
+      - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
+      - "ts/src/**"
+      - "conformance/**"
+      - ".github/workflows/conformance.yml"
+      - "status-site/conformance.js"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "package-lock.json"
+permissions: {}
+# A newer push supersedes an older run; publishing still queues.
+concurrency:
+  group: conformance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  # Runs every implementation's agent with a read-only token.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --quiet &
+          npm ci --ignore-scripts --no-audit --no-fund
+          wait $!
+      - name: Check every implementation
+        # Fails on a failure that isn't in known.toml, and on one that is but
+        # passes now.
+        run: uv run --frozen python conformance/driver.py --verbose --out "$RUNNER_TEMP/conformance"
+      - name: Show the servers' logs
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP"/conformance/logs/*.log
+      # The table is published even when a check fails, to show what broke.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: conformance
+          path: ${{ runner.temp }}/conformance/conformance.json
+          retention-days: 3
+  # Holds the only write token and runs no repository code.
+  publish:
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: maintenance-status-publish
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: conformance
+          path: snapshot
+      - name: Commit to the status branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          git init -q site
+          cd site
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
+          git fetch -q --depth 1 origin status
+          git checkout -q -b status FETCH_HEAD
+          cp ../snapshot/conformance.json .
+          git add conformance.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "conformance: $(jq -r .generated_at conformance.json)"
+          git push -q origin status

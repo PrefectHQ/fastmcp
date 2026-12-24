@@ -54,13 +54,6 @@ AUTOMATIONS = [
         "workflows": ["approve-contributor-ci.yml"],
     },
     {
-        "id": "label-triage",
-        "name": "labeling",
-        "what": "labels each new issue and PR, and flags submissions that don't follow CONTRIBUTING.md",
-        "cadence": "on each new issue or PR",
-        "workflows": ["marvin-label-triage.yml"],
-    },
-    {
         "id": "pr-type-label",
         "name": "PR type labels",
         "what": "gives each PR a bug/enhancement/documentation label for release notes: linked issue, template box, docs-only, title prefix, then one model call",
@@ -75,13 +68,6 @@ AUTOMATIONS = [
         "workflows": ["label-issue-type.yml"],
     },
     {
-        "id": "dedupe",
-        "name": "duplicate detection",
-        "what": "points out when a new issue duplicates an existing one",
-        "cadence": "on each new issue",
-        "workflows": ["marvin-dedupe-issues.yml"],
-    },
-    {
         "id": "auto-close",
         "name": "auto-close",
         "what": "closes issues marked as duplicates, and issues still missing a reproducible example after 7 days of author inactivity",
@@ -89,22 +75,11 @@ AUTOMATIONS = [
         "workflows": ["auto-close-duplicates.yml", "auto-close-needs-mre.yml"],
     },
     {
-        "id": "ci-failure-analysis",
-        "name": "CI failure analysis",
-        "what": "explains failed test and static-analysis runs on pull requests",
-        "cadence": "after each failed PR run",
-        "workflows": ["marvin-test-failure.yml"],
-    },
-    {
         "id": "maintainer-commands",
         "name": "maintainer commands",
-        "what": "`/marvin` on an issue or PR asks the bot to act; `/tidy` hides resolved review threads",
+        "what": "`/tidy` on a PR hides resolved review threads",
         "cadence": "on a maintainer's comment",
-        "workflows": [
-            "marvin-comment-on-issue.yml",
-            "marvin-comment-on-pr.yml",
-            "minimize-resolved-reviews.yml",
-        ],
+        "workflows": ["minimize-resolved-reviews.yml"],
     },
     {
         "id": "upgrade-checks",
@@ -150,8 +125,7 @@ def gh_json(*args: str):
 
 
 MAIN_WORKFLOWS = (
-    "Tests",
-    "Run static analysis",
+    "CI",
     "CodeQL",
     "Downstream smoke",
     "Schema Crash Test",

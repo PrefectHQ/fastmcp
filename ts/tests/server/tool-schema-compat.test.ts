@@ -18,6 +18,7 @@ import * as v from 'valibot'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { FastMCP } from 'fastmcp-ts/server'
 import { createTestClient } from '../helpers/createTestClient'
+import { connectEra, describeEachEra } from '../helpers/eras'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function withTool(
@@ -28,6 +29,12 @@ async function withTool(
   mcp.tool({ name: 'x', description: 'test tool', input: schema }, handler)
   const { client, close } = await createTestClient(mcp)
   return { client, close }
+}
+
+async function expectInvalid(call: Promise<unknown>, message: RegExp | string) {
+  const result = (await call) as { isError?: boolean; content: { text: string }[] }
+  expect(result.isError).toBe(true)
+  expect(result.content[0].text).toMatch(message)
 }
 
 // ---------------------------------------------------------------------------
@@ -47,6 +54,42 @@ describe('Zod v4', () => {
         b: { type: 'string' },
       })
       expect(inputSchema.required).toContain('a')
+    } finally {
+      await close()
+    }
+  })
+
+  it('advertises the input side of the schema: defaults are optional, transforms keep their input type', async () => {
+    const schema = z.object({
+      city: z.string(),
+      units: z.enum(['c', 'f']).default('c'),
+      tags: z.string().transform((s) => s.split(',')),
+    })
+    const { client, close } = await withTool(schema, () => 'ok')
+    try {
+      const { tools } = await client.listTools()
+      const inputSchema = tools[0].inputSchema as Record<string, unknown>
+      expect(inputSchema.required).toEqual(['city', 'tags'])
+      expect(inputSchema.properties).toMatchObject({
+        units: { type: 'string', default: 'c' },
+        tags: { type: 'string' },
+      })
+      // The validator accepts a call that omits the defaulted field.
+      const result = await client.callTool({ name: 'x', arguments: { city: 'Paris', tags: 'a,b' } })
+      expect(result.isError).toBeFalsy()
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps an object root when the input side of the schema has none', async () => {
+    const schema = z.unknown().pipe(z.object({ n: z.number() }))
+    const { client, close } = await withTool(schema, () => 'ok')
+    try {
+      const { tools } = await client.listTools()
+      const inputSchema = tools[0].inputSchema as Record<string, unknown>
+      expect(inputSchema.type).toBe('object')
+      expect(inputSchema.properties).toMatchObject({ n: { type: 'number' } })
     } finally {
       await close()
     }
@@ -74,10 +117,32 @@ describe('Zod v4', () => {
     const spy = vi.fn()
     const { client, close } = await withTool(schema, spy)
     try {
-      await expect(client.callTool({ name: 'x', arguments: { age: -1 } })).rejects.toThrow()
+      await expectInvalid(client.callTool({ name: 'x', arguments: { age: -1 } }), /^Validation failed: age: /)
       expect(spy).not.toHaveBeenCalled()
     } finally {
       await close()
+    }
+  })
+})
+
+describeEachEra('Zod v4 input schemas without an object root', (combo) => {
+  it.each([
+    ['the output side cannot be converted', z.unknown().pipe(z.object({ csv: z.string().transform((s) => s.split(',')) }))],
+    ['neither side is an object', z.union([z.object({ a: z.string() }), z.object({ b: z.string() })])],
+  ])('falls back to { type: object } and keeps the tools/list page valid when %s', async (_name, schema) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const mcp = new FastMCP({ name: 'test' })
+    mcp.tool({ name: 'rootless', description: 'test tool', input: schema }, () => 'ok')
+    mcp.tool({ name: 'other', description: 'test tool', input: z.object({ n: z.number() }) }, () => 'ok')
+    const { client, close } = await connectEra(mcp, combo)
+    try {
+      const { tools } = await client.listTools()
+      expect(tools.map((t) => t.name)).toEqual(['rootless', 'other'])
+      expect(tools[0].inputSchema).toEqual({ type: 'object' })
+      expect(tools[1].inputSchema.properties).toMatchObject({ n: { type: 'number' } })
+    } finally {
+      await close()
+      warn.mockRestore()
     }
   })
 })
@@ -123,7 +188,7 @@ describe('ArkType', () => {
     const spy = vi.fn()
     const { client, close } = await withTool(schema, spy)
     try {
-      await expect(client.callTool({ name: 'x', arguments: { value: 'not-a-number' } })).rejects.toThrow()
+      await expectInvalid(client.callTool({ name: 'x', arguments: { value: 'not-a-number' } }), /^Validation failed: value: must be /)
       expect(spy).not.toHaveBeenCalled()
     } finally {
       await close()
@@ -163,7 +228,7 @@ describe('Valibot', () => {
       const spy = vi.fn()
       const { client, close } = await withTool(schema, spy)
       try {
-        await expect(client.callTool({ name: 'x', arguments: { age: 'oops' } })).rejects.toThrow()
+        await expectInvalid(client.callTool({ name: 'x', arguments: { age: 'oops' } }), /^Validation failed: age: /)
         expect(spy).not.toHaveBeenCalled()
       } finally {
         await close()
@@ -299,8 +364,8 @@ describe('duck-typed .toJsonSchema() (Strategy 1 generic)', () => {
       await client.callTool({ name: 'x', arguments: { label: 'hello' } })
       expect(spy).toHaveBeenCalledOnce()
 
-      // Invalid call — produces a protocol-level InvalidParams error, not isError:true
-      await expect(client.callTool({ name: 'x', arguments: { label: 123 } })).rejects.toThrow()
+      // Invalid call — an isError result, and the handler doesn't run
+      await expectInvalid(client.callTool({ name: 'x', arguments: { label: 123 } }), 'Validation failed: label must be a string')
       expect(spy).toHaveBeenCalledOnce() // not called again
     } finally {
       await close()

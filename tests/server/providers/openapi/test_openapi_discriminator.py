@@ -213,10 +213,16 @@ class TestDiscriminatorRequestBodies:
         ],
     )
     async def test_unresolvable_mapping_is_ignored(self, mapping: dict[str, str]):
-        """An unusable mapping leaves the parent schema as it was."""
+        """An unusable mapping entry is skipped, not advertised as a tag.
+
+        Cat and Dog compose Pet, so they are still reachable by their implicit
+        schema-name values.
+        """
         schema = await tool_schema(discriminator_spec(mapping=mapping))
 
-        assert set(schema["properties"]) == {"petType"}
+        description = schema["properties"]["petType"]["description"]
+        assert "'cat'" not in description
+        assert "Accepted values: 'Cat', 'Dog'." in description
 
     async def test_bare_schema_name_mapping_resolves(self):
         """Mapping values may be schema names, not just references."""
@@ -395,3 +401,165 @@ class TestNestedDiscriminatorRequestBodies:
         }
         assert defs["Cat"]["allOf"][0] == {"$ref": "#/$defs/PetBase"}
         assert set(defs["PetBase"]["properties"]) == {"petType", "parent"}
+
+
+def tagged_union_spec() -> dict[str, Any]:
+    """A tagged union of references, as FastAPI generates it.
+
+    ``Card`` lists its tag in ``required``. ``Bank`` gives the tag a default, so
+    only the discriminator makes it mandatory.
+    """
+    method = {
+        "oneOf": [
+            {"$ref": "#/components/schemas/Card"},
+            {"$ref": "#/components/schemas/Bank"},
+        ],
+        "discriminator": {
+            "propertyName": "kind",
+            "mapping": {
+                "card": "#/components/schemas/Card",
+                "bank": "#/components/schemas/Bank",
+            },
+        },
+    }
+    spec = discriminator_spec(body_ref="Order")
+    spec["components"]["schemas"] = {
+        "Order": {
+            "type": "object",
+            "properties": {
+                "method": method,
+                "backups": {"type": "array", "items": method},
+            },
+            "required": ["method"],
+        },
+        "Card": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "const": "card"},
+                "number": {"type": "string"},
+                "cvc": {"type": "string"},
+            },
+            "required": ["kind", "number", "cvc"],
+        },
+        "Bank": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "const": "bank", "default": "bank"},
+                "iban": {"type": "string"},
+            },
+            "required": ["iban"],
+        },
+    }
+    return spec
+
+
+class TestTaggedUnionRequestBodies:
+    """A union of references keeps every variant's own constraints."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param(("method",), id="property"),
+            pytest.param(("backups", "items"), id="array_items"),
+        ],
+    )
+    async def test_variants_keep_their_required_fields(self, path: tuple[str, ...]):
+        """The reported failure: each variant advertised only its tag as required."""
+        schema = await tool_schema(tagged_union_spec())
+
+        union = schema["properties"][path[0]]
+        for key in path[1:]:
+            union = union[key]
+        card, bank = union["anyOf"]
+        assert card["required"] == ["kind", "number", "cvc"]
+        assert bank["required"] == ["iban", "kind"]
+
+
+def implicit_mapping_spec(body_ref: str = "Pet") -> dict[str, Any]:
+    """The spec's Pet example: no `mapping`, so schema names are the values."""
+    spec = discriminator_spec(body_ref=body_ref)
+    del spec["components"]["schemas"]["Pet"]["discriminator"]["mapping"]
+    return spec
+
+
+class TestImplicitDiscriminatorMapping:
+    """Without `mapping`, subtypes composing the parent are named by schema."""
+
+    async def test_subtype_fields_are_advertised(self):
+        schema = await tool_schema(implicit_mapping_spec())
+
+        assert set(schema["properties"]) == {"petType", "meowVolume", "packSize"}
+        assert schema["required"] == ["petType"]
+        description = schema["properties"]["petType"]["description"]
+        assert "'Cat' uses meowVolume" in description
+        assert "'Dog' uses packSize" in description
+
+    async def test_selected_variant_field_reaches_the_request_body(self):
+        received: dict[str, object] = {}
+
+        def handler(request):
+            received["body"] = json.loads(request.content)
+            return httpx2.Response(200, json={"ok": True})
+
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(handler),
+            base_url="https://api.example.com",
+        ) as client:
+            server = create_openapi_server(implicit_mapping_spec(), client)
+            async with Client(server) as mcp_client:
+                await mcp_client.call_tool(
+                    "create_pet", {"petType": "Dog", "packSize": 3}
+                )
+
+        assert received["body"] == {"petType": "Dog", "packSize": 3}
+
+    async def test_nested_parent_is_flattened(self):
+        spec = nested_discriminator_spec()
+        del spec["components"]["schemas"]["Pet"]["discriminator"]["mapping"]
+
+        schema = await tool_schema(spec)
+
+        pet = schema["properties"]["pet"]
+        assert set(pet["properties"]) == {"petType", "meowVolume", "packSize"}
+
+    async def test_partial_mapping_keeps_explicit_entries(self):
+        """Explicit entries win; unmapped subtypes fall back to their names."""
+        schema = await tool_schema(
+            discriminator_spec(mapping={"cat": "#/components/schemas/Cat"})
+        )
+
+        description = schema["properties"]["petType"]["description"]
+        assert "'cat' uses meowVolume" in description
+        assert "'Dog' uses packSize" in description
+        assert "'Cat'" not in description
+
+    async def test_subtype_body_is_unaffected(self):
+        schema = await tool_schema(implicit_mapping_spec(body_ref="Cat"))
+
+        assert set(schema["properties"]) == {"petType", "meowVolume"}
+
+    async def test_subschema_ref_keeps_its_own_discriminator(self):
+        """A ref into a component keeps the subschema's discriminator."""
+        spec = implicit_mapping_spec(body_ref="Pet/properties/payload")
+        schemas = spec["components"]["schemas"]
+        schemas["Pet"]["properties"]["payload"] = {
+            "type": "object",
+            "properties": {"kind": {"type": "string"}},
+            "required": ["kind"],
+            "discriminator": {
+                "propertyName": "kind",
+                "mapping": {"box": "#/components/schemas/Box"},
+            },
+        }
+        schemas["Box"] = {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string"},
+                "width": {"type": "integer"},
+            },
+        }
+
+        schema = await tool_schema(spec)
+
+        assert set(schema["properties"]) == {"kind", "width"}
+        assert "'box' uses width" in schema["properties"]["kind"]["description"]

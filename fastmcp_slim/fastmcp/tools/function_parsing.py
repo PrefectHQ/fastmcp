@@ -25,6 +25,7 @@ from fastmcp.utilities.types import (
     Audio,
     File,
     Image,
+    ParameterJsonSchema,
     get_cached_typeadapter,
     is_class_member_of_type,
     replace_type,
@@ -315,7 +316,9 @@ class ParsedFunction:
         wrapper_fn = without_injected_parameters(fn)
 
         input_type_adapter = get_cached_typeadapter(wrapper_fn)
-        raw_input_schema = input_type_adapter.json_schema()
+        raw_input_schema = input_type_adapter.json_schema(
+            schema_generator=ParameterJsonSchema
+        )
 
         input_schema = compress_schema(raw_input_schema, prune_titles=True)
 

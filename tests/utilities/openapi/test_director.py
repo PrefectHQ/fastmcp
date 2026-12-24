@@ -1188,11 +1188,9 @@ class TestPathTraversalPrevention:
         with pytest.raises(ValueError, match="dot segments"):
             director.build(path_route, {"id": malicious_id}, "https://api.example.com")
 
-    def test_slash_in_param_is_encoded(self, director, path_route):
-        request = director.build(path_route, {"id": "a/b"}, "https://api.example.com")
-        url = str(request.url)
-        assert "/a/b/" not in url
-        assert "a%2Fb" in url
+    def test_slash_in_param_is_rejected(self, director, path_route):
+        with pytest.raises(ValueError, match="cannot contain slashes"):
+            director.build(path_route, {"id": "a/b"}, "https://api.example.com")
 
     def test_dot_dot_slash_is_encoded(self, director, path_route):
         with pytest.raises(ValueError, match="dot segments"):

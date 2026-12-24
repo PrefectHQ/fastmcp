@@ -124,7 +124,8 @@ def install_claude_code(
     # Build the full command
     full_command = env_config.build_command(["fastmcp", "run", server_spec])
 
-    validate_server_name(name)
+    # Claude Code rejects spaces and dots in server names
+    name = validate_server_name(name).replace(" ", "-").replace(".", "-")
 
     # Build claude mcp add command
     cmd_parts = [claude_cmd, "mcp", "add", name]
@@ -141,6 +142,7 @@ def install_claude_code(
     try:
         # Run the claude mcp add command
         run_cli_command(cmd_parts)
+        print(f"[green]Successfully installed '{name}' in Claude Code[/green]")
         return True
     except subprocess.CalledProcessError as e:
         print(
@@ -236,7 +238,5 @@ async def claude_code_command(
         project=project,
     )
 
-    if success:
-        print(f"[green]Successfully installed '{name}' in Claude Code[/green]")
-    else:
+    if not success:
         sys.exit(1)

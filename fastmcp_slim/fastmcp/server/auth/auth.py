@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -48,14 +49,21 @@ from mcp.server.auth.settings import (
     ClientRegistrationOptions,
     RevocationOptions,
 )
+from mcp.server.transport_security import (
+    DEFAULT_MAX_REQUEST_BODY_SIZE,
+    RequestBodyLimitMiddleware,
+)
 from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthClientInformationFull
+from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from pydantic import AnyHttpUrl, Field
 from starlette.datastructures import FormData
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import Route, request_response
+from starlette.types import ASGIApp
 
 from fastmcp.utilities.logging import get_logger
 
@@ -63,6 +71,37 @@ if TYPE_CHECKING:
     from fastmcp.server.auth.cimd import CIMDClientManager
 
 logger = get_logger(__name__)
+
+
+def body_limited_endpoint(
+    handler: Callable[[Request], Response | Awaitable[Response]],
+) -> ASGIApp:
+    """Wrap an OAuth endpoint with the SDK's request body size limit.
+
+    `create_auth_routes` applies this limit to every endpoint that reads a
+    request body. Routes FastMCP builds in place of (or alongside) the SDK's
+    must apply it too, or a client can send an unbounded body.
+    """
+    return RequestBodyLimitMiddleware(
+        request_response(handler), DEFAULT_MAX_REQUEST_BODY_SIZE
+    )
+
+
+def body_limited_cors_endpoint(
+    handler: Callable[[Request], Response | Awaitable[Response]],
+    allow_methods: list[str],
+) -> ASGIApp:
+    """Like the SDK's `cors_middleware`, with its request body size limit.
+
+    CORS stays outermost, as in `create_auth_routes`, so a 413 still carries
+    CORS headers.
+    """
+    return CORSMiddleware(
+        app=body_limited_endpoint(handler),
+        allow_origins="*",
+        allow_methods=allow_methods,
+        allow_headers=[MCP_PROTOCOL_VERSION_HEADER],
+    )
 
 
 class AccessToken(_SDKAccessToken):
@@ -73,6 +112,24 @@ class AccessToken(_SDKAccessToken):
     """Client ID before MultiAuth qualified it with its configured source."""
 
 
+def _assertion_typ(form_data: FormData) -> str | None:
+    """Read the unverified JOSE `typ` of a jwt-bearer `assertion`, for routing only."""
+    from fastmcp.utilities.auth import decode_jwt_header
+
+    assertion = form_data.get("assertion")
+    if not isinstance(assertion, str) or not assertion:
+        return None
+    try:
+        header = decode_jwt_header(assertion)
+    except (ValueError, KeyError, IndexError):
+        return None
+    if not isinstance(header, dict):
+        return None
+    typ = header.get("typ")
+    return typ if isinstance(typ, str) else None
+
+
+@dataclass
 class TokenHandler(_SDKTokenHandler):
     """TokenHandler that returns MCP-compliant error responses.
 
@@ -89,6 +146,8 @@ class TokenHandler(_SDKTokenHandler):
     This handler transforms responses to be compliant with both OAuth 2.1 and MCP specs.
     """
 
+    workload_grant_enabled: bool = False
+
     async def handle(self, request: Any):
         """Wrap SDK handle() and transform auth error responses.
 
@@ -100,11 +159,14 @@ class TokenHandler(_SDKTokenHandler):
         trusted issuer — is the authoritative grant, not a per-client secret.
         So when identity assertion is enabled we authenticate the client and
         dispatch the grant ourselves, without the SDK's confidential precondition.
+
+        A workload authorization grant arrives on the same grant type, without
+        client authentication; the assertion's `typ` header tells the two apart.
         """
-        if self.identity_assertion_enabled:
-            id_jag_response = await self._maybe_handle_id_jag(request)
-            if id_jag_response is not None:
-                return id_jag_response
+        if self.identity_assertion_enabled or self.workload_grant_enabled:
+            jwt_bearer_response = await self._maybe_handle_jwt_bearer(request)
+            if jwt_bearer_response is not None:
+                return jwt_bearer_response
 
         response = await super().handle(request)
 
@@ -149,15 +211,64 @@ class TokenHandler(_SDKTokenHandler):
 
         return response
 
-    async def _maybe_handle_id_jag(self, request: Request):
-        """Dispatch the SEP-990 jwt-bearer grant, or None to fall through.
+    async def _maybe_handle_jwt_bearer(self, request: Request):
+        """Dispatch the jwt-bearer grant, or None to fall through.
 
-        Returns a response for the jwt-bearer grant (ID-JAG), or None when the
-        request is not a jwt-bearer grant so the SDK handler runs normally.
+        Returns a response for the jwt-bearer grant (ID-JAG or workload
+        authorization grant), or None when the request is not a jwt-bearer
+        grant so the SDK handler runs normally.
         """
         form_data = await request.form()
         if form_data.get("grant_type") != JWT_BEARER_GRANT_TYPE:
             return None
+
+        from fastmcp.experimental.auth.workload_grant import WAG_TYP
+
+        if self.workload_grant_enabled and _assertion_typ(form_data) == WAG_TYP:
+            return await self._handle_workload_grant(form_data)
+        if not self.identity_assertion_enabled:
+            return self._token_error(
+                "invalid_grant", "Invalid workload authorization grant"
+            )
+        return await self._handle_id_jag(request, form_data)
+
+    def _token_error(self, error: str, description: str) -> Response:
+        # Per MCP spec, invalid/expired grants MUST return 401.
+        status_code = 401 if error == "invalid_grant" else 400
+        return PydanticJSONResponse(
+            content=TokenErrorResponse(
+                error=error,  # ty: ignore[invalid-argument-type]
+                error_description=description,
+            ),
+            status_code=status_code,
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
+
+    async def _handle_workload_grant(self, form_data: FormData) -> Response:
+        """Exchange a workload authorization grant. No client authentication."""
+        assertion = form_data.get("assertion")
+        if not isinstance(assertion, str) or not assertion:
+            return self._token_error("invalid_request", "Missing assertion")
+        exchange = getattr(self.provider, "exchange_workload_grant", None)
+        if exchange is None:
+            return self._token_error(
+                "unsupported_grant_type",
+                "The JWT bearer grant is not supported by this authorization server",
+            )
+        scope = form_data.get("scope")
+        resource = form_data.get("resource")
+        try:
+            tokens = await exchange(
+                assertion,
+                scopes=scope.split() if isinstance(scope, str) and scope else None,
+                resource=resource if isinstance(resource, str) else None,
+            )
+        except TokenError as e:
+            return self._token_error(e.error, e.error_description or "")
+        return self.response(tokens)
+
+    async def _handle_id_jag(self, request: Request, form_data: FormData) -> Response:
+        """Exchange a SEP-990 ID-JAG for an authenticated client."""
 
         try:
             client_info = await self.client_authenticator.authenticate_request(request)
@@ -1228,7 +1339,7 @@ class OAuthProvider(
                 oauth_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             token_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],

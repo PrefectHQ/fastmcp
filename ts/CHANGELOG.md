@@ -1,5 +1,72 @@
 # @prefecthq/fastmcp-ts
 
+## 1.21.0
+
+### Minor Changes
+
+- d37548b: Tool arguments that fail the `input` schema now return an `isError` result that names each bad field, so the model can see what to fix and retry. Before, the call failed with a JSON-RPC `-32602` error that didn't say which field was wrong. Code that catches that `ProtocolError` from `client.callTool()` now gets a `ToolCallError`, the same as for any other failed tool call.
+  
+  Three more places see the change:
+  
+  - `client.callToolRaw()` returns a result with `isError: true` instead of throwing, so check `isError`.
+  - Server middleware that catches the error in `onCallTool` gets a plain `Error` without a `code`. For a mounted server's tool, the parent's `next()` returns the `isError` result.
+  - OpenTelemetry marks the span as an error with `error.type` set to `tool_error` and records the validation message, which can quote the argument's value with some schema libraries, such as Valibot.
+
+### Patch Changes
+
+- d3e23f7: A 401 for a rejected bearer token now says `error="invalid_token"` in `WWW-Authenticate` with every token verifier, not only with `remoteAuth`. Clients can tell a bad token from a missing one.
+- b109c2a: `OpenAISamplingAdapter` now keeps all assistant text blocks when sending conversation history and preserves text alongside tool calls in both requests and responses.
+- 2a011ba: `@prefecthq/fastmcp-ts/server` and `/client` now load in projects without `"type": "module"`, so `fastmcp run server.ts` no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED` there.
+- 996bba0: `fastmcp run server.ts` now stops the server when the CLI gets SIGTERM or SIGINT, and waits for it to finish shutting down. Before, the server could keep running and hold its port. `--reload` also waits for the old server to exit before starting the new one. There is no time limit on that wait: a server that ignores SIGTERM keeps the CLI running until something kills it. If a `.js` or `.mjs` server crashes by signal, such as when it runs out of memory, the CLI now exits with 128 plus the signal number instead of 0, as it already did for TypeScript servers.
+- fb68992: Type checking no longer needs `@anthropic-ai/sdk`, `openai` and `@google/genai` installed. The client types imported all three, so `tsc` failed without them unless `skipLibCheck` was on.
+  
+  Passing an `openai` 4 client to `OpenAISamplingAdapter` is now a type error. It never worked: the adapter calls `chat.completions.stream()`, which `openai` added in version 5.
+
+## 1.20.1
+
+### Patch Changes
+
+- 1086c69: `AnthropicSamplingAdapter` now keeps the tools and sends `tool_choice: { type: "none" }` when a sampling request asks for `toolChoice: { mode: "none" }`. It used to drop `tools`, so a follow-up after a tool loop, with tool_use and tool_result blocks in its messages, was rejected by Anthropic with a 400.
+- dd0b64e: `CachingMiddleware` now leaves `_meta.progressToken` out of its default cache key, so identical calls from a client with a progress handler (including the FastMCP `Client`) are served from the cache instead of always missing.
+- e9e0261: Fix URI fragment (#...) leaking into the last path parameter captured by resource template matching. The fragment is now stripped before regex matching, so only the path portion is captured. A percent-encoded '#' (%23) is preserved correctly as a literal character.
+- 3627c10: `MultiServerClient.connect()` now closes a server whose connection completes after another server's connection has already failed, instead of leaving it open after `close()`.
+- 512240d: `fromOpenAPI` tools now call the right URL for a path whose first segment contains a colon, such as `/{job}:cancel` or `/things:batchGet`. The segment was read as a URL scheme, so the request lost its base URL.
+- 063d3d4: OpenAPI tools send only the parameters an operation declares, check object query values against their schema, and keep configured cookies.
+- 6a4e589: Preserve the JSON type passed to `fastmcp call --input-json` when a tool parameter accepts both that type and a string. This also keeps numeric-looking strings such as `"007"` intact.
+- 660ae0b: Allow tools with an output schema to return `inputRequired(...)` without failing output validation before the client answers.
+- 7c29c99: Resource templates with a `{&...}` query continuation, such as `data://{id}{?x}{&y}`, now match. The `{&...}` block was read as a path parameter, so reads failed with "Unknown resource" and its value never reached the handler.
+- 660ae0b: Preserve structured content for tools with scalar and array output schemas so calls succeed after `listTools()`.
+- 8d3aa45: A tool's generated `inputSchema` now describes what the client sends. Zod fields with a `.default()` are no longer listed as required, and a `.transform()` no longer makes the whole schema fall back to `{ type: 'object' }`.
+
+## 1.20.0
+
+### Minor Changes
+
+- 9c298d4: `Client` supports the MCP Events extension (SEP-3415). Opt in with `capabilities.extensions[EVENTS_EXTENSION_ID]`, then call `listEvents()` to see a server's event types and `subscribeEvents()` to receive their events. The subscription picks push or poll delivery, tracks the cursor, drops repeated events, and recovers from transient failures. The MCP SDK marks Events experimental, so these methods may change in a minor release. The MCP SDK packages now require 2.6.0 or later.
+
+## 1.19.1
+
+### Patch Changes
+
+- 8ebf135: `introspectionVerifier`'s `timeoutMs` now bounds the response body read as well as the request, even when the body stream ignores the abort signal.
+
+## 1.19.0
+
+### Minor Changes
+
+- dfba4dd: `componentFn` can set `title` on a generated OpenAPI tool, and `tools/list` advertises it.
+- 72e605a: `FastMCP` takes optional `title`, `description`, `websiteUrl`, and `icons` options and serves them in `serverInfo`, so clients and server directories can show a display name, summary, website, and icon for the server.
+
+### Patch Changes
+
+- 0888911: `GenerativeUI` now evaluates `generate_ui` expressions in QuickJS compiled to WebAssembly instead of a `node:vm` context, so the code shares no objects with the server process. Expressions must be synchronous: one that returns a promise now fails with an error.
+- 8506e75: `FastMCP.close()` no longer hangs on an HTTP server when a client has not read the end of a response the server already finished, such as a proxy's idle event stream.
+- 7558d38: `OAuth` and `BrowserOAuth` accept an `issuer` for pre-registered clients. When it is set, `clientId` and `clientSecret` are only sent to that authorization server, and the flow fails if the MCP server advertises a different one. Set it whenever you pass a `clientSecret`; `OAuth` now warns if you don't.
+- 366af53: On Windows, `OAuth` opens the authorization URL through the system URL handler instead of `cmd /c start`, so a URL with `&` or `%` reaches the browser unchanged.
+- c6cfad9: `createOpenAPIServer` now rejects path parameter values that contain slashes or `.` and `..` segments, encoded or not, because they could reach an endpoint the spec doesn't declare. If your API needs slashes in path values, pass `allowPathSlashes: true`.
+- 30609b7: FastMCP for TypeScript now lives in the `ts/` folder of [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp). The package's repository, issue tracker and homepage links point there. Nothing about the package's code or API changes.
+- 9c7254c: `staticTokenVerifier` accepts only the tokens listed in its map.
+
 ## 1.18.2
 
 ### Patch Changes

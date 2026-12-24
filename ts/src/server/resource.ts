@@ -151,45 +151,73 @@ export function isUriTemplate(uri: string): boolean {
  * Supports:
  *   - Simple path params:   {id}    → matches a single path segment
  *   - Wildcard path params: {path*} → matches multiple segments (including '/')
- *   - Query params:         {?q,lang} → extracted from the query string
+ *   - Query params:         {?q,lang} and {&page} → extracted from the query string
+ *   - A literal query:      search://items?q={q} → {q} is that key's value, and a
+ *                           later {&page} matches only its declared keys
  */
 export function matchTemplate(
   uriTemplate: string,
   uri: string,
 ): Record<string, string> | null {
-  // Split URI into base and query string
-  const qIdx = uri.indexOf('?')
-  const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri
-  const queryString = qIdx >= 0 ? uri.slice(qIdx + 1) : ''
+  // An unencoded '#' starts a fragment, which only a template that declares
+  // one matches. A literal '#' in a path segment is percent-encoded as '%23'.
+  const hIdx = uri.indexOf('#')
+  const fragment = hIdx >= 0 && uriTemplate.includes('#') ? uri.slice(hIdx) : ''
+  const uriNoFragment = hIdx >= 0 ? uri.slice(0, hIdx) : uri
+  // A template that writes '?' as literal text (search://items?q={q}) carries
+  // its query in the pattern, so the URI's query is matched, not split off.
+  // Only text before the template's fragment counts: a '?' after '#' is
+  // part of the fragment.
+  const templateNoFragment = uriTemplate.split('#')[0]
+  const hasLiteralQuery =
+    (templateNoFragment.match(/\?/g) ?? []).length >
+    (templateNoFragment.match(/\{\?/g) ?? []).length
+  const qIdx = hasLiteralQuery ? -1 : uriNoFragment.indexOf('?')
+  const baseUri = (qIdx >= 0 ? uriNoFragment.slice(0, qIdx) : uriNoFragment) + fragment
+  let queryString = qIdx >= 0 ? uriNoFragment.slice(qIdx + 1) : ''
 
-  // Pull out query param names from {?...} expressions and strip them from the template
+  // Pull out query param names from {?...} and {&...} expressions and strip them from the template.
+  // With a literal query, {&...} stays in place and matches '&key=value' pairs.
   const queryParamNames: string[] = []
-  const baseTemplate = uriTemplate.replace(/\{[?][^}]+\}/g, (match) => {
+  const baseTemplate = uriTemplate.replace(/\{[?&][^}]+\}/g, (match) => {
     match
       .slice(2, -1)
       .split(',')
       .map((s) => s.trim())
       .forEach((n) => queryParamNames.push(n))
-    return ''
+    return hasLiteralQuery && match[1] === '&' ? match : ''
   })
 
   // Build a regex from the base template, collecting path param names
-  const names: string[] = []
+  // (null marks a {&...} continuation group)
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const names: (string | null)[] = []
   const segments = baseTemplate.split(/(\{[^}]+\})/g)
   let pattern = '^'
+  let inQuery = false
   for (const seg of segments) {
     if (seg.startsWith('{') && seg.endsWith('}')) {
       const inner = seg.slice(1, -1)
-      if (inner.endsWith('*')) {
+      if (inner.startsWith('&')) {
+        const keys = inner
+          .slice(1)
+          .split(',')
+          .map((s) => escape(s.trim().replace(/\*$/, '')))
+        names.push(null)
+        pattern += `((?:&(?:${keys.join('|')})=[^&#]*)*)`
+      } else if (inner.endsWith('*')) {
         names.push(inner.slice(0, -1))
-        pattern += '(.+)'
+        pattern += inQuery ? '([^&#]*)' : '(.+)'
       } else {
         names.push(inner)
-        pattern += '([^/?]+)'
+        // Past a literal '?', a value may be empty and ends at '&' or '#'
+        pattern += inQuery ? '([^&#]*)' : '([^/?]+)'
       }
     } else if (seg) {
       // Escape regex metacharacters in literal parts
-      pattern += seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      pattern += escape(seg)
+      if (seg.includes('#')) inQuery = false
+      else if (hasLiteralQuery && seg.includes('?')) inQuery = true
     }
   }
   pattern += '$'
@@ -198,9 +226,16 @@ export function matchTemplate(
   if (!pathMatch) return null
 
   const params: Record<string, string> = {}
+  const continuations: string[] = []
   names.forEach((name, i) => {
-    params[name] = decodeURIComponent(pathMatch[i + 1])
+    const value = pathMatch[i + 1]
+    if (name === null) {
+      if (value) continuations.push(value.slice(1))
+    } else {
+      params[name] = decodeURIComponent(value)
+    }
   })
+  if (hasLiteralQuery) queryString = continuations.join('&')
 
   // Extract query parameters
   if (queryParamNames.length > 0 && queryString) {

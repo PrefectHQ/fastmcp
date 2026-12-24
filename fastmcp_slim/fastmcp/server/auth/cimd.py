@@ -506,9 +506,12 @@ class CIMDAssertionValidator:
     MAX_ASSERTION_LIFETIME = 300  # 5 minutes
 
     def __init__(self):
-        # JTI cache: maps jti -> expiration timestamp
-        self._jti_cache: dict[str, float] = {}
-        self._jti_cache_max_size = 10000
+        # Replay cache: client_id -> jti -> expiration timestamp. The limit is
+        # per client, because anyone can host a CIMD document and one client
+        # filling a shared limit would lock every other client out.
+        self._jti_cache: dict[str, dict[str, float]] = {}
+        self._jti_cache_max_size = 10_000
+        self._jti_cache_max_total = 100_000
         self._last_cleanup = time.monotonic()
         self._cleanup_interval = 60  # Cleanup every 60 seconds
         # Cache JWTVerifier per jwks_uri so JWKS keys are not re-fetched
@@ -520,11 +523,23 @@ class CIMDAssertionValidator:
     def _cleanup_expired_jtis(self) -> None:
         """Remove expired JTIs from cache."""
         now = time.time()
-        expired = [jti for jti, exp in self._jti_cache.items() if exp < now]
-        for jti in expired:
-            del self._jti_cache[jti]
-        if expired:
-            self.logger.debug("Cleaned up %d expired JTIs from cache", len(expired))
+        removed = 0
+        for client_id, used in list(self._jti_cache.items()):
+            live = {jti: exp for jti, exp in used.items() if exp >= now}
+            removed += len(used) - len(live)
+            if live:
+                self._jti_cache[client_id] = live
+            else:
+                del self._jti_cache[client_id]
+        if removed:
+            self.logger.debug("Cleaned up %d expired JTIs from cache", removed)
+
+    def _jti_cache_is_full(self, client_id: str) -> bool:
+        """Whether this client, or the whole cache, is out of room."""
+        return (
+            len(self._jti_cache.get(client_id, ())) >= self._jti_cache_max_size
+            or sum(map(len, self._jti_cache.values())) >= self._jti_cache_max_total
+        )
 
     def _maybe_cleanup(self) -> None:
         """Periodically cleanup expired JTIs to prevent unbounded growth."""
@@ -644,27 +659,24 @@ class CIMDAssertionValidator:
             raise ValueError("Assertion must include jti claim")
 
         # Check if JTI was already used (and hasn't expired from cache)
-        if jti in self._jti_cache:
-            cached_exp = self._jti_cache[jti]
-            if cached_exp > now:  # Still valid in cache
-                raise ValueError(f"Assertion replay detected: jti {jti} already used")
-            # Expired in cache, can be reused (clean it up)
-            del self._jti_cache[jti]
+        cached_exp = self._jti_cache.get(client_id, {}).get(jti)
+        if cached_exp is not None and cached_exp > now:
+            raise ValueError(f"Assertion replay detected: jti {jti} already used")
 
         # Emergency size limit (shouldn't hit with proper TTL cleanup)
-        if len(self._jti_cache) >= self._jti_cache_max_size:
+        if self._jti_cache_is_full(client_id):
             self._cleanup_expired_jtis()
             # If still over limit after cleanup, reject to prevent DoS
-            if len(self._jti_cache) >= self._jti_cache_max_size:
+            if self._jti_cache_is_full(client_id):
                 self.logger.warning(
-                    "JTI cache at max capacity (%d), possible attack",
-                    self._jti_cache_max_size,
+                    "JTI cache at max capacity for client %s, possible attack",
+                    client_id,
                 )
                 raise ValueError("Server overloaded, please retry")
 
         # Add to cache with expiration time
         # Use the assertion's exp claim so it stays cached until it would expire anyway
-        self._jti_cache[jti] = exp
+        self._jti_cache.setdefault(client_id, {})[jti] = exp
 
         self.logger.debug(
             "JWT assertion validated successfully for client %s", client_id

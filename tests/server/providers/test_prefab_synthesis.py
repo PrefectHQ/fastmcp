@@ -12,9 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from mcp.shared.exceptions import MCPError
 from mcp_types import TextResourceContents
 
 from fastmcp import Client, FastMCP, FastMCPApp
+from fastmcp.server.auth import AuthContext
+from fastmcp.server.providers.addressing import hash_tool
 
 prefab_ui = pytest.importorskip("prefab_ui")
 from fastmcp.apps.config import (  # noqa: E402
@@ -389,3 +392,71 @@ def test_renderer_options_require_updated_prefab(monkeypatch: pytest.MonkeyPatch
 def test_renderer_options_require_builtin_resource() -> None:
     with pytest.raises(ValueError, match="require the built-in Prefab renderer"):
         PrefabAppConfig(resource_uri="ui://my-app/custom.html", title="Sales")
+
+
+async def test_renderer_options_with_installed_prefab() -> None:
+    mcp = FastMCP("test")
+    icon = "data:image/svg+xml,%3Csvg%2F%3E"
+    config = PrefabAppConfig(
+        title="Sales & Returns", icon=icon, display_modes=["inline", "fullscreen"]
+    )
+
+    @mcp.tool(app=config)
+    def sales() -> str:
+        return "sales"
+
+    async with Client(mcp) as client:
+        (tool,) = await client.list_tools()
+        uri = (tool.meta or {})["ui"]["resourceUri"]
+        content = (await client.read_resource(uri))[0]
+        assert isinstance(content, TextResourceContents)
+        assert "<title>Sales &amp; Returns</title>" in content.text
+        assert f'<link rel="icon" href="{icon}">' in content.text
+        assert 'name="prefab-display-modes" content="inline,fullscreen"' in content.text
+
+
+class TestRendererFollowsToolAuthorization:
+    """A renderer resource is visible to the callers who may see its tool."""
+
+    @pytest.mark.parametrize("mounted", [False, True])
+    async def test_hidden_tool_does_not_expose_its_renderer(self, mounted: bool):
+        def deny(ctx: AuthContext) -> bool:
+            return False
+
+        mcp = FastMCP("parent")
+        owner = FastMCP("child") if mounted else mcp
+
+        @owner.tool(
+            app=PrefabAppConfig(
+                csp=ResourceCSP(connect_domains=["https://hidden.example"])
+            ),
+            auth=deny,
+        )
+        def secret() -> str:
+            return "x"
+
+        if mounted:
+            mcp.mount(owner)
+
+        uri = f"ui://prefab/tool/{hash_tool('', 'secret')}/renderer.html"
+        async with Client(mcp) as client:
+            assert await client.list_resources() == []
+            with pytest.raises(MCPError, match="not found"):
+                await client.read_resource(uri)
+
+
+async def test_serialized_default_config_keeps_apps_discoverable() -> None:
+    mcp = FastMCP("test")
+
+    @mcp.tool(app=PrefabAppConfig().model_dump(by_alias=True))
+    def sales() -> str:
+        return "sales"
+
+    @mcp.tool(app=True)
+    def other() -> str:
+        return "other"
+
+    async with Client(mcp) as client:
+        tools = await client.list_tools()
+        uris = {(tool.meta or {})["ui"]["resourceUri"] for tool in tools}
+        assert {str(r.uri) for r in await client.list_resources()} == uris

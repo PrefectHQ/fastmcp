@@ -1,0 +1,1094 @@
+# What every FastMCP implementation has to do. Each case is one request and a
+# pattern for the answer, so adding a case takes no code in any language unless
+# it needs a new fixture component. The Case class in cases.py documents every
+# field.
+
+# ---------------------------------------------------------------- basics
+
+[[case]]
+id = "discover"
+pairs = false
+name = "discover"
+feature = "http"
+kind = "spec"
+title = "server/discover lists the 2026-07-28 revision and the fixture's capabilities"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/discover"
+method = "server/discover"
+lanes = ["http", "stdio"]
+expect.result.supportedVersions = ["2026-07-28"]
+expect.result.capabilities = { tools = {}, resources = {}, prompts = {}, completions = {} }
+
+[[case]]
+id = "tools-list"
+name = "list tools"
+feature = "tools"
+kind = "spec"
+title = "tools/list returns every enabled tool, in a stable order, and no disabled one"
+method = "tools/list"
+[case.expect.result]
+tools."$anyOrder" = [
+  { name = "echo" },
+  { name = "add" },
+  { name = "fail" },
+  { name = "crash" },
+  { name = "typed" },
+  { name = "report" },
+  { name = "numbers" },
+  { name = "nothing" },
+  { name = "picture" },
+  { name = "progress" },
+  { name = "logs" },
+  { name = "ask" },
+  { name = "slow" },
+  { name = "kit_ping" },
+  { name = "search" },
+  { name = "links" },
+  { name = "chart" },
+  { name = "build" },
+]
+
+[[case]]
+id = "tool-metadata"
+name = "tool metadata"
+feature = "metadata"
+kind = "spec"
+title = "A tool's title, description and annotations reach the client"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = { name = "report", title = "City report", description = "Return an object with a declared output schema.", annotations = { readOnlyHint = true } }
+
+[[case]]
+id = "tool-schemas"
+name = "tool input schemas"
+feature = "tools"
+kind = "spec"
+title = "Each tool lists an object input schema with its parameters' types and required names"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = [
+  { name = "echo", inputSchema = { type = "object", required = ["text"], properties = { text = { type = "string" } } } },
+  { name = "add", inputSchema = { type = "object", required = ["a", "b"], properties = { a = { type = "number" }, b = { type = "number" } } } },
+  { name = "fail", inputSchema = { type = "object", required = { "$absent" = true } } },
+]
+
+[[case]]
+id = "input-schema"
+name = "input schema"
+feature = "tools"
+kind = "spec"
+title = "Language types become JSON Schema types, and only parameters without a default are required"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = { name = "typed", inputSchema = { type = "object", required = ["count", "flag", "tags"], properties = { count = { type = "integer" }, flag = { type = "boolean" }, tags = { type = "array", items = { type = "string" } }, ratio = { type = "number", default = 0.5 } } } }
+
+[[case]]
+id = "output-schema"
+name = "output schema"
+feature = "tools"
+kind = "spec"
+title = "A declared return type is listed as the tool's output schema"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = { name = "report", outputSchema = { type = "object", required = ["city", "celsius", "conditions"], properties = { city = { type = "string" }, celsius = { type = "number" } } } }
+
+[[case]]
+id = "tool-echo"
+name = "string argument"
+feature = "tools"
+kind = "spec"
+title = "A string argument comes back as text"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+expect.result.content = [{ type = "text", text = "hi" }]
+
+[[case]]
+id = "tool-add-integers"
+name = "number arguments"
+feature = "tools"
+kind = "spec"
+title = "Numeric arguments are passed as numbers"
+method = "tools/call"
+params = { name = "add", arguments = { a = 2, b = 3 } }
+expect.result.content = [{ type = "text", text = { "$json" = 5 } }]
+
+[[case]]
+id = "tool-object"
+name = "object result"
+feature = "tools"
+kind = "spec"
+title = "An object result is structured content, with the same JSON as text"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content"
+method = "tools/call"
+params = { name = "report", arguments = { city = "Chicago" } }
+expect.result.structuredContent = { city = "Chicago", celsius = 21.5, conditions = ["clear", "dry"] }
+expect.result.content = [{ type = "text", text = '{"city":"Chicago","celsius":21.5,"conditions":["clear","dry"]}' }]
+
+[[case]]
+id = "tool-defaults"
+name = "default arguments"
+feature = "tools"
+title = "Arguments the caller leaves out take the declared defaults"
+method = "tools/call"
+params = { name = "typed", arguments = { count = 3, flag = false, tags = [] } }
+expect.result.structuredContent = { count = 3, flag = false, tags = [], ratio = 0.5 }
+
+[[case]]
+id = "tool-image"
+name = "image result"
+feature = "tools"
+kind = "spec"
+title = "An image result is base64 image content with its MIME type"
+method = "tools/call"
+params = { name = "picture" }
+expect.result.content = [{ type = "image", mimeType = "image/png", data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==" }]
+
+[[case]]
+id = "resources-list"
+name = "list resources"
+feature = "resources"
+kind = "spec"
+title = "resources/list returns the static resources and leaves out templates"
+method = "resources/list"
+[case.expect.result]
+resources."$anyOrder" = [
+  { uri = "fixture://greeting", mimeType = "text/plain" },
+  { uri = "fixture://pixel", mimeType = "image/png" },
+  { uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app" },
+  { uri = "skill://release-notes/SKILL.md", mimeType = "text/markdown" },
+  { uri = "skill://release-notes/template.md" },
+  { uri = "skill://release-notes/_manifest" },
+]
+
+[[case]]
+id = "templates-list"
+name = "list templates"
+feature = "resources"
+kind = "spec"
+title = "resources/templates/list returns each template with its URI template"
+method = "resources/templates/list"
+[case.expect.result]
+resourceTemplates."$anyOrder" = [
+  { uriTemplate = "fixture://users/{user_id}/profile", mimeType = "application/json" },
+  { uriTemplate = "fixture://files/{path*}", mimeType = "text/plain" },
+]
+
+[[case]]
+id = "resource-read"
+name = "read text"
+feature = "resources"
+kind = "spec"
+title = "A text resource reads back with its URI, text and MIME type"
+method = "resources/read"
+params = { uri = "fixture://greeting" }
+expect.result.contents = [{ uri = "fixture://greeting", mimeType = "text/plain", text = "hello" }]
+
+[[case]]
+id = "resource-blob"
+name = "read bytes"
+feature = "resources"
+kind = "spec"
+title = "A bytes resource reads back as a base64 blob"
+method = "resources/read"
+params = { uri = "fixture://pixel" }
+expect.result.contents = [{ mimeType = "image/png", blob = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==" }]
+
+[[case]]
+id = "resource-template"
+name = "read template"
+feature = "resources"
+kind = "spec"
+title = "A template fills its URI parameter"
+method = "resources/read"
+params = { uri = "fixture://users/42/profile" }
+expect.result.contents = [{ uri = "fixture://users/42/profile", mimeType = "application/json", text = { "$json" = { id = "42", name = "user-42" } } }]
+
+[[case]]
+id = "prompts-list"
+name = "list prompts"
+feature = "prompts"
+kind = "spec"
+title = "prompts/list returns each prompt with its arguments and which are required"
+method = "prompts/list"
+[case.expect.result]
+prompts."$anyOrder" = [
+  { name = "greet", description = "Greet someone.", arguments = [{ name = "name", required = true }] },
+  { name = "review", arguments = [{ name = "code", required = true }, { name = "language", required = false }] },
+  { name = "kit_hello" },
+]
+
+[[case]]
+id = "prompt-get"
+name = "get prompt"
+feature = "prompts"
+kind = "spec"
+title = "A prompt fills its argument into one user message"
+method = "prompts/get"
+params = { name = "greet", arguments = { name = "Ada" } }
+expect.result.messages = [{ role = "user", content = { type = "text", text = "Say hello to Ada." } }]
+
+[[case]]
+id = "prompt-conversation"
+name = "multi-message prompt"
+feature = "prompts"
+kind = "spec"
+title = "A prompt can return several messages, and an optional argument has its default"
+method = "prompts/get"
+params = { name = "review", arguments = { code = "x = 1" } }
+expect.result.messages = [
+  { role = "user", content = { type = "text", text = "Review this python: x = 1" } },
+  { role = "assistant", content = { type = "text", text = "On it." } },
+]
+
+[[case]]
+id = "completion"
+name = "completion"
+feature = "completion"
+kind = "spec"
+title = "completion/complete returns the values that match what was typed"
+method = "completion/complete"
+params = { ref = { type = "ref/prompt", name = "review" }, argument = { name = "language", value = "py" } }
+expect.result.completion.values = ["python", "pytorch"]
+
+[[case]]
+id = "progress"
+name = "progress"
+feature = "context"
+kind = "spec"
+title = "A tool's progress reaches a caller that sent a progress token, before the result"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress"
+method = "tools/call"
+params = { name = "progress", arguments = { steps = 2 } }
+meta = { progressToken = "p1" }
+expect.notifications = [
+  { method = "notifications/progress", params = { progressToken = "p1", progress = 1, total = 2, message = "step 1" } },
+  { method = "notifications/progress", params = { progressToken = "p1", progress = 2, total = 2, message = "step 2" } },
+]
+expect.result.content = [{ type = "text", text = "done" }]
+
+[[case]]
+id = "input-required"
+name = "ask the client"
+feature = "input-requests"
+kind = "spec"
+title = "A tool can ask the client a question and use the answer"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr"
+method = "tools/call"
+params = { name = "ask" }
+lanes = ["http", "stdio"]
+answers."elicitation/create" = { action = "accept", content = { name = "Ada" } }
+expect.result.content = [{ type = "text", text = "Hello, Ada!" }]
+
+[[case]]
+id = "mount-tool"
+name = "mounted tool"
+feature = "mount"
+title = "A mounted server's tool is called by its prefixed name"
+method = "tools/call"
+params = { name = "kit_ping" }
+expect.result.content = [{ type = "text", text = "pong" }]
+
+[[case]]
+id = "mount-prompt"
+name = "mounted prompt"
+feature = "mount"
+title = "A mounted server's prompt is fetched by its prefixed name"
+method = "prompts/get"
+params = { name = "kit_hello" }
+expect.result.messages = [{ role = "user", content = { type = "text", text = "Hello from the kit." } }]
+
+# ---------------------------------------------------------------- tool results and errors
+
+[[case]]
+id = "result-wrapping-string"
+name = "wrap bare string"
+feature = "result-wrapping"
+title = "A tool that returns a bare string also returns it as structured content under `result`"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+expect.result.structuredContent = { result = "hi" }
+
+[[case]]
+id = "result-wrapping-number"
+name = "wrap bare number"
+feature = "result-wrapping"
+title = "A tool that returns a bare number also returns it as structured content under `result`"
+method = "tools/call"
+params = { name = "add", arguments = { a = 2, b = 3 } }
+expect.result.structuredContent = { result = 5 }
+
+[[case]]
+id = "result-wrapping-list"
+name = "wrap list"
+feature = "result-wrapping"
+title = "A tool that returns a list also returns it as structured content under `result`"
+method = "tools/call"
+params = { name = "numbers" }
+expect.result.structuredContent = { result = [1, 2, 3] }
+
+[[case]]
+id = "tool-add-floats"
+name = "float round trip"
+feature = "tools"
+kind = "spec"
+title = "Floats survive the round trip as IEEE 754 doubles"
+method = "tools/call"
+params = { name = "add", arguments = { a = 0.1, b = 0.2 } }
+expect.result.content = [{ type = "text", text = "0.30000000000000004" }]
+
+[[case]]
+id = "tool-nothing"
+name = "no result"
+feature = "tools"
+title = "A tool that returns nothing has empty content and is not an error"
+method = "tools/call"
+params = { name = "nothing" }
+expect.result = { content = [], structuredContent = { "$absent" = true } }
+
+[[case]]
+id = "tool-error"
+name = "tool raises"
+feature = "tools"
+kind = "spec"
+title = "A tool's error is a result with isError, carrying its message"
+method = "tools/call"
+params = { name = "fail" }
+expect.result = { isError = true, content = [{ type = "text", text = "boom" }] }
+
+[[case]]
+id = "tool-crashes"
+name = "tool crashes"
+feature = "tools"
+kind = "spec"
+title = "An exception nobody planned for is still a result with isError"
+method = "tools/call"
+params = { name = "crash" }
+expect.result = { isError = true, content = [{ type = "text", text = { "$includes" = "kaboom" } }] }
+
+[[case]]
+id = "tool-timeout"
+name = "tool timeout"
+feature = "tool-timeouts"
+title = "A tool that runs past its timeout is a result with isError that says so"
+method = "tools/call"
+params = { name = "slow" }
+expect.result = { isError = true, content = [{ type = "text", text = { "$includes" = "timed out" } }] }
+
+[[case]]
+id = "tool-unknown"
+name = "unknown tool"
+feature = "tools"
+kind = "spec"
+title = "Calling a tool the server doesn't have is a JSON-RPC error"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling"
+method = "tools/call"
+params = { name = "no_such_tool", arguments = {} }
+expect.error.code = -32602
+
+[[case]]
+id = "tool-disabled"
+name = "disabled tool"
+feature = "visibility"
+title = "A disabled tool answers exactly like one that doesn't exist, without running"
+method = "tools/call"
+params = { name = "hidden" }
+expect.error.code = -32602
+
+[[case]]
+id = "tool-bad-arguments"
+name = "bad arguments"
+feature = "tools"
+kind = "spec"
+title = "Arguments that fail the input schema are a result with isError, so the model can retry"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling"
+method = "tools/call"
+params = { name = "add", arguments = { a = "two" } }
+expect.result.isError = true
+
+[[case]]
+id = "tool-coercion"
+name = "lax coercion"
+feature = "lax-coercion"
+title = "A number sent as a string is accepted where the tool declares a number"
+method = "tools/call"
+params = { name = "typed", arguments = { count = "3", flag = true, tags = [] } }
+expect.result.structuredContent = { count = 3 }
+
+[[case]]
+id = "progress-not-asked"
+name = "progress not asked for"
+feature = "context"
+kind = "spec"
+title = "Without a progress token the server sends no progress"
+method = "tools/call"
+params = { name = "progress", arguments = { steps = 2 } }
+expect.notifications = []
+expect.result.content = [{ type = "text", text = "done" }]
+
+[[case]]
+id = "logs-not-asked"
+name = "logs not asked for"
+feature = "context"
+kind = "spec"
+title = "Without a log level in the request the server sends no log messages"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging"
+method = "tools/call"
+params = { name = "logs" }
+lanes = ["http", "stdio"]
+expect.notifications = []
+
+[[case]]
+id = "logs-level"
+name = "log level"
+feature = "context"
+kind = "spec"
+title = "The server sends only log messages at or above the level the request asked for"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging"
+method = "tools/call"
+params = { name = "logs" }
+meta = { "io.modelcontextprotocol/logLevel" = "warning" }
+lanes = ["http", "stdio"]
+expect.notifications = [{ method = "notifications/message", params = { level = "warning" } }]
+
+[[case]]
+id = "input-legacy"
+name = "ask a legacy client"
+feature = "input-requests"
+title = "The same tool can ask a client that only speaks an older protocol revision"
+method = "tools/call"
+params = { name = "ask" }
+answers."elicitation/create" = { action = "accept", content = { name = "Ada" } }
+lanes = ["http-legacy", "stdio-legacy"]
+expect.result.content = [{ type = "text", text = "Hello, Ada!" }]
+
+[[case]]
+id = "input-not-supported"
+pairs = false
+name = "client can't be asked"
+feature = "input-requests"
+kind = "spec"
+title = "A tool that asks a client without elicitation gets a missing-capability error, not a request the client can't answer"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr#server-requirements-basic-workflow"
+method = "tools/call"
+params = { name = "ask" }
+lanes = ["http", "stdio"]
+expect = { status = 400, error = { code = -32021, data = { requiredCapabilities = { elicitation = {} } } } }
+
+# ---------------------------------------------------------------- resources and prompts
+
+[[case]]
+id = "resource-wildcard"
+name = "wildcard template"
+feature = "resources"
+title = "A `{path*}` template parameter matches across slashes"
+method = "resources/read"
+params = { uri = "fixture://files/a/b.txt" }
+expect.result.contents = [{ text = "a/b.txt" }]
+
+[[case]]
+id = "resource-encoded"
+name = "encoded URI"
+feature = "resources"
+title = "Percent-encoded characters in a template parameter are decoded for the handler"
+method = "resources/read"
+params = { uri = "fixture://users/a%20b/profile" }
+expect.result.contents = [{ text = { "$includes" = '"user-a b"' } }]
+
+[[case]]
+id = "resource-missing"
+name = "missing resource"
+feature = "resources"
+kind = "spec"
+title = "Reading a resource the server doesn't have is an invalid-params error"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/resources#error-handling"
+method = "resources/read"
+params = { uri = "fixture://missing" }
+lanes = ["http", "stdio"]
+expect.error.code = -32602
+
+[[case]]
+id = "prompt-unknown"
+name = "unknown prompt"
+feature = "prompts"
+kind = "spec"
+title = "Getting a prompt the server doesn't have is an invalid-params error"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling"
+method = "prompts/get"
+params = { name = "no_such_prompt" }
+expect.error.code = -32602
+
+[[case]]
+id = "prompt-missing-argument"
+name = "missing prompt argument"
+feature = "prompts"
+kind = "spec"
+title = "Getting a prompt without its required argument is an invalid-params error"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/prompts#error-handling"
+method = "prompts/get"
+params = { name = "greet" }
+expect.error.code = -32602
+
+[[case]]
+id = "completion-unknown"
+name = "nothing to complete"
+feature = "completion"
+title = "Completing an argument with no suggestions returns an empty list"
+method = "completion/complete"
+params = { ref = { type = "ref/prompt", name = "greet" }, argument = { name = "name", value = "A" } }
+expect.result.completion.values = []
+
+[[case]]
+id = "bad-cursor"
+pairs = false
+name = "bad cursor"
+feature = "tools"
+kind = "spec"
+title = "A made-up pagination cursor is an invalid-params error"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling"
+method = "tools/list"
+params = { cursor = "made-up" }
+expect.error.code = -32602
+
+# ---------------------------------------------------------------- transport
+
+[[case]]
+id = "unknown-method"
+pairs = false
+name = "unknown method"
+feature = "http"
+kind = "spec"
+title = "A method the server doesn't have is a 404 with method-not-found"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#protocol-version-header"
+method = "bogus/method"
+expect = { status = 404, error = { code = -32601 } }
+
+[[case]]
+id = "unknown-version"
+name = "unknown version"
+feature = "http"
+kind = "spec"
+title = "A protocol version the server doesn't have is a 400 that lists the ones it does"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning#protocol-version-negotiation"
+method = "tools/list"
+version = "1900-01-01"
+lanes = ["http", "stdio"]
+expect = { status = 400, error = { code = -32022, data = { requested = "1900-01-01", supported = { "$present" = true } } } }
+
+[[case]]
+id = "missing-capabilities"
+name = "malformed _meta"
+feature = "http"
+kind = "spec"
+title = "A request without its client capabilities is a 400 with invalid params"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/index#meta"
+method = "tools/list"
+meta = { "io.modelcontextprotocol/clientCapabilities" = { "$absent" = true } }
+lanes = ["http", "stdio"]
+expect = { status = 400, error = { code = -32602 } }
+
+[[case]]
+id = "header-method"
+name = "wrong method header"
+feature = "http"
+kind = "spec"
+title = "An Mcp-Method header that differs from the body is a header mismatch"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation"
+method = "tools/list"
+headers = { mcp-method = "prompts/list" }
+lanes = ["http"]
+expect = { status = 400, error = { code = -32020 } }
+
+[[case]]
+id = "header-name"
+name = "wrong name header"
+feature = "http"
+kind = "spec"
+title = "An Mcp-Name header that differs from the body is a header mismatch, and the tool doesn't run"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+headers = { mcp-name = "add" }
+lanes = ["http"]
+expect = { status = 400, error = { code = -32020 } }
+
+[[case]]
+id = "header-name-missing"
+name = "no name header"
+feature = "http"
+kind = "spec"
+title = "A tool call without its Mcp-Name header is a header mismatch"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#server-validation"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+headers = { mcp-name = "" }
+lanes = ["http"]
+expect = { status = 400, error = { code = -32020 } }
+
+[[case]]
+id = "header-name-encoded"
+name = "encoded name header"
+feature = "http"
+kind = "spec"
+title = "A base64-encoded Mcp-Name header is decoded before it is compared"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#value-encoding"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+headers = { mcp-name = "=?base64?ZWNobw==?=" }
+lanes = ["http"]
+expect = { status = 200, result = { content = [{ type = "text", text = "hi" }] } }
+
+[[case]]
+id = "foreign-origin"
+name = "foreign origin"
+feature = "http"
+kind = "spec"
+title = "A browser page on another site can't reach a server on localhost"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#security-warning"
+method = "tools/list"
+headers = { origin = "https://evil.example" }
+lanes = ["http"]
+localhost = true
+expect = { status = 403 }
+
+# ---------------------------------------------------------------- auth
+
+[[case]]
+id = "auth-missing"
+name = "no token"
+feature = "token-verification"
+kind = "spec"
+title = "A server with a token verifier answers a request without a token with 401 and a Bearer challenge"
+method = "tools/list"
+auth = true
+lanes = ["http"]
+expect = { status = 401, headers = { www-authenticate = { "$includes" = "Bearer" } } }
+
+[[case]]
+id = "auth-wrong"
+name = "wrong token"
+feature = "token-verification"
+kind = "spec"
+title = "A token the verifier rejects is a 401 marked invalid_token"
+method = "tools/list"
+auth = true
+headers = { authorization = "Bearer bad" }
+lanes = ["http"]
+expect = { status = 401, headers = { www-authenticate = { "$includes" = "invalid_token" } } }
+
+[[case]]
+id = "auth-right"
+name = "right token"
+feature = "token-verification"
+kind = "spec"
+title = "A token the verifier accepts gets a normal answer"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+auth = true
+headers = { authorization = "Bearer good" }
+lanes = ["http"]
+expect = { status = 200, result = { content = [{ type = "text", text = "hi" }] } }
+
+# ---------------------------------------------------------------- clients
+#
+# `server` is what a scripted server answers. The client makes the call, and
+# both what it returns and what it sent are checked.
+
+[[case]]
+id = "handshake"
+name = "handshake"
+feature = "client"
+kind = "spec"
+title = "A client with default options agrees on the 2026-07-28 revision"
+method = "connect"
+server."server/discover".result = { supportedVersions = ["2026-07-28"], capabilities = { tools = {} } }
+expect.result.era = "modern"
+
+[[case]]
+id = "client-headers"
+name = "client request headers"
+feature = "client"
+kind = "spec"
+title = "The client mirrors the method and tool name into headers and declares its capabilities"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#request-metadata"
+method = "tools/call"
+params = { name = "echo", arguments = { text = "hi" } }
+server."tools/call".result = { content = [] }
+expect.result.content = []
+[case.sent]
+headers = { mcp-protocol-version = "2026-07-28", mcp-method = "tools/call", mcp-name = "echo", accept = { "$includes" = "text/event-stream" } }
+body.params = { name = "echo", arguments = { text = "hi" }, _meta = { "io.modelcontextprotocol/protocolVersion" = "2026-07-28", "io.modelcontextprotocol/clientCapabilities" = { elicitation = {} } } }
+
+[[case]]
+id = "client-encodes-name"
+name = "client encodes names"
+feature = "client"
+kind = "spec"
+title = "A tool name that isn't ASCII is base64-encoded in the Mcp-Name header"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#value-encoding"
+method = "tools/call"
+params = { name = "café" }
+server."tools/call".result = { content = [] }
+expect.result.content = []
+sent.headers.mcp-name = "=?base64?Y2Fmw6k=?="
+
+[[case]]
+id = "client-pages"
+name = "client follows pages"
+feature = "client"
+kind = "spec"
+title = "Listing tools follows every page, including an empty one"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination"
+method = "tools/list"
+server."tools/list" = [
+  { result = { tools = [{ name = "a", inputSchema = { type = "object" } }], nextCursor = "2" } },
+  { result = { tools = [], nextCursor = "3" } },
+  { result = { tools = [{ name = "b", inputSchema = { type = "object" } }] } },
+]
+expect.result.tools = [{ name = "a" }, { name = "b" }]
+sent.body.params.cursor = "3"
+
+[[case]]
+id = "client-progress"
+name = "client reports progress"
+feature = "client"
+kind = "spec"
+title = "Progress sent before the result reaches the caller's handler"
+method = "tools/call"
+params = { name = "work" }
+expect.result = { progress = [{ progress = 1, total = 2, message = "half" }], content = [{ type = "text", text = "done" }] }
+[case.server."tools/call"]
+notifications = [{ method = "notifications/progress", params = { progress = 1, total = 2, message = "half" } }]
+result = { content = [{ type = "text", text = "done" }] }
+
+[[case]]
+id = "client-answers"
+name = "client answers input"
+feature = "input-requests"
+kind = "spec"
+title = "Asked for input, the client retries with the answer and echoes requestState unchanged"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr"
+method = "tools/call"
+params = { name = "ask" }
+server."tools/call" = [
+  { result = { resultType = "input_required", requestState = "opaque==", inputRequests = { who = { method = "elicitation/create", params = { mode = "form", message = "Who?", requestedSchema = { type = "object", properties = { name = { type = "string" } } } } } } } },
+  { result = { content = [{ type = "text", text = "thanks" }] } },
+]
+expect.result.content = [{ type = "text", text = "thanks" }]
+sent.body.params = { requestState = "opaque==", inputResponses = { who = { action = "accept", content = { name = "Ada" } } } }
+
+[[case]]
+id = "client-error"
+name = "client surfaces errors"
+feature = "client"
+kind = "spec"
+title = "A JSON-RPC error on a 400 reaches the caller with its code"
+method = "tools/call"
+params = { name = "nope" }
+server."tools/call" = { status = 400, error = { code = -32602, message = "Unknown tool" } }
+expect.error = { code = -32602, message = { "$includes" = "Unknown tool" } }
+
+[[case]]
+id = "client-list-fails"
+name = "client without a tool list"
+feature = "client"
+title = "A tool's result still reaches the caller when the server fails to list its tools"
+method = "tools/call"
+params = { name = "echo" }
+server."tools/list" = { error = { code = -32603, message = "no list today" } }
+server."tools/call".result = { content = [{ type = "text", text = "hi" }] }
+expect.result.content = [{ type = "text", text = "hi" }]
+
+[[case]]
+id = "client-unknown-fields"
+name = "client ignores extras"
+feature = "client"
+title = "Fields the client doesn't know in a tool and its result don't break it"
+method = "tools/call"
+params = { name = "echo" }
+server."tools/call".result = { content = [{ type = "text", text = "hi", future = 1 }], future = { a = 1 } }
+expect.result.content = [{ type = "text", text = "hi" }]
+
+[[case]]
+id = "client-bad-header-tool"
+name = "client drops bad tools"
+feature = "client"
+kind = "spec"
+title = "A tool with an invalid x-mcp-header is left out of the list and the others stay"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#x-mcp-header"
+method = "tools/list"
+server."tools/list".result.tools = [
+  { name = "bad", inputSchema = { type = "object", properties = { q = { type = "string", x-mcp-header = "not a token" } } } },
+  { name = "good", inputSchema = { type = "object" } },
+]
+expect.result.tools = [{ name = "good" }]
+
+[[case]]
+id = "client-structured-value"
+name = "client keeps any JSON"
+feature = "client"
+kind = "spec"
+title = "Structured content that isn't an object reaches the caller unchanged"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content"
+method = "tools/call"
+params = { name = "count" }
+server."tools/call".result = { content = [{ type = "text", text = "[1,2]" }], structuredContent = [1, 2] }
+expect.result.structuredContent = [1, 2]
+
+# ---------------------------------------------------------------- what published servers use
+
+[[case]]
+id = "instructions"
+pairs = false
+name = "instructions"
+feature = "http"
+title = "The server's instructions reach the client"
+method = "server/discover"
+lanes = ["http", "stdio"]
+expect.result.instructions = "Call echo first."
+
+[[case]]
+id = "schema-shapes"
+name = "real-world schema"
+feature = "tools"
+kind = "spec"
+title = "Choices, ranges, nested objects, descriptions and defaults survive into the tool's input schema"
+method = "tools/list"
+[case.expect.result]
+tools."$includesItem" = { name = "search", inputSchema = { type = "object", required = ["query"], properties = { query = { type = "string", description = "Text to look for." }, state = { enum = ["open", "closed", "all"], default = "open" }, labels = { type = "array", items = { type = "string" }, default = [] }, filters = { type = "array", items = { type = "object", required = ["field", "value"], properties = { field = { type = "string" }, value = { type = "string" } } }, default = [] }, limit = { type = "integer", minimum = 1, maximum = 100, default = 20 } } } }
+
+[[case]]
+id = "nested-arguments"
+name = "nested arguments"
+feature = "tools"
+title = "A list of objects reaches the tool, next to the defaults of what was left out"
+method = "tools/call"
+params = { name = "search", arguments = { query = "é", filters = [{ field = "author", value = "ada" }] } }
+expect.result.structuredContent = { query = "é", state = "open", labels = [], filters = [{ field = "author", value = "ada" }], limit = 20 }
+
+[[case]]
+id = "tool-links"
+name = "links and files"
+feature = "tools"
+kind = "spec"
+title = "One result can carry text, a link to a resource, and a resource"
+method = "tools/call"
+params = { name = "links" }
+expect.result.content = [
+  { type = "text", text = "two files" },
+  { type = "resource_link", uri = "fixture://greeting", name = "greeting" },
+  { type = "resource", resource = { uri = "fixture://files/a.txt", mimeType = "text/plain", text = "a.txt" } },
+]
+
+[[case]]
+id = "bad-choice"
+name = "value outside the choices"
+feature = "tools"
+kind = "spec"
+title = "A value outside a parameter's choices is a result with isError, and the tool doesn't run"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", state = "merged" } }
+expect.result = { isError = true }
+
+[[case]]
+id = "bad-nested"
+name = "bad nested object"
+feature = "tools"
+kind = "spec"
+title = "A nested object without a required field is a result with isError that names the field"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", filters = [{ field = "author" }] } }
+expect.result = { isError = true, content = [{ type = "text", text."$includes" = "value" }] }
+
+[[case]]
+id = "json-string-arguments"
+name = "list sent as JSON text"
+feature = "lax-coercion"
+title = "JSON text is not parsed into a list, so a string never changes meaning by what it contains"
+method = "tools/call"
+params = { name = "search", arguments = { query = "x", labels = '["bug"]' } }
+expect.result = { isError = true }
+
+# ---------------------------------------------------------------- extensions
+
+[[case]]
+id = "app-tool"
+name = "app tool"
+feature = "apps"
+kind = "spec"
+title = "A tool with a page names it, for a host that renders apps"
+method = "tools/list"
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/ui" = { mimeTypes = ["text/html;profile=mcp-app"] }
+[case.expect.result]
+tools."$includesItem" = { name = "chart", _meta = { ui = { resourceUri = "ui://fixture/chart.html" } } }
+
+[[case]]
+id = "app-page"
+name = "app page"
+feature = "apps"
+kind = "spec"
+title = "The page is a resource with the MCP Apps media type"
+method = "resources/read"
+params = { uri = "ui://fixture/chart.html" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/ui" = { mimeTypes = ["text/html;profile=mcp-app"] }
+expect.result.contents = [{ uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app", text = "<h1>chart</h1>" }]
+
+[[case]]
+id = "skills-list"
+name = "list skills"
+feature = "skills"
+kind = "spec"
+title = "skills/list returns each skill's frontmatter and files with their sizes and digests"
+method = "skills/list"
+lanes = ["http", "stdio"]
+pairs = false
+expect.result.skills = [{ uri = "skill://release-notes/SKILL.md", frontmatter = { name = "release-notes", description = "Write release notes." } }]
+
+[[case]]
+id = "skills-get"
+name = "get skill"
+feature = "skills"
+kind = "spec"
+title = "skills/get returns one skill by its URI"
+method = "skills/get"
+params = { uri = "skill://release-notes/SKILL.md" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.result.skill = { uri = "skill://release-notes/SKILL.md", frontmatter = { name = "release-notes" } }
+
+[[case]]
+id = "skill-file"
+name = "read skill file"
+feature = "skills"
+kind = "spec"
+title = "A skill's supporting file is read as a resource"
+method = "resources/read"
+params = { uri = "skill://release-notes/template.md" }
+expect.result.contents = [{ uri = "skill://release-notes/template.md", mimeType = "text/markdown", text = "# Release" }]
+
+[[case]]
+id = "skill-unknown"
+name = "unknown skill"
+feature = "skills"
+kind = "spec"
+title = "Getting a skill the server doesn't have is an invalid-params error"
+method = "skills/get"
+params = { uri = "skill://nope/SKILL.md" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.error.code = -32602
+
+[[case]]
+id = "task-run"
+name = "background task"
+feature = "tasks"
+kind = "spec"
+title = "A client that supports tasks gets a task, and polling it ends with the tool's result"
+method = "tools/call"
+params = { name = "build", arguments = { target = "docs" } }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/tasks" = {}
+expect.result = { status = "completed", result = { content = [{ type = "text", text = "built docs" }] } }
+
+[[case]]
+id = "task-inline"
+name = "task tool, plain client"
+feature = "tasks"
+kind = "spec"
+title = "A client that doesn't support tasks gets the same tool's result right away"
+method = "tools/call"
+params = { name = "build", arguments = { target = "docs" } }
+expect.result.content = [{ type = "text", text = "built docs" }]
+
+[[case]]
+id = "task-unknown"
+name = "unknown task"
+feature = "tasks"
+kind = "spec"
+title = "Polling a task the server doesn't have is an invalid-params error"
+method = "tasks/get"
+params = { taskId = "nope" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/tasks" = {}
+expect.error.code = -32602
+
+[[case]]
+id = "task-undeclared"
+name = "tasks not declared"
+feature = "tasks"
+kind = "spec"
+title = "Polling a task without declaring the extension is a missing-capability error"
+method = "tasks/get"
+params = { taskId = "nope" }
+lanes = ["http", "stdio"]
+pairs = false
+expect.error.code = -32021
+
+[[case]]
+id = "events-list"
+name = "list events"
+feature = "events"
+kind = "spec"
+title = "events/list returns each event with its payload schema and how it is delivered"
+method = "events/list"
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result.events = [{ name = "alert.fired", payloadSchema = { type = "object", required = ["project"] } }]
+
+[[case]]
+id = "events-start"
+name = "start polling"
+feature = "events"
+kind = "spec"
+title = "A first poll returns no events and the position to continue from"
+method = "events/poll"
+params = { name = "alert.fired" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result = { events = [], cursor = "3", hasMore = false }
+
+[[case]]
+id = "events-poll"
+name = "poll events"
+feature = "events"
+kind = "spec"
+title = "A poll returns what happened after its cursor, up to the limit, and says there is more"
+method = "events/poll"
+params = { name = "alert.fired", cursor = "0", maxEvents = 2 }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.result = { cursor = "2", hasMore = true, events = [{ eventId = "alert-1", name = "alert.fired", data = { project = "api" } }, { eventId = "alert-2", data = { project = "web" } }] }
+
+[[case]]
+id = "event-unknown"
+name = "unknown event"
+feature = "events"
+kind = "spec"
+title = "Polling an event the server doesn't have is a not-found error"
+method = "events/poll"
+params = { name = "nope" }
+lanes = ["http", "stdio"]
+extensions."io.modelcontextprotocol/events" = {}
+expect.error.code = -32023
+
+# ---------------------------------------------------------------- the process itself
+
+[[case]]
+id = "stops-on-sigterm"
+name = "stops when told to"
+feature = "http"
+title = "An HTTP server exits within five seconds of SIGTERM and gives its port back"
+method = "process/terminate"
+lanes = ["http"]
+expect = { exited = true, port = "free" }
+
+[[case]]
+id = "stops-with-its-client"
+name = "stops with its client"
+feature = "stdio"
+kind = "spec"
+title = "A stdio server exits within five seconds of its input closing"
+spec = "https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio"
+method = "process/eof"
+lanes = ["stdio", "stdio-legacy"]
+expect = { exited = true }

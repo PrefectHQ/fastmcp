@@ -58,3 +58,52 @@ def test_release_title_drops_the_version_prefix(downloads, name, title):
     )
     assert entry["version"] == "4.2.6"
     assert entry["title"] == title
+
+
+@pytest.fixture
+def stats_export():
+    spec = importlib.util.spec_from_file_location(
+        "fastmcp_stats_export",
+        Path(__file__).parents[1] / "scripts" / "fastmcp_stats_export.py",
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def stats_artifacts(last_day: str) -> dict:
+    return {
+        "fastmcp-downloads-daily": [
+            {
+                "day": "2026-12-12",
+                "fastmcp": 5,
+                "@prefecthq/fastmcp-ts": 1,
+                "fastmcp-slim": 9,
+            },
+            {
+                "day": last_day,
+                "fastmcp": 7,
+                "@prefecthq/fastmcp-ts": 2,
+                "fastmcp-slim": 9,
+            },
+        ],
+        "fastmcp-github": [{"day": "2026-12-14", "stars": 3, "contributors": 2}],
+    }
+
+
+def test_stats_keep_only_the_counted_packages(stats_export):
+    from datetime import date
+
+    report = stats_export.build(stats_artifacts("2026-12-13"), date(2026, 12, 14))
+
+    assert report["through"] == "2026-12-13"
+    assert report["daily"][-1] == {"day": "2026-12-13", "python": 7, "typescript": 2}
+    assert report["github"] == {"stars": 3, "contributors": 2}
+
+
+def test_stale_stats_fail_the_refresh(stats_export):
+    from datetime import date
+
+    with pytest.raises(SystemExit, match="fastmcp-stats flow"):
+        stats_export.build(stats_artifacts("2026-12-13"), date(2026, 12, 20))

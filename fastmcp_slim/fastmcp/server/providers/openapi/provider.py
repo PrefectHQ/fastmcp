@@ -91,6 +91,7 @@ class OpenAPIProvider(Provider):
         tags: set[str] | None = None,
         validate_output: bool = True,
         forward_client_headers: ForwardClientHeaders = True,
+        allow_path_slashes: bool = False,
     ):
         """Initialize provider by parsing OpenAPI spec and creating components.
 
@@ -116,6 +117,11 @@ class OpenAPIProvider(Provider):
                 set them. True (default) forwards all but credential,
                 connection and MCP transport headers; False forwards none; a
                 collection of names forwards only those.
+            allow_path_slashes: Whether path parameter values may contain slashes.
+                False (default) rejects them. Many servers decode %2F before
+                routing, so a value like "1/admin" could reach an endpoint the
+                spec doesn't declare. Set True for APIs that need slashes in path
+                values, such as GitLab project paths.
         """
         super().__init__()
 
@@ -151,7 +157,9 @@ class OpenAPIProvider(Provider):
         # Create openapi-core Spec and RequestDirector
         try:
             self._spec = SchemaPath.from_dict(cast(Any, openapi_spec))
-            self._director = RequestDirector(self._spec)
+            self._director = RequestDirector(
+                self._spec, allow_path_slashes=allow_path_slashes
+            )
         except Exception as e:
             logger.exception("Failed to initialize RequestDirector")
             raise ValueError(f"Invalid OpenAPI specification: {e}") from e
@@ -292,8 +300,19 @@ class OpenAPIProvider(Provider):
     ) -> None:
         """Create and register an OpenAPITool."""
         combined_schema = route.flat_param_schema
+        responses = route.responses
+        if not self._validate_output and responses:
+            # The parser keeps the primary response first. With validation
+            # disabled, retain its existing wrapping behavior (and the
+            # schema-free behavior of operations with a bodiless success).
+            primary_status = next(iter(responses))
+            responses = {
+                status: response
+                for status, response in responses.items()
+                if status == primary_status or not response.content_schema
+            }
         output_schema = extract_output_schema_from_responses(
-            route.responses,
+            responses,
             route.response_schemas,
             route.openapi_version,
         )

@@ -63,6 +63,8 @@ Beyond tool commands, the script includes generic MCP operations — `list-tools
 
 ## Parameter Handling
 
+Parameter names are sanitized into CLI flags. Names containing only underscores or characters outside ASCII letters and digits (such as `城市`) use `--arg`. Colliding flags receive distinct spellings, shown in `--help` and the generated `SKILL.md`; calls still send the original parameter names to the server.
+
 Parameters are mapped based on their JSON Schema type:
 
 **Simple types** (`string`, `integer`, `number`, `boolean`) become typed flags, as does an optional string such as `str | None`:
