@@ -923,9 +923,19 @@ fix a symptom away from the cause? Does it add code to carry for a case nobody r
 Does any code that works today behave differently after it? Is another open pull request
 for the same problem better?
 
+A fix can work and still not be the right one, so check three things by running code:
+- Cause: at item.head_sha, try the steps next to the reported one. If the report adds
+  something, also change it, remove it and do it twice. When the same cause still breaks
+  one of them, the fix covers a symptom: needs_work.
+- Size: sketch the simplest fix you can. When it does the same job at realistic sizes and
+  is clearly easier to follow than the pull request's, that is needs_work.
+- Cost to everyone else: compare main and the pull request for users who never hit the
+  bug. A check that now lets more through, or a schema or payload that grows for them, is
+  not a strict improvement: not_worth_it when the bug is rare, otherwise needs_decision.
+
 Pick one verdict:
-- ship: a real bug that people hit in supported use, fixed where it starts, with nothing
-  that works today changing for the worse.
+- ship: a real bug that people hit in supported use, fixed where it starts, contained, as
+  simple as the problem allows, and with nothing that works today changing for the worse.
 - user_error: the software does what it says; the reporter's code or setup is the problem.
 - not_worth_it: the behavior is real, but nobody reaches it in supported use, or the fix
   costs more to carry than it saves.
