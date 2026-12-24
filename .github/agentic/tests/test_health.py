@@ -8,7 +8,6 @@ from flows.followup import (
     POST_LIMIT,
     REPAIR_PREFIX,
     SCHEDULED,
-    SCHEDULED_WORKFLOWS,
     WATCHED_WORKFLOWS,
     announce,
     bad_runs,
@@ -45,12 +44,12 @@ def issue(number: int, *, age=timedelta(days=2), labels=(), association="NONE"):
 def test_scheduled_jobs_flags_late_and_missing():
     finished = {name: NOW - timedelta(minutes=10) for name in SCHEDULED}
     assert scheduled_jobs(finished, NOW) == []
-    finished["cloud-triage-follow-through"] = NOW - timedelta(hours=3)
-    finished["fastmcp-stack-digest"] = None
+    finished["follow-through"] = NOW - timedelta(hours=3)
+    finished["digest"] = None
     keys = {p["key"] for p in scheduled_jobs(finished, NOW)}
     assert keys == {
-        "job-late:cloud-triage-follow-through",
-        "job-late:fastmcp-stack-digest",
+        "job-late:follow-through",
+        "job-late:digest",
     }
 
 
@@ -59,34 +58,36 @@ def test_weekday_plans_are_not_late_over_the_weekend():
     friday = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
     monday = datetime(2026, 12, 7, 14, 5, tzinfo=UTC)
     finished = {name: monday - timedelta(minutes=10) for name in SCHEDULED}
-    finished["fastmcp-stack-digest"] = friday
+    finished["digest"] = friday
     assert scheduled_jobs(finished, monday) == []
     # A digest that misses a weekday morning is still late.
     tuesday = datetime(2026, 12, 8, 15, 5, tzinfo=UTC)
     finished = {name: tuesday - timedelta(minutes=10) for name in SCHEDULED}
-    finished["fastmcp-stack-digest"] = datetime(2026, 12, 7, 20, 30, tzinfo=UTC)
+    finished["digest"] = datetime(2026, 12, 7, 20, 30, tzinfo=UTC)
     keys = {p["key"] for p in scheduled_jobs(finished, tuesday)}
-    assert keys == {"job-late:fastmcp-stack-digest"}
+    assert keys == {"job-late:digest"}
 
 
-def test_bad_runs_groups_by_deployment():
+def test_bad_runs_groups_by_job():
     runs = [
-        {"deployment": "cloud-stack-batch", "state": "Degraded", "message": "bins"},
-        {"deployment": "cloud-stack-batch", "state": "Degraded", "message": ""},
-        {"deployment": "cloud-triage-intake", "state": "Completed", "message": ""},
-        {"deployment": "cloud-triage-digest", "state": "Failed", "message": "409"},
+        {"job": "item", "state": "Degraded", "message": "bins"},
+        {"job": "item", "state": "Degraded", "message": ""},
+        {"job": "intake", "state": "Completed", "message": ""},
+        {"job": "digest", "state": "Failed", "message": "409"},
     ]
     problems = bad_runs(runs)
     assert [p["key"] for p in problems] == [
-        "runs-bad:cloud-stack-batch:Degraded",
-        "runs-bad:cloud-triage-digest:Failed",
+        "runs-bad:digest:Failed",
+        "runs-bad:item:Degraded",
     ]
-    assert "2 cloud-stack-batch" in problems[0]["what"]
+    assert "2 item" in problems[1]["what"]
 
 
 def healthy_workflows() -> dict:
     runs = {name: [] for name in WATCHED_WORKFLOWS}
-    for name in SCHEDULED_WORKFLOWS:
+    for name, job in WATCHED_WORKFLOWS.items():
+        if job.late_after is None:
+            continue
         runs[name] = [
             {
                 "event": "schedule",

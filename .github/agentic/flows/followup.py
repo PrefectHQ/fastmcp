@@ -46,6 +46,7 @@ from flows.github import (
     hold_reason,
     open_pulls,
 )
+from flows.jobs import jobs
 from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
 from flows.pr_review import review_config, skip_reason
 from flows.runtime import secret_sync
@@ -61,10 +62,9 @@ from flows.runtime import secret_sync
 # This pass runs every hour and checks the repository and the runs against what
 # should be true:
 #
-# - every scheduled triage job ran recently;
+# - every scheduled job in jobs.toml ran recently;
 # - no triage run ended failed, crashed, timed out or degraded in the last two hours;
-# - the GitHub Actions that gate, label and feed the floor started, and the gate's
-#   scheduled runs of the gate and the floor feed keep coming;
+# - the GitHub Actions in jobs.toml start, and the ones with a limit there keep running;
 # - every open issue from outside the maintainers opened in the last 30 days either
 #   carries `needs:triage` or has a triage record;
 # - every issue waiting on a person has a readable next step, and none says triage's
@@ -88,43 +88,14 @@ REPOSITORY = "PrefectHQ/fastmcp"
 HEALTH_KEY = "fastmcp-triage-health"
 NEXT_KEY = "fastmcp-triage-next-{number}"
 
-# Scheduled deployments and the longest gap between finished runs that is normal.
-SCHEDULED_DEPLOYMENTS = {
-    "cloud-triage-follow-through": timedelta(hours=2),
-    "cloud-triage-memory-sync": timedelta(hours=1),
-}
-# Scheduled code-node plans (plans.py), by the flow they run under.
-# Gaps here leave weekends out (`weekday_time`), when the digest and the fix batch don't
-# run: the digest's longest is 2:30pm to 8am.
-SCHEDULED_PLANS = {
-    "fastmcp-stack-digest": timedelta(hours=18),
-    "fastmcp-fix-batch": timedelta(hours=26),
-    "fastmcp-stack-backlog": timedelta(hours=3),
-    "fastmcp-goals": timedelta(hours=3),
-}
-SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
+# What should run, and the longest gap between finished runs that is normal (jobs.toml).
+SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
 
-# GitHub Actions that must start on every event they listen to.
-WATCHED_WORKFLOWS = (
-    "require-issue-link.yml",
-    "label-pr-type.yml",
-    "label-issue-type.yml",
-    "triage-floor-feed.yml",
-)
-# Scheduled Actions, the longest normal gap between started runs (at most
-# RUN_WINDOW, the span of runs read), and what stops when they do.
-SCHEDULED_WORKFLOWS = {
-    "require-issue-link.yml": (
-        timedelta(hours=2),
-        "PRs the gate missed stay ungated",
-    ),
-    "triage-floor-feed.yml": (
-        timedelta(hours=1),
-        "the triage floor stops updating",
-    ),
-}
+# GitHub Actions, by file name. A scheduled one can only be late by up to RUN_WINDOW,
+# the span of runs read.
+WATCHED_WORKFLOWS = {job.workflow: job for job in jobs().values() if job.workflow}
 
 ISSUE_WINDOW = timedelta(days=30)
 ISSUE_GRACE = timedelta(hours=1)
@@ -180,30 +151,32 @@ def weekday_time(start: datetime, end: datetime) -> timedelta:
 def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
     """Each scheduled job that hasn't finished a run within its normal gap."""
     problems = []
-    for name, gap in SCHEDULED.items():
+    for name, job in SCHEDULED.items():
         last = last_finished.get(name)
         elapsed = None
         if last is not None:
-            elapsed = weekday_time(last, now) if name in SCHEDULED_PLANS else now - last
-        if elapsed is None or elapsed > gap:
+            elapsed = weekday_time(last, now) if job.weekdays_only else now - last
+        assert job.late_after is not None
+        if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
             problems.append(
                 {
                     "key": f"job-late:{name}",
-                    "what": f"{name} should run at least every {gap}, but has {seen}.",
+                    "what": f"{name} should finish a run at least every "
+                    f"{job.late_after}, but has {seen}.",
                 }
             )
     return problems
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per deployment whose recent runs failed or degraded."""
-    by_deployment: dict[str, list[dict]] = {}
+    """One problem per job whose recent runs failed or degraded."""
+    by_job: dict[str, list[dict]] = {}
     for run in runs:
         if run.get("state") in BAD_STATES:
-            by_deployment.setdefault(run.get("deployment") or "unknown", []).append(run)
+            by_job.setdefault(run["job"], []).append(run)
     problems = []
-    for name, found in sorted(by_deployment.items()):
+    for name, found in sorted(by_job.items()):
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
         problems.append(
@@ -221,7 +194,7 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """Watched Actions that failed to start, and a gate whose hourly sweep stopped."""
+    """GitHub Actions that failed to start, and scheduled ones that stopped running."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -245,10 +218,10 @@ def workflow_starts(
                     "link": blocked[0].get("html_url", ""),
                 }
             )
-    for workflow, (gap, why) in SCHEDULED_WORKFLOWS.items():
+    for workflow, job in WATCHED_WORKFLOWS.items():
         runs = runs_by_workflow.get(workflow)
-        if runs is None:
-            continue  # already reported as unreadable
+        if runs is None or job.late_after is None:
+            continue  # an unreadable one is already reported
         started = [
             when(run.get("created_at"))
             for run in runs
@@ -256,13 +229,13 @@ def workflow_starts(
             and run.get("conclusion") != "startup_failure"
         ]
         latest = max((time for time in started if time), default=None)
-        if latest is None or now - latest > gap:
+        if latest is None or now - latest > job.late_after:
             problems.append(
                 {
                     "key": f"schedule-late:{workflow}",
                     "what": (
                         f"{workflow}'s scheduled run hasn't started in the last "
-                        f"{gap}, so {why}."
+                        f"{job.late_after}. It {job.does[0].lower()}{job.does[1:]}"
                     ),
                 }
             )
@@ -518,13 +491,9 @@ def latest(key: str) -> dict | None:
 def last_finished() -> dict[str, datetime | None]:
     found: dict[str, datetime | None] = {}
     with get_client(sync_client=True) as client:
-        for name in SCHEDULED:
-            plan = name in SCHEDULED_PLANS
+        for name, job in SCHEDULED.items():
             runs = client.read_flow_runs(
-                flow_filter=FlowFilter(name={"any_": [name]}) if plan else None,
-                deployment_filter=None
-                if plan
-                else DeploymentFilter(name={"any_": [name]}),
+                flow_filter=FlowFilter(name={"any_": [job.flow]}),
                 flow_run_filter=FlowRunFilter(state={"type": {"any_": ["COMPLETED"]}}),
                 sort=FlowRunSort.END_TIME_DESC,
                 limit=1,
@@ -539,16 +508,12 @@ def recent_runs(since: datetime) -> list[dict]:
         runs = client.read_flow_runs(
             flow_run_filter=FlowRunFilter(end_time={"after_": since}), limit=200
         )
-        names = {
-            deployment.id: deployment.name
-            for deployment in client.read_deployments(limit=100)
-        }
+        flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
+    names = {job.flow: name for name, job in jobs().items() if job.flow}
     return [
         {
-            # Runs with no deployment are the agent plans triage starts by API.
-            "deployment": names.get(run.deployment_id, "agent plan")
-            if run.deployment_id
-            else "agent plan",
+            # A flow that isn't a job (someone's experiment) goes by its own name.
+            "job": names.get(flow := flows.get(run.flow_id, "unknown"), flow),
             "state": run.state.name if run.state else None,
             "message": (run.state.message or "") if run.state else "",
         }
