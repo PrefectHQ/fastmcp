@@ -230,8 +230,10 @@ export async function readResourceRequest(
   // RFC 6839: a `+json` suffix marks a JSON media type, so a vendor type like
   // application/vnd.api+json is structured JSON, not an opaque binary blob.
   if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
-    const result: unknown = JSON.parse(await response.text())
-    return new ResourceResult([{ uri, mimeType: mediaType, text: JSON.stringify(result) }])
+    const body = await response.text()
+    // FastAPI can send a JSON content type on an empty 204 response.
+    const text = response.status === 204 && body === '' ? '' : JSON.stringify(JSON.parse(body))
+    return new ResourceResult([{ uri, mimeType: mediaType, text }])
   }
   if (contentType.includes('text/') || contentType.includes('application/xml')) {
     return new ResourceResult([{ uri, mimeType, text: await response.text() }])
