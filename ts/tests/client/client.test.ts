@@ -96,6 +96,47 @@ describe('Client', () => {
       }
     })
 
+    it.each(['modern', 'legacy'] as const)('close() during connect() leaves nothing open (%s)', async (era) => {
+      const mcp = new FastMCP({ name: 'slow', version: '1.0.0' })
+      const handler = toNodeHandler(mcp)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      await using server = createServer(async (req, res) => {
+        await gate
+        return handler(req, res)
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address() as AddressInfo
+      const options = era === 'legacy' ? { versionNegotiation: { mode: 'legacy' as const } } : {}
+
+      try {
+        await using client = new Client(`http://127.0.0.1:${port}/mcp`, options)
+        const rejected = expect(client.connect()).rejects.toThrow('closed while connecting')
+        await once(server, 'request')
+        await client.close()
+        release()
+        await rejected
+        expect(client.isConnected()).toBe(false)
+
+        await client.connect()
+        expect(client.getProtocolEra()).toBe(era)
+        await client.close()
+        expect(client.isConnected()).toBe(false)
+      } finally {
+        await mcp.close()
+      }
+    })
+
+    it('close() during connect() keeps the connection for a caller that joined since', async () => {
+      const client = new Client(makeServer())
+      const first = client.connect()
+      await client.close()
+      await Promise.all([first, client.connect()])
+      expect(client.isConnected()).toBe(true)
+      await client.close()
+      expect(client.isConnected()).toBe(false)
+    })
+
     it('ping() resolves when connected', async () => {
       const client = await Client.connect(makeServer())
       await using _ = client
