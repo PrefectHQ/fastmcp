@@ -141,6 +141,24 @@ await client.close()
 
 Downloading verifies the server's manifest and file contents. The host still owns approval, server identity, and execution policy.
 
+## Tasks
+
+A server can run a slow tool in the background and answer with a [task](/servers/tasks) instead of a result. Opt in through `capabilities.extensions`, and `callTool()` waits for the task and returns the tool's own result:
+
+```typescript
+import { Client, TASKS_EXTENSION_ID } from '@prefecthq/fastmcp-ts/client'
+
+const client = await Client.connect('http://localhost:3000/mcp', {
+  capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } },
+})
+
+const report = await client.callTool('render_report', { quarter: 'Q3' })
+```
+
+If the task asks for input, the client answers with its [handlers](/clients/handlers), as it does for any other call. A `timeout` limits the whole call, including the time that the task runs, so leave it out for work that takes long. When the timeout passes or you abort the call, the client cancels the task. Progress handlers do not run for a task, because the server reports a task's progress only as text.
+
+Without the opt-in, or on a legacy connection, the server runs the tool inside the request as usual. The extension is experimental, so its behavior can change in a minor release.
+
 ## Events
 
 The [Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415) lets a server publish event types, such as `deploy.failed`, that a client subscribes to instead of calling a tool on a timer. Opt in through `capabilities.extensions`. Events need a modern-era connection, and `supportsEvents()` tells you whether this one can use them. The extension is experimental in the MCP SDK, so its API can change in a minor release.

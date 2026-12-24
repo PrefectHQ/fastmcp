@@ -16,7 +16,7 @@ import {
   inputRequired,
   staticTokenVerifier,
 } from '../../../ts/src/server/index.js'
-import { Client } from '../../../ts/src/client/index.js'
+import { Client, TASKS_EXTENSION_ID } from '../../../ts/src/client/index.js'
 
 const PIXEL = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==',
@@ -275,6 +275,7 @@ async function drive(): Promise<void> {
         await client?.close()
         client = undefined
         const candidate = new Client(command.url, {
+          capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } },
           handlers: { log: () => {}, elicitation: () => ({ action: 'accept', content: { name: 'Ada' } }) },
         })
         await candidate.connect()

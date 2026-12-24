@@ -24,6 +24,8 @@ import type {
   Tool,
 } from './results.js'
 import { normalizeCallToolResult } from './results.js'
+import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks'
+import { callToolAndWait, takeTasksOptIn } from './tasks.js'
 import type { McpConfig, McpServerValue } from './transports.js'
 import { resolveEntryTransport } from './transports.js'
 import { DEFAULT_CLIENT_INFO, type ClientDefaultOptions } from './options.js'
@@ -67,6 +69,8 @@ export interface MultiServerOptions {
 
 export class MultiServerClient implements IClient {
   private _clients: Map<string, SdkClient> = new Map()
+  /** The tasks extension of each connection, when the caller opted in to tasks. */
+  private readonly _tasks = new WeakMap<SdkClient, TasksClientExtension>()
   private _connectPromise: Promise<void> | null = null
   private _connected = false
 
@@ -83,6 +87,7 @@ export class MultiServerClient implements IClient {
   }
   private readonly _roots: string[] | undefined
   private readonly _capabilities: ClientCapabilities
+  private readonly _tasksOptIn: boolean
   private readonly _defaultOptions: ClientDefaultOptions
   private readonly _versionNegotiation: VersionNegotiationOptions
   private _resourceSubscriptions: Map<string, ResourceUpdateHandler> = new Map()
@@ -108,11 +113,13 @@ export class MultiServerClient implements IClient {
     }
     this._versionNegotiation = options?.versionNegotiation ?? { mode: 'auto' }
     this._roots = options?.roots
-    this._capabilities = buildClientCapabilities(options?.capabilities, {
+    const { tasks, capabilities } = takeTasksOptIn(buildClientCapabilities(options?.capabilities, {
       sampling: this._handlers.sampling !== undefined,
       elicitation: this._handlers.elicitation !== undefined,
       rootsListChanged: this._roots === undefined ? undefined : false,
-    })
+    }))
+    this._capabilities = capabilities
+    this._tasksOptIn = tasks
     this._defaultOptions = options?.defaultOptions ?? {}
   }
 
@@ -285,10 +292,15 @@ export class MultiServerClient implements IClient {
       options?.onProgress,
       this._defaultOptions.tool?.timeout,
     )
-    const result = await sdk.callTool(
-      { name: localName, arguments: args ?? {}, ...this._metaParamsFor(serverName) },
-      sdkOptions,
-    )
+    const params = { name: localName, arguments: args ?? {}, ...this._metaParamsFor(serverName) }
+    const tasks = this._tasks.get(sdk)
+    const roots = this._roots?.map((uri) => ({ uri }))
+    const result = tasks
+      ? await callToolAndWait(tasks, params, sdkOptions, {
+          ...this._handlers,
+          ...(roots ? { roots: async () => roots } : {}),
+        })
+      : await sdk.callTool(params, sdkOptions)
     return normalizeCallToolResult<TData>(result)
   }
 
@@ -618,13 +630,17 @@ export class MultiServerClient implements IClient {
   }
 
   private _buildSdkClient(): SdkClient {
-    return new SdkClient(
+    const tasks = this._tasksOptIn ? new TasksClientExtension() : undefined
+    const sdk = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
+        extensions: tasks ? [tasks] : [],
         versionNegotiation: this._versionNegotiation,
       },
     )
+    if (tasks) this._tasks.set(sdk, tasks)
+    return sdk
   }
 
   private _registerHandlers(sdk: SdkClient): void {

@@ -100,6 +100,8 @@ export type {
 } from '@modelcontextprotocol/client/ext/events'
 export { EVENTS_EXTENSION_ID, EventsError } from '@modelcontextprotocol/client/ext/events'
 
+export { TASKS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/tasks'
+
 export type { MultiServerOptions } from './multi-server.js'
 export { MultiServerClient } from './multi-server.js'
 

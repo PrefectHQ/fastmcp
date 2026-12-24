@@ -39,7 +39,7 @@ mcp.tool(
 await mcp.run({ transport: 'http' })
 ```
 
-The handler is an ordinary handler. A client that supports tasks gets a task, and every other client waits for the result as usual. Tasks need a [modern connection](/concepts/protocol-eras), so a client on an older protocol version always waits.
+The handler is an ordinary handler. A client that supports tasks gets a task, and the [FastMCP client](/clients/client#tasks) can wait for its result by itself. Every other client waits for the result as usual. Tasks need a [modern connection](/concepts/protocol-eras), so a client on an older protocol version always waits.
 
 ## Progress and cancellation
 
