@@ -49,10 +49,10 @@ def test_mode_defaults_to_dry_run() -> None:
     assert mode({"github_writes": "sure"}) == "dry_run"
     assert mode({"github_writes": "on"}) == "on"
     assert mode({"github_writes": "off"}) == "off"
-    per_feature = {"github_writes": {"labels": "on", "sweep": "off"}}
+    per_feature = {"github_writes": {"labels": "on", "assign": "off"}}
     assert mode(per_feature) == "on"
-    assert mode(per_feature, "sweep") == "off"
-    assert mode({"github_writes": {"labels": "on"}}, "sweep") == "dry_run"
+    assert mode(per_feature, "assign") == "off"
+    assert mode({"github_writes": {"labels": "on"}}, "assign") == "dry_run"
 
 
 def test_summary_names_mode() -> None:

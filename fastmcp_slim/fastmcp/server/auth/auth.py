@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -49,14 +49,21 @@ from mcp.server.auth.settings import (
     ClientRegistrationOptions,
     RevocationOptions,
 )
+from mcp.server.transport_security import (
+    DEFAULT_MAX_REQUEST_BODY_SIZE,
+    RequestBodyLimitMiddleware,
+)
 from mcp.shared.auth import JWT_BEARER_GRANT_TYPE, OAuthClientInformationFull
+from mcp.shared.inbound import MCP_PROTOCOL_VERSION_HEADER
 from pydantic import AnyHttpUrl, Field
 from starlette.datastructures import FormData
 from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import Route, request_response
+from starlette.types import ASGIApp
 
 from fastmcp.utilities.logging import get_logger
 
@@ -64,6 +71,37 @@ if TYPE_CHECKING:
     from fastmcp.server.auth.cimd import CIMDClientManager
 
 logger = get_logger(__name__)
+
+
+def body_limited_endpoint(
+    handler: Callable[[Request], Response | Awaitable[Response]],
+) -> ASGIApp:
+    """Wrap an OAuth endpoint with the SDK's request body size limit.
+
+    `create_auth_routes` applies this limit to every endpoint that reads a
+    request body. Routes FastMCP builds in place of (or alongside) the SDK's
+    must apply it too, or a client can send an unbounded body.
+    """
+    return RequestBodyLimitMiddleware(
+        request_response(handler), DEFAULT_MAX_REQUEST_BODY_SIZE
+    )
+
+
+def body_limited_cors_endpoint(
+    handler: Callable[[Request], Response | Awaitable[Response]],
+    allow_methods: list[str],
+) -> ASGIApp:
+    """Like the SDK's `cors_middleware`, with its request body size limit.
+
+    CORS stays outermost, as in `create_auth_routes`, so a 413 still carries
+    CORS headers.
+    """
+    return CORSMiddleware(
+        app=body_limited_endpoint(handler),
+        allow_origins="*",
+        allow_methods=allow_methods,
+        allow_headers=[MCP_PROTOCOL_VERSION_HEADER],
+    )
 
 
 class AccessToken(_SDKAccessToken):
@@ -1301,7 +1339,7 @@ class OAuthProvider(
                 oauth_routes.append(
                     Route(
                         path="/token",
-                        endpoint=cors_middleware(
+                        endpoint=body_limited_cors_endpoint(
                             token_handler.handle, ["POST", "OPTIONS"]
                         ),
                         methods=["POST", "OPTIONS"],

@@ -10,6 +10,7 @@ from flows.followup import (
     owed,
     plan,
     plan_reviews,
+    spent_repairs,
     stale,
     unreviewed,
     unseen,
@@ -405,6 +406,9 @@ def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
     )
     assert tried["dispatch"] == []
     assert [item["issue_number"] for item in tried["held"]] == [6983]
+    # #7479: the spent re-run hands the issue to a maintainer instead of leaving a
+    # "broken record" step that nothing will redo.
+    assert spent_repairs(tried["held"]) == [6983]
 
     # The backfill run that produced the first verdict shares the issue and code
     # revision but isn't a repair attempt, so it doesn't use up the repair.

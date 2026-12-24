@@ -94,6 +94,12 @@ class Claims:
     def release(self, number: int, destination: str) -> None:
         self.released.append((number, destination, self.fences.get(number)))
 
+    def claim(self, number: int) -> None:
+        self.fences[number] = 3
+
+    def progress(self, number: int, phase: str) -> None:
+        pass
+
 
 @pytest.fixture
 def steps(monkeypatch):
@@ -131,10 +137,21 @@ def test_an_assessment_environment_failure_is_delivered_as_operational(steps):
     assert steps["claims"].released == [(7529, "operational", 3)]
 
 
+def test_a_contribution_moving_before_review_is_delivered_as_stale(steps, monkeypatch):
+    def moved(record):
+        raise EvidenceChanged("Contribution changed while collecting revision evidence")
+
+    monkeypatch.setattr(item, "assessment_context", moved)
+    result = item.settle(state(), assessment=assessment("evidence_needed"))
+    assert result["done"]["destination"] == "operational"
+    assert result["done"]["result"]["status"] == "stale"
+    assert steps["claims"].released == [(7529, "operational", 3)]
+
+
 def test_no_assessment_at_all_is_operational(steps):
     result = item.settle(state())
     assert result["done"]["destination"] == "operational"
-    assert "usable decision" in result["done"]["result"]["reason"]
+    assert "step before this one failed" in result["done"]["result"]["reason"]
 
 
 def test_reproduction_is_binned_with_its_assessment(steps):
@@ -339,3 +356,40 @@ def test_publication_survives_a_main_move_but_not_an_issue_change(steps, monkeyp
     }
     with pytest.raises(EvidenceChanged):
         item.publish(settings, result, original, "main")
+
+
+def test_micromamba_download_retries_and_checks_its_hash(monkeypatch):
+    import hashlib
+    import io
+    import urllib.error
+
+    good = b"micromamba archive"
+    replies = [
+        urllib.error.HTTPError(item.MICROMAMBA, 404, "Not Found", {}, None),
+        good,
+    ]
+
+    def urlopen(url, timeout):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return io.BytesIO(reply)
+
+    monkeypatch.setattr(item.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(item.time, "sleep", lambda _: None)
+    monkeypatch.setattr(item, "MICROMAMBA_SHA256", hashlib.sha256(good).hexdigest())
+    assert item.micromamba() == good
+
+    replies.append(b"something else")
+    with pytest.raises(RuntimeError, match="pinned hash"):
+        item.micromamba()
+
+
+def test_prepare_releases_its_claim_when_collection_fails(steps, monkeypatch):
+    def moved(*_):
+        raise item.gather.EvidenceError("Contribution changed during collection")
+
+    monkeypatch.setattr(item.gather, "collect", moved)
+    with pytest.raises(item.gather.EvidenceError):
+        item.prepare({"issue_number": 7529, "key": "k"}, {})
+    assert steps["claims"].released == [(7529, "operational", 3)]

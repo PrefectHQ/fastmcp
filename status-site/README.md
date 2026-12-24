@@ -1,9 +1,14 @@
 # Public backlog dashboard
 
-Published at <https://prefecthq.github.io/fastmcp/> from the `status` branch.
+The status page lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted
+on [wisp](https://wisp.place) under the prefect.io atproto account. The older
+copy at <https://prefecthq.github.io/fastmcp/> still works and is published from
+the `status` branch. Both read the same data from that branch, so their numbers
+match, and a merge to main that changes this folder updates both.
+
 The landing page reads `backlog.json`; automation health remains at
 `operations.html` and reads `status.json`. Both use raw GitHub data in production
-so the data can refresh independently of the Pages deployment.
+so the data can refresh without a deploy.
 
 `backlog-status.yml` runs every 30 minutes, retaining the previous snapshot
 series and refreshing creation/latest-closure outcomes from public GitHub
@@ -39,9 +44,32 @@ For a local preview, copy the public `backlog.json` into this folder and run
 Do not commit the copied data. Charts support touch, pointer inspection, and
 arrow keys; Enter opens the selected activity day's linked items.
 
-## PyPI downloads
+## Latest release and release list
 
-The downloads chart reads `downloads.json` (`fastmcp-downloads/1`): daily
+Both panels read the `software.release` records and release notes that
+prefect.io publishes for every fastmcp and fastmcp-ts release, so a new release
+shows up without a deploy.
+
+## Security advisories
+
+One bar per month counts the advisories published on this repository, by
+severity. The panel reads `io.prefect.security.advisory` records from
+prefect.io's PDS and never calls GitHub. `publish-advisory-records.yml` keeps
+those records current every two hours, so a new advisory needs no deploy.
+
+It reads GitHub signed out, which returns only published advisories, and stops
+without writing if it ever sees one that isn't. A record holds the public facts
+(id, summary, severity, dates, packages, CVE) and links to the advisory for its
+text. Records are updated when an advisory is edited and never deleted.
+
+```sh
+python scripts/advisory_records.py  # print what would change, write nothing
+```
+
+## Downloads
+
+One panel shows downloads per day, per week, as a running total and as each
+version line's share. The PyPI numbers come from `downloads.json` (`fastmcp-downloads/1`): daily
 downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older,
 plus every published GitHub release so each one can be marked on the
 timeline. `pypi-downloads.yml` rebuilds it once a day from ClickHouse's public
@@ -52,13 +80,10 @@ with the version installed (pypistats.org keeps 180 days without versions).
 python scripts/pypi_downloads.py --output status-site/downloads.json
 ```
 
-## Lifetime downloads
-
-The lifetime chart reads `stats.json` (`fastmcp-stats/1`): daily downloads of
+The running total and the npm numbers come from `stats.json` (`fastmcp-stats/1`): daily downloads of
 `fastmcp` from PyPI and `@prefecthq/fastmcp-ts` from npm, plus the repository's
-GitHub counts. The daily `fastmcp-stats` flow in the fastmcp-oss Prefect Cloud
-workspace (`.github/agentic/flows/fastmcp_stats.py`) collects them and keeps
-them as artifacts; `pypi-downloads.yml` copies the latest into `stats.json`.
+GitHub counts. The daily `fastmcp-stats` flow collects them and keeps them as
+artifacts; `pypi-downloads.yml` copies the latest into `stats.json`.
 `fastmcp-slim` and the other fastmcp packages are not added in, because
 installing `fastmcp` downloads them too.
 
@@ -68,7 +93,7 @@ PREFECT_API_KEY=... python scripts/fastmcp_stats_export.py --output status-site/
 
 ## Property-based test coverage
 
-The landing page's last chart is a treemap of `fastmcp_slim/fastmcp`, one box
+The `#pbt-coverage` chart is a treemap of `fastmcp_slim/fastmcp`, one box
 per module, sized by the statements inside its function bodies and colored by
 the share of those statements that ran during a property-based test. It reads
 `pbt-coverage.json` (`fastmcp-pbt-coverage/1`), which `pbt-coverage.yml`
@@ -92,14 +117,19 @@ commit, the report says so and every module reads as unreached.
 
 ## SDK conformance
 
-The last panel, `#sdk-conformance`, is the cross-language conformance table.
-It reads `conformance.json` (`fastmcp-conformance/1`), which
-`conformance/driver.py` writes from a real run: every SDK in this repository
-serves the same fixture server, every SDK's client calls every server, and the
-driver grades what each saw. `conformance.yml` runs it on pushes to main that
-touch an SDK or the scenarios, plus once a day, and publishes the file to the
-`status` branch. Columns are the SDKs that ran, so an SDK gets a column as soon
-as the driver runs it; `#sdk-conformance/<scenario>` links to one scenario.
+The `#sdk-conformance` panel shows a score per SDK, then a section per group of
+scenarios with one square per scenario and SDK. Opening a section lists its
+scenarios by name. Picking a square or a name shows the request, what was
+expected and what each SDK returned. Collapsed panels below list every Python
+feature and which SDKs match it, the
+client × server pass counts and the raw data. It reads `conformance.json`
+(`fastmcp-conformance/1`), which `conformance/driver.py` writes from a real
+run: every SDK in this repository serves the same fixture server, every SDK's
+client calls every server, and the driver checks each against one list of cases.
+`conformance.yml` runs it on pushes to main that touch an SDK or the scenarios,
+plus once a day, and publishes the file to the `status` branch. An SDK shows
+up as soon as the driver runs it. `#sdk-conformance/<scenario>` links to one
+scenario and `#sdk-conformance/<scenario>/<sdk>` to one cell.
 
 ```sh
 uv run python conformance/driver.py --out status-site
@@ -131,7 +161,7 @@ Labels do not establish that a maintainer has replied. Information-request label
 remain ranking hints; their presence does not prove that the reporter still owes
 a response. Check the discussion and later edits before acting on them.
 
-On GitHub Pages, the browser reads JSON directly from the public `status` branch: bot commits do not trigger a Pages rebuild. Other hosts and local previews use adjacent `status.json`. Publishing the UI itself still requires a Pages deployment.
+On both deployed copies, the browser reads JSON directly from the public `status` branch, so new data needs no deploy. Local previews on `localhost` use the adjacent `status.json`.
 
 ## Public triage leads
 
@@ -154,10 +184,10 @@ reviews use all API pages; inline threads and other timeline events are excluded
 Failed reads stay unavailable, never “unanswered.” Maintainer account activity
 can be agent-assisted and is not acknowledgement or approval. Triage-app review
 presence is separated from an authenticated EGM marker matching the PR number,
-snapshot head, submitted-review commit and separately collected target-branch tip.
+snapshot head and submitted-review commit. A review of the PR's latest commit
+stays current when `main` moves on.
 `base_sha` is the PR metadata's reported base; `baseline_sha` is the target tip
-read from the branch endpoint. A missing target tip makes revision matching
-unknown, not false. Valid public marker bindings retain the review ID and body
+read from the branch endpoint. Valid public marker bindings retain the review ID and body
 hash, not the body. None of these observations proves tests or independent
 verification. Reads are not atomic: recheck heads, holds, discussion,
 CI, compatibility and supported behavior before any action. Missing from this

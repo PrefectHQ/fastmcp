@@ -41,7 +41,7 @@ import { runMiddlewareChain, LoggingMiddleware } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
-import { convertResult, toJsonSchema, validateInput, ToolResult } from './tool'
+import { AUTO_STRUCTURED_OUTPUT, convertResult, toJsonSchema, validateValue, ToolResult } from './tool'
 import { isInputRequiredResult } from './mrtr'
 import {
   attachResourceUiMeta,
@@ -328,10 +328,12 @@ export interface ToolAnnotations {
 }
 
 export interface ToolConfig {
-  name: string
+  /** Defaults to the handler function's name. */
+  name?: string
   /** Human-readable display name shown in UIs. Takes precedence over `name` for display purposes. */
   title?: string
-  description: string
+  /** Defaults to the tool name split into words (`getWeather` becomes `get weather`). */
+  description?: string
   /** Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list. */
   annotations?: ToolAnnotations
   /** Standard Schema validator for the tool's input arguments. Used for runtime validation. */
@@ -360,8 +362,21 @@ export interface ToolConfig {
   ui?: UiToolMeta
 }
 
+/** A tool config after registration, with `name` and `description` filled in. */
+type ResolvedToolConfig = ToolConfig & Required<Pick<ToolConfig, 'name' | 'description'>>
+
+function hasOutputSchema(config: ToolConfig): boolean {
+  return config.output !== undefined || config.outputSchema !== undefined
+}
+
+function isResultEnvelope(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  return keys.length === 1 && keys[0] === 'result'
+}
+
 interface RegisteredTool {
-  config: ToolConfig
+  config: ResolvedToolConfig
   handler: (args: unknown) => unknown
   /**
    * Set on tools mirrored from a mounted child. The config keeps the child's
@@ -512,6 +527,7 @@ export class FastMCP {
   private _toolsPageSize: number
   private _resourcesPageSize: number
   private _tools = new Map<string, RegisteredTool>()
+  private _outputSchemas = new WeakMap<ToolConfig, Promise<Record<string, unknown>>>()
   private _skillsErrorStrategy: 'warn' | 'raise' = 'warn'
   private readonly _mountedSkillChildren = new Set<FastMCP>()
   private readonly _skillRegistry = new SkillRegistry((error) => {
@@ -616,6 +632,19 @@ export class FastMCP {
       if (r.config.uri.startsWith('ui://')) return true
     }
     return false
+  }
+
+  // Discovery and wire projection must agree on the same schema, including
+  // when a call arrives before tools/list or while conversion is in flight.
+  private async _toolOutputSchema(config: ToolConfig) {
+    if (config.outputSchema) return config.outputSchema
+    if (!config.output) return undefined
+    let schema = this._outputSchemas.get(config)
+    if (!schema) {
+      schema = toJsonSchema(config.output, `tool "${config.name}" output`, this._logger)
+      this._outputSchemas.set(config, schema)
+    }
+    return schema
   }
 
   /**
@@ -830,13 +859,9 @@ export class FastMCP {
               const inputSchema =
                 t.inputSchema ??
                 (t.input
-                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger)
+                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger, 'input')
                   : { type: 'object' as const })
-              const outputSchema =
-                t.outputSchema ??
-                (t.output
-                  ? await toJsonSchema(t.output, `tool "${t.name}" output`, this._logger)
-                  : undefined)
+              const outputSchema = await this._toolOutputSchema(t)
               const uiMeta = clientIsUiCapable && t.ui
                 ? {
                     resourceUri: t.ui.resourceUri ?? `ui://${t.name}`,
@@ -928,10 +953,12 @@ export class FastMCP {
       const ctx = createContext(server, sdkCtx, token, sessionState, this._requestStateCodec, opts?.stateless, this._sensitiveHeaders, this._logger)
 
       try {
-        return await contextStore.run(ctx, () =>
+        const declaredOutput = hasOutputSchema(resolvedTool.config)
+        let automaticOutput = false
+        const result = await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
             const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
-              ? await validateInput(resolvedTool.config.input, rawArgs, true)
+              ? await validateValue(resolvedTool.config.input, rawArgs)
               : rawArgs
 
             let executePromise: Promise<unknown> = Promise.resolve(resolvedTool.handler(args))
@@ -951,16 +978,22 @@ export class FastMCP {
             }
 
             let resultValue = await executePromise
-            if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
-            const callResult = convertResult(resultValue, opts?.stateless, this._logger)
+            if (
+              resolvedTool.config.output &&
+              !resolvedTool.delegatesValidation &&
+              !isInputRequiredResult(resultValue)
+            ) {
+              resultValue = await validateValue(resolvedTool.config.output, resultValue)
+            }
+            const callResult = convertResult(resultValue, opts?.stateless, this._logger, declaredOutput)
+            automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
             // An output schema keeps structuredContent: the spec and the SDK client require it.
             const uiGateClosed =
               resolvedTool.config.ui !== undefined &&
               !shouldServeUi(ctx.clientCapabilities) &&
-              !resolvedTool.config.output &&
-              !resolvedTool.config.outputSchema
+              !declaredOutput
             if (uiGateClosed && callResult.structuredContent !== undefined) {
               const { structuredContent: _dropped, ...textResult } = callResult
               return textResult
@@ -968,6 +1001,25 @@ export class FastMCP {
             return callResult
           }),
         )
+        // Project once at the wire boundary. Mounted tools and middleware caches
+        // keep the natural value, independent of the requesting client's era.
+        if (!declaredOutput || isInputRequiredResult(result) || result.isError || result.structuredContent === undefined) {
+          return result
+        }
+        // Automatic results always have text. Leave explicit content blocks alone
+        // when the SDK would otherwise append a text fallback.
+        if (!result.content?.some((block) => block.type === 'text')) return result
+        // An object under a union schema also needs the legacy { result } wrapper.
+        // Leave it alone only when its author already wrapped it, which the shape
+        // decides when neither this call nor the result records where it came from.
+        const authorWrapped =
+          !automaticOutput &&
+          !(AUTO_STRUCTURED_OUTPUT in result) &&
+          isResultEnvelope(result.structuredContent)
+        const schema = authorWrapped
+          ? undefined
+          : await this._toolOutputSchema(resolvedTool.config)
+        return server.projectCallToolResult(result, schema)
       } catch (err) {
         if (err instanceof ProtocolError) throw err
         return toolErrorResult(err)
@@ -1576,8 +1628,11 @@ export class FastMCP {
   // Implementation (handler typed as any to satisfy both overload signatures)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool(config: ToolConfig, handler: (args: any) => any): void {
-    const registered: RegisteredTool = { config, handler }
-    this._tools.set(config.name, registered)
+    const name = config.name ?? (handler as { name?: string }).name
+    if (!name) throw new Error('Tool name must be provided in config or inferrable from the handler function name')
+    const description = config.description ?? inferDescription(name)
+    const registered: RegisteredTool = { config: { ...config, name, description }, handler }
+    this._tools.set(name, registered)
     this._notifyToolListChanged()
     for (const cb of this._toolRegisteredCallbacks) cb(registered)
   }
@@ -1666,10 +1721,11 @@ export class FastMCP {
     if (tool.config.auth) await runAuthCheck(tool.config.auth, ctx.auth)
 
     try {
-      return await contextStore.run(ctx, () =>
+      let automaticOutput = false
+      const result = await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
           const args = tool.config.input && !tool.delegatesValidation
-            ? await validateInput(tool.config.input, rawArgs, true)
+            ? await validateValue(tool.config.input, rawArgs)
             : rawArgs
 
           let executePromise: Promise<unknown> = Promise.resolve(tool.handler(args))
@@ -1688,7 +1744,13 @@ export class FastMCP {
           }
 
           let resultValue = await executePromise
-          if (tool.config.output && !tool.delegatesValidation) resultValue = await validateInput(tool.config.output, resultValue)
+          if (
+            tool.config.output &&
+            !tool.delegatesValidation &&
+            !isInputRequiredResult(resultValue)
+          ) {
+            resultValue = await validateValue(tool.config.output, resultValue)
+          }
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
           // and the stateless-ness that matters is the top-level server actually
@@ -1696,9 +1758,13 @@ export class FastMCP {
           // InputRequiredResult straight through unwrapped, so it re-enters the
           // mounting parent's own top-level `convertResult(resultValue, opts?.stateless)`
           // call, which applies the guard with the correct flag.
-          return convertResult(resultValue, undefined, this._logger)
+          const callResult = convertResult(resultValue, undefined, this._logger, hasOutputSchema(tool.config))
+          automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
+          return callResult
         }),
       )
+      // Child middleware may have cloned the marker away; the parent still needs it.
+      return automaticOutput ? { ...result, [AUTO_STRUCTURED_OUTPUT]: true } : result
     } catch (err) {
       if (err instanceof ProtocolError) throw err
       return toolErrorResult(err)
@@ -1804,7 +1870,7 @@ export class FastMCP {
     // Keep the child's validators so listTools generates the same JSON schemas
     // the child advertises. The child stays the only validator: the parent
     // forwards the raw arguments and marks the mirrored tool accordingly.
-    const forwardedConfig: ToolConfig = { ...tool.config, name: key }
+    const forwardedConfig: ResolvedToolConfig = { ...tool.config, name: key }
     this.tool(forwardedConfig, (args: unknown) => {
       const parentCtx = contextStore.getStore()!
       // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.
@@ -2620,7 +2686,7 @@ export class FastMCP {
               extra: accessToken.claims,
             }
           } catch (err) {
-            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp"')
+            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp", error="invalid_token"')
             return
           }
         }

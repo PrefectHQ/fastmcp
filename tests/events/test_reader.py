@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import anyio
 import pytest
 from mcp.shared.exceptions import MCPError
-from pydantic import BaseModel
+from mcp_types import INVALID_PARAMS
+from pydantic import BaseModel, ConfigDict
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
@@ -14,6 +17,7 @@ from fastmcp_events import (
     EventPoll,
     EventsClientExtension,
     EventsExtension,
+    ListEventsResult,
     list_events,
     poll_events_mcp,
     subscribe_events,
@@ -68,9 +72,36 @@ async def test_the_model_declares_a_read_event_type():
     async with client(server) as c:
         [event_type] = await list_events(c)
     assert event_type.name == "email.received"
-    assert event_type.input_schema is not None
     assert set(event_type.input_schema["properties"]) == {"sender", "redact"}
-    assert event_type.payload_schema is not None
+
+
+async def test_strict_reader_validates_python_dates_before_the_hook():
+    server = FastMCP("dates")
+    events = EventsExtension()
+    server.add_extension(events)
+
+    @events.event("day")
+    class Day(BaseModel):
+        model_config = ConfigDict(strict=True)
+        day: date
+
+        def for_subscription(self) -> Day:
+            return self
+
+    data: dict[str, object] = {"day": date(2026, 12, 14)}
+
+    @events.reader(Day)
+    async def read_day(poll: EventPoll) -> EventBatch:
+        return EventBatch(events=[Event(data=data)], cursor="1")
+
+    async with client(server) as c:
+        result = await poll_events_mcp(c, "day", cursor="0")
+        assert [e.data for e in result.events] == [{"day": "2026-12-14"}]
+
+        data["day"] = "2026-12-14"
+        with pytest.raises(MCPError) as caught:
+            await poll_events_mcp(c, "day", cursor="0")
+        assert caught.value.error.code == INVALID_PARAMS
 
 
 async def test_the_reader_reads_and_for_subscription_shapes():
@@ -143,3 +174,16 @@ def test_a_type_has_one_reader():
         @events.reader(EmailReceived)
         def again(poll: EventPoll) -> EventBatch:
             return EventBatch()
+
+
+def test_listing_without_an_input_schema_is_accepted() -> None:
+    """fastmcp-events 4.2.10 omits `inputSchema` for events with no parameters."""
+    listing = {
+        "events": [
+            {"name": "deploy.finished", "delivery": ["poll"], "payloadSchema": {}}
+        ],
+    }
+
+    [event_type] = ListEventsResult.model_validate(listing).events
+
+    assert event_type.input_schema == {}

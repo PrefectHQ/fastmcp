@@ -1,516 +1,359 @@
-"""Run the cross-language conformance scenarios and write the results.
+"""Check every FastMCP implementation against one list of cases.
 
-Every available implementation in implementations.toml serves the fixture
-server, and every available implementation's client observes it, so each
-server is checked with each client. The driver then grades the observations
-against scenarios.toml and writes results.json, RESULTS.md and conformance.json
-(the status site's copy) next to this file (or into --out).
+    just conformance
+    just conformance --only typescript --case progress
+    just conformance --url python=https://example.com/mcp
 
-    uv run python conformance/driver.py
-    uv run python conformance/driver.py --server python --client typescript
-
-It uses only the standard library, so the driver itself never depends on the
-Python implementation it is checking.
+docs/method.md explains how it decides. It uses only the standard library, so
+it never depends on the Python implementation it is checking.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
-import signal
-import socket
+import random
 import subprocess
 import sys
 import time
-import tomllib
-from dataclasses import dataclass, field
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+from cases import HERE, LANES, Case, Implementation, brief, load, mismatch
+from wire import (
+    ROOT,
+    HttpWire,
+    Lines,
+    ScriptedServer,
+    Server,
+    StdioWire,
+    Wire,
+    ask,
+    stop,
+)
 
-PASS, FAIL, MISSING = "pass", "fail", "missing"
-MARKS = {
-    "pass": "✅",
-    "partial": "🟡",
-    "fail": "❌",
-    "excluded": "⛔",
-    "unchecked": "❔",
-    "unavailable": "·",
+# The status page's sections, and the features each one holds. Client cases have
+# their own section whatever feature they cover.
+GROUPS = {
+    "tools": (
+        "Tools",
+        "tools result-wrapping tool-timeouts lax-coercion metadata visibility mount",
+    ),
+    "context": ("Context", "context input-requests"),
+    "resources": ("Resources and prompts", "resources prompts completion"),
+    "extensions": ("Extensions", "apps skills tasks events"),
+    "transport": ("HTTP, stdio and auth", "http stdio token-verification"),
+    "client": ("Client", "client"),
 }
 
 
-@dataclass
-class Implementation:
-    key: str
-    name: str
-    package: str
-    path: str
-    available: bool
-    serve: list[str]
-    observe: list[str]
-    note: str = ""
-    excluded: dict[str, str] = field(default_factory=dict)
+def group_of(case: Case) -> str:
+    feature = "client" if case.role == "client" else case.feature
+    return next(key for key, (_, ids) in GROUPS.items() if feature in ids.split())
+
+
+# ---------------------------------------------------------------- lanes
 
 
 @dataclass
-class Scenario:
-    id: str
-    feature: str
-    kind: str
-    title: str
-    expect: dict[str, Any]
-    observation: str
-    observe: list[str] = field(default_factory=list)
-    spec: str = ""
-    role: str = "server"
-    group: str = "basics"
+class Outcome:
+    """What one implementation did with one case in one lane."""
+
+    problem: str | None
+    answer: Any = None
 
 
-GROUPS = {"basics": "Basics", "edge": "Errors and edge cases"}
-
-
-def load_implementations() -> tuple[str, dict[str, Implementation]]:
-    data = tomllib.loads((HERE / "implementations.toml").read_text())
-    impls = {
-        key: Implementation(key=key, **value)
-        for key, value in data["implementations"].items()
-    }
-    return data["reference"], impls
-
-
-def load_scenarios() -> list[Scenario]:
-    data = tomllib.loads((HERE / "scenarios.toml").read_text())
-    scenarios = [
-        Scenario(**{"observation": entry["id"], **entry}) for entry in data["scenario"]
-    ]
-    # Basics first, then edge cases, keeping file order within each group.
-    return sorted(scenarios, key=lambda s: list(GROUPS).index(s.group))
-
-
-def load_features() -> list[dict[str, str]]:
-    return tomllib.loads((HERE / "features.toml").read_text())["feature"]
-
-
-# ---------------------------------------------------------------- running
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def fill(command: list[str], **values: str) -> list[str]:
-    return [part.format(**values) for part in command]
-
-
-def wait_for_port(port: int, process: subprocess.Popen[bytes], timeout: float) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise RuntimeError(f"server exited with code {process.returncode}")
+def run_server_lane(
+    wire: Wire, lane: str, cases: list[Case]
+) -> dict[str, dict[str, Outcome]]:
+    """Send every case in one lane straight to a server."""
+    out: dict[str, dict[str, Outcome]] = {}
+    broken = None
+    if lane.endswith("legacy"):
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
-                return
-        except OSError:
-            time.sleep(0.2)
-    raise RuntimeError(f"server did not listen on port {port} within {timeout:.0f}s")
-
-
-def stop(process: subprocess.Popen[bytes]) -> None:
-    # uv and npx start the agent as a child, so signal the whole group.
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-        process.wait(timeout=10)
-    except ProcessLookupError:
-        pass
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.wait()
-
-
-def observe_server(
-    server: Implementation, clients: list[Implementation], log_dir: Path
-) -> dict[str, dict[str, Any]]:
-    """Start one fixture server and collect every client's observations of it."""
-    port = free_port()
-    url = f"http://127.0.0.1:{port}/mcp"
-    results: dict[str, dict[str, Any]] = {}
-    with (log_dir / f"server-{server.key}.log").open("wb") as log:
-        process = subprocess.Popen(
-            fill(server.serve, port=str(port)),
-            cwd=ROOT,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+            wire.start_session()
+        except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
+            broken = f"{type(exc).__name__}: {exc}"
+    for case in cases:
+        if broken:
+            out[case.id] = {lane: Outcome(broken)}
+            continue
+        # A case names the status modern HTTP must use. Other lanes have none,
+        # or follow older rules.
+        expect = {
+            k: v for k, v in case.expect.items() if lane == "http" or k != "status"
+        }
         try:
-            wait_for_port(port, process, timeout=120)
-            for client in clients:
-                results[client.key] = run_client(client, url, server, log_dir)
-        except RuntimeError as exc:
-            for client in clients:
-                results.setdefault(client.key, {"error": f"server: {exc}"})
-        finally:
-            stop(process)
-    return results
-
-
-def run_client(
-    client: Implementation, url: str, server: Implementation, log_dir: Path
-) -> dict[str, Any]:
-    print(f"  {client.name} client -> {server.name} server", file=sys.stderr)
-    try:
-        completed = subprocess.run(
-            fill(client.observe, url=url),
-            cwd=ROOT,
-            capture_output=True,
-            timeout=180,
-        )
-    except subprocess.TimeoutExpired:
-        return {"error": "client timed out"}
-    (log_dir / f"client-{client.key}-vs-{server.key}.log").write_bytes(completed.stderr)
-    if completed.returncode != 0:
-        return {"error": f"client exited with code {completed.returncode}"}
-    lines = completed.stdout.decode().strip().splitlines()
-    try:
-        return {"observations": json.loads(lines[-1])}
-    except (IndexError, json.JSONDecodeError):
-        return {"error": "client printed no JSON observations"}
-
-
-# ---------------------------------------------------------------- grading
-
-
-def matches(expected: Any, observed: Any) -> bool:
-    if isinstance(expected, dict):
-        return isinstance(observed, dict) and all(
-            key in observed and matches(value, observed[key])
-            for key, value in expected.items()
-        )
-    if isinstance(expected, list):
-        return (
-            isinstance(observed, list)
-            and len(expected) == len(observed)
-            and all(matches(e, o) for e, o in zip(expected, observed))
-        )
-    if isinstance(expected, bool) or isinstance(observed, bool):
-        return expected is observed
-    if isinstance(expected, int | float) and isinstance(observed, int | float):
-        return expected == observed
-    return expected == observed
-
-
-def grade(
-    scenarios: list[Scenario], runs: dict[str, dict[str, dict[str, Any]]]
-) -> dict[str, dict[str, dict[str, dict[str, Any]]]]:
-    """Grade every scenario for every server/client pair."""
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
-    for server_key, by_client in runs.items():
-        for client_key, run in by_client.items():
-            observations = run.get("observations")
-            for scenario in scenarios:
-                if observations is None or scenario.observation not in observations:
-                    cell = {"result": MISSING, "error": run.get("error", "")}
-                else:
-                    observed = observations[scenario.observation]
-                    cell = {
-                        "result": PASS if matches(scenario.expect, observed) else FAIL,
-                        "observed": observed,
-                    }
-                graded.setdefault(scenario.id, {}).setdefault(server_key, {})[
-                    client_key
-                ] = cell
-    return graded
-
-
-def role_results(
-    scenarios: list[Scenario],
-    key: str,
-    reference: str,
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]],
-) -> dict[str, list[str]]:
-    """Results for one implementation, split by the role each scenario checks.
-
-    A server scenario checks the implementation's server with the reference
-    client, and a client scenario checks its client with the reference
-    server, so a failure points at it and not at its partner.
-    """
-    out: dict[str, list[str]] = {}
-    for scenario in scenarios:
-        if scenario.role == "server":
-            server_key, client_key = key, reference
-        else:
-            server_key, client_key = reference, key
-        cell = graded.get(scenario.id, {}).get(server_key, {}).get(client_key)
-        if cell is not None:
-            out.setdefault(scenario.role, []).append(cell["result"])
+            answer = ask(wire, case)
+            answer.get("headers", {}).pop("date", None)
+            out[case.id] = {lane: Outcome(mismatch(expect, answer), answer)}
+        except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
+            out[case.id] = {lane: Outcome(f"{type(exc).__name__}: {exc}")}
+            if isinstance(exc, TimeoutError):
+                broken = f"not sent, because the server hung on {case.id}"
+            if isinstance(wire, HttpWire):
+                wire.connection.close()
     return out
 
 
-def summarize(results: list[str]) -> str:
-    if not results:
-        return "unchecked"
-    if all(r == PASS for r in results):
-        return "pass"
-    if any(r == PASS for r in results):
-        return "partial"
-    return "fail"
+def run_http(
+    url: str, lane: str, cases: list[Case], connections: int
+) -> dict[str, dict[str, Outcome]]:
+    """Send cases over several connections, because a deployed server is far away."""
+
+    def share(first: int) -> dict[str, dict[str, Outcome]]:
+        wire = HttpWire(url, modern=lane == "http")
+        return run_server_lane(wire, lane, cases[first::connections])
+
+    with ThreadPoolExecutor(max_workers=connections) as pool:
+        shares = pool.map(share, range(connections))
+        return {key: outcome for part in shares for key, outcome in part.items()}
 
 
-def cell_state(
-    scenarios: list[Scenario],
-    key: str,
-    reference: str,
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]],
-) -> dict[str, Any]:
-    """One implementation's state over some scenarios.
-
-    `state` is pass, partial, fail or unchecked. When its server and client
-    scenarios disagree, `roles` gives the state of each role.
-    """
-    by_role = {
-        role: summarize(results)
-        for role, results in role_results(scenarios, key, reference, graded).items()
-    }
-    if not by_role:
-        return {"state": "unchecked"}
-    states = set(by_role.values())
-    if len(states) == 1:
-        return {"state": states.pop()}
-    return {"state": "partial", "roles": by_role}
+def normal(value: Any) -> Any:
+    """Drop what a client library may add, hide or default."""
+    hidden = {"_meta", "resultType", "ttlMs", "cacheScope", "nextCursor", "$schema"}
+    if isinstance(value, dict):
+        return {
+            k: normal(v)
+            for k, v in value.items()
+            if k not in hidden and v is not None and not (k == "isError" and v is False)
+        }
+    if isinstance(value, list):
+        return [normal(item) for item in value]
+    return value
 
 
-def mark(cell: dict[str, Any]) -> str:
-    roles = cell.get("roles")
-    if not roles:
-        return MARKS[cell["state"]]
-    # The roles disagree: name each role that is not passing.
-    return " ".join(
-        f"{MARKS[state]} {role}" for role, state in roles.items() if state != "pass"
-    )
+def drive(client: Lines, case: Case) -> dict[str, Any]:
+    client.write({"do": "send", "method": case.method, "params": case.params})
+    return client.read()
+
+
+def run_pair(
+    client: Lines, url: str, cases: list[Case], truth: dict[str, Outcome]
+) -> dict[str, str]:
+    """Drive a client against a real server and compare it with the raw wire."""
+    try:
+        client.write({"do": "connect", "url": url})
+        connected = client.read()
+    except (OSError, RuntimeError) as exc:
+        return {case.id: f"connect: {exc}" for case in cases}
+    if "result" not in connected:
+        return {case.id: f"connect: {brief(connected)}" for case in cases}
+    if connected["result"].get("era") != "modern":
+        return {case.id: f"connected with {brief(connected)}" for case in cases}
+    problems: dict[str, str] = {}
+    broken = ""
+    for case in cases:
+        wire = truth[case.id].answer or {}
+        if broken:
+            problems[case.id] = broken
+            continue
+        if "result" not in wire and "error" not in wire:
+            problems[case.id] = "not sent, because the server gave no JSON-RPC answer"
+            continue
+        try:
+            got = drive(client, case)
+        except (OSError, RuntimeError) as exc:
+            problems[case.id] = f"client stopped answering: {exc}"
+            broken = f"not sent, because the client stopped on {case.id}"
+            continue
+        if "error" in wire:
+            if got.get("error", {}).get("code") != wire["error"]["code"]:
+                problems[case.id] = f"got {brief(got)} for {brief(wire['error'])}"
+            continue
+        seen = normal(got.get("result"))
+        if isinstance(seen, dict):
+            seen.pop("progress", None)
+        if seen != normal(wire["result"]):
+            problems[case.id] = f"got {brief(got)} for {brief(wire['result'])}"
+    return problems
+
+
+def run_scripted(client: Lines, cases: list[Case]) -> dict[str, dict[str, Outcome]]:
+    """Drive a client against the scripted server."""
+    out: dict[str, dict[str, Outcome]] = {}
+    server = ScriptedServer()
+    broken = ""
+    for case in cases:
+        if broken:
+            out[case.id] = {"client": Outcome(broken)}
+            continue
+        server.script, server.seen = case.server, []
+        try:
+            client.write({"do": "connect", "url": server.url})
+            got = client.read()
+            if "result" in got and case.method != "connect":
+                got = drive(client, case)
+        except (OSError, RuntimeError) as exc:
+            out[case.id] = {"client": Outcome(f"client stopped answering: {exc}")}
+            broken = f"not sent, because the client stopped on {case.id}"
+            continue
+        requests = [
+            seen for seen in server.seen if seen["body"]["method"] == case.method
+        ]
+        sent = requests[-1] if requests else None
+        problem = mismatch(case.expect, got)
+        if not problem and case.sent:
+            problem = mismatch(case.sent, sent, "sent")
+        out[case.id] = {"client": Outcome(problem, {**got, "sent": sent})}
+    server.http.shutdown()
+    return out
+
+
+# ---------------------------------------------------------------- generated input
+
+
+TEXT = [
+    "",
+    " ",
+    "hi",
+    "0",
+    "null",
+    "é",
+    "日本語",
+    "👩‍💻",
+    "a\nb",
+    "\u2028",
+    "\x7f",
+    '"\\',
+    "\0",
+]
+VALUES: list[Any] = [
+    0, -1, 1.0, 1.5, 1e21, 2**53, 2**53 + 1, -0.0, "1", "1.5", "true", "", "x",
+    True, False, None, [], ["a"], [1], [None], {}, {"a": 1},
+]  # fmt: skip
+
+
+def generated(count: int, seed: int) -> Iterator[Case]:
+    """Make up tool calls. The same seed always gives the same calls."""
+    rng = random.Random(seed)
+    for index in range(count):
+        if index % 3 == 0:
+            text = "".join(rng.choices(TEXT, k=rng.randint(1, 4)))
+            name, arguments = "echo", {"text": text}
+            expect = {"result": {"content": [{"type": "text", "text": text}]}}
+        else:
+            name, expect = "typed", {}
+            arguments = {"count": 1, "flag": True, "tags": ["a"]}
+            for key in rng.sample(["count", "flag", "tags", "ratio", "note"], k=1):
+                arguments[key] = rng.choice(VALUES)
+        yield Case(
+            id=f"generated-{index}",
+            name=name,
+            feature="tools",
+            title="",
+            method="tools/call",
+            params={"name": name, "arguments": arguments},
+            expect=expect,
+        )
+
+
+def verdict(answer: dict[str, Any] | None) -> str:
+    """Reduce an answer to what two implementations should agree on."""
+    result = (answer or {}).get("result")
+    if result is None or result.get("isError"):
+        return "rejected"
+    # Parse integers as floats so that 1 and 1.0 compare equal, as they are in JSON.
+    text = json.dumps(result.get("structuredContent"), sort_keys=True)
+    return json.dumps(json.loads(text, parse_int=float))
+
+
+def compare_generated(
+    urls: dict[str, str], count: int, seed: int, connections: int
+) -> tuple[list[str], list[str]]:
+    """Return broken round trips, and calls the implementations treat differently."""
+    cases = list(generated(count, seed))
+    with ThreadPoolExecutor() as pool:
+        lanes = {
+            key: pool.submit(run_http, url, "http", cases, connections)
+            for key, url in urls.items()
+        }
+        runs = {key: lane.result() for key, lane in lanes.items()}
+    broken, split = [], {}
+    for case in cases:
+        arguments = brief(case.params["arguments"])
+        for key, run in runs.items():
+            if problem := run[case.id]["http"].problem:
+                broken.append(f"{key}: {case.name} {arguments}: {problem}")
+        if case.name == "typed":
+            verdicts = {
+                key: verdict(run[case.id]["http"].answer) for key, run in runs.items()
+            }
+            if len(set(verdicts.values())) > 1:
+                split[arguments] = ", ".join(f"{k} {v}" for k, v in verdicts.items())
+    return broken, [f"{arguments}: {said}" for arguments, said in sorted(split.items())]
 
 
 # ---------------------------------------------------------------- report
 
 
-def cell_for(
-    impls: dict[str, Implementation],
-    ran: set[str],
-    reference: str,
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]],
-    checked: list[Scenario],
-    key: str,
-    feature: str | None,
+def source_commit() -> str:
+    if sha := os.environ.get("GITHUB_SHA"):
+        return sha
+    command = ["git", "rev-parse", "HEAD"]
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    return done.stdout.strip()
+
+
+def cell(
+    impl: Implementation,
+    feature: str,
+    outcomes: list[dict[str, Outcome]],
+    ran: bool,
+    why: str = "",
 ) -> dict[str, Any]:
-    impl = impls[key]
-    if feature and feature in impl.excluded:
+    """One implementation's state over some cases, for the status page."""
+    if feature in impl.excluded:
         return {"state": "excluded", "reason": impl.excluded[feature]}
-    if key not in ran or reference not in ran:
+    if not ran:
         return {"state": "unavailable"}
-    return cell_state(checked, key, reference, graded)
-
-
-def render(
-    reference: str,
-    impls: dict[str, Implementation],
-    chosen_servers: list[str],
-    chosen_clients: list[str],
-    scenarios: list[Scenario],
-    features: list[dict[str, str]],
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]],
-) -> str:
-    keys = list(impls)
-    ran = set(chosen_servers) | set(chosen_clients)
-    ref = impls[reference]
-    lines = [
-        "# FastMCP conformance results",
-        "",
-        "<!-- Generated by conformance/driver.py. Do not edit. -->",
-        "",
-        f"{ref.name} is the reference. A server scenario checks an implementation's server "
-        f"with the {ref.name} client, and a client scenario checks its client with the "
-        f"{ref.name} server, so a failure points at it and not at its partner. The pair "
-        "table below shows every combination.",
-        "",
-        "| Mark | Meaning |",
-        "| --- | --- |",
-        "| ✅ | Every scenario passed |",
-        "| 🟡 | Some scenarios passed |",
-        "| ❌ | No scenario passed |",
-        "| ⛔ | Left out on purpose (see implementations.toml) |",
-        "| ❔ | No scenario covers this yet |",
-        "| · | Not run (not in this repository yet, or not selected) |",
-        "",
-        "## Implementations",
-        "",
-        "| Implementation | Package | Where | Status |",
-        "| --- | --- | --- | --- |",
-    ]
-    for key in keys:
-        impl = impls[key]
-        status = "run" if key in ran else (impl.note or "not selected")
-        lines.append(f"| {impl.name} | {impl.package} | `{impl.path}` | {status} |")
-
-    lines += [
-        "",
-        "## Which client works with which server",
-        "",
-        "Scenarios passed for each pair, servers down the side and clients across the top.",
-        "",
-        "| Server \\ Client | "
-        + " | ".join(impls[c].name for c in chosen_clients)
-        + " |",
-        "| --- |" + " --- |" * len(chosen_clients),
-    ]
-    for server_key in chosen_servers:
-        row = [impls[server_key].name]
-        for client_key in chosen_clients:
-            cells = [graded[s.id][server_key][client_key]["result"] for s in scenarios]
-            passed = sum(r == PASS for r in cells)
-            row.append(f"{passed}/{len(cells)}")
-        lines.append("| " + " | ".join(row) + " |")
-
-    def cell_mark(checked: list[Scenario], key: str, feature: str | None) -> str:
-        return mark(cell_for(impls, ran, reference, graded, checked, key, feature))
-
-    header = "| " + " | ".join(impls[k].name for k in keys) + " |"
-    divider = " --- |" * len(keys)
-    lines += [
-        "",
-        "## Scenarios",
-        "",
-        f"| Scenario | Kind | Checks {header}",
-        f"| --- | --- | --- |{divider}",
-    ]
-    group = None
-    for scenario in scenarios:
-        if scenario.group != group:
-            group = scenario.group
-            lines.append(f"| **{GROUPS[group]}** | | |" + " |" * len(keys))
-        title = (
-            f"[{scenario.title}]({scenario.spec})" if scenario.spec else scenario.title
-        )
-        marks = [cell_mark([scenario], key, scenario.feature) for key in keys]
-        lines.append(
-            f"| {title} | {scenario.kind} | {scenario.role} | "
-            + " | ".join(marks)
-            + " |"
-        )
-
-    by_feature: dict[str, list[Scenario]] = {}
-    for scenario in scenarios:
-        by_feature.setdefault(scenario.feature, []).append(scenario)
-    lines += ["", "## Features", ""]
-    area = None
-    for feature in features:
-        if feature["area"] != area:
-            area = feature["area"]
-            lines += ["", f"### {area}", "", f"| Feature {header}", f"| --- |{divider}"]
-        ids = by_feature.get(feature["id"], [])
-        marks = [cell_mark(ids, key, feature["id"]) for key in keys]
-        lines.append(f"| {feature['name']} | " + " | ".join(marks) + " |")
-
-    failures = []
-    for scenario in scenarios:
-        for server_key in chosen_servers:
-            for client_key in chosen_clients:
-                cell = graded[scenario.id][server_key][client_key]
-                if cell["result"] == PASS:
-                    continue
-                got = cell.get("observed", cell.get("error", ""))
-                failures.append(
-                    f"| {scenario.id} | {impls[server_key].name} | {impls[client_key].name} "
-                    f"| `{json.dumps(scenario.expect)}` | `{json.dumps(got)[:200]}` |"
-                )
-    lines += ["", "## Failures", ""]
-    if failures:
-        lines += [
-            "| Scenario | Server | Client | Expected | Observed |",
-            "| --- | --- | --- | --- | --- |",
-            *failures,
-        ]
-    else:
-        lines.append("None.")
-
-    differences = []
-    for scenario in scenarios:
-        for name in scenario.observe:
-            seen: dict[str, list[str]] = {}
-            for server_key in chosen_servers:
-                for client_key in chosen_clients:
-                    observed = graded[scenario.id][server_key][client_key].get(
-                        "observed"
-                    )
-                    if isinstance(observed, dict) and name in observed:
-                        value = json.dumps(observed[name])
-                        pair = f"{impls[server_key].name} → {impls[client_key].name}"
-                        seen.setdefault(value, []).append(pair)
-            if len(seen) > 1:
-                for value, pairs in seen.items():
-                    differences.append(
-                        f"| {scenario.id} | `{name}` | `{value[:80]}` | {', '.join(pairs)} |"
-                    )
-    lines += [
-        "",
-        "## Differences that are not failures",
-        "",
-        "Fields a scenario only observes, where implementations disagree. "
-        "Pairs are written server → client.",
-        "",
-    ]
-    if differences:
-        lines += [
-            "| Scenario | Field | Value | Seen with |",
-            "| --- | --- | --- | --- |",
-            *differences,
-        ]
-    else:
-        lines.append("None.")
-    return "\n".join(lines) + "\n"
+    results = [o for lanes in outcomes for o in lanes.values()]
+    if not results:
+        return {"state": "unchecked"}
+    failed = [o for o in results if o.problem]
+    if not failed:
+        return {"state": "pass"}
+    state = "fail" if len(failed) == len(results) else "partial"
+    if len(outcomes) > 1:
+        return {"state": state}
+    answer = failed[0].answer or {}
+    observed = {
+        k: answer[k] for k in ("status", "result", "error", "raised") if k in answer
+    }
+    lanes = [lane for lane, o in outcomes[0].items() if o.problem]
+    return {
+        "state": state,
+        "observed": {
+            **({"why": why} if why else {}),
+            "problem": failed[0].problem,
+            "lanes": lanes,
+            **observed,
+        },
+    }
 
 
 def site_report(
-    reference: str,
     impls: dict[str, Implementation],
-    chosen_servers: list[str],
-    chosen_clients: list[str],
-    scenarios: list[Scenario],
-    features: list[dict[str, str]],
-    graded: dict[str, dict[str, dict[str, dict[str, Any]]]],
+    cases: list[Case],
+    graded: dict[str, dict[str, dict[str, Outcome]]],
+    pairs: dict[tuple[str, str], dict[str, str]],
+    pair_totals: dict[tuple[str, str], int],
 ) -> dict[str, Any]:
-    """The same results as RESULTS.md, as data for the status site."""
-    ran = set(chosen_servers) | set(chosen_clients)
-    by_feature: dict[str, list[Scenario]] = {}
-    for scenario in scenarios:
-        by_feature.setdefault(scenario.feature, []).append(scenario)
-
-    def scenario_cell(scenario: Scenario, key: str) -> dict[str, Any]:
-        cell = cell_for(
-            impls, ran, reference, graded, [scenario], key, scenario.feature
-        )
-        if cell["state"] in ("pass", "partial", "fail"):
-            # What the implementation did with its reference partner.
-            server_key, client_key = (
-                (key, reference) if scenario.role == "server" else (reference, key)
-            )
-            graded_cell = graded[scenario.id][server_key][client_key]
-            if graded_cell["result"] != PASS:
-                cell["observed"] = graded_cell.get(
-                    "observed", graded_cell.get("error", "")
-                )
-        return cell
-
+    features = load("features.toml")["feature"]
+    why = {(k["in"], k["case"]): k["why"] for k in load("known.toml")["known"]}
     return {
         "schema": "fastmcp-conformance/1",
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "source_commit": source_commit(),
-        "reference": reference,
-        "groups": GROUPS,
+        "reference": "python",
+        "groups": {key: label for key, (label, _) in GROUPS.items()},
         "implementations": [
             {
                 "key": key,
@@ -518,55 +361,64 @@ def site_report(
                 "package": impl.package,
                 "path": impl.path,
                 "available": impl.available,
-                "ran": key in ran,
+                "ran": key in graded,
                 "note": impl.note,
             }
             for key, impl in impls.items()
         ],
         "pairs": [
             {
-                "server": server_key,
-                "client": client_key,
-                "passed": sum(
-                    graded[s.id][server_key][client_key]["result"] == PASS
-                    for s in scenarios
-                ),
-                "total": len(scenarios),
+                "server": server,
+                "client": client,
+                "passed": pair_totals[server, client] - len(problems),
+                "total": pair_totals[server, client],
+                "problems": problems,
             }
-            for server_key in chosen_servers
-            for client_key in chosen_clients
+            for (server, client), problems in pairs.items()
         ],
         "scenarios": [
             {
-                "id": scenario.id,
-                "title": scenario.title,
-                "kind": scenario.kind,
-                "role": scenario.role,
-                "feature": scenario.feature,
-                "spec": scenario.spec,
-                "group": scenario.group,
-                "expect": scenario.expect,
-                "results": {key: scenario_cell(scenario, key) for key in impls},
+                "id": case.id,
+                "title": case.title,
+                "name": case.name,
+                "call": case.call,
+                "kind": case.kind,
+                "role": case.role,
+                "feature": case.feature,
+                "spec": case.spec,
+                "group": group_of(case),
+                "expect": case.expect,
+                "results": {
+                    key: cell(
+                        impl,
+                        case.feature,
+                        [graded.get(key, {}).get(case.id, {})],
+                        key in graded,
+                        why.get((key, case.id), ""),
+                    )
+                    for key, impl in impls.items()
+                },
             }
-            for scenario in scenarios
+            for case in cases
         ],
         "features": [
             {
                 "id": feature["id"],
                 "area": feature["area"],
                 "name": feature["name"],
-                "scenarios": [s.id for s in by_feature.get(feature["id"], [])],
+                "scenarios": [c.id for c in cases if c.feature == feature["id"]],
                 "results": {
-                    key: cell_for(
-                        impls,
-                        ran,
-                        reference,
-                        graded,
-                        by_feature.get(feature["id"], []),
-                        key,
+                    key: cell(
+                        impl,
                         feature["id"],
+                        [
+                            graded.get(key, {}).get(c.id, {})
+                            for c in cases
+                            if c.feature == feature["id"]
+                        ],
+                        key in graded,
                     )
-                    for key in impls
+                    for key, impl in impls.items()
                 },
             }
             for feature in features
@@ -574,68 +426,216 @@ def site_report(
     }
 
 
-def source_commit() -> str:
-    if sha := os.environ.get("GITHUB_SHA"):
-        return sha
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return ""
+# ---------------------------------------------------------------- main
 
 
 def main() -> int:
-    reference, impls = load_implementations()
-    available = [key for key, impl in impls.items() if impl.available]
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--server", action="append", choices=available)
-    parser.add_argument("--client", action="append", choices=available)
-    parser.add_argument("--out", type=Path, default=HERE)
+    parser.add_argument("--only", action="append", help="implementation to run")
+    parser.add_argument("--case", action="append", help="case id to run")
+    parser.add_argument("--url", action="append", default=[], metavar="NAME=URL",
+                        help="check a fixture server that is already running")  # fmt: skip
+    parser.add_argument("--generate", type=int, default=150, help="generated calls")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--out", type=Path, help="write conformance.json here")
+    parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
+    began = time.monotonic()
 
-    servers = args.server or available
-    clients = args.client or available
-    scenarios = load_scenarios()
-    features = load_features()
-    log_dir = args.out / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
+    impls = {
+        key: Implementation(key=key, **value)
+        for key, value in load("implementations.toml")["implementations"].items()
+    }
+    cases = [Case(**entry) for entry in load("cases.toml")["case"]]
+    cases.sort(key=lambda case: list(GROUPS).index(group_of(case)))
+    if args.case:
+        cases = [case for case in cases if case.id in args.case]
+    chosen = {
+        key: impl
+        for key, impl in impls.items()
+        if impl.available and (not args.only or key in args.only)
+    }
+    logs = (args.out or HERE) / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
 
-    runs: dict[str, dict[str, dict[str, Any]]] = {}
-    for server_key in servers:
-        print(f"{impls[server_key].name} server", file=sys.stderr)
-        runs[server_key] = observe_server(
-            impls[server_key], [impls[c] for c in clients], log_dir
+    graded: dict[str, dict[str, dict[str, Outcome]]] = {}
+    pairs: dict[tuple[str, str], dict[str, str]] = {}
+    pair_totals: dict[tuple[str, str], int] = {}
+    pair_cases = [case for case in cases if case.plain]
+    remote = dict(entry.split("=", 1) for entry in args.url)
+    connections = 8 if remote else 1
+    children: list[Any] = []
+    try:
+        if remote:
+            urls = remote
+            graded = {key: {} for key in urls}
+            jobs = [(key, lane) for key in urls for lane in ("http", "http-legacy")]
+        else:
+            servers = {k: Server(i, logs / f"{k}-http.log") for k, i in chosen.items()}
+            children += [server.process for server in servers.values()]
+            guarded = {
+                k: Server(i, logs / f"{k}-auth.log", "--auth")
+                for k, i in chosen.items()
+            }
+            children += [server.process for server in guarded.values()]
+            clients = {
+                k: Lines([*i.agent, "drive"], logs / f"{k}-client.log")
+                for k, i in chosen.items()
+            }
+            children += clients.values()
+            wires = {
+                (k, lane): StdioWire(
+                    [*i.agent, "serve"], logs / f"{k}-{lane}.log", lane == "stdio"
+                )
+                for k, i in chosen.items()
+                for lane in ("stdio", "stdio-legacy")
+            }
+            children += wires.values()
+            urls = {key: server.wait() for key, server in servers.items()}
+            graded = {key: {} for key in chosen}
+            jobs = [(key, lane) for key in chosen for lane in LANES]
+        started = time.monotonic()
+
+        def lane_job(key: str, lane: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
+            mine = [
+                c
+                for c in cases_for(key)
+                if c.role == "server"
+                and not c.auth
+                and not c.ends_process
+                and not (remote and c.localhost)
+                and lane in c.lanes
+            ]
+            if lane.startswith("http"):
+                return key, run_http(urls[key], lane, mine, connections)
+            return key, run_server_lane(wires[key, lane], lane, mine)
+
+        def cases_for(key: str) -> list[Case]:
+            excluded = impls[key].excluded if key in impls else {}
+            return [case for case in cases if case.feature not in excluded]
+
+        def ending_job(key: str, lane: str, case: Case) -> None:
+            answer = (
+                servers[key].terminate()
+                if case.method == "process/terminate"
+                else wires[key, lane].child.end_input()
+            )
+            problem = mismatch(case.expect, answer)
+            graded[key].setdefault(case.id, {})[lane] = Outcome(problem, answer)
+
+        def auth_job(key: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
+            wire = HttpWire(guarded[key].wait(), modern=True)
+            return key, run_server_lane(
+                wire, "http", [c for c in cases_for(key) if c.auth]
+            )
+
+        def client_job(key: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
+            scripted = [case for case in cases_for(key) if case.role == "client"]
+            return key, run_scripted(clients[key], scripted)
+
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            futures = [pool.submit(lane_job, *job) for job in jobs]
+            if not remote:
+                futures += [pool.submit(auth_job, key) for key in chosen]
+                futures += [pool.submit(client_job, key) for key in chosen]
+            for future in futures:
+                key, outcomes = future.result()
+                for case_id, lanes in outcomes.items():
+                    graded[key].setdefault(case_id, {}).update(lanes)
+
+        if not remote:
+
+            def pair_job(client: str) -> None:
+                for server in chosen:
+                    shared = [c for c in pair_cases if c.id in graded[server]]
+                    truth = {c.id: graded[server][c.id]["http"] for c in shared}
+                    pair_totals[server, client] = len(shared)
+                    pairs[server, client] = run_pair(
+                        clients[client], urls[server], shared, truth
+                    )
+
+            with ThreadPoolExecutor() as pool:
+                list(pool.map(pair_job, chosen))
+        broken, split = compare_generated(urls, args.generate, args.seed, connections)
+        if not remote:
+            with ThreadPoolExecutor(max_workers=32) as pool:
+                list(
+                    pool.map(
+                        lambda job: ending_job(*job),
+                        [
+                            (key, lane, case)
+                            for key in chosen
+                            for case in cases_for(key)
+                            if case.ends_process
+                            for lane in case.lanes
+                        ],
+                    )
+                )
+        finished = time.monotonic()
+    finally:
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            for child in children:
+                pool.submit(
+                    stop if isinstance(child, subprocess.Popen) else type(child).close,
+                    child,
+                )
+
+    # ------------------------------------------------------------ verdict
+
+    every_lane = {case.id: set(case.lanes) for case in cases if case.role == "server"}
+    known = {
+        (entry["in"], entry["case"]): entry for entry in load("known.toml")["known"]
+    }
+    unexpected: list[str] = []
+    expected: set[tuple[str, str]] = set()
+    stale: list[str] = []
+    checks = 0
+    titles = {case.id: case.title for case in cases}
+    for key, by_case in graded.items():
+        for case_id, lanes in by_case.items():
+            checks += len(lanes)
+            failed = {lane for lane, outcome in lanes.items() if outcome.problem}
+            allowed: set[str] = set()
+            if entry := known.get((key, case_id)):
+                expected.add((key, case_id))
+                allowed = set(entry.get("lanes", every_lane.get(case_id, {"client"})))
+                if fixed := (allowed & set(lanes)) - failed:
+                    stale.append(f"{key} {case_id} [{', '.join(sorted(fixed))}]")
+            for lane in sorted(failed - allowed):
+                unexpected.append(
+                    f"{key} [{lane}] {case_id}: {titles[case_id]}\n"
+                    f"      {lanes[lane].problem}"
+                )
+    for (server, client), problems in pairs.items():
+        checks += pair_totals[server, client]
+        unexpected += [
+            f"{client} client with {server} server, {case_id}: {problem}"
+            for case_id, problem in problems.items()
+        ]
+    checks += args.generate * len(urls)
+    unexpected += broken
+
+    for line in unexpected:
+        print(f"  ✗ {line}")
+    for line in stale:
+        print(f"  ✗ {line} passes now, so remove it from known.toml")
+    if args.verbose:
+        for where, case_id in sorted(expected):
+            print(f"  · known: {where} {case_id}: {known[where, case_id]['why']}")
+        for line in split:
+            print(f"  · differs: {line}")
+    if args.out and not remote:
+        report = site_report(impls, cases, graded, pairs, pair_totals)
+        (args.out / "conformance.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n"
         )
-
-    graded = grade(scenarios, runs)
-    (args.out / "results.json").write_text(
-        json.dumps({"runs": runs, "graded": graded}, indent=2, sort_keys=True) + "\n"
-    )
-    (args.out / "RESULTS.md").write_text(
-        render(reference, impls, servers, clients, scenarios, features, graded)
-    )
-    report = site_report(
-        reference, impls, servers, clients, scenarios, features, graded
-    )
-    (args.out / "conformance.json").write_text(
-        json.dumps(report, indent=2, ensure_ascii=False) + "\n"
-    )
-    failed = sum(
-        cell["result"] != PASS
-        for by_server in graded.values()
-        for by_client in by_server.values()
-        for cell in by_client.values()
-    )
+    total = time.monotonic() - began
     print(
-        f"{failed} failed scenario checks; see {args.out / 'RESULTS.md'}",
-        file=sys.stderr,
+        f"{checks} checks over {len(cases)} cases in {total:.1f}s "
+        f"({finished - started:.1f}s after startup): {len(unexpected)} unexpected, "
+        f"{len(expected)} known, {len(stale)} stale, {len(split)} generated calls differ"
     )
-    return 1 if failed else 0
+    return 1 if unexpected or stale else 0
 
 
 if __name__ == "__main__":

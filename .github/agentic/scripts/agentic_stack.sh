@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 # FASTMCP_AGENTIC_DIR lets a newer driver operate on an older checkout (rollback).
 cd "${FASTMCP_AGENTIC_DIR:-$(dirname "$0")/..}"
 : "${PREFECT_API_URL:?Set the Prefect Cloud workspace API URL}"
@@ -17,12 +18,12 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-sweep cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
 # Deployments that no longer exist (replaced by code-node plans, or folded into
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification)
-# Runs that must finish before a deploy. The sweep, memory sync and health check are short and
+RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
+# Runs that must finish before a deploy. Memory sync and health check are short and
 # always have a scheduled run queued, so they are registered but never waited on.
 # Plan files of roles whose flows were deleted. An older commit still has them, so a
 # rollback skips them instead of refusing for want of a pinned flow.
@@ -35,8 +36,20 @@ json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
 # Committed plans hold placeholders for the commit, this workspace's API URL and
 # the memory server URL (fastmcp_triage_config.memory_server.url), so no workspace
-# detail is committed. `fill FILTER FILE SHA` prints {plan} with them filled in.
+# detail is committed, and for the packages each code node installs, which come from
+# uv.lock. `fill FILTER FILE SHA` prints {plan} with them filled in.
 MEMORY_SERVER_URL=${MEMORY_SERVER_URL:-}
+LOCKED='{}'
+locked() { uv run --locked python "$SCRIPTS/locked.py" "$@"; }
+load_locked() {
+  local flows memory
+  # A plan from before the placeholders existed (a rollback) names its own packages.
+  [[ $LOCKED == '{}' ]] && grep -q __LOCKED_REQUIREMENTS "$1" || return 0
+  flows=$(locked requirements)
+  memory=$(locked requirements memory-server)
+  LOCKED=$(jq -nc --argjson flows "$flows" --argjson memory "$memory" \
+    '{"__LOCKED_REQUIREMENTS__": $flows, "__LOCKED_REQUIREMENTS_memory-server__": $memory}')
+}
 load_memory_url() {
   [[ -n $MEMORY_SERVER_URL ]] || MEMORY_SERVER_URL=$(
     api GET /variables/name/fastmcp_triage_config | jq -er '.value.memory_server.url'
@@ -44,8 +57,10 @@ load_memory_url() {
 }
 fill() {
   load_memory_url
-  jq --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
-    "{plan: ($1 | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
+  load_locked "$2"
+  jq --argjson locked "$LOCKED" --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
+    "def packages: reduce (\$locked | to_entries[]) as \$pin (.; gsub(\$pin.key; \$pin.value | tojson));
+     {plan: ($1 | walk(if type == \"string\" then packages else . end) | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
     "$2"
 }
 UNPINNED=__FASTMCP_SOURCE_SHA__
@@ -62,7 +77,7 @@ validate() {
 }
 
 register() {
-  local revision published name args=()
+  local revision published name scratch args=()
   [[ -z $(git status --porcelain) ]] || {
     echo 'Commit local changes before registration' >&2; exit 1;
   }
@@ -72,8 +87,11 @@ register() {
     echo 'Source commit must be available in PrefectHQ/fastmcp' >&2; exit 1;
   }
   for name in "${DEPLOYMENTS[@]}"; do args+=(--name "$name"); done
+  scratch=$(mktemp -d)
+  locked prefect-file "$scratch/prefect.json"
   FASTMCP_AGENTIC_REF=$revision uv run --locked prefect --no-prompt deploy \
-    --prefect-file prefect.yaml "${args[@]}"
+    --prefect-file "$scratch/prefect.json" "${args[@]}"
+  rm -rf "$scratch"
 }
 
 # Check every scheduled code-node plan (code-plans/*.json) before anything is
@@ -244,10 +262,9 @@ case "${1:-}" in
     }
     register
     publish_code_plans "$revision"
-    # A batch refuses to run an agent plan that isn't its flow's active version, and
-    # flows refuse to run while their deployment version differs from the pinned
-    # source_sha, so activate changed plans and repin both automations right after
-    # registration.
+    # A PR review refuses to run an agent plan that isn't its flow's active version,
+    # so repin changed plans right after activating them. Intake uses the commit it
+    # was deployed from, so an event that arrives before the repin still runs.
     if [[ -s $scratch/changed-plans ]]; then
       publish_plans "$scratch/changed-plans" "$scratch/pins.json" "$scratch" > "$scratch/new-pins.json"
       if jq -e '.pr_review' "$scratch/new-pins.json" >/dev/null; then

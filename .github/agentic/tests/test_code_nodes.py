@@ -11,6 +11,8 @@ from pathlib import Path
 from flows.plans import SOURCE_SHA, build_code_plans, pin
 
 ROOT = Path(__file__).resolve().parents[1]
+# The steps that run contributor code, which get no credentials.
+CONTRIBUTOR_CODE = {"Verify contribution", "Prove each fix", "Test them together"}
 
 
 def test_committed_code_plans_match_the_generator():
@@ -37,7 +39,7 @@ def test_each_code_node_calls_a_function_with_its_inputs():
             # The key is a Secret reference, never a literal, and the step that
             # runs contributor code gets none.
             env = node["runtime"]["env"]
-            if node["label"] == "Verify contribution":
+            if node["label"] in CONTRIBUTOR_CODE:
                 assert env == {}
             else:
                 assert set(env["PREFECT_API_KEY"]) == {"$ref"}

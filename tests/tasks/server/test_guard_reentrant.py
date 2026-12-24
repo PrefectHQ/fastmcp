@@ -22,6 +22,7 @@ from mcp_types import INTERNAL_ERROR
 
 from fastmcp import Context, FastMCP
 from fastmcp_tasks import TasksExtension
+from fastmcp_tasks import handlers as task_handlers
 from tests.tasks.task_helpers import (
     cancel_task,
     get_task,
@@ -418,6 +419,122 @@ async def test_final_answer_keeps_task_parked_until_next_leg_is_durable():
     assert final.status == "completed"
     assert final.result is not None
     assert final.result["content"][0]["text"] == "got answer"
+
+
+async def test_racing_update_does_not_report_stale_leg_completed(monkeypatch):
+    """A tasks/get that loaded the parked leg before an update cannot report it complete.
+
+    update_task advances current_leg and then clears the answered leg's
+    outstanding requests. A tasks/get that resolved the old leg before the swap
+    and reads outstanding after the clear used to see a COMPLETED execution with
+    no result and inline it as a phantom completion.
+    """
+    mcp = FastMCP("racing-update")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def greet(ctx: Context) -> str | mcp_types.InputRequiredResult:
+        responses = ctx.input_responses
+        if responses is None:
+            return _input_required({"name": _elicit_request("Your name?")})
+        return f"Hello, {_answer(responses, 'name')}!"
+
+    async with running_task_server(mcp):
+        created = await submit_task(mcp, "greet", {})
+        key = await _park_key(mcp, created.task_id)
+
+        real_lookup = task_handlers._lookup_task
+        loaded = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def delayed_lookup(*args: Any, **kwargs: Any):
+            nonlocal calls
+            calls += 1
+            result = await real_lookup(*args, **kwargs)
+            if calls == 1:
+                loaded.set()
+                await release.wait()
+            return result
+
+        monkeypatch.setattr(task_handlers, "_lookup_task", delayed_lookup)
+        get_fut = asyncio.create_task(get_task(mcp, created.task_id))
+        try:
+            await asyncio.wait_for(loaded.wait(), timeout=5)
+            await update_task(
+                mcp,
+                created.task_id,
+                {key: {"action": "accept", "content": {"value": "Ada"}}},
+            )
+            release.set()
+            raced = await asyncio.wait_for(get_fut, timeout=5)
+        finally:
+            release.set()
+            await get_fut
+
+        final = await wait_for_task(mcp, created.task_id)
+
+    assert final.status == "completed"
+    assert final.result is not None
+    assert final.result["content"][0]["text"] == "Hello, Ada!"
+    if raced.status == "completed":
+        assert raced.result is not None
+        assert raced.result["content"][0]["text"] == "Hello, Ada!"
+    else:
+        assert raced.status == "working"
+
+
+async def test_racing_cancel_does_not_report_stale_leg_completed(monkeypatch):
+    """A tasks/get that checked cancellation before a cancel still reports cancelled.
+
+    tasks_cancel marks the logical cancellation and clears the parked leg's
+    outstanding requests. A tasks/get that already passed its is_cancelled check
+    and reads outstanding after the clear used to inline the old leg's null
+    result as completed instead of reporting cancelled.
+    """
+    mcp = FastMCP("racing-cancel")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def greet(ctx: Context) -> str | mcp_types.InputRequiredResult:
+        responses = ctx.input_responses
+        if responses is None:
+            return _input_required({"name": _elicit_request("Your name?")})
+        return f"Hello, {_answer(responses, 'name')}!"
+
+    async with running_task_server(mcp):
+        created = await submit_task(mcp, "greet", {})
+        await _park_key(mcp, created.task_id)
+
+        real_is_cancelled = task_handlers.is_cancelled
+        checked = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def delayed_is_cancelled(*args: Any, **kwargs: Any):
+            nonlocal calls
+            calls += 1
+            result = await real_is_cancelled(*args, **kwargs)
+            if calls == 1:
+                checked.set()
+                await release.wait()
+            return result
+
+        monkeypatch.setattr(task_handlers, "is_cancelled", delayed_is_cancelled)
+        get_fut = asyncio.create_task(get_task(mcp, created.task_id))
+        try:
+            await asyncio.wait_for(checked.wait(), timeout=5)
+            await cancel_task(mcp, created.task_id)
+            release.set()
+            raced = await asyncio.wait_for(get_fut, timeout=5)
+        finally:
+            release.set()
+            await get_fut
+
+        after = await get_task(mcp, created.task_id)
+
+    assert raced.status == "cancelled"
+    assert after.status == "cancelled"
 
 
 async def test_protocol_error_fails_the_task_with_inlined_error():

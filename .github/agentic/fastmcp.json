@@ -6,7 +6,7 @@
     "dependencies": [
       "fastmcp[events]>=4.2.6,<5",
       "turbopuffer>=3.2.2,<4",
-      "httpx>=0.28,<0.29",
+      "httpx>=0.29,<1",
       "pydantic>=2"
     ]
   }

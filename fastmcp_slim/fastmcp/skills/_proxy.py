@@ -23,7 +23,6 @@ from fastmcp.server.providers.proxy import (
     ProxyResource,
     ProxyTemplate,
     _forwardable_request_meta,
-    _proxy_client_context,
     _proxy_upstream_error,
     _session_request_meta,
 )
@@ -101,7 +100,7 @@ class _ProxiedSkills:
     async def _client(self) -> AsyncGenerator[Client]:
         try:
             client = await self._provider._get_client()
-            async with _proxy_client_context(client):
+            async with client:
                 yield client
         except _PROXY_TRANSPORT_ERRORS as error:
             raise _proxy_upstream_error(error) from error
@@ -182,11 +181,7 @@ class _ProxiedSkills:
             # the template itself counts.
             if not (
                 isinstance(component, ProxyResource | ProxyTemplate)
-                # Listed components fetch their client through the provider;
-                # subclasses that rebuild components from the raw factory
-                # (e.g. from an external cache) still belong to it.
-                and component._client_factory
-                in (self._provider._get_client, self._provider.client_factory)
+                and component._client_factory is self._provider.client_factory
                 and await _may_read(server, record.uri)
             ):
                 return False

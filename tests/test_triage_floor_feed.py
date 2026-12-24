@@ -156,6 +156,20 @@ def test_stale_session_refreshes(tmp_path, monkeypatch):
     assert json.loads(path.read_text())["refreshJwt"] == "r2"
 
 
+def test_weekly_counts_cover_exactly_seven_days(monkeypatch):
+    paths = []
+
+    def fake(path, paginate=False):
+        paths.append(path)
+        return {"total_count": 0} if path.startswith("search/") else []
+
+    monkeypatch.setattr(feed, "gh", fake)
+    feed.snapshot(NOW)
+    searches = [p for p in paths if p.startswith("search/")]
+    assert searches
+    assert all(">=2026-11-15T06:00:00Z" in p for p in searches)
+
+
 def test_snapshot_gives_way_to_a_newer_one(monkeypatch):
     newer = {"cid": "c1", "value": {"updatedAt": "2026-11-22T06:00:05.000Z"}}
     monkeypatch.setattr(feed, "xrpc_get", lambda *a, **k: newer)
@@ -408,7 +422,11 @@ def test_every_lexicon_is_named_for_its_path():
             doc["id"].split(".")
         )
         assert doc["id"].startswith(
-            ("io.prefect.triage.floor.", "io.prefect.triage.work.")
+            (
+                "io.prefect.security.",
+                "io.prefect.triage.floor.",
+                "io.prefect.triage.work.",
+            )
         )
 
 

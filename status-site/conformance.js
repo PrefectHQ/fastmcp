@@ -1,30 +1,36 @@
-// SDK conformance table. Independent of the other panels: its own data file,
+// SDK conformance panel. Independent of the other panels: its own data file,
 // its own failures, its own refresh. Every mark comes from conformance.json,
 // which conformance/driver.py writes from a real run; nothing here is typed by
-// hand. Columns are the implementations that ran, so a new SDK gets a column
-// as soon as the driver runs it.
+// hand. Scenarios are grouped into sections. A closed section shows one square
+// per scenario and SDK; an open one lists its scenarios by name. Picking either
+// shows the request, what was expected, and what each SDK returned.
 (() => {
   const el = (id) => document.getElementById(id);
   const DATA_URL =
-    window.location.origin === "https://prefecthq.github.io"
+    window.location.hostname !== "localhost"
       ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/conformance.json"
       : new URL("conformance.json", window.location.href).href;
   const REPO = "https://github.com/PrefectHQ/fastmcp";
   const RUNS_URL = `${REPO}/actions/workflows/conformance.yml`;
   // Rebuilt on every relevant push and daily.
   const STALE_HOURS = 36;
-  // #sdk-conformance/tool-unknown links to one scenario.
+  // #sdk-conformance/tool-unknown selects one scenario;
+  // #sdk-conformance/tool-unknown/typescript one cell.
   const SECTION = "sdk-conformance";
+  const CHECKED = ["pass", "partial", "fail"];
   const STATES = {
-    pass: { short: "✓", label: "pass", token: "--up", meaning: "every scenario passed" },
-    partial: { short: "◐", label: "partial", token: "--not-planned", meaning: "some scenarios passed" },
-    fail: { short: "✗", label: "fail", token: "--down", meaning: "no scenario passed" },
-    excluded: { short: "⊘", label: "left out", token: "--dim", meaning: "left out on purpose" },
-    unchecked: { short: "—", label: "—", token: "--dim", meaning: "no scenario covers this yet" },
-    unavailable: { short: "·", label: "·", token: "--dim", meaning: "not run" },
+    pass: { glyph: "✓", label: "passes" },
+    partial: { glyph: "◐", label: "partly passes" },
+    fail: { glyph: "✗", label: "fails" },
+    excluded: { glyph: "", label: "doesn’t have it yet" },
+    unchecked: { glyph: "", label: "no scenario yet" },
+    unavailable: { glyph: "", label: "not run" },
   };
+  // Row and column labels shrink to the usual file extension on phones.
+  const SHORT = { python: "py", typescript: "ts", rust: "rs" };
   let report,
     selected = null;
+  const open = new Set();
 
   function make(tag, text, className) {
     const node = document.createElement(tag);
@@ -42,250 +48,412 @@
       });
     return span;
   }
-  const columns = () => report.implementations.filter((i) => i.ran);
-  // Column headers shrink to the usual file extension on narrow screens.
-  const SHORT = { python: "py", typescript: "ts", rust: "rs" };
-  function colHead(impl, tag = "th") {
-    const th = make(tag, null, "cf-col");
-    th.title = impl.name;
-    th.append(
-      make("span", impl.name.toLowerCase(), "cf-long"),
-      make("span", SHORT[impl.key] ?? impl.key, "cf-short"),
-    );
-    return th;
+  const narrow = () => window.matchMedia("(max-width: 600px)").matches;
+  const rows = () => report.implementations.filter((i) => i.ran);
+  const sdkLabel = (impl) =>
+    narrow() ? (SHORT[impl.key] ?? impl.key) : impl.name.toLowerCase();
+  const scenarioName = (s) => s.name || s.id;
+  function groups() {
+    const out = [];
+    for (const s of report.scenarios) {
+      let last = out.at(-1);
+      if (!last || last.key !== s.group) {
+        last = {
+          key: s.group,
+          label: (report.groups?.[s.group] ?? s.group ?? "scenarios").toLowerCase(),
+          items: [],
+        };
+        out.push(last);
+      }
+      last.items.push(s);
+    }
+    return out;
   }
-  const scenarioHash = (id) => `#${SECTION}/${id}`;
-  const linkedScenario = () => {
-    const raw = window.location.hash.slice(1);
-    let h = raw;
+  function counts(key, list = report.scenarios) {
+    const cells = list
+      .map((s) => s.results[key])
+      .filter((c) => CHECKED.includes(c.state));
+    return [cells.filter((c) => c.state === "pass").length, cells.length];
+  }
+  function parseHash() {
+    let h = window.location.hash.slice(1);
     try {
-      h = decodeURIComponent(raw);
+      h = decodeURIComponent(h);
     } catch {}
-    return h.startsWith(`${SECTION}/`) ? h.slice(SECTION.length + 1) : null;
-  };
-
-  function markCell(cell, onSelect) {
-    const state = STATES[cell.state] ?? STATES.unavailable;
-    const td = make("td", null, `cf-mark cf-${cell.state}`);
-    let text = state.label;
-    if (cell.roles)
-      text = Object.entries(cell.roles)
-        .filter(([, s]) => s !== "pass")
-        .map(([role, s]) => `${STATES[s].label} ${role}`)
-        .join(", ");
-    td.title = cell.reason || state.meaning;
-    // Narrow screens show the symbol so every SDK's column fits.
-    const content = [make("span", text, "cf-long"), make("span", state.short, "cf-short")];
-    if (onSelect && cell.observed !== undefined) {
-      const button = make("button");
-      button.append(...content);
-      button.setAttribute("aria-label", `${text}: show what was returned`);
-      button.addEventListener("click", onSelect);
-      td.append(button);
-    } else td.append(...content);
-    return td;
+    if (!h.startsWith(`${SECTION}/`)) return null;
+    const [id, key] = h.slice(SECTION.length + 1).split("/");
+    return report?.scenarios.some((s) => s.id === id)
+      ? { id, key: key || null }
+      : null;
   }
 
-  function tiles() {
-    const host = el("conformance-totals");
+  // A redraw replaces every node, so put keyboard focus back where it was.
+  function keepingFocus(draw) {
+    const key = document.activeElement?.dataset?.cf;
+    draw();
+    if (key)
+      document
+        .querySelector(`#${SECTION} [data-cf="${CSS.escape(key)}"]`)
+        ?.focus({ preventScroll: true });
+  }
+
+  function cell(c, title, onSelect) {
+    const state = STATES[c.state] ?? STATES.unavailable;
+    const clickable = onSelect && [...CHECKED, "excluded"].includes(c.state);
+    const node = make(
+      clickable ? "button" : "span",
+      state.glyph,
+      `cf-cell cf-${c.state}`,
+    );
+    node.title = title ? `${title}: ${c.reason || state.label}` : state.label;
+    if (clickable) {
+      node.setAttribute("aria-label", node.title);
+      node.addEventListener("click", onSelect);
+    } else node.setAttribute("aria-hidden", "true");
+    return node;
+  }
+
+  // Picking the selected scenario again closes it.
+  function select(id, key) {
+    const same = selected?.id === id && selected.key === key;
+    selected = same ? null : { id, key };
+    const path = same ? "" : `/${id}${key ? `/${key}` : ""}`;
+    history.replaceState(null, "", `#${SECTION}${path}`);
+    keepingFocus(drawSections);
+    if (selected)
+      el("conformance-detail")?.scrollIntoView({ block: "nearest" });
+  }
+
+  // One card per SDK: how many scenarios pass, and what the rest do.
+  function summary() {
+    const host = el("conformance-summary");
     host.replaceChildren();
-    for (const impl of columns()) {
-      const mine = report.scenarios.map((s) => s.results[impl.key]);
-      const checked = mine.filter((c) => ["pass", "partial", "fail"].includes(c.state));
-      const passed = checked.filter((c) => c.state === "pass").length;
-      const tile = make("div", null, "total");
-      const reference = impl.key === report.reference;
-      const label = make(
-        "span",
-        `${impl.name.toLowerCase()}${reference ? " · reference" : ""}`,
-        "label",
-      );
-      label.title = `${impl.package}, ${impl.path} in this repository`;
-      const failing = checked.length - passed;
-      tile.append(
-        label,
-        make("strong", `${passed}/${checked.length}`),
-        make("small", failing ? `${failing} scenario${failing === 1 ? "" : "s"} fail` : "every scenario passes"),
-      );
-      host.append(tile);
-    }
-  }
-
-  function header(first, extra = []) {
-    const tr = make("tr");
-    tr.append(make("th", first), ...extra.map((t) => make("th", t, `cf-${t}`)));
-    for (const impl of columns()) tr.append(colHead(impl));
-    const thead = make("thead");
-    thead.append(tr);
-    return thead;
-  }
-
-  function scenarioTable() {
-    const table = make("table");
-    table.append(header("scenario", ["kind"]));
-    const body = make("tbody");
-    let group = null;
-    for (const scenario of report.scenarios) {
-      // Basics first, then errors and edge cases.
-      if (scenario.group && scenario.group !== group) {
-        group = scenario.group;
-        const row = make("tr", null, "cf-area");
-        const th = make("th", (report.groups?.[group] ?? group).toLowerCase());
-        th.colSpan = columns().length + 2;
-        row.append(th);
-        body.append(row);
+    for (const impl of rows()) {
+      const [passed, total] = counts(impl.key);
+      const card = make("div", null, "cf-score");
+      card.title = `${impl.package}, ${impl.path} in this repository`;
+      const name = make("div", impl.name.toLowerCase(), "cf-score-name");
+      if (impl.key === report.reference)
+        name.append(make("span", "reference", "cf-tag"));
+      const number = make("div", null, "cf-score-number");
+      number.append(make("b", passed), ` of ${total} pass`);
+      const bar = make("div", null, "cf-bar");
+      const rest = [];
+      for (const state of [...CHECKED, "excluded"]) {
+        const n = report.scenarios.filter(
+          (s) => s.results[impl.key].state === state,
+        ).length;
+        if (!n) continue;
+        const part = make("span", null, `cf-${state}`);
+        part.style.flexGrow = n;
+        bar.append(part);
+        if (state === "fail") rest.push(`${n} ${n === 1 ? "fails" : "fail"}`);
+        if (state === "partial")
+          rest.push(`${n} partly ${n === 1 ? "passes" : "pass"}`);
+        if (state === "excluded") rest.push(`${n} it doesn’t have yet`);
       }
-      const tr = make("tr");
-      tr.id = `${SECTION}-${scenario.id}`;
-      if (selected === scenario.id) tr.className = "cf-selected";
-      const name = make("td", null, "cf-name");
-      const title = rich(scenario.title);
-      if (scenario.spec) {
-        const link = make("a");
-        link.href = scenario.spec;
-        link.append(title);
-        name.append(link);
-      } else name.append(title);
-      const anchor = make("a", "#", "anchor");
-      anchor.href = scenarioHash(scenario.id);
-      anchor.setAttribute("aria-label", "Link to this scenario");
-      name.append(anchor);
-      const kind = make("td", scenario.kind, "cf-kind");
-      kind.title =
-        scenario.kind === "spec"
-          ? "The MCP specification requires this"
-          : "FastMCP's own behavior, with Python as the reference";
-      tr.append(name, kind);
-      for (const impl of columns())
-        tr.append(
-          markCell(scenario.results[impl.key], () => select(scenario.id, true)),
-        );
-      body.append(tr);
+      card.append(
+        name,
+        number,
+        bar,
+        make("div", rest.join(" · ") || "everything passes", "cf-dim"),
+      );
+      host.append(card);
     }
-    table.append(body);
-    el("conformance-scenarios").replaceChildren(table);
   }
 
-  function featureTable() {
-    const table = make("table");
-    table.append(header("feature"));
-    const body = make("tbody");
-    let area = null;
-    let checked = 0;
-    for (const feature of report.features) {
-      if (feature.area !== area) {
-        area = feature.area;
-        const tr = make("tr", null, "cf-area");
-        const th = make("th", area.toLowerCase());
-        th.colSpan = columns().length + 1;
-        tr.append(th);
-        body.append(tr);
+  function scenarioCell(s, impl, place) {
+    const node = cell(
+      s.results[impl.key],
+      `${scenarioName(s)} · ${impl.name.toLowerCase()}`,
+      () => select(s.id, impl.key),
+    );
+    node.dataset.cf = `${place}/${s.id}/${impl.key}`;
+    if (selected?.id === s.id)
+      node.classList.add(selected.key === impl.key ? "cf-sel" : "cf-col");
+    return node;
+  }
+
+  // A row of squares per SDK. On a phone a long section continues on the next
+  // lines, so more scenarios make it taller, never wider.
+  function strip(items, width, longest) {
+    const labelWidth = narrow() ? 30 : 84;
+    const countWidth = 48;
+    const gap = 3;
+    const perLine = narrow() ? 16 : longest;
+    const size = Math.max(
+      8,
+      Math.min(
+        20,
+        Math.floor((width - labelWidth - countWidth - gap) / perLine) - gap,
+      ),
+    );
+    const grid = make("div", null, "cf-strip");
+    grid.style.setProperty("--cf-cell", `${size}px`);
+    grid.style.gridTemplateColumns = `${labelWidth}px repeat(${perLine}, ${size}px) 1fr`;
+    for (let start = 0; start < items.length; start += perLine) {
+      const last = start + perLine >= items.length;
+      for (const impl of rows()) {
+        const label = make("span", sdkLabel(impl), "cf-sdk");
+        label.title = impl.name;
+        grid.append(label);
+        for (const s of items.slice(start, start + perLine))
+          grid.append(scenarioCell(s, impl, "strip"));
+        const [passed, all] = counts(impl.key, items);
+        const count = make("span", last ? `${passed}/${all}` : "", "cf-count");
+        if (passed === all) count.classList.add("cf-count-all");
+        grid.append(count);
       }
-      if (feature.scenarios.length) checked++;
-      const tr = make("tr");
-      const name = make("td", null, "cf-name");
-      name.append(rich(feature.name));
-      tr.append(name);
-      for (const impl of columns()) tr.append(markCell(feature.results[impl.key]));
-      body.append(tr);
     }
-    table.append(body);
-    el("conformance-features").replaceChildren(table);
-    el("conformance-features-title").textContent =
-      `every python feature (${checked} of ${report.features.length} checked so far)`;
+    return grid;
   }
 
-  function pairTable() {
-    const cols = columns();
-    const table = make("table");
-    const head = make("tr");
-    head.append(make("th", "server \\ client"));
-    for (const impl of cols) head.append(colHead(impl));
-    const thead = make("thead");
-    thead.append(head);
-    table.append(thead);
-    const body = make("tbody");
-    for (const server of cols) {
-      const tr = make("tr");
-      tr.append(make("td", server.name.toLowerCase(), "cf-name"));
-      for (const client of cols) {
+  function columnHeads() {
+    const heads = make("div", null, "cf-row cf-heads");
+    heads.append(make("span"));
+    for (const impl of rows()) heads.append(make("span", sdkLabel(impl)));
+    return heads;
+  }
+
+  function scenarioRow(s) {
+    const row = make("div", null, "cf-row");
+    const name = make("button", null, "cf-name");
+    const isSelected = selected?.id === s.id;
+    name.dataset.cf = `name/${s.id}`;
+    name.setAttribute("aria-expanded", String(isSelected));
+    const sentence = make("span", null, "cf-sentence");
+    sentence.append(rich(s.title));
+    name.append(make("b", scenarioName(s)), sentence);
+    name.addEventListener("click", () =>
+      select(s.id, isSelected ? selected.key : null),
+    );
+    row.append(name);
+    for (const impl of rows()) row.append(scenarioCell(s, impl, "row"));
+    if (isSelected) row.classList.add("cf-row-sel");
+    return row;
+  }
+
+  function drawSections() {
+    const host = el("conformance-grid");
+    const gs = groups();
+    // Inside a section's border and padding.
+    const width = (host.clientWidth || 800) - (narrow() ? 22 : 30);
+    const longest = Math.max(...gs.map((g) => g.items.length));
+    const sections = gs.map((g) => {
+      const card = make("div", null, "cf-section");
+      const isOpen = open.has(g.key);
+      const toggle = make("button", null, "cf-toggle");
+      toggle.dataset.cf = `group/${g.key}`;
+      toggle.setAttribute("aria-expanded", String(isOpen));
+      toggle.append(
+        make("b", g.label),
+        make("span", isOpen ? "hide names" : `show all ${g.items.length}`),
+      );
+      toggle.addEventListener("click", () => {
+        if (!open.delete(g.key)) open.add(g.key);
+        keepingFocus(drawSections);
+      });
+      card.append(toggle, strip(g.items, width, longest));
+      if (isOpen) {
+        const list = make("div", null, "cf-list");
+        list.append(columnHeads());
+        for (const s of g.items) {
+          list.append(scenarioRow(s));
+          if (s.id === selected?.id) list.append(detail(s));
+        }
+        card.append(list);
+      } else {
+        const s = g.items.find((x) => x.id === selected?.id);
+        if (s) card.append(detail(s, true));
+      }
+      return card;
+    });
+    host.replaceChildren(...sections);
+    const all = el("conformance-all");
+    const allOpen = gs.every((g) => open.has(g.key));
+    all.textContent = allOpen ? "hide all names" : "show all names";
+    all.onclick = () => {
+      open.clear();
+      if (!allOpen) for (const g of gs) open.add(g.key);
+      drawSections();
+    };
+  }
+
+  // Every Python feature, including the ones no scenario covers yet.
+  function drawFeatures() {
+    const sections = [];
+    let area, list;
+    for (const f of report.features) {
+      if (f.area !== area) {
+        area = f.area;
+        const card = make("div", null, "cf-section");
+        list = make("div", null, "cf-list");
+        const heads = columnHeads();
+        heads.firstChild.append(make("b", area.toLowerCase()));
+        list.append(heads);
+        card.append(list);
+        sections.push(card);
+      }
+      const row = make("div", null, "cf-row");
+      const name = make("div", null, "cf-feature");
+      const n = f.scenarios?.length ?? 0;
+      name.append(
+        rich(f.name),
+        make(
+          "span",
+          n ? `${n} ${n === 1 ? "scenario" : "scenarios"}` : "no scenario yet",
+          "cf-dim",
+        ),
+      );
+      row.append(name);
+      for (const impl of rows())
+        row.append(cell(f.results[impl.key], impl.name.toLowerCase()));
+      list.append(row);
+    }
+    el("conformance-features").replaceChildren(...sections);
+  }
+
+  // Which client works with which server, as pass counts.
+  function drawPairs() {
+    const host = el("conformance-pairs");
+    const sdks = rows();
+    const grid = make("div", null, "cf-pairs");
+    grid.style.gridTemplateColumns = `auto repeat(${sdks.length}, minmax(0, ${narrow() ? 56 : 88}px))`;
+    grid.append(make("span"));
+    for (const c of sdks)
+      grid.append(make("span", `${sdkLabel(c)} client`, "cf-pair-head"));
+    for (const s of sdks) {
+      grid.append(make("span", `${sdkLabel(s)} server`, "cf-pair-side"));
+      for (const c of sdks) {
         const pair = report.pairs.find(
-          (p) => p.server === server.key && p.client === client.key,
+          (p) => p.server === s.key && p.client === c.key,
         );
-        const td = make("td", pair ? `${pair.passed}/${pair.total}` : "·", "cf-mark");
-        if (pair)
-          td.className += pair.passed === pair.total ? " cf-pass" : " cf-partial";
-        tr.append(td);
+        if (!pair) {
+          grid.append(make("span", "·", "cf-pair"));
+          continue;
+        }
+        const share = pair.total ? pair.passed / pair.total : 0;
+        // One hue, light to dark: darker means more scenarios pass.
+        const depth = Math.round(
+          12 + 88 * Math.max(0, (share - 0.5) / 0.5) ** 1.5,
+        );
+        const node = make(
+          "span",
+          narrow() ? String(pair.passed) : `${pair.passed}/${pair.total}`,
+          "cf-pair",
+        );
+        node.style.background = `color-mix(in srgb, var(--up) ${depth}%, var(--surface))`;
+        node.style.color = depth > 55 ? "#fff" : "var(--bright)";
+        node.title = `${s.name} server with ${c.name} client: ${pair.passed} of ${pair.total} scenarios pass`;
+        grid.append(node);
       }
-      body.append(tr);
     }
-    table.append(body);
-    el("conformance-pairs").replaceChildren(table);
+    host.replaceChildren(grid);
   }
 
   function legend() {
     const host = el("conformance-legend");
     host.replaceChildren();
     for (const key of ["pass", "partial", "fail", "excluded", "unchecked"]) {
-      const span = make("span");
-      const mark = make("b", null, `cf-${key}`);
-      mark.append(
-        make("span", STATES[key].label, "cf-long"),
-        make("span", STATES[key].short, "cf-short"),
-      );
-      span.append(mark, ` ${STATES[key].meaning}`);
-      host.append(span);
+      const item = make("span");
+      item.append(cell({ state: key }), STATES[key].label);
+      host.append(item);
     }
   }
 
-  function coming() {
-    const waiting = report.implementations.filter((i) => !i.ran);
-    const host = el("conformance-coming");
-    if (!waiting.length) {
-      host.hidden = true;
-      return;
-    }
-    const names = waiting.map((i) => i.name.toLowerCase());
-    const list =
-      names.length === 1
-        ? names[0]
-        : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-    host.textContent = `${list} get a column here once their code is in this repository and the driver runs it.`;
-    host.hidden = false;
+  function box(label, body, state, highlight) {
+    const node = make("div", null, "cf-box");
+    const head = make("div", null, "cf-box-head");
+    if (state) head.append(cell({ state }));
+    head.append(label);
+    node.append(head, make("pre", body));
+    if (highlight) node.classList.add("cf-box-sel");
+    return node;
   }
 
-  function describe() {
-    const host = el("conformance-readout");
-    host.replaceChildren();
-    const scenario = report?.scenarios.find((s) => s.id === selected);
-    if (!scenario) {
-      host.textContent =
-        "Select a fail to see what that SDK returned. Server scenarios use the python client, client scenarios the python server.";
-      return;
+  // The recorded reason is a sentence, so it reads as one; the rest stays data.
+  function returned(impl, c) {
+    const { why, problem, ...rest } =
+      c.observed && typeof c.observed === "object" ? c.observed : {};
+    const data =
+      c.observed === undefined
+        ? c.reason || STATES[c.state]?.label || c.state
+        : typeof c.observed === "string"
+          ? c.observed
+          : JSON.stringify(rest, null, 1);
+    const node = box(
+      `${impl.name.toLowerCase()} ${c.state === "excluded" ? "doesn’t have it yet" : "returned"}`,
+      data,
+      c.state,
+      selected.key === impl.key,
+    );
+    const words = [];
+    if (why) {
+      const line = make("p");
+      for (const part of why.split(/(https:\/\/\S+)/)) {
+        if (!part.startsWith("https://")) {
+          line.append(part);
+          continue;
+        }
+        const link = make("a", part.replace(/^.*\/(\d+)$/, "#$1"));
+        link.href = part;
+        line.append(link);
+      }
+      words.push(line);
     }
-    const head = make("span", null, "release-readout");
-    head.append(rich(scenario.title));
+    if (problem) words.push(make("p", problem, "cf-problem"));
+    node.querySelector("pre").before(...words);
+    return node;
+  }
+
+  // Under an open section's row the name and sentence are already on screen.
+  function detail(s, titled) {
+    const host = make("div", null, "cf-detail");
+    host.id = "conformance-detail";
+    if (titled) {
+      const title = make("h3");
+      title.append(rich(s.title));
+      host.append(title);
+    }
+    const meta = make("div", null, "cf-meta");
+    meta.append(
+      make(
+        "span",
+        s.kind === "spec" ? "required by the MCP spec" : "FastMCP behavior",
+        "cf-tag",
+      ),
+      ` checks each ${s.role}`,
+    );
+    if (s.spec) {
+      const link = make("a", "spec section");
+      link.href = s.spec;
+      meta.append(" · ", link);
+    }
     const anchor = make("a", "#", "anchor");
-    anchor.href = scenarioHash(scenario.id);
+    anchor.href = `#${SECTION}/${s.id}`;
     anchor.setAttribute("aria-label", "Link to this scenario");
-    head.append(anchor);
-    host.append(head, `expected ${JSON.stringify(scenario.expect)}`);
-    for (const impl of columns()) {
-      const cell = scenario.results[impl.key];
-      if (cell.observed === undefined) continue;
-      const line = make("span", null, "release-readout");
-      const shown =
-        typeof cell.observed === "string" ? cell.observed : JSON.stringify(cell.observed);
-      line.textContent = `${impl.name.toLowerCase()} returned ${shown}`;
+    meta.append(" ", anchor);
+    const boxes = make("div", null, "cf-boxes");
+    const asked = make("div", null, "cf-asked");
+    if (s.call) asked.append(box("request", s.call));
+    asked.append(box("expected", JSON.stringify(s.expect, null, 1)));
+    boxes.append(asked);
+    const matching = [];
+    for (const impl of rows()) {
+      const c = s.results[impl.key];
+      if (c.state === "pass") matching.push(impl.name.toLowerCase());
+      else boxes.append(returned(impl, c));
+    }
+    host.append(meta, boxes);
+    if (matching.length) {
+      const line = make("div", null, "cf-matching");
+      line.append(
+        cell({ state: "pass" }),
+        `${matching.join(" and ")} ${matching.length === 1 ? "matches" : "match"} expected`,
+      );
       host.append(line);
     }
-  }
-
-  function select(id, updateHash) {
-    selected = id;
-    if (updateHash && id) history.replaceState(null, "", scenarioHash(id));
-    scenarioTable();
-    describe();
+    return host;
   }
 
   function freshness() {
@@ -303,10 +471,9 @@
       link.href = `${REPO}/commit/${report.source_commit}`;
       status.append(" at ", link);
     }
-    status.append(` · ${report.scenarios.length} scenarios · `);
-    const results = make("a", "full results");
-    results.href = `${REPO}/blob/main/conformance/README.md`;
-    status.append(results);
+    status.append(
+      ` · ${report.scenarios.length} scenarios · ${report.reference} is the reference`,
+    );
     const notice = el("conformance-notice");
     const age = (Date.now() - Date.parse(report.generated_at)) / 3600000;
     notice.replaceChildren();
@@ -319,33 +486,35 @@
       notice.append(runs);
     }
     notice.hidden = !notice.childNodes.length;
+    const checked = report.features.filter((f) => f.scenarios?.length).length;
+    el("conformance-coverage").textContent =
+      `${checked} of ${report.features.length} Python features have a scenario so far.`;
   }
 
   function draw() {
-    const linked = linkedScenario();
-    if (linked && report.scenarios.some((s) => s.id === linked)) selected = linked;
-    tiles();
-    scenarioTable();
-    featureTable();
-    pairTable();
-    coming();
-    describe();
+    selected = parseHash() ?? selected;
+    summary();
+    keepingFocus(drawSections);
+    drawPairs();
+    drawFeatures();
   }
 
   function valid(next) {
     const cellsOk = (results) =>
-      results && typeof results === "object" &&
+      results &&
+      typeof results === "object" &&
       Object.values(results).every((c) => typeof c?.state === "string");
     return (
       next?.schema === "fastmcp-conformance/1" &&
       Number.isFinite(Date.parse(next.generated_at)) &&
       Array.isArray(next.implementations) &&
-      next.implementations.every((i) => typeof i.key === "string" && typeof i.name === "string") &&
+      next.implementations.every(
+        (i) => typeof i.key === "string" && typeof i.name === "string",
+      ) &&
       Array.isArray(next.pairs) &&
       Array.isArray(next.scenarios) &&
       next.scenarios.every((s) => typeof s.id === "string" && cellsOk(s.results)) &&
-      Array.isArray(next.features) &&
-      next.features.every((f) => typeof f.name === "string" && cellsOk(f.results))
+      Array.isArray(next.features)
     );
   }
 
@@ -366,7 +535,8 @@
       }
     } catch {
       if (!report) {
-        el("conformance-freshness").textContent = "Conformance results are unavailable.";
+        el("conformance-freshness").textContent =
+          "Conformance results are unavailable.";
         return;
       }
       freshness();
@@ -375,11 +545,23 @@
   }
 
   window.addEventListener("hashchange", () => {
-    const id = linkedScenario();
-    if (report && id && report.scenarios.some((s) => s.id === id)) select(id, false);
+    const linked = parseHash();
+    if (!linked) return;
+    selected = linked;
+    drawSections();
   });
   el("conformance-data").href = DATA_URL;
+  el("conformance-data-inline").href = DATA_URL;
   legend();
+  let pending,
+    lastWidth = 0;
+  new ResizeObserver(() => {
+    const width = el("conformance-grid").clientWidth;
+    if (width === lastWidth) return;
+    lastWidth = width;
+    clearTimeout(pending);
+    pending = setTimeout(() => report && draw(), 100);
+  }).observe(el("conformance-grid"));
   load();
   // Follow the page's Refresh button and its five-minute poll.
   el("refresh").addEventListener("click", load);

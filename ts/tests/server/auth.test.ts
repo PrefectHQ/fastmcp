@@ -249,7 +249,7 @@ describe('Server — Authentication', () => {
       expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
     })
 
-    it('invalid bearer token returns 401 with WWW-Authenticate: Bearer realm="mcp"', async () => {
+    it('invalid bearer token returns 401 with WWW-Authenticate: error="invalid_token"', async () => {
       const mcp = new FastMCP({
         name: 'test-server',
         auth: staticTokenVerifier({ tok: { scopes: [] } }),
@@ -259,7 +259,7 @@ describe('Server — Authentication', () => {
 
       const res = await rawPost(url, 'bad-token')
       expect(res.status).toBe(401)
-      expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
+      expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp", error="invalid_token"')
     })
   })
 

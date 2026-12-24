@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, assert } from 'vitest'
 import { z } from 'zod/v4'
 import { FastMCP } from 'fastmcp-ts/server'
 import { Client } from 'fastmcp-ts/client'
 import { Server, createMcpHandler } from '@modelcontextprotocol/server'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -49,6 +50,50 @@ describe('Client', () => {
       expect(client.isConnected()).toBe(true)
       await client.close() // refCount → 0, actually closes
       expect(client.isConnected()).toBe(false)
+    })
+
+    it.each(['modern', 'legacy'] as const)('rolls back both failed connect() calls before retrying (%s)', async (era) => {
+      const mcp = new FastMCP({ name: 'retry', version: '1.0.0' })
+      mcp.tool({ name: 'ping', description: 'Returns pong' }, () => 'pong')
+      const handler = toNodeHandler(mcp)
+      let healthy = false
+      let attempts = 0
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      await using server = createServer(async (req, res) => {
+        if (healthy) return handler(req, res)
+        attempts++
+        await gate
+        res.writeHead(503).end('Unavailable')
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address() as AddressInfo
+      const url = `http://127.0.0.1:${port}/mcp`
+      const options = era === 'legacy' ? { versionNegotiation: { mode: 'legacy' as const } } : {}
+
+      try {
+        await using client = new Client(url, options)
+        const first = client.connect()
+        await once(server, 'request')
+        const both = Promise.allSettled([first, client.connect()])
+        release()
+        const [starter, waiter] = await both
+        expect(attempts).toBe(1)
+        assert(starter.status === 'rejected')
+        assert(waiter.status === 'rejected')
+        expect(waiter.reason).toBe(starter.reason)
+        expect(client.isConnected()).toBe(false)
+
+        healthy = true
+        await client.connect()
+        expect(client.getProtocolEra()).toBe(era)
+        expect(await client.listTools()).toMatchObject([{ name: 'ping' }])
+        await client.close()
+        expect(client.isConnected()).toBe(false)
+        await expect(client.listTools()).rejects.toThrow('not connected')
+      } finally {
+        await mcp.close()
+      }
     })
 
     it('ping() resolves when connected', async () => {

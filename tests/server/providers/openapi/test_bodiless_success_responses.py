@@ -4,8 +4,11 @@ from typing import Any
 
 import httpx2
 import pytest
+from fastapi import FastAPI, Response
+from mcp_types import TextResourceContents
 
 from fastmcp import Client, FastMCP
+from fastmcp.server.providers.openapi import MCPType, RouteMap
 
 INVITATION = {"id": 7, "invitee": "octocat"}
 
@@ -107,6 +110,38 @@ async def test_bodiless_success_call_succeeds_next_to_json_success():
     assert created.structured_content == INVITATION
     assert existing.is_error is False
     assert existing.structured_content is None
+
+
+@pytest.mark.parametrize(
+    ("uri", "media_type"),
+    [
+        ("resource://latest", "application/json"),
+        ("resource://event/1", "application/hal+json"),
+    ],
+)
+async def test_json_resource_returns_empty_text_for_204(
+    uri: str, media_type: str
+) -> None:
+    app = FastAPI()
+
+    @app.get("/latest", status_code=204, operation_id="latest")
+    def latest() -> None:
+        return None
+
+    @app.get("/events/{event_id}", status_code=204, operation_id="event")
+    def event(event_id: int) -> Response:
+        return Response(status_code=204, media_type="application/hal+json")
+
+    route_maps = [
+        RouteMap(pattern=r"/events/.*", mcp_type=MCPType.RESOURCE_TEMPLATE),
+        RouteMap(mcp_type=MCPType.RESOURCE),
+    ]
+    async with Client(FastMCP.from_fastapi(app, route_maps=route_maps)) as client:
+        [content] = await client.read_resource(uri)
+
+    assert isinstance(content, TextResourceContents)
+    assert content.text == ""
+    assert content.mime_type == media_type
 
 
 @pytest.mark.parametrize(

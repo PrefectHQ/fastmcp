@@ -17,7 +17,15 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Protocol, cast, get_type_hints, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    Protocol,
+    cast,
+    get_type_hints,
+    runtime_checkable,
+)
 
 from mcp.server.auth.middleware.auth_context import (
     get_access_token as _sdk_get_access_token,
@@ -48,6 +56,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskMode
 from fastmcp.utilities.types import (
     find_kwarg_by_type,
     get_function_type_hints,
@@ -243,6 +252,11 @@ _background_task_session_id: ContextVar[str | None] = ContextVar(
     "fastmcp_background_task_session_id", default=None
 )
 
+#: The storage key behind that session id, when it differs (``Context._session_key``).
+_background_task_session_key: ContextVar[str | None] = ContextVar(
+    "fastmcp_background_task_session_key", default=None
+)
+
 
 class _ClientToolCall:
     """One ``tools/call`` a client sent, until its first dispatch claims it."""
@@ -297,6 +311,24 @@ def _dispatching_tool_call() -> Generator[None, None, None]:
 def _is_client_tool_call() -> bool:
     """Whether the tool being dispatched is the one the client's ``tools/call`` named."""
     return _client_dispatch.get()
+
+
+def _task_dispatch(
+    mode: TaskMode, context: Context
+) -> Literal["inline", "submit", "nested_required", "missing_capability"]:
+    """Decide whether a tool call can return an inline result, including a cached one."""
+    if mode == "forbidden":
+        return "inline"
+    # A client's opt-in covers only the tool it named, never nested calls.
+    if not _is_client_tool_call():
+        return "nested_required" if mode == "required" else "inline"
+    # Legacy connections cannot negotiate extensions, even with an opt-in in _meta.
+    if (
+        context._is_modern_protocol()
+        and context.client_extension_settings(TASKS_EXTENSION_ID) is not None
+    ):
+        return "submit"
+    return "missing_capability" if mode == "required" else "inline"
 
 
 # --- Docket availability check ---

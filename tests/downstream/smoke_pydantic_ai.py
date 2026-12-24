@@ -21,7 +21,6 @@ from typing import Any
 import anyio
 from _harness import (
     INSTRUCTIONS,
-    PROXY_GAPS,
     TEMPLATE_READS,
     TOOLS,
     Report,
@@ -76,7 +75,6 @@ async def exercise(
     report: Report,
     target: Any,
     headers: dict[str, str] | None = None,
-    gaps: dict[str, str] | None = None,
 ) -> None:
     progress: list[float] = []
     logs: list[str] = []
@@ -216,10 +214,8 @@ async def exercise(
             timed_out_call_leaves_connection_usable,
         ):
             name = check.__name__.replace("_", " ")
-            await report.check(name, check, known_gap=(gaps or {}).get(name))
-        await report.check(
-            "logging", log_messages, known_gap=(gaps or {}).get("logging")
-        )
+            await report.check(name, check)
+        await report.check("logging", log_messages)
 
 
 async def main() -> None:
@@ -294,7 +290,6 @@ async def main() -> None:
                 report,
                 server.url,
                 headers=server.headers,
-                gaps=PROXY_GAPS if transport == "proxy" else None,
             )
 
     report.finish()
