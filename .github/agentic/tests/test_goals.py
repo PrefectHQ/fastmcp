@@ -202,12 +202,28 @@ def test_stopped_publishers_fail_the_check():
 
 
 def test_a_finding_is_posted_once_and_retires_by_itself():
-    record = {"at": NOW.isoformat(), "text": "70 open PRs, 60 over the goal"}
+    record = {
+        "at": NOW.isoformat(),
+        "text": "70 open PRs, and the goal is 10",
+        "missed": {"prs": {"open": 70, "goal": 10}},
+    }
     later = NOW + timedelta(hours=5)
-    assert goals.unposted(record, [], later) == record
-    assert (
-        goals.unposted(record, [{"text": f"{record['text']}\n\nmore"}], later) is None
-    )
+    still = [item(n) for n in range(60)]
+
+    def unposted(posts=(), items=still, now=later):
+        return goals.unposted(record, list(posts), items, now)
+
+    assert unposted() == record
+    assert unposted(posts=[{"text": f"{record['text']}\n\nmore"}]) is None
     # Its own post has long scrolled out of the recent ones.
-    assert goals.unposted(record, [], NOW + goals.AGAIN) is None
-    assert goals.unposted(None, [], later) is None
+    assert unposted(now=NOW + goals.AGAIN) is None
+    # Most of what it explains was cleared before anyone posted it.
+    assert unposted(items=still[:30]) is None
+    assert goals.unposted(None, [], still, later) is None
+
+
+def test_a_change_nobody_made_reads_as_a_suggestion():
+    found = context([item(1)], queue(drafts=[1]))
+    causes = goals.settle([cause([1], "change_triage")], found)
+    text = goals.message(found, causes, [])
+    assert "Suggested: The backlog pass decides them." in text

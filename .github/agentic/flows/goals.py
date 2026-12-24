@@ -421,13 +421,15 @@ def message(context: dict, causes: list[dict], revisiting: list[int]) -> str:
     kinds = {item["number"]: item["kind"] for item in context["items"]}
     for cause in causes:
         numbers = cause["numbers"]
+        # Nothing works this way yet, so don't let it read as if it did.
+        proposed = "Suggested: " if cause["action"] == "change_triage" else ""
         links = ", ".join(
             f"<https://github.com/{REPOSITORY}/issues/{n}|#{n}>"
             for n in numbers[:SHOWN]
         )
         more = f" and {len(numbers) - SHOWN} more" if len(numbers) > SHOWN else ""
         lines.append(
-            f"• {counted(numbers, kinds)} {cause['what']} {cause['step']} "
+            f"• {counted(numbers, kinds)} {cause['what']} {proposed}{cause['step']} "
             f"({links}{more})"
         )
     rest = len(kinds) - sum(len(cause["numbers"]) for cause in causes)
@@ -438,14 +440,23 @@ def message(context: dict, causes: list[dict], revisiting: list[int]) -> str:
     return "\n".join(lines)
 
 
-def unposted(record: dict | None, posts: list[dict], now: datetime) -> dict | None:
+def unposted(
+    record: dict | None, posts: list[dict], open_items: list[dict], now: datetime
+) -> dict | None:
     """The latest finding, unless a recent post already carried it or it no longer stands.
 
-    No newer finding replaces one whose goals are met again, so its age retires it.
+    It can wait hours for the next post. Once half of what was over the goal is gone, or
+    it is days old, it describes a backlog that isn't there anymore.
     """
     from flows import fix_batch
 
     if record is None or now - parse_time(record["at"]) >= AGAIN:
+        return None
+    opened = Counter("prs" if is_pr(item) else "issues" for item in open_items)
+    if not any(
+        opened[category] - state["goal"] > (state["open"] - state["goal"]) / 2
+        for category, state in record["missed"].items()
+    ):
         return None
     return fix_batch.unposted(record, posts)
 
