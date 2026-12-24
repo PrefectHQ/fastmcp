@@ -210,10 +210,10 @@ unused-ignore-comment = "warn"
 error-on-warning = true
 
 [tool.ruff]
-# The Go and Rust ports' Python scripts (interop servers, vector generators)
+# The Go, Rust and Zig ports' Python scripts (interop servers, vector generators)
 # follow those ports' own conventions; ruff skips them even when handed
 # their paths.
-extend-exclude = ["go", "rust"]
+extend-exclude = ["go", "rust", "zig"]
 force-exclude = true
 
 [tool.ruff.lint]
@@ -294,8 +294,9 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 
 [tool.codespell]
 # Words after "te" come from ts/: test hooks and identifiers (afterAll, clientA,
-# optIn), a deliberate typo under test (ture), and words that are spelled as meant.
-ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
+# optIn), a deliberate typo under test (ture), an escaped café (caf) in zig/, and words that are spelled as meant.
+ignore-words-list = "asend,caf,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
 ignore-regex = "caf%C3%A9|prompts/get's"
 # go/ and rust/ run their own spell checks (typos, in go-ci.yml and rust-ci.yml).
-skip = "package-lock.json,go/*,./go/*,rust/*,./rust/*"
+# zig/ misspells names on purpose, to test its compile errors.
+skip = "package-lock.json,go/*,./go/*,rust/*,./rust/*,zig/compile_errors/*,./zig/compile_errors/*,zig/build.zig,./zig/build.zig"

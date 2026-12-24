@@ -116,6 +116,22 @@ def run_http(
         return {key: outcome for part in shares for key, outcome in part.items()}
 
 
+# A field sent with its default value means the same as one left out.
+DEFAULTS: dict[str, Any] = {
+    "arguments": [],
+    "hasMore": False,
+    "idempotentHint": False,
+    "isError": False,
+    "required": False,
+    "size": 0,
+}
+
+
+def is_default(key: str, value: Any) -> bool:
+    default = DEFAULTS.get(key)
+    return type(value) is type(default) and value == default
+
+
 def normal(value: Any) -> Any:
     """Drop what a client library may add, hide or default."""
     hidden = {"_meta", "resultType", "ttlMs", "cacheScope", "nextCursor", "$schema"}
@@ -123,7 +139,7 @@ def normal(value: Any) -> Any:
         return {
             k: normal(v)
             for k, v in value.items()
-            if k not in hidden and v is not None and not (k == "isError" and v is False)
+            if k not in hidden and v is not None and not is_default(k, v)
         }
     if isinstance(value, list):
         return [normal(item) for item in value]

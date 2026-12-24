@@ -121,7 +121,7 @@ spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/tools#st
 method = "tools/call"
 params = { name = "report", arguments = { city = "Chicago" } }
 expect.result.structuredContent = { city = "Chicago", celsius = 21.5, conditions = ["clear", "dry"] }
-expect.result.content = [{ type = "text", text = '{"city":"Chicago","celsius":21.5,"conditions":["clear","dry"]}' }]
+expect.result.content = [{ type = "text", text = { "$json" = { city = "Chicago", celsius = 21.5, conditions = ["clear", "dry"] } } }]
 
 [[case]]
 id = "tool-defaults"
@@ -212,7 +212,7 @@ method = "prompts/list"
 [case.expect.result]
 prompts."$anyOrder" = [
   { name = "greet", description = "Greet someone.", arguments = [{ name = "name", required = true }] },
-  { name = "review", arguments = [{ name = "code", required = true }, { name = "language", required = false }] },
+  { name = "review", arguments = [{ name = "code", required = true }, { name = "language", required = { "$anyOf" = [{ "$absent" = true }, false] } }] },
   { name = "kit_hello" },
 ]
 
