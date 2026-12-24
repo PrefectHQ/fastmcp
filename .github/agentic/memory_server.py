@@ -191,7 +191,12 @@ def board() -> Board | None:
 
 
 def _github_item(number: int) -> dict | None:
-    """The public issue or PR, or None if PrefectHQ/fastmcp has no such item."""
+    """The public issue or PR, or None if PrefectHQ/fastmcp has no such item.
+
+    Empty when GitHub's rate limit is reached. The repository is public, so the number
+    alone is fine to publish, and refusing would leave two agents free to do the same
+    work.
+    """
     expiry, item = _items.get(number, (0.0, None))
     if expiry > time.time():
         return item
@@ -203,6 +208,8 @@ def _github_item(number: int) -> dict | None:
         headers=headers,
         timeout=10,
     )
+    if response.status_code in {403, 429}:
+        return {}
     item = response.json() if response.status_code == 200 else None
     _items[number] = (time.time() + (3600 if item else 60), item)
     return item
@@ -211,14 +218,14 @@ def _github_item(number: int) -> dict | None:
 def _public_target(target: str) -> dict | None:
     """Only public PrefectHQ/fastmcp items (or a fixed deploy name) can be claimed.
 
-    Returns the GitHub item for issue and PR targets, `{}` for deploys, and
-    None when the target isn't something we'll put on a public record.
+    Returns the GitHub item for issue and PR targets, `{}` for deploys and items GitHub
+    is too busy to look up, and None when the target isn't something we'll put on a public record.
     """
     kind, _, value = target.partition(":")
     if kind == "deploy":
         return {}
     item = _github_item(int(value))
-    if item is None or ("pull_request" in item) != (kind == "pr"):
+    if item is None or (item and ("pull_request" in item) != (kind == "pr")):
         return None
     return item
 

@@ -405,6 +405,19 @@ def test_tools_refuse_what_isnt_public(server):
     assert pds.records == {}
 
 
+def test_a_rate_limited_lookup_still_lets_work_be_claimed(monkeypatch):
+    import memory_server
+
+    monkeypatch.setattr(memory_server, "_items", {})
+    status = 403
+    monkeypatch.setattr(
+        memory_server.httpx, "get", lambda *a, **k: httpx.Response(status, json={})
+    )
+    assert memory_server._public_target("pr:7820") == {}
+    status = 404
+    assert memory_server._public_target("pr:7820") is None
+
+
 def test_tools_are_off_without_the_credential(monkeypatch):
     import memory_server
 
