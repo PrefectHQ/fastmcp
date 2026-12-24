@@ -166,19 +166,15 @@ export class Client implements IClient {
   async connect(): Promise<void> {
     this._refCount++
 
-    // If another concurrent connect() is in progress, wait for it.
-    if (this._connectPromise) {
-      await this._connectPromise
-      return
+    if (!this._connectPromise) {
+      if (this._sdkClient) return
+
+      this._connectPromise = this._doConnect().finally(() => {
+        this._connectPromise = null
+      })
     }
 
-    // Already connected — just bump the ref count.
-    if (this._sdkClient) return
-
-    this._connectPromise = this._doConnect().finally(() => {
-      this._connectPromise = null
-    })
-
+    // Each caller owns one reference, even when sharing a connection attempt.
     try {
       await this._connectPromise
     } catch (err) {
