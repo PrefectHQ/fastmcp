@@ -1,7 +1,8 @@
 // Checks that a new issue or pull request follows the format in CONTRIBUTING.md
 // ("Issue and PR format"). A missing part gets the `needs:format` label and one
 // comment that lists what is missing. Nothing is closed. When the author edits
-// the item into shape, the label comes off and the comment is deleted.
+// the item into shape, the label comes off and the comment is deleted, also on a
+// PR the issue-link gate has closed.
 //
 // Only new items are checked: an item opened before this check existed is left
 // alone unless it already carries the label.
@@ -141,7 +142,13 @@ export async function checkFormat(github, context, core) {
     issue_number: event.number,
   });
   const labels = (item.labels || []).map((label) => label.name);
-  if (item.state !== "open" || !shouldCheck(context, labels)) {
+  // A closed PR is only checked to clear a flag it already has.
+  const flaggedClosedPull =
+    item.state === "closed" &&
+    context.payload.pull_request &&
+    !item.pull_request?.merged_at &&
+    labels.includes(FORMAT_LABEL);
+  if (!(item.state === "open" || flaggedClosedPull) || !shouldCheck(context, labels)) {
     core.info("Not checking this event");
     return null;
   }

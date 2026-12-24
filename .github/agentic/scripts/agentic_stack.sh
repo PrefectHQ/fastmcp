@@ -64,15 +64,24 @@ fill() {
 }
 UNPINNED=__FASTMCP_SOURCE_SHA__
 
+# Check that Cloud would accept a committed plan. FILTER picks the plan in FILE.
+validate_plan() {
+  local filter=$1 file=$2 body
+  body=$(mktemp)
+  fill "$filter" "$file" "$UNPINNED" > "$body"
+  api POST /execution-plans/validate --data "@$body" | jq -e '.valid == true' >/dev/null || {
+    echo "$file is not a valid plan" >&2; exit 1;
+  }
+  rm -f "$body"
+}
+
+# Check every plan before anything is registered, so a missing or invalid one stops a
+# deploy before it changes anything.
 validate() {
-  local scratch role file
-  scratch=$(mktemp -d)
-  for file in workflows/*.plan.json; do
-    role=$(basename "$file" .plan.json)
-    fill . "$file" "$UNPINNED" > "$scratch/$role.json"
-    api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
-  done
-  rm -rf "$scratch"
+  local file code_plans=(code-plans/*.json)
+  [[ -f ${code_plans[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
+  for file in workflows/*.plan.json; do validate_plan . "$file"; done
+  for file in "${code_plans[@]}"; do validate_plan .plan "$file"; done
 }
 
 register() {
@@ -93,26 +102,11 @@ register() {
   rm -rf "$scratch"
 }
 
-# Check every plan in code-plans/ before anything is registered, so a missing or
-# invalid plan stops a deploy before it changes anything.
-validate_code_plans() {
-  local work file files=(code-plans/*.json)
-  [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
-  work=$(mktemp -d)
-  for file in "${files[@]}"; do
-    fill .plan "$file" "$UNPINNED" > "$work/validate.json"
-    api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
-      echo "$file is not a valid plan" >&2; exit 1;
-    }
-  done
-}
-
 # Publish each plan in code-plans/ with its code nodes loading `revision`, activate
 # it, and make its schedules match (the item plan has none: intake starts it). A run
 # uses whichever version is active when it starts, so there is nothing to repin.
 publish_code_plans() {
   local revision=$1 work file flow version schedule name existing
-  validate_code_plans
   work=$(mktemp -d)
   for file in code-plans/*.json; do
     jq '{name: .flow}' "$file" > "$work/flow.json"
@@ -187,6 +181,7 @@ case "${1:-}" in
     register
     ;;
   code-plans)
+    validate
     publish_code_plans "$(git rev-parse HEAD)"
     ;;
   deploy)
@@ -218,7 +213,6 @@ case "${1:-}" in
       }
     fi
     validate
-    validate_code_plans
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
@@ -367,7 +361,7 @@ Usage: agentic_stack.sh COMMAND
   deploy              publish this checkout: deployments, plans, automations
   register            only register the deployments in prefect.yaml
   code-plans          only publish code-plans/
-  validate            check workflows/ plans without publishing
+  validate            check every plan without publishing
   intake CONFIG RUNTIME DEPLOYMENT OPERATION          start one intake run
   events RUNTIME DEPLOYMENT [NOTIFY_BLOCK]            GitHub event automations
   pr-review-events DEPLOYMENT                         PR reviewer automation

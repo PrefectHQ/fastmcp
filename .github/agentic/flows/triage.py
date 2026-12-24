@@ -548,17 +548,18 @@ def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
 
 
 def contributed(number: int, read: Callable[[str], object] = github) -> bool:
-    """Whether a person who can't write to the repository opened this PR.
+    """Whether this PR was opened by a person who can't write to the repository.
 
-    A failed lookup counts as yes, so an API error never drops an event.
+    The PR reviewer leaves those to intake, whoever pushes to them. A failed
+    lookup counts as contributed, so an API error never drops an event.
     """
     try:
         pull = read(f"repos/{REPOSITORY}/pulls/{number}")
-        author = pull["user"] if isinstance(pull, dict) else None
-        if author is None:
-            return True
+        if not isinstance(pull, dict):
+            raise ValueError("Invalid pull request")
+        author = pull["user"]
         return author["type"] == "User" and not can_write(read, author["login"])
-    except (RuntimeError, ValueError, OSError, KeyError):
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
         return True
 
 
@@ -1055,8 +1056,8 @@ def triage_intake(config: Intake, runtime: Runtime) -> dict | State:
                 data={"skipped": "maintainer_pr", "sender": config.sender},
                 message=f"Skipped: {config.sender} is a maintainer",
             )
-        # They pushed to a contributor's PR, which this lane reviews. The burst
-        # guard and the contributor graph are about who sent it, so drop them.
+        # They pushed to a contributor's PR. The burst guard is about who opened
+        # items, so it doesn't apply to them.
         config = config.model_copy(update={"sender": None})
     ignored = set(ignore_denounced(config, runtime, current.id))
     if ignored and ignored >= {*config.issues, *config.pull_requests}:

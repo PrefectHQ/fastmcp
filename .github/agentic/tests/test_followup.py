@@ -225,7 +225,6 @@ def test_a_person_clearing_needs_triage_sticks() -> None:
 
 
 def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
-
     from prefect import flow
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import WorkPoolCreate

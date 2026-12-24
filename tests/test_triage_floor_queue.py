@@ -208,7 +208,7 @@ def test_items_waiting_on_another_item_sort_last():
 def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     reviewed = "2026-12-05T00:00:00Z"
     replies = {
-        "pulls/9": {"head": {"sha": HEAD}},
+        "pulls/9": {"head": {"sha": HEAD}, "mergeable": False},
         "pulls/9/reviews": [review("findings", at=reviewed)],
         "issues/9/comments": [],
         "pulls/9/comments": [
@@ -223,6 +223,7 @@ def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     monkeypatch.setattr(queue, "gh", fake_gh)
     detail = queue.pr_detail(9, "jane")
     assert detail["author_last"] == "2026-12-06T00:00:00Z"
+    assert detail["conflicts"] is True
     assert queue.pr_group(row(9, pr=True), detail)[0] == "pr-answered"
 
 
@@ -239,6 +240,9 @@ def test_the_fix_batch_decides_the_group_of_the_commit_it_judged():
     assert group(status="not_worth_it") == "batch-unwanted"
     assert group(conflicts=True) == "batch-changes"
     assert group(fails_together=True) == "batch-apart"
+    # Main moved after the batch ran, and the PR conflicts with it now.
+    moved = {**detail, "conflicts": True}
+    assert queue.pr_group(row(1, pr=True), moved, fix)[0] == "batch-changes"
     # A new commit, or a run that broke, says nothing about the PR as it is.
     assert group(head_sha="b" * 40) == "pr-clean"
     assert group(status="unproven", broke=True) == "pr-clean"

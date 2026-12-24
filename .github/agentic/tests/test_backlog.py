@@ -470,14 +470,14 @@ def test_finish_bins_a_policy_decision_from_an_item_run(
             "stacks": [],
             "issue": {**evidence["issue"], "number": 1, "labels": ["security"]},
         }
-        legacy = route_intake(original)
+        result = policy_outcome(1, route_intake(original))
         items.finish(
             runs["1"],
             "prepare",
             {
                 "issue_number": 1,
                 "destination": "decisions",
-                "result": legacy,
+                "result": result,
                 "evidence": original,
             },
         )
@@ -485,7 +485,7 @@ def test_finish_bins_a_policy_decision_from_an_item_run(
             plan, owner, config.scope(), runs, read_evidence=lambda *_: original
         )
         assert state["completed"] == [1]
-        assert state["review"]["bins"]["decisions"] == [policy_outcome(1, legacy)]
+        assert state["review"]["bins"]["decisions"] == [result]
         assert checkpoint(config.scope()) == (owner, state)
 
 
