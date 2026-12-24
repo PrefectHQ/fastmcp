@@ -15,7 +15,7 @@ Examples:
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import total_ordering
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -51,6 +51,13 @@ class VersionSpec:
     gte: str | None = None
     lt: str | None = None
     eq: str | None = None
+    _impossible: bool = field(default=False, init=False, repr=False, compare=False)
+
+    @classmethod
+    def _empty(cls) -> VersionSpec:
+        spec = cls()
+        spec._impossible = True
+        return spec
 
     def matches(self, version: str | None, *, match_none: bool = True) -> bool:
         """Check if a version matches this spec.
@@ -65,6 +72,9 @@ class VersionSpec:
         Returns:
             True if the version matches the spec.
         """
+        if self._impossible:
+            return False
+
         if version is None:
             return match_none
 
@@ -98,6 +108,9 @@ class VersionSpec:
         Returns:
             A VersionSpec that matches only versions satisfying both specs.
         """
+        if self._impossible or (other is not None and other._impossible):
+            return VersionSpec._empty()
+
         if other is None:
             return self
 
@@ -105,19 +118,20 @@ class VersionSpec:
             # This spec wants exact - validate against other's range
             if other.matches(self.eq):
                 return self
-            return VersionSpec(eq="__impossible__")
+            return VersionSpec._empty()
 
         if other.eq is not None:
             # Other wants exact - validate against our range
             if self.matches(other.eq):
                 return other
-            return VersionSpec(eq="__impossible__")
+            return VersionSpec._empty()
 
         # Both are ranges - take tighter bounds
-        return VersionSpec(
-            gte=max_version(self.gte, other.gte),
-            lt=min_version(self.lt, other.lt),
-        )
+        gte = max_version(self.gte, other.gte)
+        lt = min_version(self.lt, other.lt)
+        if gte is not None and lt is not None and compare_versions(gte, lt) >= 0:
+            return VersionSpec._empty()
+        return VersionSpec(gte=gte, lt=lt)
 
 
 @total_ordering
