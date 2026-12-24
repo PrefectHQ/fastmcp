@@ -228,6 +228,35 @@ describe('ClientGroup', () => {
       expect(good.isConnected()).toBe(false)
     })
 
+    it('close() during connect() leaves nothing open, and spares a client its caller holds', async () => {
+      const held = new Client(makeServer('held', 'ping'))
+      await using _ = held
+      await held.connect()
+      const server = makeServer('slow', 'ping')
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      const slow = new Client({
+        connect: async (transport) => {
+          await gate
+          await server.connect(transport)
+        },
+      })
+      const group = new ClientGroup({ held, slow })
+
+      const rejected = expect(group.connect()).rejects.toThrow('closed while connecting')
+      await group.close()
+      release()
+      await rejected
+      expect(slow.isConnected()).toBe(false)
+      expect(held.isConnected()).toBe(true)
+
+      await group.connect()
+      expect(slow.isConnected()).toBe(true)
+      await group.close()
+      expect(slow.isConnected()).toBe(false)
+      expect(held.isConnected()).toBe(true)
+    })
+
     it('calls a known tool after close() with only its own client connected', async () => {
       const a = new Client(makeServer('a', 'ping'))
       const b = new Client(makeServer('b', 'ping'))

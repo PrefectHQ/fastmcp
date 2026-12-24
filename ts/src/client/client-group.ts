@@ -21,6 +21,8 @@ export class ClientGroup implements IToolsClient {
   /** The group's clients, keyed by server name. */
   readonly clients: ReadonlyMap<string, Client>
   private _refCount = 0
+  /** One entry per `connect()` still running. `close()` removes an entry to cancel it. */
+  private _connecting = new Set<symbol>()
   private _toolRoutes = new Map<string, ToolRoute>()
   private _catalogLoaded = false
 
@@ -48,15 +50,20 @@ export class ClientGroup implements IToolsClient {
   async connect(): Promise<void> {
     const connected: Client[] = []
     const failures: Array<{ name: string; reason: unknown }> = []
+    const attempt = Symbol('connect')
+    this._connecting.add(attempt)
     const clients = [...this.clients]
     const results = await Promise.allSettled(clients.map(([, client]) => client.connect()))
+    const closed = !this._connecting.delete(attempt)
     for (const [i, [name, client]] of clients.entries()) {
       const result = results[i]!
       if (result.status === 'fulfilled') connected.push(client)
       else failures.push({ name, reason: result.reason })
     }
-    if (failures.length > 0) {
+    if (closed || failures.length > 0) {
       await Promise.allSettled(connected.map((client) => client.close()))
+    }
+    if (failures.length > 0) {
       const details = failures.map(
         ({ name, reason }) => `"${name}" (${reason instanceof Error ? reason.message : reason})`,
       )
@@ -65,14 +72,19 @@ export class ClientGroup implements IToolsClient {
         `ClientGroup could not connect: ${details.join(', ')}`,
       )
     }
+    if (closed) throw new Error('ClientGroup was closed while connecting')
     this._refCount++
   }
 
   /** Releases the group's connections. A client its caller also connected stays open. */
   async close(): Promise<void> {
-    // Without this guard, closing a group that never connected would release
-    // connections its callers hold.
-    if (this._refCount === 0) return
+    // With no completed connect() to match, cancel one that is still running.
+    // Releasing the clients here would drop connections their callers hold.
+    if (this._refCount === 0) {
+      const [attempt] = this._connecting
+      if (attempt) this._connecting.delete(attempt)
+      return
+    }
     this._refCount--
     // A known route needs only its own client, so routes outlive the connection.
     // The next unknown name rediscovers tools from every server.
