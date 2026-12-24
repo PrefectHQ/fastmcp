@@ -115,6 +115,8 @@ return b["result"]
 </Step>
 </Steps>
 
+This three-stage flow works well for most servers — each step pulls in only the information needed for the next one, keeping context usage minimal. But CodeMode's discovery surface is fully configurable. The sections below explain each built-in discovery tool and how to combine them into different patterns.
+
 ### Resources and Prompts
 
 <VersionBadge version="unreleased" />
@@ -149,8 +151,6 @@ return await call_tool("run_query", {"sql": f"SELECT {columns} FROM orders"})
 ```
 
 Both functions use the same visibility and authorization checks as a normal `resources/read` or `prompts/get` request. A missing or hidden resource or prompt, binary content, and a resource or prompt that asks the client for input all raise an error inside the sandbox.
-
-This three-stage flow works well for most servers — each step pulls in only the information needed for the next one, keeping context usage minimal. But CodeMode's discovery surface is fully configurable. The sections below explain each built-in discovery tool and how to combine them into different patterns.
 
 ## Discovery Tools
 
