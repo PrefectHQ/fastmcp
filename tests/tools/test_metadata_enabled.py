@@ -1,9 +1,9 @@
 """Tests for the `enabled` flag carried by function metadata."""
 
 import pytest
+from mcp import MCPError
 
 from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
 from fastmcp.prompts.function_prompt import FunctionPrompt, PromptMeta
 from fastmcp.resources.function_resource import FunctionResource, ResourceMeta
 from fastmcp.tools.function_tool import FunctionTool, ToolMeta
@@ -30,7 +30,7 @@ async def test_tool_with_disabled_metadata_is_hidden() -> None:
 
     async with Client(server) as client:
         assert "canary" not in [t.name for t in await client.list_tools()]
-        with pytest.raises(ToolError):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("canary", {"x": 2})
 
 

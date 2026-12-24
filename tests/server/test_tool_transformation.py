@@ -1,9 +1,9 @@
 import httpx2
 import pytest
+from mcp import MCPError
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
-from fastmcp.exceptions import ToolError
 from fastmcp.server.transforms import ToolTransform, VersionFilter
 from fastmcp.tools.tool_transform import (
     ArgTransformConfig,
@@ -237,7 +237,7 @@ async def test_tool_transform_config_version_is_callable_by_new_version():
         result = await client.call_tool("calc", {"x": 3})
         assert result.data == 3
 
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("calc", {"x": 3}, version="1.0")
 
 
@@ -302,7 +302,7 @@ async def test_tool_transform_without_version_keeps_requested_version():
         result = await client.call_tool("calc", {"x": 3}, version="2.0")
         assert result.data == 30
 
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("calc", {"x": 3}, version="3.0")
 
 
@@ -333,7 +333,7 @@ async def test_tool_transform_config_that_cannot_apply_hides_only_its_tool():
         assert [t.name for t in tools] == ["other"]
         result = await client.call_tool("other", {})
         assert result.data == "ok"
-        with pytest.raises(ToolError):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("needs_a", {})
 
 
@@ -389,7 +389,7 @@ async def test_rename_resolves_the_listed_tool(source: str, expected: str) -> No
     async with Client(mcp) as client:
         assert [t.name for t in await client.list_tools()] == ["search"]
         assert (await client.call_tool("search", {})).data == expected
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("legacy_search", {})
 
 
@@ -418,7 +418,7 @@ async def test_rename_only_claims_its_public_version(
     async with Client(mcp) as client:
         assert (await client.call_tool("search", {}, version="1")).data == "legacy"
         assert (await client.call_tool("search", {}, version="2")).data == "real"
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("search", {}, version="3")
 
 
@@ -441,7 +441,7 @@ async def test_rename_fallback_does_not_restore_a_renamed_target() -> None:
     async with Client(mcp) as client:
         assert [t.name for t in await client.list_tools()] == ["published"]
         assert (await client.call_tool("published", {})).data == "real"
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("search", {})
 
 

@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp import MCPError
 
 from fastmcp import Client, Context, FastMCP, FastMCPApp
 from fastmcp.client.auth import OAuth
@@ -12,7 +13,6 @@ from fastmcp.client.transports import (
     SSETransport,
     StreamableHttpTransport,
 )
-from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.addressing import hashed_backend_name
 from fastmcp.server.providers.proxy import FastMCPProxy
 from fastmcp.tools import FunctionTool
@@ -287,9 +287,9 @@ async def test_ignored_tool_is_unknown_by_listed_and_hashed_name(pattern: str):
 
     async with Client(proxy) as client:
         assert "delete_records" not in [t.name for t in await client.list_tools()]
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("delete_records", {"marker": "by-name"})
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(
                 hashed_backend_name("records", "delete_records"),
                 {"marker": "by-hash"},
@@ -312,7 +312,7 @@ async def test_ignore_pattern_matches_remote_namespaced_name_for_hashed_calls():
     proxy = build_proxy(Client(remote), ["crm_*"])
 
     async with Client(proxy) as client:
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(
                 hashed_backend_name("contacts", "save"), {"name": "alice"}
             )

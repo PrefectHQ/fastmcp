@@ -9,10 +9,10 @@ Run: uv run python examples/versioning/client_version_selection.py
 
 import asyncio
 
+from mcp import MCPError
 from rich import print
 
 from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
 
 mcp = FastMCP("Payment API")
 
@@ -73,8 +73,8 @@ async def main():
         print("\n[bold]Missing version:[/]")
         try:
             await client.call_tool("charge", {"amount": 100}, version="99.0")
-        except ToolError as e:
-            print(f"  [red]ToolError:[/] {e}")
+        except MCPError as e:
+            print(f"  [red]MCPError:[/] {e}")
 
 
 if __name__ == "__main__":

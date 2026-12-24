@@ -198,6 +198,8 @@ async with client:
         print(f"Tool succeeded: {result.data}")
 ```
 
+Both forms cover failures that the tool reports. If the server has no tool with that name, or the tool is disabled, `call_tool()` raises `MCPError` with code `-32602` even when `raise_on_error=False`.
+
 ## Sending Metadata
 
 <VersionBadge version="2.13.1" />

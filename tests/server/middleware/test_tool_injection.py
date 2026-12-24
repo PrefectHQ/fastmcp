@@ -5,13 +5,13 @@ from collections.abc import Callable
 
 import pytest
 from inline_snapshot import snapshot
+from mcp import MCPError
 from mcp_types import Tool as SDKTool
 
 from fastmcp import FastMCP, FastMCPApp
 from fastmcp.client import Client
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports import FastMCPTransport
-from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import require_scopes
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.server.middleware import AuthMiddleware, Middleware
@@ -337,7 +337,7 @@ class TestInjectedToolAuthorization:
         server = make_auth_server(ToolInjectionMiddleware([scoped_admin_tool()]))
 
         async with asgi_client(server, auth="read-token") as client:
-            with pytest.raises(ToolError, match="Unknown tool"):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool("admin_report", {})
 
     async def test_tool_auth_allows_injected_tool_with_scope(self):
@@ -356,16 +356,11 @@ class TestInjectedToolAuthorization:
         registered.add_tool(scoped_admin_tool())
         injected = make_auth_server(ToolInjectionMiddleware([scoped_admin_tool()]))
 
-        outcomes: list[tuple[list[str], bool]] = []
         for server in (registered, injected):
             async with asgi_client(server, auth="read-token") as client:
-                names = [tool.name for tool in await client.list_tools()]
-                result = await client.call_tool(
-                    "admin_report", {}, raise_on_error=False
-                )
-            outcomes.append((names, result.is_error))
-
-        assert outcomes[0] == outcomes[1] == ([], True)
+                assert await client.list_tools() == []
+                with pytest.raises(MCPError, match="Unknown tool: 'admin_report'"):
+                    await client.call_tool("admin_report", {})
 
     async def test_injected_tool_without_auth_is_available_to_any_token(self):
         server = make_auth_server(
@@ -422,15 +417,13 @@ class TestInjectedToolAuthorization:
 
         async with asgi_client(parent, auth="read-token") as client:
             read_tools = await client.list_tools()
-            read_result = await client.call_tool(
-                "child_admin_report", {}, raise_on_error=False
-            )
+            with pytest.raises(MCPError, match="Unknown tool"):
+                await client.call_tool("child_admin_report", {})
         async with asgi_client(parent, auth="admin-token") as client:
             admin_tools = await client.list_tools()
             admin_result = await client.call_tool("child_admin_report", {})
 
         assert read_tools == []
-        assert read_result.is_error
         assert [tool.name for tool in admin_tools] == ["child_admin_report"]
         assert admin_result.data == "Quarterly totals"
 
@@ -449,13 +442,13 @@ class TestInjectedToolAuthorization:
 
         async with asgi_client(server, auth="read-token") as client:
             read_tools = await client.list_tools()
-            read_result = await client.call_tool("report", {}, raise_on_error=False)
+            with pytest.raises(MCPError, match="Unknown tool"):
+                await client.call_tool("report", {})
         async with asgi_client(server, auth="admin-token") as client:
             admin_tools = await client.list_tools()
             admin_result = await client.call_tool("report", {})
 
         assert read_tools == []
-        assert read_result.is_error
         assert [tool.name for tool in admin_tools] == ["report"]
         assert admin_result.data == "Quarterly totals"
 

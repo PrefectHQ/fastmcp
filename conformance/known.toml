@@ -4,16 +4,6 @@
 
 [[known]]
 in = "python"
-case = "tool-unknown"
-why = "Answers with an isError result. Kept on purpose to match version 1 of the Python MCP SDK."
-
-[[known]]
-in = "python"
-case = "tool-disabled"
-why = "Answers with an isError result. Kept on purpose to match version 1 of the Python MCP SDK."
-
-[[known]]
-in = "python"
 case = "bad-cursor"
 why = "With pagination off, which is the default, the cursor is ignored and the first page comes back."
 
