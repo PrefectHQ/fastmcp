@@ -1628,19 +1628,24 @@ def _schema_title(schema: Mapping[str, Any], default: str | None = None) -> str 
 def _sanitize_name(name: str) -> str:
     """Convert string to valid Python identifier."""
     original_name = name
-    # Step 1: replace everything except [0-9a-zA-Z_] with underscores
-    cleaned = re.sub(r"[^0-9a-zA-Z_]", "_", name)
+    # Step 1: replace characters not valid inside Python identifiers with underscores
+    cleaned = "".join(
+        ch if (ch == "_" or f"_{ch}".isidentifier()) else "_" for ch in name
+    )
     # Step 2: deduplicate underscores
     cleaned = re.sub(r"__+", "_", cleaned)
-    # Step 3: if the first char of original name isn't a letter or underscore, prepend field_
-    if not name or not re.match(r"[a-zA-Z_]", name[0]):
+    # Step 3: if empty or the first char cannot start a Python identifier, prepend field_
+    if not name or not name[0].isidentifier():
         cleaned = f"field_{cleaned}"
     # Step 4: deduplicate again
     cleaned = re.sub(r"__+", "_", cleaned)
     # Step 5: only strip trailing underscores if they weren't in the original name
     if not original_name.endswith("_"):
         cleaned = cleaned.rstrip("_")
-    # Step 6: if result is a Python keyword, append an underscore (PEP 8 convention)
+    # Step 6: fall back if still invalid and avoid Python keywords (PEP 8 convention)
+    if not cleaned or not cleaned.isidentifier():
+        cleaned = f"field_{cleaned}".rstrip("_") or "field"
+        cleaned = re.sub(r"__+", "_", cleaned)
     if keyword.iskeyword(cleaned):
         cleaned = f"{cleaned}_"
     return cleaned
@@ -1932,14 +1937,18 @@ def _build_dataclass(
 
     fields: list[tuple[Any, ...]] = []
     unchecked: list[str] = []
+    exact_names = {p for p in properties if _sanitize_name(p) == p}
     used_field_names: set[str] = set()
     for prop_name, prop_schema in properties.items():
         field_name = _sanitize_name(prop_name)
         # Deduplicate: if sanitized names collide (e.g. "foo-bar" and
-        # "foo_bar" both become "foo_bar"), append a numeric suffix.
+        # "foo_bar" both become "foo_bar"), append a numeric suffix and avoid
+        # claiming an identifier that another property uses verbatim.
         base = field_name
         counter = 2
-        while field_name in used_field_names:
+        while field_name in used_field_names or (
+            field_name != prop_name and field_name in exact_names
+        ):
             field_name = f"{base}_{counter}"
             counter += 1
         used_field_names.add(field_name)

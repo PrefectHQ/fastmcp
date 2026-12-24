@@ -342,6 +342,86 @@ class TestPropertyNamesAreFields:
             "field_model_config": 1,
         }
 
+    @pytest.mark.parametrize(
+        ("prop_name", "expected_value"),
+        [
+            ("año", 2026),
+            ("姓名", "Li"),
+            ("ação", "ok"),
+        ],
+    )
+    def test_unicode_identifier_property_names_preserved(
+        self, prop_name: str, expected_value: Any
+    ):
+        """Valid Unicode Python identifiers retain their names on generated types (#7735)."""
+        schema = {
+            "type": "object",
+            "properties": {
+                prop_name: {
+                    "type": "string" if isinstance(expected_value, str) else "integer"
+                }
+            },
+            "required": [prop_name],
+        }
+        generated = json_schema_to_type(schema)
+        instance = TypeAdapter(generated).validate_python({prop_name: expected_value})
+        assert getattr(instance, prop_name) == expected_value
+
+    def test_unicode_and_ascii_fields_do_not_collide(self):
+        """Properties like 'ação' and 'a_o' remain distinct regardless of order (#7735)."""
+        for first, second in (("ação", "a_o"), ("a_o", "ação")):
+            schema = {
+                "type": "object",
+                "properties": {
+                    first: {"type": "integer"},
+                    second: {"type": "integer"},
+                },
+                "required": [first, second],
+            }
+            generated = json_schema_to_type(schema)
+            instance = TypeAdapter(generated).validate_python({first: 11, second: 22})
+            assert getattr(instance, first) == 11
+            assert getattr(instance, second) == 22
+
+    def test_sanitized_property_does_not_steal_existing_exact_field_name(self):
+        """Sanitizing an invalid identifier must not rename a later valid property."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "foo-bar": {"type": "integer"},
+                "foo_bar": {"type": "integer"},
+            },
+            "required": ["foo-bar", "foo_bar"],
+        }
+        generated = json_schema_to_type(schema)
+        instance = TypeAdapter(generated).validate_python(
+            {"foo-bar": 11, "foo_bar": 22}
+        )
+        assert instance.foo_bar == 22
+        assert instance.foo_bar_2 == 11
+
+    async def test_tool_output_with_unicode_field_names(self):
+        """End-to-end tool call preserves Unicode attributes on result.data (#7735)."""
+        from dataclasses import dataclass
+
+        @dataclass
+        class Report:
+            año: int
+            姓名: str
+
+        server = FastMCP("UnicodeReport")
+
+        @server.tool
+        def get_report() -> Report:
+            return Report(año=2026, 姓名="Li")
+
+        async with Client(server) as client:
+            result = await client.call_tool("get_report", {})
+
+        assert result.structured_content == {"año": 2026, "姓名": "Li"}
+        assert result.data.año == 2026
+        assert result.data.姓名 == "Li"
+
     def test_safe_create_model_keeps_field_metadata(self):
         model = safe_create_model(
             "Form",
