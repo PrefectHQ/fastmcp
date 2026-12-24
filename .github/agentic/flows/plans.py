@@ -958,8 +958,8 @@ open items into at most five causes. Put an item under one cause, the one whose 
 close it. Leave out items that fit none. Each cause has one kind:
 - waiting_on_maintainer: the work is finished or the question is ready, and only the
   maintainer's yes or no is missing.
-- nobody_deciding: no person and no job is moving these. Name the rule or gap that leaves
-  them there, such as drafts that no reviewer reads or closes triage may not carry out.
+- nobody_deciding: no person and no job is moving these, and context.groups names no rule
+  that will. Name the gap that leaves them there.
 - outside_burst: one sender or a few opened many in a short time, or many carry the same
   generated pattern. Volume alone is not a burst when the reports are real and different.
 - own_work: maintainers' own issues or pull requests that opened faster than they landed.
@@ -971,14 +971,15 @@ For each cause pick the one action that would bring the count down for a good re
   go. It judges each on its merits and doesn't know about the goal.
 - maintainer: only he can move them. Say the single decision that moves the most.
 - change_triage: a rule or job should work differently. Say exactly what should change.
+  Read what context.groups says already happens to them, and don't ask for that again.
 - none: it clears by itself.
 
 Never suggest closing a real report, or raising a goal, to reach the number. If an earlier
 finding named the same cause, say in evidence what became of its action, and don't repeat
 an action that didn't work.
 
-what and step are read on a phone, after a count that code adds ("14 PRs: "). In what,
-continue from that count with one short plain sentence that says what these have in common.
+what and step are read on a phone, after a count that code adds. what finishes the
+sentence the count starts, in plain words: "14 PRs" + "are finished and only need a yes."
 In step, one short plain sentence that says what happens next and who does it. Don't write
 item numbers or totals in either, and use no internal terms (group ids, verdict names,
 kinds). Order the causes by how much they explain. In why, say how the goal came to be

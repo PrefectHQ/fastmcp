@@ -248,6 +248,13 @@ def test_the_fix_batch_decides_the_group_of_the_commit_it_judged():
     assert group(status="unproven", broke=True) == "pr-clean"
 
 
+def test_an_accepted_takeover_stops_waiting_on_its_author():
+    verdict = {"verdict": "TAKEOVER", "upheld": True, "at": "2026-12-18T00:00:00Z"}
+    pr = row(1, pr=True)
+    assert queue.pr_group(pr, None, None, verdict)[0] == "takeover"
+    assert queue.pr_group(pr, None, None, {**verdict, "upheld": False})[0] != "takeover"
+
+
 def test_a_hold_and_a_settled_question_beat_the_next_step():
     items = [row(1), row(2), row(3), row(4, pr=True), row(5)]
     steps = {n: {"line": "reproduced: fix it", "at": None} for n in (1, 2, 3, 5)}
