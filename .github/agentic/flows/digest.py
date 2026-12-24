@@ -21,10 +21,9 @@ from prefect.client.schemas.filters import (
 )
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
-from prefect.variables import Variable
 
+from flows import settings
 from flows.github import (
-    CONFIG_VARIABLE,
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
     GitHub,
@@ -339,8 +338,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
     finding = artifacts(goals.LATEST_KEY, 1)
     asks = []
     if morning:
-        raw = Variable.get(CONFIG_VARIABLE, default={})
-        parked = fix_batch.settings_in(raw if isinstance(raw, dict) else {}).parked
+        parked = settings.load().fix_batch.parked
         judged = {
             number: record["at"]
             for number, record in fix_batch.latest_items().items()

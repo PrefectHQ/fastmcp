@@ -10,13 +10,13 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from flows.memory import PdsError, stamp, tid
+from flows.settings import Tier, VouchConfig
 
 # Who vouches for whom on fastmcp, and who they work with: a private graph.
 #
@@ -82,45 +82,10 @@ STANDING_OF = {"denounce": "denounced", "skeptical": "skeptical", "vouch": "vouc
 # later) is what the issue-link gate asks every contributor to do; "rejected"
 # counts the gate's own closes.
 RED_FLAGS: tuple[str, ...] = ("burst", "fast-follow")
-Tier = Literal["maintainer", "mcp-spec", "mcp-host", "downstream", "other"]
-TIERS: tuple[str, ...] = ("maintainer", "mcp-spec", "mcp-host", "downstream", "other")
+TIERS: tuple[str, ...] = get_args(Tier)
 
 # GitHub org login -> tier lives only in the config Variable, never in code:
 # `{"vouch": {"orgs": {"some-org": "mcp-host"}}}`. Unlisted orgs are "other".
-
-
-class VouchConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-    mode: Literal["off", "on"] = "off"
-    pds: str | None = None
-    authority: str | None = None  # the space owner's DID
-    handle: str | None = None
-    orgs: dict[str, Tier] = Field(default_factory=dict)
-    # Affiliation lookups per sync run, so a backfill can't eat the token's budget.
-    refresh_per_run: int = Field(default=100, ge=0, le=1000)
-    # What a contributor's record must show before triage vouches. Write
-    # access is enough on its own; everyone else needs all of these.
-    min_merge_weeks: int = Field(default=3, ge=1)  # merges in this many ISO weeks
-    min_span_days: int = Field(default=30, ge=0)  # first to last merge
-    burst_per_day: int = Field(default=15, ge=1)  # issues + PRs opened in one day
-    prebaked_minutes: int = Field(default=10, ge=0)  # own issue, then PR this fast
-    fast_follow_hours: int = Field(default=6, ge=0)  # PR on someone else's new issue
-    assess_per_run: int = Field(default=40, ge=0, le=500)
-    # A merged PR with no red flags earns a vouch that runs this long past the
-    # newest merge, so someone whose fix a maintainer just merged isn't gated
-    # like a stranger. 0 turns it off (they stay held until their record is steady).
-    merge_vouch_days: int = Field(default=90, ge=0, le=730)
-    # How long triage stays skeptical of someone after it last saw a red flag.
-    skeptical_days: int = Field(default=180, ge=1, le=730)
-    burst_skeptical_days: int = Field(default=30, ge=1, le=365)
-
-
-def vouch_config(raw: object) -> VouchConfig:
-    value = raw.get("vouch") if isinstance(raw, dict) else None
-    try:
-        return VouchConfig.model_validate(value or {})
-    except ValidationError:
-        return VouchConfig()
 
 
 def subject(user: dict) -> dict:
@@ -897,13 +862,11 @@ Standing = Callable[[str], dict]
 def load_standing() -> Standing | None:
     """A `login -> standing` lookup over the graph as it is now, or None when
     the graph is off or unreachable. Triage runs never fail on the graph."""
-    from prefect.variables import Variable
-
-    from flows.github import CONFIG_VARIABLE
+    from flows import settings
     from flows.runtime import secret_sync
 
     try:
-        config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+        config = settings.load().vouch
         if config.mode == "off":
             return None
         graph = Graph(SpaceStore(config, lambda: secret_sync(PASSWORD_BLOCK)).records())

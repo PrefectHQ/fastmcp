@@ -19,6 +19,7 @@ from flows.memory import (
     rkey_of,
     work_claims,
 )
+from flows.settings import Settings, read
 
 
 class Pds:
@@ -491,8 +492,8 @@ def test_triage_carries_on_when_the_server_is_down():
     claims = WorkClaims(down, "run")
     assert claims.claim(1) is None
     assert claims.claim(2) is None
-    assert work_claims({}, "owner")._call is None
-    assert work_claims({"work": {"mode": "off"}}, "owner")._call is None
+    assert work_claims(Settings(), "owner")._call is None
+    assert work_claims(read({"work": {"mode": "off"}}), "owner")._call is None
 
 
 def test_work_activity_over_the_events_protocol(server):
@@ -540,4 +541,4 @@ def test_work_records_fit_their_lexicons():
         assert set(schema["required"]) <= set(record), rkey
         assert set(record) - {"$type"} <= set(schema["properties"]), rkey
     # Claims need the server URL from the config; without it they stay off.
-    assert work_claims({"work": {"mode": "on"}}, "owner")._call is None
+    assert work_claims(read({"work": {"mode": "on"}}), "owner")._call is None

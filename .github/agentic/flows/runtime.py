@@ -18,20 +18,18 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
 from prefect.utilities.asyncutils import run_coro_as_sync
-from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from flows import evidence, instructions
+from flows import evidence, instructions, settings
 from flows.github import (
-    CONFIG_VARIABLE,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
     people,
 )
 from flows.memory import SECRET_BLOCK as MEMORY_SECRET
-from flows.memory import Index, memory_config, related
+from flows.memory import Index, related
 from flows.plans import OUTPUTS, digest, same_json
+from flows.settings import AgentPlan, ReviewApp
 from flows.vouch import load_standing
 
 Read = Callable[[str], dict]
@@ -290,12 +288,6 @@ def github_read(endpoint: str) -> Any:
     return value
 
 
-class AgentPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    flow_id: UUID
-    version_id: UUID
-
-
 class Runtime(BaseModel):
     """What the GitHub automations pin for an intake run."""
 
@@ -424,7 +416,7 @@ def with_related(projected: dict, issue: dict) -> dict:
     Memory is a hint, so an outage must never stop triage: a failed lookup
     records why and the assessment goes ahead without it.
     """
-    config = memory_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().memory
     if config.mode == "off":
         return projected
     try:

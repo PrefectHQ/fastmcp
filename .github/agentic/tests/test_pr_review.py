@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -51,23 +50,6 @@ class Reviews:
     def pages(self, path: str) -> list[dict]:
         assert path.endswith("/pulls/7/reviews")
         return self.reviews
-
-
-def test_config_reads_plan_and_app():
-    config = pr_review.review_config(
-        {
-            "pr_review": {
-                "plan": {"flow_id": str(uuid4()), "version_id": str(uuid4())},
-                "app": {
-                    "app_id": 1,
-                    "slug": "fastmcp-triage-reviewer",
-                    "private_key_block": "key",
-                },
-            }
-        }
-    )
-    assert config is not None and config.app.slug == "fastmcp-triage-reviewer"
-    assert pr_review.review_config({}) is None
 
 
 @pytest.mark.parametrize(

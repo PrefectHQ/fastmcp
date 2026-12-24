@@ -26,7 +26,7 @@ from uuid import UUID
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from flows.plans import (
     MARKER,
@@ -41,6 +41,7 @@ from flows.plans import (
 from flows.plans import keys as language_keys
 from flows.plans import label as language_label
 from flows.plans import labels as language_labels
+from flows.settings import BurstConfig, ReviewApp
 
 REPOSITORY = "PrefectHQ/fastmcp"
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
@@ -143,13 +144,6 @@ class GitHub:
             if len(batch) < 100:
                 return result
         raise ValueError("GitHub collection exceeded the publication bound")
-
-
-class ReviewApp(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    app_id: int = Field(gt=0)
-    slug: str = Field(pattern=r"^[a-z0-9-]{1,100}$")
-    private_key_block: str = Field(pattern=r"^[a-z0-9-]{1,100}$")
 
 
 REVIEW_PERMISSIONS = {
@@ -466,18 +460,8 @@ DUPLICATE_LABEL = "potential-duplicate"
 TRIAGE_LABEL = "needs:triage"
 AREA_LABELS = frozenset(get_args(Area))
 LANGUAGE_LABELS = language_labels()
-CONFIG_VARIABLE = "fastmcp_triage_config"
-MODES = ("off", "dry_run", "on")
 
 Live = Callable[[int], dict | None]
-
-
-def mode(config: object, feature: str = "labels") -> str:
-    """`github_writes` is one mode for everything, or a mode per feature."""
-    value = config.get("github_writes") if isinstance(config, dict) else None
-    if isinstance(value, dict):
-        value = value.get(feature)
-    return value if value in MODES else "dry_run"
 
 
 def labels_of(current: dict | None) -> set[str]:
@@ -628,21 +612,6 @@ def summary(writes: list[dict], current_mode: str) -> str:
 #
 # The limit lives in the Prefect Variable `fastmcp_triage_config` under `burst`,
 # read on every run, so changing it needs no deploy.
-
-
-class BurstConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    # The search lookup returns one page of 100, so the limit must stay below it.
-    max_items: int = Field(default=5, ge=1, le=99)
-    window_hours: int = Field(default=24, ge=1, le=168)
-
-
-def burst_config(raw: object) -> BurstConfig:
-    value = raw.get("burst") if isinstance(raw, dict) else None
-    try:
-        return BurstConfig.model_validate(value or {})
-    except ValidationError:
-        return BurstConfig()
 
 
 def opened_by(read: Callable[[str], object], login: str, since: datetime) -> list[int]:
