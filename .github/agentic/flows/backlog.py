@@ -22,6 +22,7 @@ from flows.github import (
     DUPLICATE_LABEL,
     GATE_LABEL,
     BurstConfig,
+    followed,
     hold_reason,
     labels_of,
     referenced_issues,
@@ -35,6 +36,10 @@ from flows.triage import DECISION_TYPE, live_refusal
 # it sits with a next step nobody carries out. This scheduled plan picks a few open
 # issues and pull requests that have no recorded end state yet (the ones waiting
 # longest first), and for each one:
+#
+# (It leaves out what something else already decides: a fix that is ready to merge is
+# judged by the fix batch (`fix_batch.py`), an issue with an open fix PR follows that
+# PR, and a PR the maintainer put on hold has had its answer.)
 #
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
@@ -51,7 +56,8 @@ from flows.triage import DECISION_TYPE, live_refusal
 #   duplicate issue` comment plus `potential-duplicate`, which closes after three days
 #   unless a person comments or reacts 👎) instead of closing them,
 #   and keeps everything a maintainer has to say yes or no to in the
-#   `fastmcp-triage-backlog` artifact.
+#   `fastmcp-triage-backlog` artifact. The morning digest asks him the upheld ones
+#   (`asks`), and the floor's queue sorts items by them.
 #
 # Merges, takeovers, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
@@ -143,17 +149,20 @@ def select(
     config: BacklogConfig,
     now: datetime,
 ) -> list[dict]:
-    """The next batch: open items with no current verdict, longest-waiting first."""
+    """Open items with no current verdict that nothing else decides, longest-waiting
+    first. `held` is what someone claimed or the maintainer put on hold."""
+    following = followed(open_items)
     candidates = [
         item
         for item in open_items
         if not is_bot(item.get("user"))
         and not security_related(item)
         and item["number"] not in held
+        and item["number"] not in following
         and due(item, records.get(item["number"]), config, now)
     ]
     candidates.sort(key=lambda item: item.get("updated_at") or "")
-    return candidates[: config.per_run]
+    return candidates
 
 
 def trim(text: str | None, limit: int) -> str:
@@ -246,7 +255,10 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     if not isinstance(pull, dict):
         return {"unavailable": True}
     head = (pull.get("head") or {}).get("sha")
-    files = pages(f"{ROOT}/pulls/{number}/files")
+    # One page is enough: the bundle keeps 60 files and 12 KB of diff, and a huge
+    # PR (a vendored tree, a new language) lists thousands of files.
+    listed = read(f"{ROOT}/pulls/{number}/files?per_page=100")
+    files = listed if isinstance(listed, list) else []
     diff, used = [], 0
     for changed in files:
         patch = changed.get("patch") or ""
@@ -271,7 +283,7 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
             }
             for f in files[:60]
         ],
-        "files_left_out": max(0, len(files) - 60),
+        "files_left_out": max(0, (pull.get("changed_files") or len(files)) - 60),
         "diff": "\n".join(diff),
         "reviews": talk(pages(f"{ROOT}/pulls/{number}/reviews"), 15, 1500),
         "review_comments": talk(pages(f"{ROOT}/pulls/{number}/comments"), 20, 600),
@@ -345,6 +357,7 @@ def gather(
     next_steps: Callable[[int], str | None],
     related: Callable[[dict], list[dict]],
     numbers: list[int] | None = None,
+    ready_fix: Callable[[dict], bool] = lambda item: False,
 ) -> dict:
     if numbers:
         items = [read(f"{ROOT}/issues/{n}") for n in numbers]
@@ -357,7 +370,12 @@ def gather(
         ][:8]
     else:
         open_items = pages(f"{ROOT}/issues?state=open&sort=updated&direction=asc")
-        chosen = select(open_items, records, held, config, now)
+        chosen = []
+        for item in select(open_items, records, held, config, now):
+            if len(chosen) == config.per_run:
+                break
+            if not (is_pr(item) and ready_fix(item)):
+                chosen.append(item)
     return {
         "now": now.isoformat(),
         "items": [
@@ -671,6 +689,50 @@ GROUPS = (
 )
 
 
+# Upheld verdicts only the maintainer can carry out.
+ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
+
+
+def asks(
+    records: dict[int, dict],
+    open_items: list[dict],
+    judged: dict[int, str],
+    parked: set[int],
+) -> list[dict]:
+    """What the pass wants a yes or no on, oldest verdict first.
+
+    `judged` is when the fix batch last judged each PR. The pass skips a fix the batch
+    can take, so a verdict of its own after that means the PR has changed since.
+    """
+    following = followed(open_items)
+    found = []
+    for item in open_items:
+        number = item["number"]
+        r = records.get(number)
+        if (
+            r is None
+            or r.get("verdict") not in ASKED
+            or not r.get("upheld")
+            or r.get("done")
+            or number in parked | following
+            or r["at"] <= judged.get(number, "")
+            or security_related(item)
+        ):
+            continue
+        found.append(
+            {
+                "number": number,
+                "kind": "pr" if is_pr(item) else "issue",
+                "title": item.get("title"),
+                "verdict": r["verdict"],
+                "question": r.get("question") or None,
+                "why": trim(r.get("why"), 500),
+                "at": r["at"],
+            }
+        )
+    return sorted(found, key=lambda ask: ask["at"])
+
+
 def summary(records: list[dict]) -> str:
     """The maintainer's batch: every current verdict nothing has carried out yet."""
     lines = ["# Backlog verdicts", ""]
@@ -810,6 +872,7 @@ def memory_leads(raw: dict) -> Callable[[dict], list[dict]]:
 
 def gather_context(numbers: list[int]) -> dict:
     """The gather code node. `numbers` picks items by hand; empty picks the batch."""
+    from flows import fix_batch
     from flows.digest import artifacts, next_key
     from flows.github import GitHub
     from flows.runtime import secret_sync
@@ -821,6 +884,16 @@ def gather_context(numbers: list[int]) -> dict:
         found = artifacts(next_key(number), 1)
         return found[0].get("line") if found else None
 
+    settings = fix_batch.settings_in(raw)
+    reviewer = fix_batch.reviewer_in(raw)
+
+    def ready_fix(item: dict) -> bool:
+        number = item["number"]
+        return (
+            fix_batch.why_not(read.request, read.pages, number, settings, reviewer)
+            is None
+        )
+
     return {
         "context": gather(
             read.request,
@@ -828,10 +901,11 @@ def gather_context(numbers: list[int]) -> dict:
             datetime.now(UTC),
             config,
             latest_records(),
-            claimed(raw),
+            claimed(raw) | set(settings.parked),
             next_steps,
             memory_leads(raw),
             numbers,
+            ready_fix,
         )
     }
 
@@ -905,7 +979,18 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
                     data=data,
                 )
             )
-        everything = {**latest_records(), **{r["number"]: r for r in records}}
+        # A closed item's verdict asks nothing of anyone.
+        still_open = {
+            item["number"] for item in read.pages(f"{ROOT}/issues?state=open")
+        }
+        everything = {
+            number: r
+            for number, r in {
+                **latest_records(),
+                **{r["number"]: r for r in records},
+            }.items()
+            if number in still_open
+        }
         client.create_artifact(
             ArtifactCreate(
                 key=SUMMARY_KEY,

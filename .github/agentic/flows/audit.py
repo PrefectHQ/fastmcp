@@ -1,6 +1,7 @@
-"""The morning audit of triage's own decisions, a scheduled plan that posts to Slack.
+"""The audit half of the morning digest: what triage did on GitHub, judged daily.
 
-The plan is built in `plans.py`; `gather_context` and `deliver` are its code nodes.
+The digest plan gathers this in the morning (`gather_context`), its agent judges it
+alongside the queue, and its deliver step keeps the report (`keep`).
 """
 
 from __future__ import annotations
@@ -8,34 +9,29 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
-from uuid import uuid4
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
-from prefect.events import emit_event
 
-from flows.followup import SWEEP_LABEL
 from flows.github import DUPLICATE_LABEL, MRE_LABEL, GitHub
-from flows.plans import Audit
 from flows.runtime import secret_sync
 from flows.triage import DECISION_TYPE
 
 # A daily look for mistakes the triage automation made on GitHub. Reports only.
 #
 # Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
-# their issue, and until now a wrong call was found only when someone happened to
-# look. The audit plan's `gather` code node collects what automation did on GitHub
-# lately (labels that start a closing clock, and items it closed), the automated
-# writes a person later undid, and every open item whose clock is still running. It hands them to the `audit` agent
-# role, which judges each against the issue itself and writes a short report, and the
-# `deliver` code node keeps the report and posts it to Slack. Nothing here writes to
-# GitHub. The plan is built in `plans.py`.
+# their issue. Each morning the digest collects what automation did on GitHub lately
+# (labels that start a closing clock, and items it closed), the automated writes a
+# person later undid, every open item whose clock is still running and the decisions
+# triage carried out on its own. The digest agent judges each against the issue
+# itself and puts the mistakes in the one morning message. Nothing here writes to
+# GitHub.
 
 REPOSITORY = "PrefectHQ/fastmcp"
 # Labels that close an item on a timer unless someone steps in.
-CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL, SWEEP_LABEL)
+CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL)
 REPORT_KEY = "fastmcp-triage-audit"
 MAX_ITEMS = 30
 MAX_EVENT_PAGES = 10
@@ -333,15 +329,6 @@ def gather(
     }
 
 
-def post(text: str) -> None:
-    emit_event(
-        event="fastmcp.triage.outcome",
-        # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
-        resource={"prefect.resource.id": f"fastmcp.triage.intake.audit-{uuid4()}"},
-        payload={"text": text},
-    )
-
-
 def retain(report: dict) -> None:
     with get_client(sync_client=True) as client:
         client.create_artifact(
@@ -350,30 +337,35 @@ def retain(report: dict) -> None:
 
 
 def gather_context(hours: int) -> dict:
-    """The gather code node: the writes, reversals and clocks the auditor judges."""
+    """What the digest agent audits each morning, with the mistakes already reported."""
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
     return {
-        "context": {
-            "now": now.isoformat(),
-            **gather(read, now, hours, decision_records(now)),
-        }
+        "now": now.isoformat(),
+        **gather(read, now, hours, decision_records(now)),
+        "reported": (last_report() or {}).get("mistakes") or [],
     }
 
 
-def deliver(decision: dict, context: dict | None = None) -> dict:
-    """The deliver code node: keep the report, and post it when the auditor says so.
+def last_report() -> dict | None:
+    with get_client(sync_client=True) as client:
+        found = client.read_artifacts(
+            artifact_filter=ArtifactFilter(key={"any_": [REPORT_KEY]}),
+            sort=ArtifactSort.CREATED_DESC,
+            limit=1,
+        )
+    data = found[0].data if found else None
+    return data if isinstance(data, dict) else None
 
-    The report keeps the gathered decision outcomes next to the auditor's verdicts,
-    so a reader sees what happened to each assignment, not only the judgment.
-    """
-    result = Audit.model_validate(decision)
-    gathered = (context or {}).get("context", context or {})
+
+def keep(mistakes: list[dict], verdicts: list[dict], why: str, gathered: dict) -> None:
+    """Keep the audit report: the verdicts next to the gathered decision outcomes,
+    so a reader sees what happened to each assignment, not only the judgment."""
     retain(
         {
             "at": datetime.now(UTC).isoformat(),
-            "mistakes": [mistake.model_dump() for mistake in result.mistakes],
-            "decisions": [verdict.model_dump() for verdict in result.decisions],
+            "mistakes": mistakes,
+            "decisions": verdicts,
             "decision_outcomes": gathered.get("decision_outcomes", {}),
             "decision_records": [
                 {
@@ -389,16 +381,6 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
                 }
                 for record in gathered.get("decisions", [])
             ],
-            "why": result.why,
+            "why": why,
         }
     )
-    posted = result.post and bool(result.text.strip())
-    if posted:
-        post(result.text)
-    return {
-        "delivery": {
-            "posted": posted,
-            "mistakes": [mistake.number for mistake in result.mistakes],
-            "why": result.why,
-        }
-    }

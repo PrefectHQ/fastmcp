@@ -1,4 +1,8 @@
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { delimiter, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { FileSpec } from './file-spec.js'
 
 // The CLI is bundled to CJS (see tsup.config.ts), so `__dirname` refers to the
 // bundle's own output directory (dist/cli/) at runtime — `import.meta.url`
@@ -30,4 +34,40 @@ export function buildEntrypointEnv(spec: {
     env['FASTMCP_ENTRYPOINT_EXPORT'] = spec.exportName
   }
   return env
+}
+
+/**
+ * Command and arguments that run the entrypoint bootstrap for a server file.
+ *
+ * The spawned process has to be the server itself, or pass signals on to it.
+ * `npx tsx <file>` does neither: npm runs it through `sh -c`, and a shell that
+ * forks (dash, the `sh` on Debian and Ubuntu) dies on SIGTERM without telling
+ * the server, which then keeps running with its port held.
+ */
+export function resolveEntrypointCommand(spec: FileSpec): [command: string, args: string[]] {
+  const bootstrapPath = resolveEntrypointBootstrapPath()
+  if (!spec.isTypeScript) return ['node', [bootstrapPath]]
+
+  const loader = resolveTsxLoader(spec.filePath)
+  if (loader) return ['node', ['--import', pathToFileURL(loader).href, bootstrapPath]]
+
+  // Installed globally: the tsx command passes signals on to its child.
+  const pathDirs = (process.env['PATH'] ?? '').split(delimiter)
+  if (pathDirs.some((dir) => dir && existsSync(join(dir, 'tsx')))) return ['tsx', [bootstrapPath]]
+
+  // Not installed: npx downloads it, and `exec` replaces npm's shell with tsx.
+  const quotedPath = `'${bootstrapPath.replaceAll("'", `'\\''`)}'`
+  return ['npx', ['--package=tsx', '-c', `exec tsx ${quotedPath}`]]
+}
+
+/** The tsx loader nearest the server file, the working directory, or this CLI. */
+function resolveTsxLoader(filePath: string): string | undefined {
+  for (const from of [filePath, join(process.cwd(), 'index.js'), join(__dirname, 'index.cjs')]) {
+    try {
+      return createRequire(from).resolve('tsx')
+    } catch {
+      // Not installed here; try the next location.
+    }
+  }
+  return undefined
 }

@@ -217,7 +217,7 @@ class TestClaudeDesktopConfigFile:
 
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert saved["preferences"] == {"theme": "dark"}
-        assert saved["mcpServers"]["other"]["command"] == "npx"
+        assert saved["mcpServers"]["other"] == {"command": "npx", "args": ["other"]}
         assert saved["mcpServers"]["demo"]["args"][-1] == f"{server_file.resolve()}:mcp"
 
 

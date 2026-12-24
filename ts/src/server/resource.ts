@@ -151,20 +151,24 @@ export function isUriTemplate(uri: string): boolean {
  * Supports:
  *   - Simple path params:   {id}    → matches a single path segment
  *   - Wildcard path params: {path*} → matches multiple segments (including '/')
- *   - Query params:         {?q,lang} → extracted from the query string
+ *   - Query params:         {?q,lang} and {&page} → extracted from the query string
  */
 export function matchTemplate(
   uriTemplate: string,
   uri: string,
 ): Record<string, string> | null {
-  // Split URI into base and query string
-  const qIdx = uri.indexOf('?')
-  const baseUri = qIdx >= 0 ? uri.slice(0, qIdx) : uri
-  const queryString = qIdx >= 0 ? uri.slice(qIdx + 1) : ''
+  // An unencoded '#' starts a fragment, which only a template that declares
+  // one matches. A literal '#' in a path segment is percent-encoded as '%23'.
+  const hIdx = uri.indexOf('#')
+  const fragment = hIdx >= 0 && uriTemplate.includes('#') ? uri.slice(hIdx) : ''
+  const uriNoFragment = hIdx >= 0 ? uri.slice(0, hIdx) : uri
+  const qIdx = uriNoFragment.indexOf('?')
+  const baseUri = (qIdx >= 0 ? uriNoFragment.slice(0, qIdx) : uriNoFragment) + fragment
+  const queryString = qIdx >= 0 ? uriNoFragment.slice(qIdx + 1) : ''
 
-  // Pull out query param names from {?...} expressions and strip them from the template
+  // Pull out query param names from {?...} and {&...} expressions and strip them from the template
   const queryParamNames: string[] = []
-  const baseTemplate = uriTemplate.replace(/\{[?][^}]+\}/g, (match) => {
+  const baseTemplate = uriTemplate.replace(/\{[?&][^}]+\}/g, (match) => {
     match
       .slice(2, -1)
       .split(',')

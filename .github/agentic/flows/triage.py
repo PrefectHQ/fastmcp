@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import UUID
 
 import httpx
@@ -18,7 +15,6 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import (
     ArtifactFilter,
-    DeploymentFilter,
     FlowRunFilter,
 )
 from prefect.client.schemas.objects import State
@@ -29,17 +25,9 @@ from prefect.states import Completed
 from prefect.variables import Variable
 
 from flows.assessment import (
-    Admission,
     Batch,
-    claim_issues,
     claim_work,
-    deliver_reviews,
-    find_settled,
-    retain_settled,
-    reused,
     revalidate,
-    run_native_triage,
-    settled_revision,
 )
 from flows.digest import maintainer_answered, record_next_step
 from flows.github import (
@@ -50,7 +38,6 @@ from flows.github import (
     REPOSITORY,
     RERUN_PERMISSIONS,
     BurstConfig,
-    EvidenceChanged,
     Intake,
     admission_labels,
     apply_writes,
@@ -70,11 +57,9 @@ from flows.github import (
     mode,
     next_steps,
     plain,
-    policy_outcome,
     published_reviews,
     retain_markdown,
     review_client,
-    route_intake,
     settle,
     subjects,
     summary,
@@ -82,28 +67,16 @@ from flows.github import (
     upgrade_policy_outcomes,
     writable,
 )
-from flows.memory import WorkClaims, work_claims
 from flows.plans import (
-    apply_disposition,
-    digest,
-    requires_review,
     same_json,
-    usage_report,
 )
 from flows.runtime import (
     Runtime,
-    assessment_context,
+    api,
     collect,
-    gh_api,
-    intake_tools,
-    judge,
-    owner_alive,
-    record,
-    saved,
+    github_read,
     secret_sync,
-    skills,
 )
-from flows.verification import validate_reproduction_patch
 from flows.vouch import (
     PASSWORD_BLOCK,
     VOUCH,
@@ -511,353 +484,6 @@ def decision_record(result: dict, standing: str, now: datetime) -> dict:
     }
 
 
-def batch_owner(batch: Batch, runtime: Runtime) -> UUID:
-    context = FlowRunContext.get()
-    if context is None or context.flow_run is None:
-        raise ValueError("A managed controller run is required")
-    owner = context.flow_run.id
-    if (
-        context.flow_run.deployment_version != runtime.source_sha
-        or context.flow_run.work_pool_name != "managed"
-    ):
-        raise ValueError("Controller must run from its pinned managed deployment")
-    if context.flow_run.idempotency_key != f"fastmcp-stack-{batch.id}":
-        raise ValueError("Start the batch with its stable idempotency key")
-    if datetime.now(UTC) < batch.started_at:
-        raise ValueError("Batch window has not started")
-    owner_alive(owner, batch.expires_at)
-    return owner
-
-
-def run_batch(batch: Batch, runtime: Runtime, claims: WorkClaims | None = None) -> dict:
-    owner = batch_owner(batch, runtime)
-    claims = claims or WorkClaims(None, str(owner))
-    record(
-        owner,
-        f"{batch.id}-configuration",
-        {
-            "batch": batch.model_dump(mode="json"),
-            "runtime": runtime.model_dump(mode="json"),
-        },
-    )
-    previous_result = saved(owner, f"{batch.id}-review-bins")
-    if previous_result is not None:
-        return previous_result
-    bins: dict[str, list] = {
-        name: []
-        for name in (
-            "existing_review",
-            "evidence",
-            "pruning",
-            "decisions",
-            "operational",
-            "unchanged",
-        )
-    }
-    calls = []
-
-    def ask(role: str, bundle: dict, payload: dict, key: str) -> tuple[dict, str]:
-        payload["controller_owner"] = str(owner)
-        result, run_id = judge(
-            role,
-            runtime.plans[role],
-            bundle,
-            payload,
-            owner,
-            batch.expires_at,
-            f"{batch.id}-{key}",
-        )
-        calls.append(
-            {
-                "role": role,
-                "run_id": run_id,
-                "plan_version": str(runtime.plans[role].version_id),
-            }
-        )
-        return result, run_id
-
-    for group in batch.groups:
-        previous_group = saved(owner, f"{batch.id}-{group.name}-outcome")
-        if previous_group is not None:
-            bins = previous_group["bins"]
-            calls = previous_group["agent_runs"]
-            continue
-        if datetime.now(UTC) >= batch.expires_at:
-            bins["operational"].append(
-                {
-                    "group": group.name,
-                    "reason": "Batch deadline expired before group admission",
-                }
-            )
-            continue
-        bundles = skills(group.base_sha)
-        for requested in group.items:
-            number = requested.issue_number
-            try:
-                owner_alive(owner, batch.expires_at)
-                # The same claim every agent takes: an interactive session
-                # already on this issue keeps it, and triage steps aside.
-                held_by = claims.claim(number)
-                if held_by is not None:
-                    bins["decisions"].append(
-                        policy_outcome(
-                            number,
-                            {
-                                "route": "claimed",
-                                "reason": "Another agent holds a live claim; "
-                                "do not launch competing work",
-                                "held_by": held_by,
-                            },
-                        )
-                    )
-                    continue
-                intake_key = f"{batch.id}-issue-{number}-intake"
-                item: dict | None = saved(owner, intake_key)
-                if item is None:
-                    evidence = collect(number, group.branch)
-                    item = {
-                        "evidence": evidence,
-                        "route": route_intake(evidence),
-                        "group_rationale": group.rationale,
-                    }
-                    record(owner, intake_key, item)
-                evidence = item["evidence"]
-                item_group = group
-                item_bundles = bundles
-                if evidence["base_sha"] != group.base_sha:
-                    item_group = group.model_copy(
-                        update={"base_sha": evidence["base_sha"]}
-                    )
-                    item_bundles = skills(evidence["base_sha"])
-                route = item["route"]
-                if route["route"] in {
-                    "closed",
-                    "claimed",
-                    "restricted_review",
-                    "evidence_needed",
-                    "retry",
-                }:
-                    destination = {
-                        "closed": "unchanged",
-                        "evidence_needed": "evidence",
-                        "retry": "operational",
-                    }.get(route["route"], "decisions")
-                    bins[destination].append(policy_outcome(number, route))
-                    claims.release(number, destination)
-                    continue
-                # The same evidence, prompts and route as the last settled outcome
-                # get that outcome back, whatever started this run (see
-                # flows.assessment).
-                previous = find_settled(
-                    number,
-                    settled_revision(item, item_bundles, runtime, requested),
-                    runtime,
-                )
-                if previous is not None:
-                    bins[previous["destination"]].append(reused(previous))
-                    claims.release(number, previous["destination"])
-                    continue
-                bundle = (
-                    item_bundles["existing_instructions"]
-                    if route["route"] == "review_existing"
-                    else item_bundles["assess_instructions"]
-                )
-                assessment_key = f"{batch.id}-issue-{number}-assessment-context"
-                projected = saved(owner, assessment_key)
-                if projected is None:
-                    projected = assessment_context(item)
-                    record(owner, assessment_key, projected)
-                claims.progress(number, "assessing")
-                destination, result, native_calls, final_evidence = run_native_triage(
-                    owner,
-                    Admission(
-                        batch=batch,
-                        group=item_group,
-                        requested=requested,
-                        runtime=runtime,
-                        item=item,
-                        request={
-                            "instructions": bundle,
-                            "context": {**projected, "mode": requested.mode},
-                        },
-                        reproduce_request={
-                            "instructions": item_bundles["reproduce_instructions"],
-                            "context": projected,
-                        },
-                    ),
-                )
-                calls.extend(native_calls)
-                if result.get("decision") == "reproduced":
-                    proof_digest = digest(
-                        [result["base_sha"], result.get("regression_patch", "")]
-                    )
-                    proof_key = f"{batch.id}-issue-{number}-regression-{proof_digest}"
-                    proof = saved(owner, proof_key)
-                    if proof is None:
-                        proof = validate_reproduction_patch(result)
-                        record(owner, proof_key, proof)
-                    result = {**result, "regression_validation": proof}
-                if (
-                    requires_review(destination)
-                    and "triage_review" not in runtime.plans
-                ):
-                    # Private sweeps run without the Sol reviewer; anything later
-                    # proposed for public action gets its own adversarial review.
-                    result = {**result, "adversarial_review": None}
-                elif requires_review(destination):
-                    if final_evidence != evidence:
-                        review_item = {**item, "evidence": final_evidence}
-                        projected = assessment_context(review_item)
-                        item_bundles = skills(final_evidence["base_sha"])
-                    claims.progress(number, "reviewing")
-                    review, review_run = ask(
-                        "triage_review",
-                        item_bundles["triage_review_instructions"],
-                        {**projected, "outcome": result},
-                        f"issue-{number}-triage-review",
-                    )
-                    destination, result = apply_disposition(
-                        destination,
-                        result,
-                        review,
-                        review_run,
-                        route,
-                    )
-                    if runtime.publish_reviews and destination == "existing_review":
-                        claims.progress(number, "posting")
-                        try:
-                            delivery = deliver_reviews(
-                                owner,
-                                batch,
-                                item_group,
-                                runtime,
-                                result,
-                                final_evidence,
-                            )
-                        except EvidenceChanged as error:
-                            # Freshness revalidation requeues the item, and the
-                            # GitHub event for the change starts its own triage.
-                            delivery = {
-                                "status": "superseded",
-                                "reason": str(error)[:1000],
-                                "posted": getattr(error, "posted", []),
-                            }
-                        except (
-                            ValueError,
-                            RuntimeError,
-                            TimeoutError,
-                            httpx.HTTPError,
-                            OSError,
-                        ) as error:
-                            delivery = {
-                                "status": "failed",
-                                "reason": str(error)[:1000],
-                                "posted": getattr(error, "posted", []),
-                            }
-                            bins["operational"].append(
-                                {
-                                    "issue_number": number,
-                                    "reason": "Review delivery failed",
-                                    "detail": str(error)[:1000],
-                                }
-                            )
-                        result["review_delivery"] = delivery
-                        result["published_reviews"] = delivery.get("posted", [])
-                retain_settled(
-                    owner,
-                    number,
-                    settled_revision(
-                        item, item_bundles, runtime, requested, final_evidence
-                    ),
-                    destination,
-                    result,
-                    runtime,
-                    batch.id,
-                    final_evidence.get("base_sha"),
-                )
-                bins[destination].append(result)
-                claims.release(number, destination)
-            except (
-                ValueError,
-                RuntimeError,
-                TimeoutError,
-                subprocess.SubprocessError,
-                httpx.HTTPError,
-                OSError,
-            ) as error:
-                failure = {
-                    "issue_number": number,
-                    "error": type(error).__name__,
-                    "detail": str(error)[:1000],
-                }
-                if isinstance(error, EvidenceChanged):
-                    # The change that moved the evidence starts its own triage.
-                    failure["status"] = "stale"
-                bins["operational"].append(failure)
-                claims.release(number, "operational")
-        record(
-            owner,
-            f"{batch.id}-{group.name}-outcome",
-            {"bins": bins, "agent_runs": calls},
-        )
-    try:
-        usage = usage_report(owner)
-    except (ValueError, RuntimeError, httpx.HTTPError, OSError) as error:
-        usage = {"status": "unavailable", "detail": str(error)[:1000]}
-    result = {
-        "batch_id": batch.id,
-        "bins": bins,
-        "agent_runs": calls,
-        "usage": usage,
-    }
-    branches = {
-        item.issue_number: group.branch
-        for group in batch.groups
-        for item in group.items
-    }
-    originals = {}
-    for number in branches:
-        reviewed = saved(owner, f"{batch.id}-issue-{number}-review-evidence")
-        intake = saved(owner, f"{batch.id}-issue-{number}-intake")
-        if reviewed is not None:
-            originals[number] = reviewed
-        elif intake is not None:
-            originals[number] = intake["evidence"]
-    result = revalidate(result, originals, branches, collect)
-    record(owner, f"{batch.id}-review-bins", result)
-    return result
-
-
-@flow(name="fastmcp-stack-batch", timeout_seconds=7200)
-def stack_batch(batch: Batch, runtime: Runtime) -> dict | State:
-    owner = batch_owner(batch, runtime)
-    with (
-        claim_issues(batch, owner),
-        claim_work(["fastmcp-triage-workers"], owner, batch.expires_at, slots=3),
-        tempfile.TemporaryDirectory(prefix="fastmcp-stack-tools-") as temporary,
-    ):
-        record(
-            owner,
-            f"{batch.id}-ownership",
-            {
-                "issues": sorted(
-                    item.issue_number for group in batch.groups for item in group.items
-                ),
-                "owner": str(owner),
-            },
-        )
-        intake_tools(Path(temporary))
-        claims = work_claims(Variable.get(CONFIG_VARIABLE, default={}), owner)
-        result = run_batch(batch, runtime, claims)
-        if result["bins"]["operational"]:
-            return Completed(
-                name="Degraded",
-                data=result,
-                message="Review bins retained; some work needs operational attention",
-            )
-        return result
-
-
 assignment_step = next_step
 
 
@@ -908,13 +534,7 @@ def checkpoint(scope: str) -> tuple[UUID, dict] | None:
 
 @task(retries=3, retry_delay_seconds=[2, 5, 10], persist_result=False)
 def github(endpoint: str) -> object:
-    environment = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in {"PREFECT_API_KEY", "PREFECT_API_AUTH_STRING", "GITHUB_TOKEN"}
-    }
-    environment["GH_TOKEN"] = secret_sync("fastmcp-triage-gh-token")
-    return gh_api(endpoint, environment, 60)
+    return github_read(endpoint)
 
 
 def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
@@ -1164,49 +784,99 @@ def admit(
     return plan
 
 
+ITEM_FLOW = "fastmcp-triage-item"
+BINS = (
+    "existing_review",
+    "evidence",
+    "pruning",
+    "decisions",
+    "operational",
+    "unchanged",
+)
+
+
+def item_settings(runtime: Runtime) -> dict:
+    app = runtime.reviewer_app
+    return {
+        "publish_reviews": runtime.publish_reviews,
+        "reviewer_app": app.model_dump(mode="json") if app else None,
+    }
+
+
 @task(retries=3, retry_delay_seconds=[2, 5, 10], persist_result=False)
-def dispatch(plan: dict) -> UUID:
+def dispatch(plan: dict) -> dict[str, str]:
+    """Start one item plan run per admitted issue; return their ids by issue.
+
+    Each run copies the plan version active when it starts, and its code steps
+    load the commit that version was published from, so a deploy never changes a
+    run halfway. The idempotency key makes a retried intake find its runs again.
+    """
     batch = Batch.model_validate(plan["batch"])
+    if datetime.now(UTC) >= batch.expires_at:
+        raise ValueError("Undispatched intake admission expired")
     runtime = Runtime.model_validate(plan["runtime"])
-    parameters = {"batch": plan["batch"], "runtime": plan["runtime"]}
-    name = "fastmcp-stack-" + batch.id
-    with get_client(sync_client=True) as client:
-        matches = client.read_flow_runs(
-            flow_run_filter=FlowRunFilter(name={"any_": [name]}),
-            deployment_filter=DeploymentFilter(
-                id={"any_": [UUID(plan["controller_id"])]}
-            ),
-            limit=2,
+    flow_id = api("GET", f"/flows/name/{ITEM_FLOW}")["id"]
+    group = batch.groups[0]
+    runs = {}
+    for requested in group.items:
+        key = f"fastmcp-item-{batch.id}-{requested.issue_number}"
+        created = api(
+            "POST",
+            f"/flows/{flow_id}/execution-plan/runs",
+            {
+                "name": f"issue-{requested.issue_number}",
+                "parameters": {
+                    "item": {
+                        "issue_number": requested.issue_number,
+                        "mode": requested.mode,
+                        "probes": requested.verification_probes,
+                        "branch": group.branch,
+                        "rationale": group.rationale,
+                        "key": batch.id,
+                    },
+                    "settings": item_settings(runtime),
+                },
+                "idempotency_key": key,
+            },
         )
-        if matches:
-            if (
-                len(matches) != 1
-                or matches[0].idempotency_key != name
-                or not same_json(matches[0].parameters, parameters)
-                or matches[0].deployment_version != runtime.source_sha
-            ):
-                raise ValueError("Controller identity or inputs changed")
-            return matches[0].id
-        deployment = client.read_deployment(UUID(plan["controller_id"]))
-        if (
-            deployment.version != runtime.source_sha
-            or deployment.work_pool_name != "managed"
-            or deployment.name != "cloud-stack-batch"
-        ):
-            raise ValueError("Controller deployment changed before intake dispatch")
-        if datetime.now(UTC) >= batch.expires_at:
-            raise ValueError("Undispatched intake admission expired")
-        run = client.create_flow_run_from_deployment(
-            deployment.id, name=name, parameters=parameters, idempotency_key=name
-        )
-        return run.id
+        runs[str(requested.issue_number)] = created["id"]
+    return runs
+
+
+def item_outcome(run_id: str) -> dict | None:
+    """The `done` record a finished item run produced, or None."""
+    try:
+        output = api("GET", f"/flow_runs/{run_id}/execution-plan/outputs/result")
+    except (httpx.HTTPError, RuntimeError, ValueError):
+        return None
+    if not isinstance(output, dict):
+        return None
+    for step in ("deliver", "settle", "prepare"):
+        done = output.get(step)
+        if isinstance(done, dict) and done.get("destination") in BINS:
+            return done
+    return None
+
+
+def wait_for(runs: dict[str, str], deadline: datetime) -> None:
+    pending = set(runs.values())
+    while pending:
+        if datetime.now(UTC) >= deadline:
+            raise ValueError("Item runs did not finish before the intake deadline")
+        with get_client(sync_client=True) as client:
+            for run_id in list(pending):
+                run = client.read_flow_run(UUID(run_id))
+                if run.state is not None and run.state.is_final():
+                    pending.discard(run_id)
+        if pending:
+            time.sleep(10)
 
 
 def finish(
     plan: dict,
     owner: UUID,
     scope: str,
-    run_id: UUID | None,
+    runs: dict[str, str] | None,
     error: str | None = None,
     read_evidence: Callable[[int, str], dict] = collect,
 ) -> dict:
@@ -1219,73 +889,45 @@ def finish(
     receipts = []
     issues = []
     if plan["batch"]:
-        timestamp = plan["batch"]["started_at"]
-        if run_id:
-            with get_client(sync_client=True) as client:
-                run = client.read_flow_run(run_id)
-            if run.state is None or not run.state.is_final():
-                raise ValueError("Controller still owns admitted work")
-            if (
-                run.deployment_id != UUID(plan["controller_id"])
-                or run.deployment_version != plan["runtime"]["source_sha"]
-                or run.parameters
-                != {"batch": plan["batch"], "runtime": plan["runtime"]}
-                or run.idempotency_key != "fastmcp-stack-" + plan["batch"]["id"]
-            ):
-                raise ValueError("Completed controller no longer matches the admission")
-            timestamp = (
-                run.end_time.isoformat()
-                if run.end_time
-                else run.state.timestamp.isoformat()
-            )
-            result = latest(f"{plan['batch']['id']}-review-bins", run_id)
-            if result is None:
-                group = plan["batch"]["groups"][0]
-                outcome = latest(
-                    f"{plan['batch']['id']}-{group['name']}-outcome", run_id
-                )
-                if outcome is not None:
-                    result = {
-                        **outcome,
-                        "batch_id": plan["batch"]["id"],
-                        "usage": {"status": "unavailable"},
-                    }
-            if result is not None:
-                if result.get("batch_id") != plan["batch"]["id"]:
-                    raise ValueError("Review bins describe a different admission")
-                result = upgrade_policy_outcomes(result)
+        timestamp = datetime.now(UTC).isoformat()
         selected = [
             item["issue_number"] for item in plan["batch"]["groups"][0]["items"]
         ]
-        if result is None:
-            result = {
-                "batch_id": plan["batch"]["id"],
-                "bins": {
-                    "operational": [
-                        {
-                            "reason": error
-                            or "Controller did not complete with saved review bins",
-                            "run_id": str(run_id),
-                        }
-                    ]
-                },
-            }
-        originals = {}
+        bins: dict[str, list] = {name: [] for name in BINS}
+        originals: dict[int, dict] = {}
+        calls = []
         for number in selected:
-            reviewed = (
-                latest(f"{plan['batch']['id']}-issue-{number}-review-evidence", run_id)
-                if run_id
-                else None
-            )
-            intake = (
-                latest(f"{plan['batch']['id']}-issue-{number}-intake", run_id)
-                if run_id
-                else None
-            )
-            if reviewed is not None:
-                originals[number] = reviewed
-            elif intake:
-                originals[number] = intake["evidence"]
+            run_id = (runs or {}).get(str(number))
+            if run_id is None:
+                bins["operational"].append(
+                    {
+                        "issue_number": number,
+                        "reason": error or "No item run was started",
+                    }
+                )
+                continue
+            calls.append({"role": "item", "issue_number": number, "run_id": run_id})
+            done = item_outcome(run_id)
+            if done is None or done.get("issue_number") != number:
+                bins["operational"].append(
+                    {
+                        "issue_number": number,
+                        "reason": "Item run ended without an outcome",
+                        "run_id": run_id,
+                    }
+                )
+                continue
+            bins[done["destination"]].append(done["result"])
+            if isinstance(done.get("evidence"), dict):
+                originals[number] = done["evidence"]
+        result = upgrade_policy_outcomes(
+            {
+                "batch_id": plan["batch"]["id"],
+                "bins": bins,
+                "agent_runs": calls,
+                "usage": {"status": "unavailable"},
+            }
+        )
         result = revalidate(
             result,
             originals,
@@ -1307,7 +949,7 @@ def finish(
                 "status": "triaged" if number in completed else "operational",
                 "processed_at": timestamp,
                 "source_sha": plan["runtime"]["source_sha"],
-                "controller_run_id": str(run_id),
+                "controller_run_id": str(owner),
                 "evidence_revision": evidence_revision(originals[number])
                 if number in originals
                 else None,
@@ -1321,7 +963,7 @@ def finish(
         "pending": pending,
         "next_page": plan["next_page"],
         "coverage": plan["coverage"],
-        "controller_run_id": str(run_id) if run_id else None,
+        "controller_run_id": str(owner) if runs else None,
         "completed": completed,
         "receipts": receipts,
         "review": result,
@@ -1366,16 +1008,22 @@ def commit(owner: UUID, scope: str, state: dict) -> dict:
             "Deferred metadata is a cooldown, not proof that linked PRs are unchanged. Full evidence is refreshed when an item is handled. Schedules are not enabled.",
         ]
     )
-    if state["controller_run_id"]:
-        lines.extend(
-            [
-                "",
-                f"Controller run: `{state['controller_run_id']}`. Its `-review-bins` artifact holds the revision-bound results.",
-            ]
-        )
+    calls = (state.get("review") or {}).get("agent_runs") or []
+    if calls:
+        lines.extend(["", "Item runs:"])
+        lines.extend(f"- #{call['issue_number']}: `{call['run_id']}`" for call in calls)
     retain_markdown(owner, scope + "-coverage", "\n".join(lines) + "\n")
     retain(owner, scope + "-committed", state)
     return state
+
+
+def as_deployed(runtime: Runtime, version: str | None) -> Runtime:
+    """The runtime with the commit this run was deployed from.
+
+    A deploy registers the new version about a minute before it repins the
+    automations, so an event in between arrives with the previous commit.
+    """
+    return Runtime.model_validate({**runtime.model_dump(), "source_sha": version})
 
 
 @flow(name="fastmcp-triage-intake", timeout_seconds=7500)
@@ -1386,12 +1034,9 @@ def triage_intake(
     if context is None or context.flow_run is None:
         raise ValueError("Managed intake run required")
     current = context.flow_run
-    if (
-        current.deployment_id is None
-        or current.deployment_version != runtime.source_sha
-        or current.work_pool_name != "managed"
-    ):
-        raise ValueError("Intake must run from its pinned managed deployment")
+    if current.deployment_id is None or current.work_pool_name != "managed":
+        raise ValueError("Intake must run from a managed deployment")
+    runtime = as_deployed(runtime, current.deployment_version)
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(current.deployment_id)
     if (
@@ -1401,49 +1046,45 @@ def triage_intake(
     ):
         raise ValueError("Intake requires a bounded managed deployment")
     deadline = datetime.now(UTC) + timedelta(hours=2)
-    with tempfile.TemporaryDirectory(prefix="fastmcp-intake-") as temporary:
-        intake_tools(Path(temporary))
-        # A maintainer's own PR needs no triage, but an issue they file (often
-        # through an agent) still gets assessed and labeled like anyone's.
-        if config.sender and config.pull_requests and maintainer(config.sender):
-            return Completed(
-                data={"skipped": "maintainer_sender", "sender": config.sender},
-                message=f"Skipped: {config.sender} is a maintainer",
-            )
-        ignored = set(ignore_denounced(config, runtime, current.id))
-        if ignored and ignored >= {*config.issues, *config.pull_requests}:
-            return Completed(
-                data={"skipped": "denounced", "items": sorted(ignored)},
-                message="Skipped: the contributor graph denounces the author",
-            )
-        if config.sender and (found := sender_burst(config)):
-            # Edits and pushes to the crossing item rerun intake; announce once.
-            claim = f"fastmcp-burst-{config.sender.lower()}-{found['crossing']}"
-            if found["announce"] and latest(claim) is None:
-                note_burst(config.sender, found)
-                with get_client(sync_client=True) as client:
-                    client.create_artifact(
-                        ArtifactCreate(
-                            key=claim,
-                            flow_run_id=current.id,
-                            type="fastmcp-triage-intake",
-                            data=found,
-                        )
+    # A maintainer's own PR needs no triage, but an issue they file (often
+    # through an agent) still gets assessed and labeled like anyone's.
+    if config.sender and config.pull_requests and maintainer(config.sender):
+        return Completed(
+            data={"skipped": "maintainer_sender", "sender": config.sender},
+            message=f"Skipped: {config.sender} is a maintainer",
+        )
+    ignored = set(ignore_denounced(config, runtime, current.id))
+    if ignored and ignored >= {*config.issues, *config.pull_requests}:
+        return Completed(
+            data={"skipped": "denounced", "items": sorted(ignored)},
+            message="Skipped: the contributor graph denounces the author",
+        )
+    if config.sender and (found := sender_burst(config)):
+        # Edits and pushes to the crossing item rerun intake; announce once.
+        claim = f"fastmcp-burst-{config.sender.lower()}-{found['crossing']}"
+        if found["announce"] and latest(claim) is None:
+            note_burst(config.sender, found)
+            with get_client(sync_client=True) as client:
+                client.create_artifact(
+                    ArtifactCreate(
+                        key=claim,
+                        flow_run_id=current.id,
+                        type="fastmcp-triage-intake",
+                        data=found,
                     )
-                emit_event(
-                    event="fastmcp.triage.outcome",
-                    resource={
-                        "prefect.resource.id": f"fastmcp.triage.intake.{current.id}"
-                    },
-                    payload={"text": burst_line(found)},
                 )
-            hold_burst(config, runtime, current.id)
-            return Completed(
-                data={"skipped": "burst", **found},
-                message=f"Skipped: {config.sender} opened {found['count']} items",
+            emit_event(
+                event="fastmcp.triage.outcome",
+                resource={"prefect.resource.id": f"fastmcp.triage.intake.{current.id}"},
+                payload={"text": burst_line(found)},
             )
-        with claim_work([config.scope()], current.id, deadline):
-            return triage(config, runtime, controller_id, current.id)
+        hold_burst(config, runtime, current.id)
+        return Completed(
+            data={"skipped": "burst", **found},
+            message=f"Skipped: {config.sender} opened {found['count']} items",
+        )
+    with claim_work([config.scope()], current.id, deadline):
+        return triage(config, runtime, controller_id, current.id)
 
 
 def triage(
@@ -1460,18 +1101,23 @@ def triage(
             runtime,
             lambda: admission_labels(numbers, live_item, first_time, cleared),
         )
-    try:
-        run_id = dispatch(plan) if plan["batch"] else None
-    except ValueError as error:
-        result = finish(plan, owner, config.scope(), None, str(error))
-        return Completed(name="Degraded", data=result, message=str(error))
-    while run_id:
-        with get_client(sync_client=True) as client:
-            child = client.read_flow_run(run_id)
-        if child.state is not None and child.state.is_final():
-            break
-        time.sleep(5)
-    result = finish(plan, owner, config.scope(), run_id)
+    runs = None
+    if plan["batch"]:
+        numbers = [item["issue_number"] for item in plan["batch"]["groups"][0]["items"]]
+        deadline = datetime.fromisoformat(plan["batch"]["expires_at"])
+        # One triage pass per issue at a time, whichever queue admitted it: the
+        # issue, PR and backlog queues each have their own intake lease, and
+        # public work claims fail open when their server is down.
+        try:
+            with claim_work(
+                [f"fastmcp-issue-{number}" for number in numbers], owner, deadline
+            ):
+                runs = dispatch(plan)
+                wait_for(runs, deadline)
+        except (ValueError, TimeoutError, httpx.HTTPError) as error:
+            result = finish(plan, owner, config.scope(), runs, str(error))
+            return Completed(name="Degraded", data=result, message=str(error))
+    result = finish(plan, owner, config.scope(), runs)
     assigned = (
         write_assignments(owner, config.scope(), runtime, result["review"])
         if result["review"]

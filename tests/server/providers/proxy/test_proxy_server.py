@@ -28,6 +28,7 @@ from fastmcp.server.providers.proxy import (
     FastMCPProxy,
     ProxyClient,
     ProxyProvider,
+    ProxyResource,
     _ForwardingClientSession,
 )
 from fastmcp.tools.base import ToolResult
@@ -278,6 +279,38 @@ async def test_proxy_ping_surfaces_wrong_remote_path():
                 await client.ping()
 
 
+async def test_proxy_ping_with_modern_backend():
+    """A legacy front pings a modern backend through an auto-mode proxy.
+
+    The backend negotiates 2026-07-28, which has no `ping`, so the proxy probes
+    it with `server/discover` and answers the front's `ping` with the empty
+    result the spec requires rather than surfacing "Method not found".
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(url, mode="auto")
+
+        async with Client(proxy, mode="legacy") as client:
+            assert await client.ping() is True
+
+
+async def test_proxy_ping_surfaces_wrong_remote_path_auto_mode():
+    """A wrong backend path still surfaces as an error in auto mode.
+
+    The modern-backend probe replaces `ping` with `server/discover`, so this
+    guards that the replacement path keeps reporting an unreachable backend.
+    """
+    remote = FastMCP("remote")
+    async with run_server_async(remote, transport="http") as url:
+        proxy = create_proxy(
+            StreamableHttpTransport(url.removesuffix("/mcp")), mode="auto"
+        )
+
+        async with Client(proxy, mode="legacy") as client:
+            with pytest.raises(MCPError, match="Not Found"):
+                await client.ping()
+
+
 async def test_proxy_initialize_defers_remote_connection_error():
     port = find_available_port()
     proxy = create_proxy(
@@ -518,6 +551,55 @@ class TestTools:
             tools = await client.list_tools()
             greet_tool = next(t for t in tools if t.name == "greet")
             assert "extra" in greet_tool.input_schema["properties"]
+
+
+def _empty_backend() -> tuple[FastMCP, list[str]]:
+    backend = FastMCP("empty")
+    reads: list[str] = []
+
+    @backend.resource("data://rows")
+    def rows() -> ResourceResult:
+        reads.append("rows")
+        return ResourceResult([], meta={"count": 0})
+
+    @backend.resource("data://rows/{key}")
+    def row(key: str) -> ResourceResult:
+        reads.append(key)
+        return ResourceResult([], meta={"count": 0})
+
+    return backend, reads
+
+
+async def _assert_empty_read(client: Client, uri: str) -> None:
+    assert await client.read_resource(uri) == []
+    result = await client.read_resource_mcp(uri)
+    assert result.contents == []
+    assert user_meta(result.meta) == {"count": 0}
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+@pytest.mark.parametrize("uri", ["data://rows", "data://rows/42"])
+async def test_empty_resource_read(mode: str, uri: str) -> None:
+    backend, reads = _empty_backend()
+    for server in (backend, create_proxy(backend)):
+        reads.clear()
+        async with Client(server, mode=mode) as client:
+            if mode == "auto":
+                assert client.protocol_version in MODERN_PROTOCOL_VERSIONS
+            await _assert_empty_read(client, uri)
+        assert len(reads) == 2  # One backend read per request.
+
+
+async def test_empty_resource_read_multi_server() -> None:
+    a, reads_a = _empty_backend()
+    b, reads_b = _empty_backend()
+    async with run_server_async(a) as url_a, run_server_async(b) as url_b:
+        config = {"mcpServers": {"a": {"url": url_a}, "b": {"url": url_b}}}
+        async with Client(config) as client:
+            await _assert_empty_read(client, "data://a/rows")
+            await _assert_empty_read(client, "data://b/rows/42")
+    assert reads_a == ["rows", "rows"]
+    assert reads_b == ["42", "42"]
 
 
 class TestResources:
@@ -1651,3 +1733,20 @@ async def test_proxy_forwards_mcp_param_header_to_modern_http_backend():
             result = await client.call_tool("route", {"tenant": "acme"})
 
     assert result.data == "routed:acme"
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        ("file://code//docs/readme.txt", "file://code//docs/readme.txt"),
+        ("http://EXAMPLE.test//docs", "http://example.test//docs"),
+    ],
+)
+def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
+    listed: str, expected: str
+) -> None:
+    resource = ProxyResource.from_mcp_resource(
+        lambda: Client(FastMCP("Backend")),
+        mcp_types.Resource(name="doc", uri=listed),
+    )
+    assert str(resource.uri) == expected

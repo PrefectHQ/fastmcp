@@ -1,7 +1,11 @@
+from contextlib import nullcontext
 from copy import deepcopy
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
+from flows import triage
 from flows.assessment import publication_revision
 from flows.github import (
     directly_addresses,
@@ -9,6 +13,7 @@ from flows.github import (
     held,
     route_intake,
 )
+from flows.runtime import Runtime
 
 
 @pytest.fixture
@@ -241,9 +246,13 @@ def test_intake_labels_admitted_issues_before_running_them(monkeypatch):
     calls = []
     plan = {
         "phase": "admitted",
-        "batch": {"groups": [{"items": [{"issue_number": 6796}]}]},
+        "batch": {
+            "groups": [{"items": [{"issue_number": 6796}]}],
+            "expires_at": "2999-01-01T00:00:00+00:00",
+        },
     }
     monkeypatch.setattr(triage, "admit", lambda *_: plan)
+    monkeypatch.setattr(triage, "claim_work", lambda *_: nullcontext())
     monkeypatch.setattr(
         triage,
         "admission_labels",
@@ -297,3 +306,43 @@ def test_a_burst_is_held_on_github_not_dropped(monkeypatch):
     assert calls == [[{"issue_number": 7004, "label": "needs:triage"}]]
     # Follow-through's re-entry carries no sender, so the burst guard never stops it.
     assert Intake(issues=[7004]).sender is None
+
+
+def intake_run(monkeypatch, *, version, pinned):
+    """Run intake as deployed from `version` with an automation pinned to `pinned`."""
+    run = SimpleNamespace(
+        id=uuid4(),
+        deployment_id=uuid4(),
+        deployment_version=version,
+        work_pool_name="managed",
+    )
+    deployment = SimpleNamespace(
+        name="cloud-triage-intake", global_concurrency_limit=SimpleNamespace(limit=8)
+    )
+    client = SimpleNamespace(read_deployment=lambda _: deployment)
+    used = []
+    monkeypatch.setattr(
+        triage.FlowRunContext, "get", lambda: SimpleNamespace(flow_run=run)
+    )
+    monkeypatch.setattr(triage, "get_client", lambda **_: nullcontext(client))
+    monkeypatch.setattr(triage, "ignore_denounced", lambda *_: [])
+    monkeypatch.setattr(triage, "claim_work", lambda *_: nullcontext())
+    monkeypatch.setattr(
+        triage, "triage", lambda config, runtime, *_: used.append(runtime) or {}
+    )
+    triage.triage_intake.fn(
+        triage.Intake(queue="events", issues=[7662]),
+        Runtime(plans={}, source_sha=pinned),
+        uuid4(),
+    )
+    return used[0].source_sha
+
+
+def test_an_event_during_a_deploy_runs_on_the_new_commit(monkeypatch):
+    new, old = "b" * 40, "a" * 40
+    assert intake_run(monkeypatch, version=new, pinned=old) == new
+
+
+def test_intake_refuses_a_deployment_without_a_commit(monkeypatch):
+    with pytest.raises(ValueError, match="source_sha"):
+        intake_run(monkeypatch, version=None, pinned="a" * 40)

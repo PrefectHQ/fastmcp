@@ -4,7 +4,6 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import pytest
@@ -55,8 +54,12 @@ class Pds:
                 if c == collection
             ]
             rows.sort(key=lambda r: r["uri"], reverse=True)
+            if cursor := request.url.params.get("cursor"):
+                rows = [r for r in rows if r["uri"].rsplit("/", 1)[-1] < cursor]
             limit = int(request.url.params.get("limit", 50))
-            return httpx.Response(200, json={"records": rows[:limit]})
+            page = rows[:limit]
+            more = {"cursor": page[-1]["uri"].rsplit("/", 1)[-1]} if page else {}
+            return httpx.Response(200, json={"records": page, **more})
         if method == "com.atproto.repo.putRecord":
             if self.expire_next:
                 self.expire_next -= 1
@@ -210,6 +213,19 @@ def test_a_lapsed_lease_expires_and_fences_out_the_old_holder():
     late = board.progress("pr:42", "slow", old, "pushing")
     assert late["ok"] is False
     assert board.current("pr:42").holder == holder_of("fast")
+
+
+def test_claims_reads_past_the_first_page():
+    pds, clock = Pds(), Clock()
+    board = make_board(pds, clock=clock)
+    board.claim("issue:7", "old", "claude")
+    clock.now += LEASE + timedelta(minutes=1)
+    for number in range(1000, 1250):
+        fence = board.claim(f"pr:{number}", "w", "claude")["fence"]
+        board.release(f"pr:{number}", "w", fence, "abandoned")
+    board.claim("deploy:memory-server", "w", "claude")
+    assert [claim.target for claim in board.claims()] == ["deploy:memory-server"]
+    assert board.current("issue:7").state == "expired"
 
 
 def test_identical_claims_cannot_both_win(monkeypatch):
@@ -508,83 +524,6 @@ def test_triage_carries_on_when_the_server_is_down():
     assert claims.claim(2) is None
     assert work_claims({}, "owner")._call is None
     assert work_claims({"work": {"mode": "off"}}, "owner")._call is None
-
-
-def test_controller_skips_items_another_agent_holds(monkeypatch):
-    import flows.triage as controller
-    from flows.assessment import Batch
-    from flows.runtime import AgentPlan, Runtime
-
-    now = datetime.now(UTC)
-    batch = Batch.model_validate(
-        {
-            "id": "b",
-            "started_at": now,
-            "expires_at": now + timedelta(hours=1),
-            "groups": [
-                {
-                    "name": "g",
-                    "rationale": "r",
-                    "branch": "main",
-                    "base_sha": "a" * 40,
-                    "items": [{"issue_number": 7}, {"issue_number": 8}],
-                }
-            ],
-        }
-    )
-    runtime = Runtime(
-        plans={
-            r: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-            for r in ("assess", "reproduce")
-        },
-        source_sha="b" * 40,
-        triage_plan=AgentPlan(flow_id=uuid4(), version_id=uuid4()),
-        triage_verify_id=uuid4(),
-        triage_finalize_id=uuid4(),
-    )
-    evidence = {"base_sha": "a" * 40}
-    collected = []
-    for name, value in {
-        "batch_owner": lambda *_: uuid4(),
-        "saved": lambda *_: None,
-        "record": lambda *_: None,
-        "owner_alive": lambda *_: None,
-        "skills": lambda _: {
-            "existing_instructions": {},
-            "assess_instructions": {},
-            "reproduce_instructions": {},
-        },
-        "collect": lambda number, _: collected.append(number) or evidence,
-        "route_intake": lambda _: {"route": "review_existing"},
-        "assessment_context": lambda _: {},
-        "run_native_triage": lambda owner, admission: (
-            "existing_review",
-            {"issue_number": admission.requested.issue_number},
-            [],
-            evidence,
-        ),
-        "usage_report": lambda _: {},
-        "revalidate": lambda result, *_: result,
-    }.items():
-        monkeypatch.setattr(controller, name, value)
-
-    released = []
-
-    def fake(tool, arguments):
-        if tool == "claim_work":
-            if arguments["target"] == "issue:7":
-                return {"claimed": False, "held_by": {"agent": "claude"}}
-            return {"claimed": True, "fence": 1}
-        if tool == "release_work":
-            released.append(arguments)
-        return {"ok": True}
-
-    result = controller.run_batch(batch, runtime, WorkClaims(fake, "run"))
-    assert collected == [8]
-    (skipped,) = result["bins"]["decisions"]
-    assert skipped["issue_number"] == 7
-    assert skipped["route"]["route"] == "claimed"
-    assert [r["target"] for r in released] == ["issue:8"]
 
 
 def test_work_activity_over_the_events_protocol(server):

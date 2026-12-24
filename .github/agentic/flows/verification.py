@@ -1,12 +1,12 @@
 """Contribution verification: run a PR's changed tests on its base and head and compare.
 
-`python -m flows.verification` is what the sandboxed process runs.
+The item plan's verify step (flows.item.verify) runs it in a code node with no
+credentials.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import re
@@ -24,16 +24,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from prefect import flow, get_run_logger, task
-from prefect.client.orchestration import get_client
-from prefect.client.schemas.actions import ArtifactCreate
+from prefect import get_run_logger, task
 from prefect.exceptions import MissingContextError
-from prefect.runtime import flow_run
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from flows.plans import digest, language_of_test_file, languages
 from flows.plans import git as stack_git
-from flows.sandbox import isolated_verification
 
 
 def run_command(
@@ -455,11 +451,13 @@ def execute(
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+        # Tests can leave servers running after they pass. Left alone, the base
+        # run's servers still hold memory while the head run needs it.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
         output.seek(0, os.SEEK_END)
         size = output.tell()
         output.seek(max(0, size - 24000))
@@ -1074,52 +1072,6 @@ def verify(
         "comparison": comparison,
         "limitations": limitations,
     }
-
-
-@flow(name="fastmcp-verify-contribution", timeout_seconds=3000)
-def verify_contribution(spec: VerificationSpec) -> dict:
-    with tempfile.TemporaryDirectory(prefix="fastmcp-contribution-") as temporary:
-        directory = Path(temporary)
-        # Node runs TypeScript tests; the isolated runner sees only these tools.
-        tools = install_tools(directory / "tools")
-        result = isolated_verification(spec, directory, tuple(tools))
-    with get_client(sync_client=True) as client:
-        client.create_artifact(
-            ArtifactCreate(
-                key=f"fastmcp-pr-{spec.pr_number}-{digest(spec.model_dump(mode='json'))[:16]}",
-                flow_run_id=flow_run.id,
-                type="fastmcp-contribution-verification",
-                data=result,
-            )
-        )
-    return result
-
-
-if __name__ == "__main__":
-    import argparse
-    import resource
-
-    if sys.platform == "linux":
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        resource.setrlimit(resource.RLIMIT_CPU, (2400, 2400))
-        # Address space is limited per command (execute), since Node needs more
-        # virtual memory than any useful cap allows.
-        resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
-        resource.setrlimit(resource.RLIMIT_NOFILE, (512, 512))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 1024**2, 128 * 1024**2))
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("spec", type=Path)
-    parser.add_argument("output", nargs="?", type=Path)
-    args = parser.parse_args()
-    spec = VerificationSpec.model_validate_json(args.spec.read_text())
-    with tempfile.TemporaryDirectory(prefix="fastmcp-contribution-") as temporary:
-        result = verify(spec, Path(temporary))
-    rendered = json.dumps(result, indent=2) + "\n"
-    if args.output is None:
-        sys.stdout.write(rendered)
-    else:
-        args.output.write_text(rendered)
 
 
 def validate_reproduction_patch(outcome: dict) -> dict:

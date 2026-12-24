@@ -92,6 +92,14 @@ export { Client, ToolCallError } from './client.js'
 export type { Skill, SkillContents, SkillFile, SkillFrontmatter } from './results.js'
 export { SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 
+export type {
+  EventDescriptor,
+  EventOccurrence,
+  EventSubscription,
+  SubscribeOptions as SubscribeEventsOptions,
+} from '@modelcontextprotocol/client/ext/events'
+export { EVENTS_EXTENSION_ID, EventsError } from '@modelcontextprotocol/client/ext/events'
+
 export type { MultiServerOptions } from './multi-server.js'
 export { MultiServerClient } from './multi-server.js'
 

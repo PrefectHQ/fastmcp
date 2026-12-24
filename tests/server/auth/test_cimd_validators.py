@@ -309,8 +309,10 @@ class TestCIMDAssertionValidator:
         token_endpoint = "https://oauth.example.com/token"
         validator._jti_cache_max_size = 2
         validator._jti_cache = {
-            "filler-a": time.time() + 120,
-            "filler-b": time.time() + 120,
+            client_id: {
+                "filler-a": time.time() + 120,
+                "filler-b": time.time() + 120,
+            }
         }
 
         for index in range(3):
@@ -331,7 +333,33 @@ class TestCIMDAssertionValidator:
                     cimd_doc_with_inline_jwks,
                 )
 
-        assert len(validator._jti_cache) == 2
+        assert len(validator._jti_cache[client_id]) == 2
+
+    async def test_full_jti_cache_only_refuses_the_client_that_filled_it(
+        self, validator, key_pair, cimd_doc_with_inline_jwks
+    ):
+        """One client's outstanding assertions never lock out another client."""
+        client_id = "https://example.com/client.json"
+        token_endpoint = "https://oauth.example.com/token"
+        validator._jti_cache_max_size = 2
+        validator._jti_cache = {
+            "https://noisy.example/client.json": {
+                "filler-a": time.time() + 120,
+                "filler-b": time.time() + 120,
+            }
+        }
+        assertion = key_pair.create_token(
+            subject=client_id,
+            issuer=client_id,
+            audience=token_endpoint,
+            additional_claims={"jti": "fresh"},
+            expires_in_seconds=60,
+            kid="test-key-1",
+        )
+
+        assert await validator.validate_assertion(
+            assertion, client_id, token_endpoint, cimd_doc_with_inline_jwks
+        )
 
     async def test_rejects_expired_token(
         self, validator, key_pair, cimd_doc_with_inline_jwks

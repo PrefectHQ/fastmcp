@@ -3,9 +3,12 @@
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import pytest
+
 from fastmcp.server.auth.providers.aws import (
     AWSCognitoProvider,
 )
+from fastmcp.server.auth.providers.jwt import RSAKeyPair
 
 
 @contextmanager
@@ -134,6 +137,53 @@ class TestAWSCognitoProvider:
 
             assert verifier._expected_client_id == "custom-audience"
             assert verifier.audience is None
+
+    @pytest.mark.parametrize(
+        ("issuer", "accepted"),
+        [
+            ("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX", True),
+            (
+                "https://issuer-cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX",
+                True,
+            ),
+            (
+                "https://issuer-cognito-idp.us-east-1.amazonaws.com/us-east-1_YYYYYYYYY",
+                False,
+            ),
+            (
+                "https://issuer-cognito-idp.us-west-2.amazonaws.com/us-east-1_XXXXXXXXX",
+                False,
+            ),
+            ("https://issuer-cognito-idp.example.com/us-east-1_XXXXXXXXX", False),
+        ],
+    )
+    async def test_token_verifier_accepts_original_and_updated_issuer(
+        self, rsa_key_pair: RSAKeyPair, issuer: str, accepted: bool
+    ):
+        """A user pool signs tokens with either its original or its updated issuer."""
+        with mock_cognito_oidc_discovery():
+            provider = AWSCognitoProvider(
+                user_pool_id="us-east-1_XXXXXXXXX",
+                aws_region="us-east-1",
+                client_id="test_client",
+                client_secret="test_secret",
+                base_url="https://example.com",
+                jwt_signing_key="test-secret",
+            )
+
+        verifier = provider.get_token_verifier()
+        # MultiAuth derives a source's identity from the issuer, so it stays put.
+        assert (
+            verifier.issuer
+            == "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX"
+        )
+        verifier.public_key = rsa_key_pair.public_key
+        verifier.jwks_uri = None
+        token = rsa_key_pair.create_token(
+            issuer=issuer, additional_claims={"client_id": "test_client"}
+        )
+
+        assert (await verifier.verify_token(token) is not None) is accepted
 
 
 # Token verification functionality is now tested as part of the OIDC provider integration

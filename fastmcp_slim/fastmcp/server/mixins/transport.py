@@ -420,10 +420,16 @@ class TransportMixin:
                     f"Starting MCP server {self.name!r} with transport {transport!r}{mode} on http://{display_host}:{port}/{path}"
                 )
 
-                if sockets is not None:
-                    await server.serve(sockets=sockets)
-                else:
-                    await server.serve()
+                try:
+                    if sockets is not None:
+                        await server.serve(sockets=sockets)
+                    else:
+                        await server.serve()
+                except anyio.get_cancelled_exc_class():
+                    # Cancelling serve() skips the shutdown that closes uvicorn's listeners.
+                    for listener in getattr(server, "servers", ()):
+                        listener.close()
+                    raise
 
     def http_app(
         self: FastMCP,

@@ -54,6 +54,21 @@ def test_scheduled_jobs_flags_late_and_missing():
     }
 
 
+def test_weekday_plans_are_not_late_over_the_weekend():
+    # Friday 2:30pm to Monday 8am Chicago is the digest's normal weekend gap.
+    friday = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
+    monday = datetime(2026, 12, 7, 14, 5, tzinfo=UTC)
+    finished = {name: monday - timedelta(minutes=10) for name in SCHEDULED}
+    finished["fastmcp-stack-digest"] = friday
+    assert scheduled_jobs(finished, monday) == []
+    # A digest that misses a weekday morning is still late.
+    tuesday = datetime(2026, 12, 8, 15, 5, tzinfo=UTC)
+    finished = {name: tuesday - timedelta(minutes=10) for name in SCHEDULED}
+    finished["fastmcp-stack-digest"] = datetime(2026, 12, 7, 20, 30, tzinfo=UTC)
+    keys = {p["key"] for p in scheduled_jobs(finished, tuesday)}
+    assert keys == {"job-late:fastmcp-stack-digest"}
+
+
 def test_bad_runs_groups_by_deployment():
     runs = [
         {"deployment": "cloud-stack-batch", "state": "Degraded", "message": "bins"},

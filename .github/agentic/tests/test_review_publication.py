@@ -1,7 +1,6 @@
 import hashlib
 import json
 import threading
-from contextlib import nullcontext
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from http.client import RemoteDisconnected
@@ -13,14 +12,9 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from prefect import flow
-from prefect.client.orchestration import get_client
 from prefect.testing.utilities import prefect_test_harness
 
-from flows import assessment as delivery
-from flows.assessment import Batch
 from flows.github import (
-    EvidenceChanged,
     GitHub,
     ReviewApp,
     before_delivery,
@@ -29,7 +23,6 @@ from flows.github import (
     review_body,
     review_client,
 )
-from flows.runtime import Runtime, record
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -420,10 +413,6 @@ def test_posted_review_remains_current_but_new_human_evidence_invalidates(eviden
 def test_distinct_issue_workers_share_one_pr_publication_claim(endpoint):
     import contextvars
     from concurrent.futures import ThreadPoolExecutor
-    from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
-
-    from prefect.testing.utilities import prefect_test_harness
 
     from flows.assessment import claim_work
 
@@ -455,77 +444,6 @@ def test_distinct_issue_workers_share_one_pr_publication_claim(endpoint):
             receipts = [f.result(timeout=40) for f in futures]
     assert {r["status"] for r in receipts} == {"posted", "already_posted"}
     assert len(state["reviews"]) == 1
-
-
-def test_history_only_review_retains_skip_without_loading_a_write_credential():
-    from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
-
-    from prefect import flow
-    from prefect.client.orchestration import get_client
-    from prefect.testing.utilities import prefect_test_harness
-
-    from flows.assessment import Batch, deliver_reviews
-    from flows.runtime import Runtime, record
-
-    @flow
-    def controller():
-        return None
-
-    now = datetime.now(UTC)
-    batch = Batch(
-        id="history",
-        started_at=now,
-        expires_at=now + timedelta(minutes=5),
-        groups=[
-            {
-                "name": "review",
-                "rationale": "Retain prior contribution evidence",
-                "base_sha": BASE,
-                "branch": "main",
-                "items": [{"issue_number": 1}],
-            }
-        ],
-    )
-    runtime = Runtime(
-        plans={
-            role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ["assess", "reproduce", "triage_review"]
-        },
-        source_sha=BASE,
-        publish_reviews=True,
-        reviewer_app={
-            "app_id": 42,
-            "slug": "reviewer",
-            "private_key_block": "deliberately-not-provisioned",
-        },
-    )
-    review = {
-        "decision": "review_existing",
-        "reason": "Historical gated contribution",
-        "next_action": "Retain prior discussion",
-        "findings": [],
-    }
-    outcome = {
-        "issue_number": 1,
-        "adversarial_review": review,
-        "triage_review_run_id": "review-run",
-        "verification": [],
-    }
-    with prefect_test_harness(), get_client(sync_client=True) as client:
-        owner = client.create_flow_run(controller).id
-        record.fn(
-            owner,
-            "history-issue-1-triage-review",
-            {"run_id": "review-run", "result": review},
-        )
-        result = deliver_reviews.fn(
-            owner, batch, batch.groups[0], runtime, outcome, {"prs": []}
-        )
-    assert result == {
-        "posted": [],
-        "skipped": [{"reason": "No verified contribution selected"}],
-    }
 
 
 @pytest.mark.parametrize("change", ["dismissal", "edit"])
@@ -572,94 +490,3 @@ def test_existing_review_with_crlf_feedback_is_adopted(endpoint):
     state["reviews"][0]["body"] = state["reviews"][0]["body"].replace("\r\n", "\n")
     receipt = post_review(client, 7, HEAD, BASE, BOT, crlf, lambda: None)
     assert receipt["status"] == "already_posted"
-
-
-@pytest.mark.parametrize(
-    ("raised", "expected"),
-    [
-        (ValueError, delivery.PartialReviewDelivery),
-        (EvidenceChanged, EvidenceChanged),
-    ],
-)
-def test_partial_delivery_failure_keeps_already_posted_receipts(
-    monkeypatch, raised, expected
-):
-    @flow
-    def controller():
-        return None
-
-    posted = []
-
-    def post(github, number, head, baseline, reviewer, body, guard):
-        if posted:
-            raise raised("Issue or contribution changed after review")
-        posted.append({"pr_number": number, "head_sha": head, "status": "posted"})
-        return posted[-1]
-
-    monkeypatch.setattr(delivery, "review_client", lambda *_: nullcontext())
-    monkeypatch.setattr(delivery, "secret_sync", lambda _: "key")
-    monkeypatch.setattr(delivery, "claim_work", lambda *_: nullcontext())
-    monkeypatch.setattr(delivery, "post_review", post)
-    monkeypatch.setattr(delivery, "owner_alive", lambda *_: None)
-    monkeypatch.setattr(delivery, "review_body", lambda *_: "review")
-    now = datetime.now(UTC)
-    batch = Batch(
-        id="partial",
-        started_at=now,
-        expires_at=now + timedelta(minutes=5),
-        groups=[
-            {
-                "name": "review",
-                "rationale": "Deliver two verified contributions",
-                "base_sha": BASE,
-                "branch": "main",
-                "items": [{"issue_number": 1}],
-            }
-        ],
-    )
-    runtime = Runtime(
-        plans={
-            role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ["assess", "reproduce", "triage_review"]
-        },
-        source_sha=BASE,
-        publish_reviews=True,
-        reviewer_app={"app_id": 42, "slug": "reviewer", "private_key_block": "k"},
-    )
-    review = {"decision": "review_existing", "reason": "r", "findings": []}
-    prs = [
-        {"number": n, "state": "open", "merged": False, "head_sha": HEAD}
-        for n in (7, 8)
-    ]
-    outcome = {
-        "issue_number": 1,
-        "adversarial_review": review,
-        "triage_review_run_id": "review-run",
-        "verification": [
-            {
-                "pr_number": n,
-                "status": "verification_recorded",
-                "head_sha": HEAD,
-                "baseline_sha": BASE,
-            }
-            for n in (7, 8)
-        ],
-    }
-    with prefect_test_harness(), get_client(sync_client=True) as client:
-        owner = client.create_flow_run(controller).id
-        record.fn(
-            owner,
-            "partial-issue-1-triage-review",
-            {"run_id": "review-run", "result": review},
-        )
-        with pytest.raises(expected) as failure:
-            delivery.deliver_reviews.fn(
-                owner,
-                batch,
-                batch.groups[0],
-                runtime,
-                outcome,
-                {"prs": prs, "base_sha": BASE},
-            )
-    assert [r["pr_number"] for r in posted] == [7]
-    assert getattr(failure.value, "posted", []) == posted

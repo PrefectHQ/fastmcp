@@ -20,7 +20,39 @@ def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
     monkeypatch.setattr(digest, "post", sent.append)
     delivery = digest.deliver(decision)["delivery"]
     assert sent == posted
-    assert delivery == {"posted": bool(posted), "why": decision["why"]}
+    assert delivery == {"posted": bool(posted), "mistakes": [], "why": decision["why"]}
+
+
+def test_check_post_that_only_repeats_recent_posts_is_dropped(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post", sent.append)
+    recent = [
+        {"text": "Assign <https://github.com/PrefectHQ/fastmcp/issues/7248|#7248>"}
+    ]
+    repeat = {"post": True, "text": "Still waiting: #7248", "why": "blocked"}
+    fresh = {"post": True, "text": "Security report #7600, and #7248", "why": "new"}
+
+    check = {"context": {"mode": "check", "recent": recent}}
+    assert digest.deliver(repeat, check)["delivery"]["posted"] is False
+    assert digest.deliver(fresh, check)["delivery"]["posted"] is True
+    # The morning digest is the one place repeats are allowed.
+    morning = {"context": {"mode": "morning", "recent": recent}}
+    assert digest.deliver(repeat, morning)["delivery"]["posted"] is True
+    assert sent == [fresh["text"], repeat["text"]]
+
+
+def test_digest_runs_only_on_weekdays_in_working_hours():
+    from pathlib import Path
+
+    from flows.plans import build_code_plans
+
+    workflows = Path(__file__).parents[1] / "workflows"
+    schedules = build_code_plans(workflows)["digest"]["schedules"]
+    for entry in schedules:
+        minute, hour, _, _, weekdays = entry["schedule"]["cron"].split()
+        assert entry["schedule"]["timezone"] == "America/Chicago"
+        assert weekdays in {"1", "2-5", "1-5"}
+        assert all(8 <= int(h) < 17 for h in hour.split(","))
 
 
 def test_deliver_refuses_a_decision_outside_the_schema():
@@ -28,18 +60,25 @@ def test_deliver_refuses_a_decision_outside_the_schema():
         digest.deliver({"post": True, "text": "x"})
 
 
-def test_waiting_reads_the_triage_queue_and_drops_pull_requests():
-    paths = []
+def test_waiting_drops_pull_requests_and_the_issues_they_fix():
+    queued = {"labels": [{"name": "needs:triage"}]}
+    waits, fixed = {"number": 1, **queued}, {"number": 3, **queued}
+    fix = {"number": 2, "pull_request": {}, "body": "Fixes #3", **queued}
+    assert digest.waiting([waits, fix, fixed, {"number": 4}]) == [waits]
 
-    def pages(path):
-        paths.append(path)
-        return [{"number": 1}, {"number": 2, "pull_request": {}}]
 
-    assert digest.waiting(pages) == [{"number": 1}]
-    assert paths == [
-        "repos/PrefectHQ/fastmcp/issues?state=open&labels=needs%3Atriage"
-        "&sort=created&direction=asc"
-    ]
+def test_the_batch_opens_the_morning_post_word_for_word(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post", sent.append)
+    context = {
+        "context": {"mode": "morning", "batch": {"text": "*Fix batch: 2 ready*"}}
+    }
+    says = {"post": True, "text": "Review #1", "why": "it waits"}
+    digest.deliver(says, context)
+    # A quiet day for the agent doesn't hold the batch back.
+    quiet = {"post": False, "text": "", "why": "quiet day"}
+    assert digest.deliver(quiet, context)["delivery"]["posted"] is True
+    assert sent == ["*Fix batch: 2 ready*\n\nReview #1", "*Fix batch: 2 ready*"]
 
 
 def test_queue_entry_carries_the_recorded_next_step(monkeypatch):

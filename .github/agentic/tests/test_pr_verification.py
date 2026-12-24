@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -228,6 +229,27 @@ def test_timeout_is_operational_even_if_junit_looks_successful(tmp_path):
     )
     assert result["timed_out"]
     assert pytest_result(result, report)["status"] == "environment_failure"
+
+
+def test_processes_a_command_leaves_running_are_stopped(tmp_path):
+    # The background process holds the pipe's write end open, so reading to the
+    # end only returns once it is gone.
+    pipe = tmp_path / "alive"
+    os.mkfifo(pipe)
+    reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        result = execute(
+            ["sh", "-c", 'exec 3>"$1"; sleep 60 & echo started', "sh", str(pipe)],
+            tmp_path,
+            environment(tmp_path / "home"),
+        )
+        assert result["returncode"] == 0
+        assert not result["timed_out"]
+        assert result["output_tail"] == "started\n"
+        assert select.select([reader], [], [], 5)[0], "the process is still running"
+        assert os.read(reader, 1) == b""
+    finally:
+        os.close(reader)
 
 
 @pytest.mark.parametrize(
