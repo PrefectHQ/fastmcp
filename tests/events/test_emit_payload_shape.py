@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 from mcp.shared.exceptions import MCPError
-from pydantic import BaseModel, RootModel, model_serializer
+from pydantic import BaseModel, RootModel, field_serializer, model_serializer
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
@@ -39,6 +39,14 @@ class ObjectSerializer(BaseModel):
     @model_serializer
     def serialize(self) -> dict[str, int]:
         return {"wrapped": self.value}
+
+
+class Price(BaseModel):
+    amount: int
+
+    @field_serializer("amount")
+    def cents(self, dollars: int) -> int:
+        return dollars * 100
 
 
 class ConditionalSerializer(BaseModel):
@@ -80,7 +88,11 @@ async def test_emit_rejects_non_object_data_before_changing_replay(payload: Base
 
 @pytest.mark.parametrize(
     "payload, expected",
-    [(ObjectPayload({"a": 1}), {"a": 1}), (ObjectSerializer(value=2), {"wrapped": 2})],
+    [
+        (ObjectPayload({"a": 1}), {"a": 1}),
+        (ObjectSerializer(value=2), {"wrapped": 2}),
+        (Price(amount=5), {"amount": 500}),
+    ],
 )
 async def test_emit_preserves_object_roots_and_serializers(
     payload: BaseModel, expected: dict[str, Any]
@@ -94,7 +106,10 @@ async def test_emit_preserves_object_roots_and_serializers(
         await events.emit(payload)
         result = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
 
-    assert [event.data for event in result.events] == [expected]
+    [event] = result.events
+    assert event.data == expected
+    view = events.evaluate(event)
+    assert view is not None and view.data == expected
 
 
 async def test_failed_conditional_serialization_does_not_poison_later_events():

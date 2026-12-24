@@ -312,7 +312,9 @@ Push streams check the remote log at the poll interval. The HTTP API has no sour
 
 ## Evaluating an event before delivery
 
-If a worker already has an occurrence and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the arguments and payload, runs `for_subscription` on a fresh copy, and returns an `Event` or `None`. An invalid argument or a failed hook raises an exception. Evaluation never reads the log, advances a cursor, or runs a reader.
+If a worker already has an occurrence and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the subscription arguments and runs `for_subscription` on a fresh copy, just as polling does. The hook can return the event unchanged, transform it, or return `None` to skip it. If the model has no hook, FastMCP checks the payload against the advertised `payloadSchema` and preserves the serialized data.
+
+Invalid input and failed hooks raise exceptions. Evaluation never reads the log, advances a cursor, or runs a reader.
 
 ```python
 from typing import Self
@@ -393,7 +395,9 @@ Match each result by `id`. Only `deliver` supplies data. The worker retains the 
 }
 ```
 
-Errors are isolated to the affected subscription. The codes are `invalid_arguments`, `unknown_event`, `forbidden` and `evaluation_failed`. A malformed batch or duplicate ID returns HTTP 400. A missing, invalid or stale signature returns 401. Split batches that exceed 100 event/subscription pairs or 1 MiB in either direction (413).
+FastMCP runs the batch in a worker thread. Errors are isolated to the affected subscription. The codes are `invalid_arguments`, `unknown_event`, `forbidden` and `evaluation_failed`. For unexpected failures, FastMCP logs the event name and exception type and omits exception details from the response.
+
+A malformed batch or duplicate ID returns HTTP 400. A missing, invalid or stale signature returns 401. Split batches that exceed 100 event/subscription pairs or 1 MiB in either direction (413).
 
 ## Rejecting and ending subscriptions
 

@@ -409,14 +409,13 @@ class EventsExtension(ServerExtension):
 
         registration = self._registration(event.name)
         with as_subscriber(identity):
-            args = registration.arguments(arguments or {})
             occurrence = Event(
                 data=event.data,
                 event_id=event.event_id,
                 timestamp=datetime.fromisoformat(event.timestamp),
                 meta=event.meta,
             )
-            return registration.deliver(occurrence, args, source="evaluation")
+            return registration.evaluate(occurrence, arguments or {})
 
     def _http_routes(self) -> Sequence[BaseRoute]:
         from fastmcp_events.evaluator import evaluator_routes

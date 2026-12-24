@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Literal, TypedDict
 
 from mcp.shared.exceptions import MCPError
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, JsonValue, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from fastmcp.server.auth import AccessToken
 from fastmcp.settings import ENV_FILE
+from fastmcp.utilities.async_utils import call_sync_fn_in_threadpool
+from fastmcp.utilities.logging import get_logger
 from fastmcp_events._constants import FORBIDDEN, NOT_FOUND
 from fastmcp_events.models import EventOccurrence
 from fastmcp_events.webhooks import (
@@ -25,6 +26,8 @@ from fastmcp_events.webhooks import (
 
 if TYPE_CHECKING:
     from fastmcp_events.extension import EventsExtension
+
+logger = get_logger(__name__)
 
 _MAX_BYTES = 1024 * 1024
 _MAX_EVALUATIONS = 100
@@ -45,7 +48,7 @@ class _Identity(AccessToken, extra="forbid"):
 
 class _Subscription(BaseModel, extra="forbid"):
     id: str = Field(min_length=1)
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
     identity: _Identity | None = None
 
 
@@ -58,26 +61,79 @@ class _Batch(BaseModel, extra="forbid"):
     evaluations: list[_Evaluation] = Field(min_length=1)
 
 
-def _encode_result(
+class _Deliver(TypedDict):
+    id: str
+    status: Literal["deliver"]
+    data: dict[str, JsonValue]
+
+
+class _Skip(TypedDict):
+    id: str
+    status: Literal["skip"]
+
+
+class _Error(TypedDict):
+    id: str
+    status: Literal["error"]
+    code: Literal[
+        "unknown_event", "invalid_arguments", "forbidden", "evaluation_failed"
+    ]
+
+
+def _failure(event: EventOccurrence, sub: _Subscription, error: Exception) -> _Error:
+    # Exception messages and validation errors can contain private payload data.
+    logger.warning("Evaluation of %r failed (%s)", event.name, type(error).__name__)
+    return {"id": sub.id, "status": "error", "code": "evaluation_failed"}
+
+
+def _evaluate(
     events: EventsExtension, event: EventOccurrence, sub: _Subscription
-) -> bytes:
+) -> _Deliver | _Skip | _Error:
     try:
-        view = events.evaluate(event, sub.arguments, sub.identity)
-        if view is None:
-            result = {"id": sub.id, "status": "skip"}
-        else:
-            result = {"id": sub.id, "status": "deliver", "data": view.data}
-        return json.dumps(result, allow_nan=False).encode()
+        view = events.evaluate(event, arguments=sub.arguments, identity=sub.identity)
     except MCPError as error:
-        code = {
-            NOT_FOUND: "unknown_event",
-            INVALID_PARAMS: "invalid_arguments",
-            FORBIDDEN: "forbidden",
-        }.get(error.code, "evaluation_failed")
-    except Exception:
-        # A user hook can raise any exception. Keep its data out of other results.
-        code = "evaluation_failed"
-    return json.dumps({"id": sub.id, "status": "error", "code": code}).encode()
+        if error.code == NOT_FOUND:
+            return {"id": sub.id, "status": "error", "code": "unknown_event"}
+        if error.code == INVALID_PARAMS:
+            return {"id": sub.id, "status": "error", "code": "invalid_arguments"}
+        if error.code == FORBIDDEN:
+            return {"id": sub.id, "status": "error", "code": "forbidden"}
+        return _failure(event, sub, error)
+    except Exception as error:
+        # Each subscriber runs user code independently, including its failure path.
+        return _failure(event, sub, error)
+    if view is None:
+        return {"id": sub.id, "status": "skip"}
+    return {"id": sub.id, "status": "deliver", "data": view.data}
+
+
+def _evaluate_batch(events: EventsExtension, batch: _Batch) -> Response:
+    pairs = [
+        (item.event, sub) for item in batch.evaluations for sub in item.subscriptions
+    ]
+    if len(pairs) > _MAX_EVALUATIONS:
+        return Response(status_code=413)
+    if len({sub.id for _, sub in pairs}) != len(pairs):
+        return Response(status_code=400)
+
+    results: list[_Deliver | _Skip | _Error] = []
+    data_bytes = 0
+    for event, sub in pairs:
+        result = _evaluate(events, event, sub)
+        if result["status"] == "deliver":
+            # Stop before accumulating a large copy of the payload for every match.
+            try:
+                data_bytes += len(JSONResponse(result["data"]).body)
+            except (ValueError, TypeError, RecursionError) as error:
+                result = _failure(event, sub, error)
+            if data_bytes > _MAX_BYTES:
+                return Response(status_code=413)
+        results.append(result)
+
+    response = JSONResponse({"results": results})
+    if len(response.body) > _MAX_BYTES:
+        return Response(status_code=413)
+    return response
 
 
 def evaluator_routes(events: EventsExtension) -> list[Route]:
@@ -105,26 +161,7 @@ def evaluator_routes(events: EventsExtension) -> list[Route]:
         except (ValueError, RecursionError):
             return Response(status_code=400)
 
-        pairs = [
-            (item.event, sub)
-            for item in batch.evaluations
-            for sub in item.subscriptions
-        ]
-        if len(pairs) > _MAX_EVALUATIONS:
-            return Response(status_code=413)
-        if len({sub.id for _, sub in pairs}) != len(pairs):
-            return Response(status_code=400)
-
-        # A single large occurrence can be delivered once per subscriber.
-        results = bytearray(b'{"results":[')
-        for index, (event, sub) in enumerate(pairs):
-            if index:
-                results.extend(b",")
-            results.extend(_encode_result(events, event, sub))
-            if len(results) + 2 > _MAX_BYTES:
-                return Response(status_code=413)
-        results.extend(b"]}")
-        return Response(bytes(results), media_type="application/json")
+        return await call_sync_fn_in_threadpool(_evaluate_batch, events, batch)
 
     return [
         Route("/_events/evaluate", evaluate, methods=["POST"], include_in_schema=False)

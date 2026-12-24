@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from datetime import date
 from typing import Any
 
@@ -10,7 +12,8 @@ import httpx2
 import pytest
 from fastmcp_events.remote_log import RemoteEventLog
 from fastmcp_events.webhooks import signed_headers
-from pydantic import BaseModel, ValidationError
+from jsonschema import ValidationError
+from pydantic import BaseModel
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import AccessToken
@@ -73,7 +76,7 @@ def secret(monkeypatch: pytest.MonkeyPatch) -> str:
 async def post(
     client: httpx2.AsyncClient, secret: str, *evaluations: dict[str, Any]
 ) -> httpx2.Response:
-    body = json.dumps({"evaluations": evaluations}).encode()
+    body = json.dumps({"evaluations": evaluations}, ensure_ascii=False).encode()
     headers = signed_headers(secret, "request", "unused", body)
     return await client.post(PATH, content=body, headers=headers)
 
@@ -155,7 +158,7 @@ async def test_unsigned_or_modified_requests_are_rejected(
 
 
 async def test_batch_isolates_subscribers_and_errors(
-    server: FastMCP, secret: str
+    server: FastMCP, secret: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     event = occurrence().model_dump(by_alias=True)
     identity = {"client_id": "ci", "scopes": ["details"], "claims": {"name": "CI"}}
@@ -179,6 +182,8 @@ async def test_batch_isolates_subscribers_and_errors(
             {"event": {**event, "name": "unknown"}, "subscriptions": [{"id": "f"}]},
         )
     assert response.status_code == 200
+    assert "RuntimeError" in caplog.text
+    assert "private diagnostics" not in caplog.text
     assert response.json()["results"] == [
         {"id": "a", "status": "deliver", "data": {"topic": "ops", "fields": {}}},
         {"id": "b", "status": "skip"},
@@ -190,6 +195,40 @@ async def test_batch_isolates_subscribers_and_errors(
             "data": {"topic": "ops", "fields": {"details": "lag", "name": "CI"}},
         },
         {"id": "f", "status": "error", "code": "unknown_event"},
+    ]
+
+
+async def test_invalid_filter_output_only_fails_one_subscription(secret: str) -> None:
+    events = EventsExtension()
+
+    @events.event("reading")
+    class Reading(BaseModel):
+        value: float
+
+        def for_subscription(self, scale: float) -> Reading:
+            return Reading(value=self.value * scale)
+
+    server = FastMCP("readings")
+    server.add_extension(events)
+    event = occurrence()
+    event.name = "reading"
+    event.data = {"value": 2.0}
+    async with asgi_server(server) as app, app.http_client() as client:
+        response = await post(
+            client,
+            secret,
+            {
+                "event": event.model_dump(by_alias=True),
+                "subscriptions": [
+                    {"id": "overflow", "arguments": {"scale": 1e308}},
+                    {"id": "ok", "arguments": {"scale": 3}},
+                ],
+            },
+        )
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {"id": "overflow", "status": "error", "code": "evaluation_failed"},
+        {"id": "ok", "status": "deliver", "data": {"value": 6.0}},
     ]
 
 
@@ -239,3 +278,47 @@ async def test_response_size_is_bounded_when_one_event_matches_many_times(
     }
     async with asgi_server(server) as app, app.http_client() as client:
         assert (await post(client, secret, item)).status_code == 413
+
+
+async def test_response_limit_counts_utf8_bytes(server: FastMCP, secret: str) -> None:
+    event = occurrence()
+    summary = "日" * 180_000
+    event.data["fields"]["summary"] = summary
+    async with asgi_server(server) as app, app.http_client() as client:
+        response = await post(
+            client,
+            secret,
+            {
+                "event": event.model_dump(by_alias=True),
+                "subscriptions": [{"id": "a", "arguments": {"topic": "ops"}}],
+            },
+        )
+    assert response.status_code == 200
+    assert response.json()["results"][0]["data"]["fields"]["summary"] == summary
+
+
+async def test_filters_leave_the_server_loop_free(secret: str) -> None:
+    loop = asyncio.get_running_loop()
+    events = EventsExtension()
+
+    @events.event("alert.fired")
+    class WaitingFilter(BaseModel):
+        def for_subscription(self) -> WaitingFilter | None:
+            ready = threading.Event()
+            loop.call_soon_threadsafe(ready.set)
+            if ready.wait(timeout=1):
+                return self
+            return None
+
+    server = FastMCP("events")
+    server.add_extension(events)
+    async with asgi_server(server) as app, app.http_client() as client:
+        response = await post(
+            client,
+            secret,
+            {
+                "event": occurrence().model_dump(by_alias=True),
+                "subscriptions": [{"id": "a"}],
+            },
+        )
+    assert response.json()["results"][0]["status"] == "deliver"
