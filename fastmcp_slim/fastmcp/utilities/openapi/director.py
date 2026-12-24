@@ -5,6 +5,7 @@ import json as _json
 import re
 from collections.abc import Iterable
 from email.message import Message
+from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import quote, unquote
 
@@ -320,6 +321,90 @@ def _schema_is_array_of_objects(
     return False
 
 
+def _schema_is_file(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema (or any composition branch) describes a raw file.
+
+    OpenAPI 3.0 declares one with `format: binary`, and FastAPI's 3.1 schemas
+    with `contentMediaType: application/octet-stream`. A `contentEncoding`
+    means the value is encoded text, such as base64, rather than raw content.
+    """
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if (
+        _schema_type_includes(schema, "string")
+        and "contentEncoding" not in schema
+        and (
+            schema.get("format") == "binary"
+            or schema.get("contentMediaType") == "application/octet-stream"
+        )
+    ):
+        return True
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        members = schema.get(keyword)
+        if isinstance(members, list) and any(
+            _schema_is_file(member, definitions, active_refs) for member in members
+        ):
+            return True
+    return False
+
+
+def _schema_is_array_of_files(
+    schema: Any,
+    definitions: dict[str, Any],
+    active_refs: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a schema (or any composition branch) is an array of files."""
+    schema, active_refs = _resolve_schema_ref(schema, definitions, active_refs)
+    if _schema_type_includes(schema, "array"):
+        return _schema_is_file(schema.get("items"), definitions, active_refs)
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        members = schema.get(keyword)
+        if isinstance(members, list) and any(
+            _schema_is_array_of_files(member, definitions, active_refs)
+            for member in members
+        ):
+            return True
+    return False
+
+
+def _multipart_file_parts(
+    value: Any,
+    prop_schema: Any,
+    encoding: dict[str, Any],
+    definitions: dict[str, Any],
+) -> list[Any] | None:
+    """Return file parts for a multipart value whose schema is a file, if it is one.
+
+    Servers read a part without a filename as a text field. Given bare content,
+    httpx adds a filename and a default content type. An array of files is sent
+    as one same-named part per item.
+    """
+    file_types = (str, bytes, io.IOBase)
+    if isinstance(value, file_types) and _schema_is_file(prop_schema, definitions):
+        contents = [value]
+    elif (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, file_types) for item in value)
+        and _schema_is_array_of_files(prop_schema, definitions)
+    ):
+        contents = value
+    else:
+        return None
+    content_type = encoding.get("contentType")
+    # A range (`image/*`) or a list says what is accepted, not what this file is.
+    if not content_type or "*" in content_type or "," in content_type:
+        return contents
+    # Setting a content type means naming the file too, so match httpx's default.
+    return [
+        (Path(str(getattr(content, "name", "upload"))).name, content, content_type)
+        for content in contents
+    ]
+
+
 def _form_property_schemas(
     body_schema: dict[str, Any], definitions: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -606,7 +691,11 @@ class RequestDirector:
                 )
                 for k, v in body.items():
                     prop_schema = properties.get(k, additional_properties or {})
-                    if (
+                    if file_parts := _multipart_file_parts(
+                        v, prop_schema, encoding.get(k, {}), definitions
+                    ):
+                        files.extend((k, part) for part in file_parts)
+                    elif (
                         isinstance(v, list)
                         and v
                         and all(isinstance(item, str) for item in v)

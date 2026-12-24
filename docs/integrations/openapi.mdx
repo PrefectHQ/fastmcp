@@ -555,9 +555,11 @@ Cookie: prefs=theme,dark
 
 ### Multipart Request Bodies
 
-For `multipart/form-data`, non-empty string arrays use one form field per element. Calling a tool with `{"tags": ["a", "b"]}` sends two `tags` fields, so a backend reading repeated fields receives `["a", "b"]`.
+File properties are sent as file parts with a filename, so a backend such as a FastAPI `UploadFile` endpoint receives an uploaded file. A property is a file when its schema is a string with `format: binary` or `contentMediaType: application/octet-stream`, and no `contentEncoding`. The tool takes the file's content as a string, and a non-empty array of files is sent as one file part per item. Each part uses the `contentType` from the property's `encoding` when that names a single type, and `application/octet-stream` otherwise.
 
-This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields and binary file parts keep their serialization.
+For other `multipart/form-data` properties, non-empty string arrays use one form field per element. Calling a tool with `{"tags": ["a", "b"]}` sends two `tags` fields, so a backend reading repeated fields receives `["a", "b"]`.
+
+This applies when the property's `encoding` is omitted or explicitly uses the defaults: `style: form`, `explode: true`, `contentType: text/plain`, `allowReserved: false`, and no custom headers. Existing scalar fields keep their serialization.
 
 Object properties are sent as a JSON part with `Content-Type: application/json`, or the JSON `contentType` the property's `encoding` declares. Non-empty arrays of objects use one same-named JSON part per object. The property's schema decides this, so an empty array for an array-of-objects property is sent as the single JSON part `[]`. An `encoding` with a non-JSON `contentType` keeps the field as a Python string.
 
