@@ -27,7 +27,7 @@ from mcp.shared.inbound import (
 from mcp.shared.subscriptions import SUBSCRIPTION_ID_META_KEY
 from mcp_types import HEADER_MISMATCH, INTERNAL_ERROR, INVALID_REQUEST
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from fastmcp import _install_hints
@@ -89,7 +89,7 @@ class _EventsSettings(BaseSettings):
     )
 
     remote_url: str | None = None
-    evaluator_secret: SecretStr | None = None
+    evaluator_enabled: bool = False
 
 
 @dataclass
@@ -417,12 +417,11 @@ class EventsExtension(ServerExtension):
         return None if view is None else event.model_copy(update={"data": view.data})
 
     def _http_routes(self) -> Sequence[BaseRoute]:
-        secret = _EventsSettings().evaluator_secret
-        if secret is None:
+        if not _EventsSettings().evaluator_enabled:
             return ()
         from fastmcp_events.evaluator import evaluator_route
 
-        return (evaluator_route(self, secret.get_secret_value()),)
+        return (evaluator_route(self),)
 
     async def deliver_webhooks(self) -> None:
         """Send every webhook subscription the events it is owed, once.

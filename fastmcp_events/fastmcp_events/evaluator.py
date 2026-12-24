@@ -1,4 +1,4 @@
-"""Signed HTTP batches for callers that already have events and subscriptions."""
+"""HTTP batches for trusted delivery workers that already authorized subscribers."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from mcp.shared.exceptions import MCPError
 from mcp_types import INTERNAL_ERROR, ErrorData
-from pydantic import BaseModel, Field, JsonValue, field_validator
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -15,11 +15,6 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.utilities.async_utils import call_sync_fn_in_threadpool
 from fastmcp.utilities.logging import get_logger
 from fastmcp_events.models import EventOccurrence
-from fastmcp_events.webhooks import (
-    WebhookVerificationError,
-    secret_bytes,
-    verify_webhook,
-)
 
 if TYPE_CHECKING:
     from fastmcp_events.extension import EventsExtension
@@ -38,13 +33,6 @@ class _Subscription(BaseModel):
     id: str
     arguments: dict[str, Any] = Field(default_factory=dict)
     identity: _Identity | None = None
-
-    @field_validator("id")
-    @classmethod
-    def encodable_id(cls, value: str) -> str:
-        # Even a failed evaluation has to echo this ID.
-        value.encode("utf-8")
-        return value
 
 
 class _Evaluation(BaseModel):
@@ -109,8 +97,8 @@ def _evaluate(
         return _Error(id=sub.id, error=failure)
 
 
-def evaluator_route(events: EventsExtension, secret: str) -> Route:
-    secret_bytes(secret)
+def evaluator_route(events: EventsExtension) -> Route:
+    """The host must restrict this route to workers trusted to supply identities."""
 
     def evaluate_batch(batch: _Batch) -> str:
         results = [
@@ -128,11 +116,8 @@ def evaluator_route(events: EventsExtension, secret: str) -> Route:
             body.extend(chunk)
 
         try:
-            payload = verify_webhook(secret, request.headers, bytes(body))
-            batch = _Batch.model_validate(payload)
-        except WebhookVerificationError:
-            return Response(status_code=401)
-        except ValueError:
+            batch = _Batch.model_validate_json(body)
+        except ValidationError:
             return Response(status_code=400)
         if (
             sum(len(item.subscriptions) for item in batch.evaluations)
