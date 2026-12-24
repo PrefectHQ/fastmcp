@@ -136,7 +136,7 @@ class TestConsentPageRendering:
             csrf_token="csrf",
         )
 
-        assert "This FastMCP server requires your consent" in html
+        assert "FastMCP requires your consent" in html
         assert "Learn more about\n                    FastMCP security" in html
 
     def test_consent_tooltip_uses_server_name_when_provided(self):
@@ -153,7 +153,7 @@ class TestConsentPageRendering:
             server_icon_url="https://acme.example.com/logo.png",
         )
 
-        assert "This Acme Cloud server requires your consent" in html
+        assert "Acme Cloud requires your consent" in html
         # No residual FastMCP branding anywhere on a fully-branded page
         assert "FastMCP" not in html
         assert "gofastmcp.com" not in html
@@ -171,7 +171,7 @@ class TestConsentPageRendering:
         )
 
         assert "<script>alert('xss')</script>" not in html
-        assert "This &lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt; server" in html
+        assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt; requires" in html
 
 
 class TestConsentPageBrandingThroughServer:
@@ -234,6 +234,6 @@ class TestConsentPageBrandingThroughServer:
 
         assert response.status_code == 200
         html = response.text
-        assert f"This {server.name} server requires your consent" in html
+        assert f"{server.name} requires your consent" in html
         assert "modelcontextprotocol.io/specification" in html
         assert ("gofastmcp.com/servers/auth/oauth-proxy" in html) is expect_fastmcp_link

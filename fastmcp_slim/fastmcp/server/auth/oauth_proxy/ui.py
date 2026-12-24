@@ -147,7 +147,7 @@ def create_consent_html(
             <span class="help-link">
                 Why am I seeing this?
                 <span class="tooltip">
-                    This {server_name_escaped} server requires your consent to allow a new client
+                    {server_name_escaped} requires your consent to allow a new client
                     to connect. This protects you from <a
                     href="https://modelcontextprotocol.io/specification/2025-06-18/basic/security_best_practices#confused-deputy-problem"
                     target="_blank" class="tooltip-link">confused deputy
