@@ -412,7 +412,7 @@ class EventsExtension(ServerExtension):
             view = registration.deliver(
                 Event(data=event.data),
                 registration.arguments(arguments or {}),
-                from_reader=False,
+                from_json=True,
             )
         return None if view is None else event.model_copy(update={"data": view.data})
 

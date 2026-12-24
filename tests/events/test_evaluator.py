@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import httpx2
@@ -13,7 +13,7 @@ import pytest
 from fastmcp_events.log import InMemoryEventLog
 from fastmcp_events.remote_log import RemoteEventLog
 from mcp.shared.exceptions import MCPError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from fastmcp import Client, FastMCP
 from fastmcp.server.auth import AccessToken
@@ -22,7 +22,9 @@ from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.utilities.tests import asgi_server
 from fastmcp_events import (
     Event,
+    EventBatch,
     EventOccurrence,
+    EventPoll,
     EventsClientExtension,
     EventsExtension,
     poll_events_mcp,
@@ -117,22 +119,32 @@ def test_evaluate_uses_no_log_or_request_and_preserves_the_event() -> None:
     assert get_access_token() is None
 
 
-def test_evaluate_rebuilds_strict_dates_and_serialization_aliases() -> None:
+@pytest.mark.parametrize("with_reader", [False, True])
+def test_evaluate_rebuilds_strict_dates_and_preserves_strings(
+    with_reader: bool,
+) -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
     class Scheduled(BaseModel, strict=True):
         day: date = Field(alias="scheduledFor")
+        reference: datetime | str
 
         def for_subscription(self) -> Scheduled | None:
             return self if self.day.weekday() < 5 else None
 
+    if with_reader:
+
+        @events.reader(Scheduled)
+        async def schedule(poll: EventPoll) -> EventBatch:
+            raise AssertionError("Evaluation must not call the reader")
+
     event = occurrence()
-    event.data = {"scheduledFor": "2026-12-23"}
+    event.data = {"scheduledFor": "2026-12-23", "reference": "1234567890"}
     assert events.evaluate(event) == event
 
 
-def test_evaluate_passes_unfiltered_events_through_unchanged() -> None:
+def test_evaluate_passes_unfiltered_logged_events_through_unchanged() -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
@@ -142,6 +154,50 @@ def test_evaluate_passes_unfiltered_events_through_unchanged() -> None:
     event = occurrence()
     event.data = {"total": "not a number"}
     assert events.evaluate(event) == event
+
+
+async def test_evaluate_matches_poll_for_a_reader_without_a_filter() -> None:
+    events = EventsExtension()
+    reads: list[str | None] = []
+
+    @events.event("build")
+    class Build(BaseModel, strict=True):
+        day: date = Field(alias="builtOn")
+        branch: str = "main"
+
+    @events.reader(Build)
+    async def builds(poll: EventPoll) -> EventBatch:
+        reads.append(poll.cursor)
+        row = {"builtOn": date(2026, 12, 23), "internal": "private"}
+        return EventBatch(events=[Event(data=row)], cursor="1")
+
+    async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
+        result = await poll_events_mcp(client, "build", cursor="0")
+
+    [polled] = result.events
+    assert polled.data == {"builtOn": "2026-12-23", "branch": "main"}
+    event = polled.model_copy(
+        update={"data": {"builtOn": "2026-12-23", "internal": "private"}}
+    )
+    assert events.evaluate(event) == polled
+    assert reads == ["0"]
+
+
+def test_evaluate_rejects_invalid_reader_data_without_a_filter() -> None:
+    events = EventsExtension()
+
+    @events.event("alert.fired")
+    class Count(BaseModel, strict=True):
+        total: int
+
+    @events.reader(Count)
+    async def counts(poll: EventPoll) -> EventBatch:
+        raise AssertionError("Evaluation must not call the reader")
+
+    event = occurrence()
+    event.data = {"total": "1"}
+    with pytest.raises(ValidationError, match="total"):
+        events.evaluate(event)
 
 
 async def test_evaluate_applies_the_same_defaults_as_poll() -> None:

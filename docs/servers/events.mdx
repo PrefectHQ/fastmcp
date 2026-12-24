@@ -62,7 +62,7 @@ class AlertFired(BaseModel):
 
 A client that subscribes with `{"project": "api"}` receives only that project's alerts. One that also passes `"include_message": false` receives them without the message, while other subscriptions still get the message.
 
-FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
+FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O. It must be a plain, synchronous method. A model without `for_subscription` takes no subscription arguments, and every subscriber receives every event.
 
 ## Where events come from
 
@@ -314,7 +314,9 @@ Push streams check the remote log at the poll interval. The HTTP API has no sour
 
 If a worker already has an occurrence and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the arguments, runs `for_subscription` on a fresh copy, and returns the occurrence that subscriber should receive, or `None` to skip it. An invalid argument or a failed hook raises an exception. Evaluation never reads the log, advances a cursor, or runs a reader.
 
-Like polling, evaluation rebuilds the model from the stored JSON when a filter runs. Keep fields the filter needs in that JSON. If you exclude a field, the filter may see its default value instead. Events without a filter pass through unchanged.
+Like polling, evaluation validates and serializes the payload through the event model whenever the event type has a reader, even without a filter. This applies the model's defaults and its rules for extra fields. Logged events without a filter pass through unchanged.
+
+When a filter runs, evaluation rebuilds the model from the supplied JSON. Keep fields the filter needs in that JSON. If you exclude a field, the filter may see its default value instead.
 
 ```python
 from typing import Self

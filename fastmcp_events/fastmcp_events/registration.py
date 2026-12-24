@@ -169,32 +169,36 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
+    def _validate_payload(self, data: dict[str, Any], *, from_json: bool) -> BaseModel:
+        try:
+            return self.model.model_validate(copy.deepcopy(data))
+        except ValidationError:
+            if not from_json:
+                raise
+            # Rebuild dates and enums in Python mode so a string in a union
+            # like datetime | str stays a string. Only trust this conversion
+            # if it preserves the JSON, including numeric types.
+            instance = self.model.model_validate(copy.deepcopy(data), strict=False)
+            restored = self._serialize_payload(instance)
+            if json.dumps(restored, sort_keys=True) == json.dumps(data, sort_keys=True):
+                return instance
+            if self.reader is not None:
+                # Reader input can omit defaults or include extra fields.
+                # JSON validation still accepts dates on strict models.
+                return self.model.model_validate_json(json.dumps(data))
+            raise
+
     def deliver(
-        self, event: Event, arguments: dict[str, Any], *, from_reader: bool
+        self, event: Event, arguments: dict[str, Any], *, from_json: bool
     ) -> Event | None:
         """What a subscription with these validated arguments receives of `event`.
 
         An emitted event was dumped from the model, so it is only rebuilt when
         there is a hook to run; a reader's event is always checked against it.
         """
-        if self._hook is None and not from_reader:
+        if self._hook is None and self.reader is None:
             return event
-        try:
-            instance = self.model.model_validate(copy.deepcopy(event.data))
-        except ValidationError:
-            if from_reader:
-                raise
-            # Rebuild dates and enums in Python mode so a string in a union
-            # like datetime | str stays a string. Only accept a lossless
-            # round trip to the emitted JSON, including numeric types.
-            instance = self.model.model_validate(
-                copy.deepcopy(event.data), strict=False
-            )
-            restored = self._serialize_payload(instance)
-            if json.dumps(restored, sort_keys=True) != json.dumps(
-                event.data, sort_keys=True
-            ):
-                raise
+        instance = self._validate_payload(event.data, from_json=from_json)
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
@@ -232,7 +236,7 @@ class EventRegistration:
                 if floor is not None and event.timestamp and event.timestamp < floor:
                     truncated = True
                     continue
-                delivered = self.deliver(event, arguments, from_reader=False)
+                delivered = self.deliver(event, arguments, from_json=True)
                 if delivered is not None:
                     events.append(delivered)
             if not read.more:
@@ -261,7 +265,7 @@ class EventRegistration:
         if inspect.isawaitable(batch):
             batch = await batch
         delivered = [
-            self.deliver(event, arguments, from_reader=True) for event in batch.events
+            self.deliver(event, arguments, from_json=False) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
 
