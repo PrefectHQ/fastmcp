@@ -320,15 +320,51 @@ def to_stage(body: dict) -> tuple[str, dict] | None:
     return "st" + event_id.replace("-", ""), record
 
 
+class RateLimited(subprocess.CalledProcessError):
+    """GitHub refused a request because too many were made."""
+
+
 def gh(path: str, *, paginate: bool = False, timeout: int = 60):
     command = ["gh", "api", path]
     if paginate:
         command += ["--paginate", "--slurp"]
-    out = subprocess.run(
-        command, capture_output=True, text=True, check=True, timeout=timeout
-    ).stdout
-    value = json.loads(out)
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if done.returncode:
+        print(done.stderr.strip(), file=sys.stderr)
+        limited = "rate limit" in done.stderr.lower()
+        failed = RateLimited if limited else subprocess.CalledProcessError
+        raise failed(done.returncode, command)
+    value = json.loads(done.stdout)
     return [x for page in value for x in page] if paginate else value
+
+
+NONE = {"opened": 0, "closed": 0, "merged": 0}
+
+
+def counts(period: str) -> dict | None:
+    """Items opened, closed and merged in a period, or None when search is refused.
+
+    Search allows 30 requests a minute and a burst of new PRs starts more runs than
+    that. The open list doesn't need it, so the snapshot goes out with the last counts
+    and a later run corrects them.
+    """
+
+    def count(q: str, kinds: tuple[str, ...] = ("issue", "pr")) -> int:
+        # the search API wants each kind asked for separately
+        return sum(
+            gh(f"search/issues?per_page=1&q=repo:{REPO}+is:{k}+{q}")["total_count"]
+            for k in kinds
+        )
+
+    try:
+        return {
+            "opened": count(f"created:{period}"),
+            "closed": count(f"is:closed+closed:{period}"),
+            "merged": count(f"is:merged+merged:{period}", ("pr",)),
+        }
+    except RateLimited:
+        print("GitHub search is rate limited; keeping the last counts")
+        return None
 
 
 # a PR's auto-close references to issues in this repo, the same forms the
@@ -379,24 +415,12 @@ def snapshot(now: datetime) -> dict:
         open_items.append(row)
     # to the second: a bare date would count from midnight, up to eight days
     since = (now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    def count(q: str, kinds: tuple[str, ...] = ("issue", "pr")) -> int:
-        # the search API wants each kind asked for separately
-        return sum(
-            gh(f"search/issues?per_page=1&q=repo:{REPO}+is:{k}+{q}")["total_count"]
-            for k in kinds
-        )
-
-    week = {
-        "opened": count(f"created:>={since}"),
-        "closed": count(f"is:closed+closed:>={since}"),
-        "merged": count(f"is:merged+merged:>={since}", ("pr",)),
-    }
+    week = counts(f">={since}")
     return {
         "$type": f"{NSID}.snapshot",
         "repo": REPO,
         "open": open_items,
-        "week": week,
+        **({"week": week} if week else {}),
         "updatedAt": now.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
     }
 
@@ -459,22 +483,6 @@ def flow(before: list[dict], after: list[dict]) -> dict:
     return out
 
 
-def day_totals(day: str) -> dict:
-    """Items opened, closed and merged on one UTC day."""
-
-    def count(q: str, kinds: tuple[str, ...] = ("issue", "pr")) -> int:
-        return sum(
-            gh(f"search/issues?per_page=1&q=repo:{REPO}+is:{k}+{q}")["total_count"]
-            for k in kinds
-        )
-
-    return {
-        "opened": count(f"created:{day}"),
-        "closed": count(f"is:closed+closed:{day}"),
-        "merged": count(f"is:merged+merged:{day}", ("pr",)),
-    }
-
-
 def xrpc(pds: str, method: str, body: dict, token: str | None = None) -> dict:
     request = urllib.request.Request(
         f"{pds.rstrip('/')}/xrpc/{method}",
@@ -525,6 +533,8 @@ def put_snapshot(
         previous = current["value"] if current else None
         if previous and previous.get("updatedAt", "") >= snap["updatedAt"]:
             return False, None
+        if "week" not in snap:
+            snap = {**snap, "week": (previous or {}).get("week", NONE)}
         body = {
             "repo": did,
             "collection": f"{NSID}.snapshot",
@@ -572,6 +582,7 @@ def put_day(pds: str, did: str, token: str, record: dict, moved: dict | None) ->
             # an older run that finishes last keeps the newer counts and only
             # adds its movements
             "record": {
+                **{k: stored.get(k, 0) for k in NONE},
                 **(
                     stored
                     if stored.get("updatedAt", "") > record.get("updatedAt", "")
@@ -601,7 +612,7 @@ def day_record(snap: dict, now: datetime) -> dict:
         "repo": REPO,
         "day": day,
         **day_counts(snap["open"], now),
-        **day_totals(day),
+        **(counts(day) or {}),
         "updatedAt": snap["updatedAt"],
     }
 
