@@ -552,7 +552,7 @@ def coerce_value(
     if (branches is not None and "type" not in unwrapped) or (
         branches is None and isinstance(unwrapped.get("type"), list)
     ):
-        if not _schema_may_be_string(unwrapped) and raw[:1] in ("[", "{"):
+        if not _schema_may_be_string(unwrapped) and raw.lstrip()[:1] in ("[", "{"):
             try:
                 return json.loads(raw)
             except json.JSONDecodeError:
