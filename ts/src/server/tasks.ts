@@ -13,11 +13,14 @@ export interface TaskOptions {
   /** How often clients should ask for the task's status, in milliseconds. Defaults to 5000. */
   pollIntervalMs?: number
   /**
-   * How long the server keeps the task after it starts, in milliseconds. A task that is
-   * still running then is stopped. Defaults to 24 hours; `null` keeps it until the server closes.
+   * How long the server keeps the task and its result after it starts, in milliseconds. A task
+   * that is still running then is stopped. Defaults to one hour; `null` keeps it until the server closes.
    */
   ttlMs?: number | null
 }
+
+/** The SDK keeps a task for 24 hours by default, which is a long time to hold every result in memory. */
+const DEFAULT_TTL_MS = 60 * 60 * 1000
 
 /** The pause before calling a tool again when it returned only `requestState`, as the SDK does. */
 const STATE_ONLY_PAUSE_MS = 250
@@ -30,7 +33,7 @@ export class TaskRunner {
 
   /** Start `call` in the background and return the task that the client polls. */
   async start(sdkCtx: ServerContext, options: TaskOptions, call: (sdkCtx: ServerContext) => Promise<Result>): Promise<Result> {
-    const task = await this.extension.create(sdkCtx, options)
+    const task = await this.extension.create(sdkCtx, { ttlMs: DEFAULT_TTL_MS, ...options })
     void this._run(this._store.handle(task.taskId), sdkCtx, call)
     return task
   }
