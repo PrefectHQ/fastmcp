@@ -314,7 +314,7 @@ Push streams check the remote log at the poll interval. The HTTP API has no sour
 
 If a worker already has an occurrence and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the arguments, runs `for_subscription` on a fresh copy, and returns the occurrence that subscriber should receive, or `None` to skip it. An invalid argument or a failed hook raises an exception. Evaluation never reads the log, advances a cursor, or runs a reader.
 
-For a filtered event, send the complete serialized payload. If rebuilding the model would fill in missing fields from defaults or change the payload, evaluation raises an exception before calling the filter. For example, a filter can't rely on a `private` field excluded from the JSON. Keep fields the filter needs in the stored event and redact them in `for_subscription`. Events without a filter pass through unchanged.
+Like polling, evaluation rebuilds the model from the stored JSON when a filter runs. Keep fields the filter needs in that JSON. If you exclude a field, the filter may see its default value instead. Events without a filter pass through unchanged.
 
 ```python
 from typing import Self

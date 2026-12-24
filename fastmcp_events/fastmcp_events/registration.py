@@ -118,19 +118,6 @@ class EventRegistration:
             )
         return data
 
-    def _rebuild(self, data: dict[str, Any]) -> BaseModel:
-        """The model an emitted event's JSON was dumped from."""
-        try:
-            return self.model.model_validate(copy.deepcopy(data))
-        except ValidationError:
-            # Rebuild dates and enums in Python mode so a string in a union
-            # like datetime | str stays a string. Only accept a lossless
-            # round trip to the emitted JSON, including numeric types.
-            instance = self.model.model_validate(copy.deepcopy(data), strict=False)
-            if not _same_json(self._serialize_payload(instance), data):
-                raise
-            return instance
-
     async def emit(
         self,
         payload: BaseModel,
@@ -182,21 +169,6 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
-    def evaluate(
-        self, data: dict[str, Any], arguments: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        """Evaluate a serialized occurrence supplied by a delivery worker."""
-        args = self.arguments(arguments)
-        if self._hook is None:
-            return data
-        instance = self._rebuild(data)
-        if _has_unset_fields(instance) or self._serialize_payload(instance) != data:
-            raise ValueError(
-                f"Cannot evaluate {self.name!r}: for_subscription requires "
-                "a model that can be restored from the event's JSON unchanged"
-            )
-        return self._apply_hook(instance, args)
-
     def deliver(
         self, event: Event, arguments: dict[str, Any], *, from_reader: bool
     ) -> Event | None:
@@ -207,16 +179,22 @@ class EventRegistration:
         """
         if self._hook is None and not from_reader:
             return event
-        if from_reader:
+        try:
             instance = self.model.model_validate(copy.deepcopy(event.data))
-        else:
-            instance = self._rebuild(event.data)
-        data = self._apply_hook(instance, arguments)
-        return None if data is None else replace(event, data=data)
-
-    def _apply_hook(
-        self, instance: BaseModel, arguments: dict[str, Any]
-    ) -> dict[str, Any] | None:
+        except ValidationError:
+            if from_reader:
+                raise
+            # Rebuild dates and enums in Python mode so a string in a union
+            # like datetime | str stays a string. Only accept a lossless
+            # round trip to the emitted JSON, including numeric types.
+            instance = self.model.model_validate(
+                copy.deepcopy(event.data), strict=False
+            )
+            restored = self._serialize_payload(instance)
+            if json.dumps(restored, sort_keys=True) != json.dumps(
+                event.data, sort_keys=True
+            ):
+                raise
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
@@ -225,7 +203,7 @@ class EventRegistration:
                 f"{self.model.__name__}.for_subscription must return a "
                 f"{self.model.__name__} or None, not {type(result).__name__}"
             )
-        return self._serialize_payload(result)
+        return replace(event, data=self._serialize_payload(result))
 
     async def poll(self, poll: EventPoll) -> EventBatch:
         # Checked on the first poll too, which reads nothing.
@@ -286,24 +264,6 @@ class EventRegistration:
             self.deliver(event, arguments, from_reader=True) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
-
-
-def _has_unset_fields(value: Any) -> bool:
-    # An excluded field can silently regain its default even when the JSON matches.
-    if isinstance(value, BaseModel):
-        if type(value).model_fields.keys() - value.model_fields_set:
-            return True
-        return any(_has_unset_fields(item) for _, item in value)
-    if isinstance(value, dict):
-        return any(_has_unset_fields(item) for item in value.values())
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return any(_has_unset_fields(item) for item in value)
-    return False
-
-
-def _same_json(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    # Compared as text, since 1, 1.0 and True are equal in Python.
-    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
 def _without_self(

@@ -299,7 +299,7 @@ async def test_filter_errors_reach_the_worker_unchanged(secret: str) -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
-    class Retired(BaseModel, extra="allow"):
+    class Retired(BaseModel):
         def for_subscription(self) -> Retired | None:
             raise MCPError(code=-32026, message="No longer supported")
 
@@ -360,7 +360,7 @@ async def test_filters_leave_the_server_loop_free(secret: str) -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
-    class WaitingFilter(BaseModel, extra="allow"):
+    class WaitingFilter(BaseModel):
         def for_subscription(self) -> WaitingFilter | None:
             ready = threading.Event()
             loop.call_soon_threadsafe(ready.set)

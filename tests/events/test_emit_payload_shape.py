@@ -14,7 +14,7 @@ from pydantic import (
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
-    EventOccurrence,
+    Event,
     EventPoll,
     EventsClientExtension,
     EventsExtension,
@@ -70,33 +70,6 @@ class Label(BaseModel):
 class FilteredPrice(Price):
     def for_subscription(self) -> "FilteredPrice":
         return self
-
-
-class FilteredLabel(Label):
-    def for_subscription(self) -> "FilteredLabel":
-        return self
-
-
-class FilteredAlias(BaseModel):
-    count: int = Field(default=0, serialization_alias="total")
-
-    def for_subscription(self) -> "FilteredAlias":
-        return self
-
-
-class Note(BaseModel):
-    body: str
-    private: bool = Field(default=False, exclude=True)
-
-    def for_subscription(self) -> "Note | None":
-        return None if self.private else self
-
-
-class Notes(BaseModel):
-    notes: list[Note]
-
-    def for_subscription(self) -> "Notes | None":
-        return None if any(note.private for note in self.notes) else self
 
 
 class Reversible(BaseModel):
@@ -175,27 +148,31 @@ async def test_emit_preserves_object_roots_and_serializers(
     assert events.evaluate(event) == event
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        FilteredPrice(amount=5),
-        FilteredLabel(amount=5),
-        FilteredAlias(count=1),
-        Note(body="hidden", private=True),
-        Notes(notes=[Note(body="hidden", private=True)]),
-    ],
-)
-def test_evaluate_rejects_lossy_reconstruction(payload: BaseModel):
-    events = EventsExtension()
-    events.event("payload.ready")(type(payload))
-    occurrence = EventOccurrence(
-        name="payload.ready",
-        eventId="already-stored",
-        timestamp="2026-12-23T12:00:00Z",
-        data=payload.model_dump(mode="json", by_alias=True),
-    )
-    with pytest.raises(ValueError):
-        events.evaluate(occurrence)
+async def test_evaluate_applies_the_same_defaults_as_poll():
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
+
+    @events.event("build")
+    class Build(BaseModel):
+        branch: str = "main"
+
+        def for_subscription(self, branch: str) -> "Build | None":
+            return self if self.branch == branch else None
+
+    server = FastMCP("Builds")
+    server.add_extension(events)
+    async with Client(server, extensions=[EventsClientExtension()]) as client:
+        start = await poll_events_mcp(client, "build", {"branch": "main"})
+        await log.append("build", Event(data={}))
+        result = await poll_events_mcp(
+            client, "build", {"branch": "main"}, cursor=start.cursor
+        )
+
+    [polled] = result.events
+    stored = polled.model_copy(update={"data": {}})
+    assert polled.data == {"branch": "main"}
+    assert events.evaluate(stored, {"branch": "main"}) == polled
+    assert events.evaluate(stored, {"branch": "dev"}) is None
 
 
 async def test_evaluator_does_not_change_what_emit_stores():
