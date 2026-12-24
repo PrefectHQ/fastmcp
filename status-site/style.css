@@ -283,6 +283,11 @@ nav button:hover,
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+.chart .goal {
+  stroke-width: 1.5;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
 .chart .cursor {
   stroke: var(--muted);
   stroke-width: 1;
@@ -312,6 +317,9 @@ nav button:hover,
   border-radius: 0;
   border-top: 2px dashed var(--muted);
   vertical-align: 3px;
+}
+.key.line.goal {
+  border-top-style: dotted;
 }
 .readout {
   min-height: 22px;
