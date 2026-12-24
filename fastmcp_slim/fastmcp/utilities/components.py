@@ -93,6 +93,8 @@ def _convert_set_default_none(maybe_set: set[T] | Sequence[T] | None) -> set[T]:
         return set()
     if isinstance(maybe_set, set):
         return maybe_set
+    if isinstance(maybe_set, (str, bytes)):
+        return {maybe_set}  # type: ignore[return-value]
     return set(maybe_set)
 
 

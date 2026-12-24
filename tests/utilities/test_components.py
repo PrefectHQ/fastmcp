@@ -43,6 +43,10 @@ class TestConvertSetDefaultNone:
         result = _convert_set_default_none(test_tuple)
         assert result == {"tag1", "tag2"}
 
+    def test_single_string_is_not_split_into_characters(self):
+        """Passing a bare string should wrap it as a single item rather than splitting chars."""
+        assert _convert_set_default_none("admin") == {"admin"}
+
 
 class TestFastMCPComponent:
     """Tests for the FastMCPComponent class."""
