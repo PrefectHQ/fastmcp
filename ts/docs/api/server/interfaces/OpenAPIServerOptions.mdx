@@ -6,6 +6,21 @@ Defined in: [server/openapi/index.ts:40](https://github.com/PrefectHQ/fastmcp/bl
 
 ## Properties
 
+### allowPathSlashes?
+
+```ts
+allowPathSlashes?: boolean;
+```
+
+Defined in: [server/openapi/index.ts:71](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L71)
+
+Whether path parameter values may contain slashes. False (default) rejects
+them: many servers decode `%2F` before routing, so a value like `1/admin`
+could reach an endpoint the spec doesn't declare. Set true for APIs that
+need slashes in path values, such as GitLab project paths.
+
+***
+
 ### client?
 
 ```ts
@@ -84,7 +99,7 @@ Route maps checked in order before the default (everything → tool).
 serverOptions?: Omit<FastMCPOptions, "name" | "version">;
 ```
 
-Defined in: [server/openapi/index.ts:66](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L66)
+Defined in: [server/openapi/index.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L73)
 
 Remaining FastMCP options (auth, middleware, page sizes, ...).
 

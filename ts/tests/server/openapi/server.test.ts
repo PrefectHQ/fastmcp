@@ -312,6 +312,25 @@ describe('createOpenAPIServer options', () => {
     }
   })
 
+  it('advertises a tool title set in componentFn', async () => {
+    const server = createOpenAPIServer({
+      spec: spec(),
+      componentFn: (_route, component) => {
+        if (component.kind === 'tool' && component.name === 'deletePet') {
+          component.title = 'Delete pet'
+        }
+      },
+    })
+    const { client, close } = await createTestClient(server)
+    try {
+      const { tools } = await client.listTools()
+      expect(tools.find((t) => t.name === 'deletePet')?.title).toBe('Delete pet')
+      expect(tools.find((t) => t.name === 'listPets')?.title).toBeUndefined()
+    } finally {
+      await close()
+    }
+  })
+
   it('advertises tool annotations set in componentFn', async () => {
     const server = createOpenAPIServer({
       spec: spec(),

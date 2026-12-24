@@ -116,28 +116,16 @@ class ToolTransform(Transform):
         # source is resolved the same way as an unversioned request.
         if config is not None and "version" in config.model_fields_set:
             if version is not None and not version.matches(config.version):
-                return None
-            if tool is None and version is not None:
+                tool = None
+            elif tool is None and version is not None:
                 tool = await call_next(original_name, version=None)
 
-        if tool is None:
-            return None
+        if tool is not None and config is not None:
+            tool = self._apply(config, tool)
 
-        # Apply transform if applicable
-        if config is not None:
-            transformed = self._apply(config, tool)
-            if transformed is None:
-                # The transformed tool is hidden, so its new name is free: a
-                # tool of that name listed in its place must answer calls too.
-                if original_name != name and name not in self._transforms:
-                    fallback = await call_next(name, version=version)
-                    if fallback is not None and fallback.name == name:
-                        return fallback
-                return None
-            # Only return if requested name matches transformed name
-            if transformed.name == name:
-                return transformed
-            return None
+        # If the rename produced no tool, list_tools still shows an existing
+        # tool of that name unless this transform also renames it away.
+        if tool is None and original_name != name and name not in self._transforms:
+            tool = await call_next(name, version=version)
 
-        # No transform, return as-is only if name matches
-        return tool if tool.name == name else None
+        return tool if tool is not None and tool.name == name else None

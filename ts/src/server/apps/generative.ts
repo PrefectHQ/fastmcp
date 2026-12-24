@@ -1,8 +1,7 @@
-import { runInNewContext } from 'node:vm'
 import { FastMCP } from '../FastMCP'
 import { ToolResult } from '../tool'
 import { COMPONENT_CATALOG } from './components'
-import * as Components from './components'
+import { evaluateComponentExpression } from './sandbox'
 
 export class GenerativeUI {
   readonly server: FastMCP
@@ -34,16 +33,10 @@ export class GenerativeUI {
           required: ['code'],
         },
       },
-      (args: Record<string, unknown>) => {
+      async (args: Record<string, unknown>) => {
         const { code } = args as { code: string }
-        // Sandbox: only the component builder functions are in scope — no Node globals
-        const sandbox: Record<string, unknown> = { ...Components }
-        delete sandbox['COMPONENT_CATALOG']
-
         try {
-          // NOTE: vm.runInNewContext is NOT a true security sandbox — prototype chain
-          // escapes are possible. Do not execute untrusted code in production.
-          return runInNewContext(code, sandbox, { timeout: 2000 })
+          return await evaluateComponentExpression(code)
         } catch (err) {
           throw new Error(`[generate_ui] ${err instanceof Error ? err.message : String(err)}`)
         }

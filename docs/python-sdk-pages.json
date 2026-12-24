@@ -51,6 +51,7 @@
           "python-sdk/fastmcp-cli-install-__init__",
           "python-sdk/fastmcp-cli-install-claude_code",
           "python-sdk/fastmcp-cli-install-claude_desktop",
+          "python-sdk/fastmcp-cli-install-codex_cli",
           "python-sdk/fastmcp-cli-install-cursor",
           "python-sdk/fastmcp-cli-install-gemini_cli",
           "python-sdk/fastmcp-cli-install-goose",
@@ -70,6 +71,7 @@
         "pages": [
           "python-sdk/fastmcp-client-auth-bearer",
           "python-sdk/fastmcp-client-auth-client_credentials",
+          "python-sdk/fastmcp-client-auth-jwt_bearer",
           "python-sdk/fastmcp-client-auth-oauth"
         ]
       },
@@ -126,6 +128,13 @@
   {
     "group": "fastmcp.experimental",
     "pages": [
+      {
+        "group": "auth",
+        "pages": [
+          "python-sdk/fastmcp-experimental-auth-__init__",
+          "python-sdk/fastmcp-experimental-auth-workload_grant"
+        ]
+      },
       {
         "group": "client",
         "pages": [
@@ -192,6 +201,7 @@
             "group": "providers",
             "pages": [
               "python-sdk/fastmcp-server-auth-providers-auth0",
+              "python-sdk/fastmcp-server-auth-providers-authplane",
               "python-sdk/fastmcp-server-auth-providers-aws",
               "python-sdk/fastmcp-server-auth-providers-azure",
               "python-sdk/fastmcp-server-auth-providers-clerk",
@@ -347,6 +357,7 @@
     "group": "fastmcp.tools",
     "pages": [
       "python-sdk/fastmcp-tools-base",
+      "python-sdk/fastmcp-tools-feedback",
       "python-sdk/fastmcp-tools-function_parsing",
       "python-sdk/fastmcp-tools-function_tool",
       "python-sdk/fastmcp-tools-tool_transform"

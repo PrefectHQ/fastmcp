@@ -39,6 +39,26 @@ _lifespan_root_active: ContextVar[bool] = ContextVar(
 class LifespanMixin:
     """Mixin providing lifespan infrastructure for FastMCP."""
 
+    @asynccontextmanager
+    async def lifespan_context(self: FastMCP) -> AsyncGenerator[None, None]:
+        """Own the server's resources without starting a transport.
+
+        Use this context when several HTTP apps share one server. Enter it
+        before starting any app lifespans, and exit it only after every app
+        has stopped. The user lifespan, providers, and extensions start once
+        and remain available throughout the enclosing context.
+
+        Each HTTP app's lifespan must still run to manage its own transport.
+        Nested entries reuse the active server resources; independent,
+        overlapping contexts without an enclosing owner are not supported
+        by this API. Enter and exit the context in the same async task.
+
+        A single app manages the server lifespan automatically and does not
+        need this explicit owner.
+        """
+        async with self._lifespan_manager():
+            yield
+
     @property
     def docket(self: FastMCP) -> Docket | None:
         """The Docket instance owned by this server, if the tasks extension is active.
@@ -178,13 +198,21 @@ class LifespanMixin:
 
     @asynccontextmanager
     async def _lifespan_manager(self: FastMCP) -> AsyncGenerator[None, None]:
-        async with self._lifespan_lock:
-            if self._lifespan_result_set:
-                self._lifespan_ref_count += 1
-                should_enter_lifespan = False
-            else:
-                self._lifespan_ref_count = 1
-                should_enter_lifespan = True
+        while True:
+            async with self._lifespan_lock:
+                starting = self._lifespan_starting
+                if starting is None:
+                    if self._lifespan_result_set:
+                        self._lifespan_ref_count += 1
+                        should_enter_lifespan = False
+                    else:
+                        self._lifespan_ref_count = 1
+                        self._lifespan_starting = anyio.Event()
+                        should_enter_lifespan = True
+                    break
+            # Another entry is starting the lifespan: share it once it is up,
+            # or start it ourselves if that attempt failed.
+            await starting.wait()
 
         if not should_enter_lifespan:
             try:
@@ -238,6 +266,8 @@ class LifespanMixin:
 
                 await self._validate_task_extension_registered()
 
+                # Only now is the server ready for the entries waiting on it.
+                self._end_lifespan_start()
                 self._started.set()
                 try:
                     yield
@@ -253,3 +283,13 @@ class LifespanMixin:
                         if self._lifespan_ref_count == 0:
                             self._lifespan_result_set = False
                             self._lifespan_result = None
+                    # If startup failed or was cancelled, release the waiters
+                    # only now, so they retry the start instead of sharing a
+                    # lifespan that is being torn down.
+                    self._end_lifespan_start()
+
+    def _end_lifespan_start(self: FastMCP) -> None:
+        """Release the entries waiting for this lifespan to start."""
+        if self._lifespan_starting is not None:
+            self._lifespan_starting.set()
+            self._lifespan_starting = None

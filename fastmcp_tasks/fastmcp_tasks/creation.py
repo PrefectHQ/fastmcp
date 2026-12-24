@@ -28,6 +28,7 @@ from fastmcp_tasks.components import add_component_to_docket, coerce_task_argume
 from fastmcp_tasks.context import (
     TaskContextSnapshot,
     get_task_scope,
+    mounted_server,
     register_task_server,
 )
 from fastmcp_tasks.dependencies import _current_docket
@@ -152,13 +153,10 @@ def _owning_server(tool: Tool, fallback: FastMCP) -> FastMCP:
     is single-level: a tool reached through several nested mounts resolves to the
     outermost mounted child (the mount point the call arrived through), which
     still reaches deeper components through its own mounts. A non-mounted tool
-    falls back to the server the call arrived on.
+    falls back to the server the call arrived on. A transformed tool lives where
+    the tool it wraps does.
     """
-    from fastmcp.server.providers.fastmcp_provider import FastMCPProviderTool
-
-    if isinstance(tool, FastMCPProviderTool):
-        return tool._server
-    return fallback
+    return mounted_server(tool) or fallback
 
 
 async def registered_component_for_key(server: FastMCP, component_key: str) -> Tool:

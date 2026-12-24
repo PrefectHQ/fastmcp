@@ -3,8 +3,9 @@
 Experimental: this API may change in any release without a deprecation period.
 
 An `EventLog` is an ordered, bounded log per event type. Sources and `emit()`
-append to it, and poll and push read from a cursor in it. It also keeps each
-source's upstream position, so a source resumes where it left off. The default `InMemoryEventLog`
+append to it, and poll and push read from a cursor in it. A `SourceLog` also
+keeps each source's upstream position and lease, so a source resumes where it
+left off and one process at a time runs it. The default `InMemoryEventLog`
 lives in one process; a shared store can keep the log instead, so cursors survive a restart and
 every replica serves the same events.
 """
@@ -46,6 +47,7 @@ class EventLog:
 
     Subclass this to keep emitted events somewhere else. A cursor is an opaque
     string the log hands out; a client returns it on its next poll.
+    Subclass `SourceLog` instead if the log can also run sources.
     """
 
     def lifespan(self) -> AbstractAsyncContextManager[None]:
@@ -70,6 +72,10 @@ class EventLog:
         Returns whether one arrived. A `None` cursor waits for the next one.
         """
         raise NotImplementedError
+
+
+class SourceLog(EventLog):
+    """An event log that also keeps each source's upstream position and lease."""
 
     async def source_position(self, source: str) -> str | None:
         """The upstream position `source` last saved, if any."""
@@ -96,7 +102,7 @@ class _Buffer:
     changed: anyio.Event = field(default_factory=anyio.Event)
 
 
-class InMemoryEventLog(EventLog):
+class InMemoryEventLog(SourceLog):
     """Keeps the last `max_events` events per type in this process.
 
     Cursors are scoped to the process: after a restart, or on another replica,

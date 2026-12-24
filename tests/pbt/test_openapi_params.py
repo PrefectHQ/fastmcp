@@ -200,7 +200,9 @@ def _send(spec: dict[str, Any], args: dict[str, Any]) -> httpx2.Request:
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(handler), base_url="http://api"
         ) as client:
-            server = FastMCP.from_openapi(openapi_spec=spec, client=client)
+            server = FastMCP.from_openapi(
+                openapi_spec=spec, client=client, allow_path_slashes=True
+            )
             async with Client(server) as mcp:
                 result = await mcp.call_tool("op", args, raise_on_error=False)
                 assert not result.is_error, f"a valid call failed: {result.content}"

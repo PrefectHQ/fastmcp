@@ -3,106 +3,24 @@ name: Tests
 env:
   PY_COLORS: 1
 
+# Called by ci.yml, which decides whether the Python stack runs at all.
 on:
-  push:
-    branches: ["main"]
-
-  # run on all pull requests because these checks are required and will block merges otherwise
-  pull_request:
-
-  workflow_dispatch:
-
-# Only newer revisions of the same PR supersede a run. Main and manual runs
-# use unique groups so they always complete.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call:
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
-  changes:
-    name: Classify test changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      run-tests: ${{ steps.classify.outputs.result }}
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
-        id: classify
-        with:
-          script: |
-            // Main and manual runs always exercise the full matrix.
-            if (context.eventName !== 'pull_request') return true;
-            const pr = context.payload.pull_request;
-            try {
-              const files = await github.paginate(github.rest.pulls.listFiles, {
-                ...context.repo,
-                pull_number: pr.number,
-                per_page: 100,
-              });
-              const { data: current } = await github.rest.pulls.get({
-                ...context.repo,
-                pull_number: pr.number,
-              });
-              if (current.head.sha !== pr.head.sha || current.base.sha !== pr.base.sha) return true;
-              // The API caps results at 3,000 files. Never skip an incomplete
-              // or empty diff, including when the PR changed during pagination.
-              if (!files.length || files.length !== pr.changed_files || files.length >= 3000) return true;
-              // docs/python-sdk-pages.json is the generated navigation for the
-              // generated docs/python-sdk pages; only docs.json reads it.
-              // The TypeScript package (ts/, the root npm workspace files and
-              // its changesets) has its own workflows (ts-*.yml) and never
-              // affects the Python packages.
-              const editorial = (path) =>
-                /^(README|CONTRIBUTING|CODE_OF_CONDUCT)\.md$/.test(path) ||
-                /^docs\/.*\.(md|mdx)$/.test(path) ||
-                path === "docs/python-sdk-pages.json" ||
-                /^(ts|\.changeset)\//.test(path) ||
-                path === "package.json" ||
-                path === "package-lock.json";
-              return files.some((file) =>
-                !editorial(file.filename) ||
-                (file.previous_filename && !editorial(file.previous_filename))
-              );
-            } catch (error) {
-              core.warning(`Could not classify changes; running all tests: ${error.message}`);
-              return true;
-            }
-
   run_tests:
-    needs: changes
-    # Expand the matrix even for editorial PRs so every required check keeps
-    # its exact name. Skip the expensive steps, not the matrix job.
-    if: ${{ !cancelled() }}
-    name: "Tests: Python ${{ matrix.python-version }} on ${{ matrix.os }}"
-    runs-on: ${{ matrix.os }}
+    name: "Tests: Python ${{ matrix.python-version }} on ubuntu-latest"
+    runs-on: ubuntu-latest
     strategy:
-      # Pull requests run the oldest and newest Python (`on-pr`, an unquoted
-      # boolean); pushes to main and manual runs run every cell, and the nightly
-      # upgrade checks run every version again with upgraded dependencies. In
-      # nine days of history no middle version caught a failure the ends missed.
+      # Pull requests run the oldest and newest Python; pushes to main and
+      # manual runs run every version, and the nightly upgrade checks run every
+      # version again with upgraded dependencies. In nine days of history no
+      # middle version caught a failure the ends missed.
       matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.11"]
-        include:
-          - os: ubuntu-latest
-            python-version: "3.11"
-            on-pr: true
-          - os: ubuntu-latest
-            python-version: "3.12"
-            on-pr: false
-          - os: ubuntu-latest
-            python-version: "3.13"
-            on-pr: false
-          - os: ubuntu-latest
-            python-version: "3.14"
-            on-pr: false
-          - os: ubuntu-latest
-            python-version: "3.15"
-            on-pr: true
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11", "3.15"]' || '["3.11", "3.12", "3.13", "3.14", "3.15"]') }}
       fail-fast: false
     timeout-minutes: 10
 
@@ -113,48 +31,25 @@ jobs:
           persist-credentials: false
 
       - name: Setup uv
-        if: (needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)) || (matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11')
         uses: ./.github/actions/setup-uv
         with:
           python-version: ${{ matrix.python-version }}
           resolution: locked
 
       - name: Run unit tests
-        if: needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)
         uses: ./.github/actions/run-pytest
 
       - name: Run serial subprocess tests
-        if: needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)
         uses: ./.github/actions/run-pytest
         with:
           test-type: client_process
 
-      - name: Run documentation tests
-        if: needs.changes.outputs.run-tests == 'false' && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
-        run: uv run pytest tests/docs -n 0
-
-      - name: Note that this cell runs on main
-        if: needs.changes.outputs.run-tests != 'false' && github.event_name == 'pull_request' && matrix.on-pr == false
-        run: |
-          message="Skipped on pull requests: Python ${{ matrix.python-version }} on ${{ matrix.os }} runs on pushes to main, and nightly with upgraded dependencies."
-          echo "::notice title=Tests skipped on this PR::$message"
-          echo "$message" >> "$GITHUB_STEP_SUMMARY"
-
   run_windows_tests:
-    needs: changes
-    # Run Windows tests for code changes, preserving required check names
-    # when editorial-only PRs skip the expensive steps.
-    if: ${{ !cancelled() }}
     name: "Tests: Python ${{ matrix.python-version }} on windows-latest"
     strategy:
-      # Pull requests run one Windows cell (`on-pr`); main and nightly run both.
+      # Pull requests run one Windows cell; main and manual runs run both.
       matrix:
-        python-version: ["3.11", "3.14"]
-        include:
-          - python-version: "3.11"
-            on-pr: false
-          - python-version: "3.14"
-            on-pr: true
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.14"]' || '["3.11", "3.14"]') }}
       fail-fast: false
     runs-on: windows-latest
     timeout-minutes: 10
@@ -163,31 +58,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup uv
-        if: needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)
         uses: ./.github/actions/setup-uv
         with:
           python-version: ${{ matrix.python-version }}
           resolution: locked
       - name: Run unit tests
-        if: needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)
         uses: ./.github/actions/run-pytest
       - name: Run serial subprocess tests
-        if: needs.changes.outputs.run-tests != 'false' && (github.event_name != 'pull_request' || matrix.on-pr)
         uses: ./.github/actions/run-pytest
         with:
           test-type: client_process
-      - name: Note that this cell runs on main
-        if: needs.changes.outputs.run-tests != 'false' && github.event_name == 'pull_request' && matrix.on-pr == false
-        shell: bash
-        run: |
-          message="Skipped on pull requests: Python ${{ matrix.python-version }} on Windows runs on pushes to main, and nightly with upgraded dependencies."
-          echo "::notice title=Tests skipped on this PR::$message"
-          echo "$message" >> "$GITHUB_STEP_SUMMARY"
 
   run_tests_lowest_direct:
-    needs: changes
-    # Run even if classification fails, preserving coverage and check names.
-    if: ${{ !cancelled() && needs.changes.outputs.run-tests != 'false' }}
     name: "Tests with lowest-direct dependencies"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -211,9 +93,6 @@ jobs:
           test-type: client_process
 
   run_conformance_tests:
-    needs: changes
-    # Run even if classification fails, preserving coverage and check names.
-    if: ${{ !cancelled() && needs.changes.outputs.run-tests != 'false' }}
     name: "MCP conformance tests"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -229,7 +108,7 @@ jobs:
           resolution: locked
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "26"
 
@@ -239,9 +118,6 @@ jobs:
           test-type: conformance
 
   run_integration_tests:
-    needs: changes
-    # Run even if classification fails, preserving coverage and check names.
-    if: ${{ !cancelled() && needs.changes.outputs.run-tests != 'false' }}
     name: "Integration tests"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -266,9 +142,6 @@ jobs:
           FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET: ${{ secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET }}
 
   package_install_smoke:
-    needs: changes
-    # Run even if classification fails, preserving coverage and check names.
-    if: ${{ !cancelled() && needs.changes.outputs.run-tests != 'false' }}
     name: "Package install smoke"
     runs-on: ubuntu-latest
     timeout-minutes: 10

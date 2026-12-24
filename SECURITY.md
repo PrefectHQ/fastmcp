@@ -2,13 +2,15 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 4.x     | :white_check_mark: |
-| 3.x     | :white_check_mark: |
-| 2.x     | :x:                |
-| 1.x     | :x:                |
-| 0.x     | :x:                |
+| Version | Supported                                       |
+| ------- | ----------------------------------------------- |
+| 4.x     | :white_check_mark: latest minor release         |
+| 3.x     | :warning: high and critical fixes until 2027-03-31 |
+| 2.x     | :x:                                             |
+| 1.x     | :x:                                             |
+| 0.x     | :x:                                             |
+
+Security fixes for 4.x ship in a new patch release of the latest 4.x minor. To get a fix, upgrade to that release; earlier 4.x minors do not get separate patches. Until March 31, 2027, fixes for high and critical vulnerabilities are also released for 3.x as a 3.4.x patch. Lower-severity fixes, and every fix after that date, are released only for 4.x.
 
 ## Certificate authority incident: October 2026
 
@@ -48,6 +50,6 @@ When we receive a valid report:
 
 1. We triage the report and determine whether it affects FastMCP directly.
 2. We develop and test a fix on a private branch.
-3. We coordinate CVE assignment through GitHub's advisory process when warranted.
-4. We publish the advisory and release a patched version.
+3. If it gives an attacker a realistic way past a protection FastMCP promises, we prepare an advisory and request a CVE through GitHub. Otherwise, we treat it as an ordinary fix and describe it in the release notes.
+4. We release a patched version and publish the advisory, if there is one.
 5. We credit the reporter in the advisory (unless they prefer otherwise).

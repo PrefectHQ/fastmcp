@@ -134,15 +134,24 @@ function buildResult(response: GenerateContentResponse, model: string): AnySampl
 // Adapter
 // ---------------------------------------------------------------------------
 
+/**
+ * The part of a `@google/genai` client this adapter uses. Naming the SDK's own type here
+ * would put its import in the published types, and type checking would then
+ * fail for everyone who doesn't have that optional package installed.
+ */
+interface GoogleClient {
+  models: { generateContentStream(params: never): unknown }
+}
+
 export class GoogleSamplingAdapter implements SamplingAdapter {
   private readonly _client: GoogleGenAI
   private readonly _options: SamplingAdapterOptions & { defaultModel?: string }
 
   constructor(
-    client: GoogleGenAI,
+    client: GoogleClient,
     options?: SamplingAdapterOptions & { defaultModel?: string },
   ) {
-    this._client = client
+    this._client = client as GoogleGenAI
     this._options = options ?? {}
   }
 

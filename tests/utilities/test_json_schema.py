@@ -281,6 +281,33 @@ class TestDereferenceRefs:
         assert country["default"] == "US"
         assert "$defs" not in result
 
+    def test_required_beside_ref_adds_to_the_definition(self):
+        """Both `required` lists apply, so the sibling must not replace the other."""
+        schema = {
+            "$defs": {
+                "Card": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "card", "type": "string"},
+                        "number": {"type": "string"},
+                    },
+                    "required": ["number"],
+                },
+            },
+            "type": "object",
+            "properties": {
+                "added": {"$ref": "#/$defs/Card", "required": ["kind"]},
+                "repeated": {"$ref": "#/$defs/Card", "required": ["number"]},
+                "alone": {"$ref": "#/$defs/Card"},
+            },
+        }
+        result = dereference_refs(schema)
+
+        properties = result["properties"]
+        assert properties["added"]["required"] == ["number", "kind"]
+        assert properties["repeated"]["required"] == ["number"]
+        assert properties["alone"]["required"] == ["number"]
+
     def test_strips_discriminator_mapping_after_inlining(self):
         """Discriminator.mapping refs dangle after $defs are inlined (#3679)."""
         schema = {

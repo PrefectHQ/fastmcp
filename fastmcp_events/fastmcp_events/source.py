@@ -25,8 +25,7 @@ import anyio
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
-    from fastmcp_events.extension import EventsExtension
-    from fastmcp_events.log import EventLog
+    from fastmcp_events.log import SourceLog
 
 logger = get_logger(__name__)
 
@@ -50,7 +49,7 @@ class EventFeed:
     deploys, and clients drop the events it repeats by `event_id`.
     """
 
-    def __init__(self, log: EventLog, name: str, position: str | None) -> None:
+    def __init__(self, log: SourceLog, name: str, position: str | None) -> None:
         self.name = name
         self.position = position
         self._log = log
@@ -69,9 +68,8 @@ class EventFeed:
 Source: TypeAlias = Callable[[EventFeed], Awaitable[None]]
 
 
-async def supervise(extension: EventsExtension, name: str, source: Source) -> None:
+async def supervise(log: SourceLog, name: str, source: Source) -> None:
     """Run `source` while this process holds its lease, until cancelled."""
-    log = extension._log
     holder = uuid.uuid4().hex
     backoff = _FIRST_BACKOFF_S
     while True:
@@ -80,14 +78,14 @@ async def supervise(extension: EventsExtension, name: str, source: Source) -> No
             await anyio.sleep(_LEASE_S / 3)
             continue
         started = time.monotonic()
-        await _run(extension, name, source, holder, asked + _LEASE_S)
+        await _run(log, name, source, holder, asked + _LEASE_S)
         if time.monotonic() - started >= _HEALTHY_S:
             backoff = _FIRST_BACKOFF_S
         await anyio.sleep(backoff)
         backoff = min(backoff * 2, _MAX_BACKOFF_S)
 
 
-async def _hold(log: EventLog, name: str, holder: str, deadline: float) -> bool:
+async def _hold(log: SourceLog, name: str, holder: str, deadline: float) -> bool:
     """Take or renew the lease on `name`.
 
     Counts it as not held when the log fails, or cannot answer before
@@ -102,7 +100,7 @@ async def _hold(log: EventLog, name: str, holder: str, deadline: float) -> bool:
 
 
 async def _run(
-    extension: EventsExtension,
+    log: SourceLog,
     name: str,
     source: Source,
     holder: str,
@@ -115,7 +113,6 @@ async def _run(
     stops the source, so it never runs past a lease another replica may
     already have taken.
     """
-    log = extension._log
     async with anyio.create_task_group() as tg:
 
         async def renew() -> None:
