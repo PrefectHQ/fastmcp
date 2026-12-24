@@ -246,18 +246,102 @@ describe('GoogleSamplingAdapter', () => {
   })
 
   describe('streaming', () => {
-    it('fires onToken for text chunks', async () => {
+    it('accumulates multi-chunk text when onToken is not provided', async () => {
+      const mock = makeMockClient([
+        makeChunk({
+          text: 'The capital ',
+          candidates: [{ content: { role: 'model', parts: [{ text: 'The capital ' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: 'of France is Paris',
+          candidates: [{ content: { role: 'model', parts: [{ text: 'of France is Paris' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: '.',
+          candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: '.' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+      ])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toMatchObject({
+        role: 'assistant',
+        stopReason: 'endTurn',
+        content: { type: 'text', text: 'The capital of France is Paris.' },
+      })
+    })
+
+    it('fires onToken for text chunks and returns the accumulated text', async () => {
       const tokens: string[] = []
       const mock = makeMockClient([
-        makeChunk({ text: 'hel' }),
-        makeChunk({ text: 'lo' }),
+        makeChunk({
+          text: 'hel',
+          candidates: [{ content: { role: 'model', parts: [{ text: 'hel' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: 'lo',
+          candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: 'lo' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
       ])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI, {
         onToken: (t) => tokens.push(t),
       })
-      await adapter.asHandler()(makeParams())
+      const result = await adapter.asHandler()(makeParams())
 
       expect(tokens).toEqual(['hel', 'lo'])
+      expect(result).toMatchObject({
+        stopReason: 'endTurn',
+        content: { type: 'text', text: 'hello' },
+      })
+    })
+
+    it('preserves streamed functionCalls and interleaved text in arrival order across trailing STOP chunks', async () => {
+      const mock = makeMockClient([
+        makeChunk({
+          text: 'Checking both.',
+          functionCalls: undefined,
+          candidates: [{ content: { role: 'model', parts: [{ text: 'Checking both.' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: undefined,
+          functionCalls: [{ id: 'fc1', name: 'search', args: { q: 'a' } }],
+          candidates: [{ content: { role: 'model', parts: [{ functionCall: { id: 'fc1', name: 'search', args: { q: 'a' } } }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: 'Next query.',
+          functionCalls: undefined,
+          candidates: [{ content: { role: 'model', parts: [{ text: 'Next query.' }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: undefined,
+          functionCalls: [{ name: 'search', args: { q: 'b' } }],
+          candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'search', args: { q: 'b' } } }] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+        makeChunk({
+          text: '',
+          functionCalls: undefined,
+          candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [] }, index: 0 }] as GenerateContentResponse['candidates'],
+        }),
+      ])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toMatchObject({
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'fc1', name: 'search', input: { q: 'a' } },
+          { type: 'text', text: 'Next query.' },
+          { type: 'tool_use', id: 'tool-1', name: 'search', input: { q: 'b' } },
+        ],
+      })
+    })
+
+    it('throws TypeError when stream yields no chunks', async () => {
+      const mock = makeMockClient([])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+
+      await expect(adapter.asHandler()(makeParams())).rejects.toThrow(TypeError)
     })
 
     it('does not fire onToken for empty/undefined text chunks', async () => {

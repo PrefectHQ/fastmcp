@@ -1,9 +1,5 @@
-import type { GoogleGenAI } from '@google/genai'
-import type {
-  GenerateContentConfig,
-  GenerateContentResponse,
-} from '@google/genai'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { GoogleGenAI, GenerateContentConfig } from '@google/genai'
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -107,26 +103,23 @@ function toGeminiToolConfig(choice: ToolChoice | undefined): object | undefined 
 // Response mapping
 // ---------------------------------------------------------------------------
 
-function buildResult(response: GenerateContentResponse, model: string): AnySamplingResult {
-  const functionCalls = response.functionCalls
-
-  if (functionCalls?.length) {
-    const content: ToolUseContent[] = functionCalls.map((fc, i) => ({
-      type: 'tool_use' as const,
-      id: fc.id ?? `tool-${i}`,
-      name: fc.name ?? '',
-      input: (fc.args ?? {}) as Record<string, unknown>,
-    }))
-    return { role: 'assistant', model, stopReason: 'toolUse', content }
-  }
-
-  const candidate = response.candidates?.[0]
-  const finishReason = candidate?.finishReason
+function buildResult(
+  blocks: (TextContent | ToolUseContent)[],
+  hasToolUse: boolean,
+  finishReason: string | undefined,
+  model: string,
+): AnySamplingResult {
   const stopReason =
     finishReason === 'MAX_TOKENS' ? 'maxTokens' :
+    hasToolUse ? 'toolUse' :
     'endTurn'
 
-  const text = response.text ?? ''
+  if (hasToolUse) {
+    return { role: 'assistant', model, stopReason, content: blocks }
+  }
+
+  const first = blocks[0]
+  const text = first?.type === 'text' ? first.text : ''
   return { role: 'assistant', model, stopReason, content: { type: 'text', text } }
 }
 
@@ -190,16 +183,48 @@ export class GoogleSamplingAdapter implements SamplingAdapter {
         config,
       })
 
-      let lastChunk: GenerateContentResponse | undefined
+      let sawChunk = false
+      const blocks: (TextContent | ToolUseContent)[] = []
+      let hasToolUse = false
+      let toolIndex = 0
+      let finishReason: string | undefined
+
       for await (const chunk of stream) {
-        lastChunk = chunk
-        if (onToken) {
-          const text = chunk.text
-          if (text) onToken(text)
+        sawChunk = true
+        const text = chunk.text
+        if (text) {
+          if (onToken) onToken(text)
+          const last = blocks[blocks.length - 1]
+          if (last?.type === 'text') {
+            last.text += text
+          } else {
+            blocks.push({ type: 'text', text })
+          }
+        }
+        if (chunk.functionCalls?.length) {
+          hasToolUse = true
+          for (const fc of chunk.functionCalls) {
+            const id = fc.id ?? `tool-${toolIndex}`
+            toolIndex += 1
+            blocks.push({
+              type: 'tool_use',
+              id,
+              name: fc.name ?? '',
+              input: (fc.args ?? {}) as Record<string, unknown>,
+            })
+          }
+        }
+        const chunkFinish = chunk.candidates?.[0]?.finishReason
+        if (chunkFinish) {
+          finishReason = chunkFinish
         }
       }
 
-      return buildResult(lastChunk!, model)
+      if (!sawChunk) {
+        throw new TypeError('generateContentStream yielded no response chunks')
+      }
+
+      return buildResult(blocks, hasToolUse, finishReason, model)
     }
   }
 }
