@@ -576,6 +576,13 @@ def _merge_ref_siblings(
                 # Merge local siblings, which take precedence
                 merged = dict(dereferenced)
                 merged.update(siblings)
+                # `required` is a constraint, so the definition's list still
+                # applies and a sibling list only adds to it.
+                required = dereferenced.get("required")
+                added = siblings.get("required")
+                if isinstance(required, list) and isinstance(added, list):
+                    names = (n for n in [*required, *added] if isinstance(n, str))
+                    merged["required"] = list(dict.fromkeys(names))
                 return merged
             return dereferenced
 

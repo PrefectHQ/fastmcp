@@ -3,7 +3,7 @@ import type {
   ContentBlockParam,
   ToolResultBlockParam,
 } from '@anthropic-ai/sdk/resources/messages'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -94,7 +94,10 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
   const stopReason = mapStopReason(message.stop_reason)
 
   if (stopReason === 'toolUse') {
-    const content = message.content.flatMap((block): ToolUseContent[] => {
+    const content = message.content.flatMap((block): (TextContent | ToolUseContent)[] => {
+      if (block.type === 'text') {
+        return [{ type: 'text', text: block.text }]
+      }
       if (block.type === 'tool_use') {
         return [{
           type: 'tool_use',
@@ -108,8 +111,9 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
     return { role: 'assistant', model: message.model, stopReason, content }
   }
 
-  const textBlock = message.content.find((b) => b.type === 'text')
-  const text = textBlock?.type === 'text' ? textBlock.text : ''
+  const text = message.content
+    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+    .join('')
   return { role: 'assistant', model: message.model, stopReason, content: { type: 'text', text } }
 }
 

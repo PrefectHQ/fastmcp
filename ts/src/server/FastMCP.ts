@@ -328,10 +328,12 @@ export interface ToolAnnotations {
 }
 
 export interface ToolConfig {
-  name: string
+  /** Defaults to the handler function's name. */
+  name?: string
   /** Human-readable display name shown in UIs. Takes precedence over `name` for display purposes. */
   title?: string
-  description: string
+  /** Defaults to the tool name split into words (`getWeather` becomes `get weather`). */
+  description?: string
   /** Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list. */
   annotations?: ToolAnnotations
   /** Standard Schema validator for the tool's input arguments. Used for runtime validation. */
@@ -360,6 +362,9 @@ export interface ToolConfig {
   ui?: UiToolMeta
 }
 
+/** A tool config after registration, with `name` and `description` filled in. */
+type ResolvedToolConfig = ToolConfig & Required<Pick<ToolConfig, 'name' | 'description'>>
+
 function hasOutputSchema(config: ToolConfig): boolean {
   return config.output !== undefined || config.outputSchema !== undefined
 }
@@ -371,7 +376,7 @@ function isResultEnvelope(value: unknown): boolean {
 }
 
 interface RegisteredTool {
-  config: ToolConfig
+  config: ResolvedToolConfig
   handler: (args: unknown) => unknown
   /**
    * Set on tools mirrored from a mounted child. The config keeps the child's
@@ -1623,8 +1628,11 @@ export class FastMCP {
   // Implementation (handler typed as any to satisfy both overload signatures)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool(config: ToolConfig, handler: (args: any) => any): void {
-    const registered: RegisteredTool = { config, handler }
-    this._tools.set(config.name, registered)
+    const name = config.name ?? (handler as { name?: string }).name
+    if (!name) throw new Error('Tool name must be provided in config or inferrable from the handler function name')
+    const description = config.description ?? inferDescription(name)
+    const registered: RegisteredTool = { config: { ...config, name, description }, handler }
+    this._tools.set(name, registered)
     this._notifyToolListChanged()
     for (const cb of this._toolRegisteredCallbacks) cb(registered)
   }
@@ -1862,7 +1870,7 @@ export class FastMCP {
     // Keep the child's validators so listTools generates the same JSON schemas
     // the child advertises. The child stays the only validator: the parent
     // forwards the raw arguments and marks the mirrored tool accordingly.
-    const forwardedConfig: ToolConfig = { ...tool.config, name: key }
+    const forwardedConfig: ResolvedToolConfig = { ...tool.config, name: key }
     this.tool(forwardedConfig, (args: unknown) => {
       const parentCtx = contextStore.getStore()!
       // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.

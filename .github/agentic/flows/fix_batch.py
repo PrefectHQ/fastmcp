@@ -57,7 +57,7 @@ ITEM_TYPE = "fastmcp-fix-batch-item"
 SUMMARY_KEY = "fastmcp-fix-batch"
 LATEST_KEY = "fastmcp-fix-batch-latest"
 # Bump to judge every PR again after changing what the judge is asked.
-POLICY = 1
+POLICY = 2
 REVISIT = timedelta(days=14)
 LIBRARY = (
     "fastmcp_slim/",
