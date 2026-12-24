@@ -123,7 +123,7 @@ def test_an_unanswered_duplicate_is_closed_as_one(body: str):
     assert github.writes == [
         ("POST", "issues/1/labels", {"labels": ["duplicate"]}),
         ("POST", "issues/1/comments", {"body": closer.DUPLICATE_NOTICE}),
-        ("PATCH", "issues/1", {"state": "closed", "state_reason": "duplicate"}),
+        ("PATCH", "issues/1", {"state": "closed", "state_reason": "not_planned"}),
         *CLEARED,
     ]
 

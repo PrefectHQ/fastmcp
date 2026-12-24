@@ -138,7 +138,7 @@ class GitHub:
             if error.response.status_code != 404:  # 404: already gone
                 raise
 
-    def close(self, number: int, notice: str, reason: str) -> None:
+    def close(self, number: int, notice: str) -> None:
         comment = self.request(
             "POST", f"issues/{number}/comments", json={"body": notice}
         ).json()
@@ -146,7 +146,7 @@ class GitHub:
             self.request(
                 "PATCH",
                 f"issues/{number}",
-                json={"state": "closed", "state_reason": reason},
+                json={"state": "closed", "state_reason": "not_planned"},
             )
         except httpx.HTTPStatusError:
             # Don't leave a closing notice on an open issue.
@@ -200,7 +200,7 @@ def check_duplicate(github: GitHub, issue: dict, now: datetime) -> None:
     github.request(
         "POST", f"issues/{number}/labels", json={"labels": [DUPLICATE_LABEL]}
     )
-    github.close(number, DUPLICATE_NOTICE, "duplicate")
+    github.close(number, DUPLICATE_NOTICE)
     github.remove_label(number, MAYBE_DUPLICATE_LABEL)
     print(f"#{number}: closed as a duplicate")
 
@@ -240,7 +240,7 @@ def check_mre(github: GitHub, issue: dict, now: datetime) -> None:
         for edit in github.body_edits(number)
     ):
         return
-    github.close(number, MRE_NOTICE, "not_planned")
+    github.close(number, MRE_NOTICE)
     print(f"#{number}: closed, no reproducible example")
 
 

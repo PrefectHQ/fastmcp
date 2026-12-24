@@ -195,6 +195,7 @@ def main_health() -> dict:
 
 
 # A skipped, cancelled or approval-pending run says nothing about the workflow.
+# GitHub's docs leave out startup_failure as a filter, but the API accepts it.
 FINISHED = ("success", "failure", "timed_out", "startup_failure")
 
 
