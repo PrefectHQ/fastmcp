@@ -173,6 +173,7 @@ function backlog() {
   const max = Math.max(
     10,
     ...rows.flatMap((row) => [row.issues.open, row.prs.open]),
+    ...Object.values(data.goals || {}).map(({ goal }) => goal),
   );
   const step =
     [5, 10, 25, 50, 100, 250, 500].find((size) => max / size <= 4) || 1000;
@@ -184,6 +185,24 @@ function backlog() {
   const y = (value) => bottom - (value / ceiling) * (bottom - top);
   for (let value = 0; value <= ceiling; value += step)
     horizontal(graph, left, right, y(value), value);
+  for (const [key, stroke] of [
+    ["issues", "var(--issue)"],
+    ["prs", "var(--pr)"],
+  ]) {
+    const goal = data.goals?.[key]?.goal;
+    if (goal == null) continue;
+    const at = y(goal);
+    graph.append(
+      svg("line", {
+        x1: left,
+        x2: right,
+        y1: at,
+        y2: at,
+        class: "goal",
+        stroke,
+      }),
+    );
+  }
   for (const [key, stroke] of [
     ["issues", "var(--issue)"],
     ["prs", "var(--pr)"],
@@ -287,14 +306,22 @@ function backlog() {
     ["prs", "open PRs"],
   ]) {
     const delta = latest[key].open - first[key].open;
+    const goal = data.goals?.[key]?.goal;
     tile($("totals"), label, number(latest[key].open), {
-      note: `${delta > 0 ? "↑" : delta < 0 ? "↓" : ""}${number(Math.abs(delta))} ${span}`,
+      note: `${delta > 0 ? "↑" : delta < 0 ? "↓" : ""}${number(Math.abs(delta))} ${span}${goal == null ? "" : ` · goal ${number(goal)}`}`,
       // Fewer open items is the good direction.
       trend: delta < 0 ? "up" : delta > 0 ? "down" : "",
       tip: key === "prs" ? "Includes draft PRs." : undefined,
     });
   }
   $("backlog-legend").replaceChildren();
+  if (data.goals) {
+    const item = node("span");
+    item.append(node("span", null, "key line goal"), "goal");
+    item.title =
+      "How many open issues and PRs are okay with the SDKs this repository has today. It goes up when an SDK is added.";
+    $("backlog-legend").append(item);
+  }
   if (rows.some((row) => row.source !== "live")) {
     const item = node("span");
     item.append(node("span", null, "key line"), "rebuilt from history");

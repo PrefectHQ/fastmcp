@@ -772,7 +772,8 @@ tell. Weigh the outcome: reverted and unassigned are strong signs the decision w
 wrong, abandoned is a weaker one. Every bad decision is also a mistake (write "assigned
 @login", undo "unassign and decline the PR"). Decisions with action close are closes
 the backlog pass carried out: judge them the same way: bad when the canonical is about
-a different problem, the fix doesn't cover the report, or the work was still alive
+a different problem, the fix doesn't cover the report, the work was still alive, or an
+issue closed as not planned describes something an ordinary user can hit
 (write "closed", undo "reopen"); reopened by a person means it was wrong.
 
 For each mistake give the number, the write, why it's wrong in one or two sentences,
@@ -849,7 +850,12 @@ Pick exactly one verdict per item:
   superseded (canonical names the item that replaces it), already_fixed (canonical names
   the merged pull request; say in why how you know it fixes this), abandoned (a draft or
   a pull request missing its issue link, with no activity for more than 14 days),
-  not_planned (outside what the project supports, by its written policy), or low_value.
+  not_planned (outside what the project supports, by its written policy), or low_value
+  (spam, an advertisement, or a problem nobody reaches in supported use, such as calling
+  a private helper with input the public API already rejects). A bug an ordinary user
+  can hit is never low_value, however small or badly written up. An issue closed as
+  not_planned or low_value with high confidence is closed for real, so its public_note
+  must give the reporter the actual reason.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
   any competing pull request.
@@ -881,7 +887,8 @@ item, and the dispositions input holds the decisions to challenge.
 
 For each decision, try to show it is wrong: a duplicate that is about a different
 problem, a fix that hasn't actually landed or doesn't cover this report, an abandoned
-pull request whose author is still active, a close that discards a sound contribution, an
+pull request whose author is still active, a close that discards a sound contribution, a
+not_planned or low_value close of something the public API lets an ordinary user hit, an
 assignment that skips an earlier or better pull request or rewards generated filler, a
 merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said. Check the evidence, not the reasoning's tone. Uphold a decision only
@@ -923,9 +930,19 @@ fix a symptom away from the cause? Does it add code to carry for a case nobody r
 Does any code that works today behave differently after it? Is another open pull request
 for the same problem better?
 
+A fix can work and still not be the right one, so check three things by running code:
+- Cause: at item.head_sha, try the steps next to the reported one. If the report adds
+  something, also change it, remove it and do it twice. When the same cause still breaks
+  one of them, the fix covers a symptom: needs_work.
+- Size: sketch the simplest fix you can. When it does the same job at realistic sizes and
+  is clearly easier to follow than the pull request's, that is needs_work.
+- Cost to everyone else: compare main and the pull request for users who never hit the
+  bug. A check that now lets more through, or a schema or payload that grows for them, is
+  not a strict improvement: not_worth_it when the bug is rare, otherwise needs_decision.
+
 Pick one verdict:
-- ship: a real bug that people hit in supported use, fixed where it starts, with nothing
-  that works today changing for the worse.
+- ship: a real bug that people hit in supported use, fixed where it starts, contained, as
+  simple as the problem allows, and with nothing that works today changing for the worse.
 - user_error: the software does what it says; the reporter's code or setup is the problem.
 - not_worth_it: the behavior is real, but nobody reaches it in supported use, or the fix
   costs more to carry than it saves.
