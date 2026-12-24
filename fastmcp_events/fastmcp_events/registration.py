@@ -118,6 +118,27 @@ class EventRegistration:
             )
         return data
 
+    def _rebuild(self, data: dict[str, Any]) -> BaseModel:
+        """The model an emitted event's JSON was dumped from."""
+        try:
+            return self.model.model_validate(copy.deepcopy(data))
+        except ValidationError:
+            # Rebuild dates and enums in Python mode so a string in a union
+            # like datetime | str stays a string. Only accept a lossless
+            # round trip to the emitted JSON, including numeric types.
+            instance = self.model.model_validate(copy.deepcopy(data), strict=False)
+            if not _same_json(self._serialize_payload(instance), data):
+                raise
+            return instance
+
+    def _survives_json(self, payload: BaseModel, data: dict[str, Any]) -> bool:
+        try:
+            rebuilt = self._rebuild(data)
+        except ValidationError:
+            return False
+        # Equal models can dump differently: a set has no fixed order.
+        return rebuilt == payload or _same_json(self._serialize_payload(rebuilt), data)
+
     async def emit(
         self,
         payload: BaseModel,
@@ -126,8 +147,16 @@ class EventRegistration:
         timestamp: datetime | None,
         meta: dict[str, Any] | None,
     ) -> None:
+        data = self._serialize_payload(payload)
+        # A log keeps only the JSON, so the hook runs on a model rebuilt from it.
+        if self._hook is not None and not self._survives_json(payload, data):
+            raise ValueError(
+                f"Event {self.name!r} has a for_subscription filter, so "
+                f"{self.model.__name__} must load back from its own JSON "
+                "unchanged. Check its custom serializers and aliases."
+            )
         event = Event(
-            data=self._serialize_payload(payload),
+            data=data,
             # Generated once here, so every poll and stream sees the same ID.
             event_id=event_id or uuid.uuid4().hex,
             # A naive timestamp is local time, as `datetime.now()` makes it.
@@ -179,22 +208,10 @@ class EventRegistration:
         """
         if self._hook is None and not from_reader:
             return event
-        try:
+        if from_reader:
             instance = self.model.model_validate(copy.deepcopy(event.data))
-        except ValidationError:
-            if from_reader:
-                raise
-            # Rebuild dates and enums in Python mode so a string in a union
-            # like datetime | str stays a string. Only accept a lossless
-            # round trip to the emitted JSON, including numeric types.
-            instance = self.model.model_validate(
-                copy.deepcopy(event.data), strict=False
-            )
-            restored = self._serialize_payload(instance)
-            if json.dumps(restored, sort_keys=True) != json.dumps(
-                event.data, sort_keys=True
-            ):
-                raise
+        else:
+            instance = self._rebuild(event.data)
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
@@ -264,6 +281,11 @@ class EventRegistration:
             self.deliver(event, arguments, from_reader=True) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
+
+
+def _same_json(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    # Compared as text, since 1, 1.0 and True are equal in Python.
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
 def _without_self(
