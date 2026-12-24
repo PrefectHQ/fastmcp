@@ -13,7 +13,7 @@ import pytest
 from fastmcp_events.log import InMemoryEventLog
 from fastmcp_events.remote_log import RemoteEventLog
 from mcp.shared.exceptions import MCPError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_serializer
 
 from fastmcp import Client, FastMCP
 from fastmcp.server.auth import AccessToken
@@ -119,10 +119,7 @@ def test_evaluate_uses_no_log_or_request_and_preserves_the_event() -> None:
     assert get_access_token() is None
 
 
-@pytest.mark.parametrize("with_reader", [False, True])
-def test_evaluate_rebuilds_strict_dates_and_preserves_strings(
-    with_reader: bool,
-) -> None:
+def test_evaluate_rebuilds_strict_dates_and_preserves_strings() -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
@@ -132,12 +129,6 @@ def test_evaluate_rebuilds_strict_dates_and_preserves_strings(
 
         def for_subscription(self) -> Scheduled | None:
             return self if self.day.weekday() < 5 else None
-
-    if with_reader:
-
-        @events.reader(Scheduled)
-        async def schedule(poll: EventPoll) -> EventBatch:
-            raise AssertionError("Evaluation must not call the reader")
 
     event = occurrence()
     event.data = {"scheduledFor": "2026-12-23", "reference": "1234567890"}
@@ -156,6 +147,75 @@ def test_evaluate_passes_unfiltered_logged_events_through_unchanged() -> None:
     assert events.evaluate(event) == event
 
 
+@pytest.mark.parametrize(
+    ("ref", "fields"),
+    [
+        ("1234567890", {}),
+        ("1234567890", {"branch": "main"}),
+        ("1234567890", {"internal": "private"}),
+        ("2026-12-23T00:00:00Z", {}),
+    ],
+)
+async def test_reader_filter_sees_the_same_reference_as_poll(
+    ref: str,
+    fields: dict[str, str],
+) -> None:
+    events = EventsExtension()
+
+    @events.event("build")
+    class Build(BaseModel, strict=True):
+        day: date
+        reference: datetime | str = Field(alias="buildRef")
+        branch: str = "main"
+
+        def for_subscription(self, ref: str) -> Build | None:
+            return self if self.reference == ref else None
+
+    @events.reader(Build)
+    async def builds(poll: EventPoll) -> EventBatch:
+        row = {"day": date(2026, 12, 23), "buildRef": ref, **fields}
+        return EventBatch(events=[Event(data=row)], cursor="1")
+
+    arguments = {"ref": ref}
+    async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
+        result = await poll_events_mcp(client, "build", arguments, cursor="0")
+
+    [polled] = result.events
+    data = {"day": "2026-12-23", "buildRef": ref, **fields}
+    event = polled.model_copy(update={"data": data})
+    assert events.evaluate(event, arguments) == polled
+    assert events.evaluate(event, {"ref": "other"}) is None
+
+
+def test_reader_serialization_only_sees_the_filtered_event() -> None:
+    events = EventsExtension()
+    serialized: list[int] = []
+
+    @events.event("alert.fired")
+    class Balance(BaseModel):
+        amount: int
+
+        def for_subscription(self, visible: bool) -> Balance | None:
+            return self if visible else None
+
+        @field_serializer("amount")
+        def cents(self, amount: int) -> int:
+            serialized.append(amount)
+            return amount * 100
+
+    @events.reader(Balance)
+    async def balances(poll: EventPoll) -> EventBatch:
+        raise AssertionError("Evaluation must not call the reader")
+
+    event = occurrence()
+    event.data = {"amount": 5}
+    assert events.evaluate(event, {"visible": False}) is None
+    assert serialized == []
+    result = events.evaluate(event, {"visible": True})
+    assert result is not None and result.data == {"amount": 500}
+    assert serialized == [5]
+
+
 async def test_evaluate_matches_poll_for_a_reader_without_a_filter() -> None:
     events = EventsExtension()
     reads: list[str | None] = []
@@ -163,22 +223,27 @@ async def test_evaluate_matches_poll_for_a_reader_without_a_filter() -> None:
     @events.event("build")
     class Build(BaseModel, strict=True):
         day: date = Field(alias="builtOn")
+        reference: datetime | str
         branch: str = "main"
+
+    fields = {"reference": "1234567890", "internal": "private"}
 
     @events.reader(Build)
     async def builds(poll: EventPoll) -> EventBatch:
         reads.append(poll.cursor)
-        row = {"builtOn": date(2026, 12, 23), "internal": "private"}
+        row = {"builtOn": date(2026, 12, 23), **fields}
         return EventBatch(events=[Event(data=row)], cursor="1")
 
     async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
         result = await poll_events_mcp(client, "build", cursor="0")
 
     [polled] = result.events
-    assert polled.data == {"builtOn": "2026-12-23", "branch": "main"}
-    event = polled.model_copy(
-        update={"data": {"builtOn": "2026-12-23", "internal": "private"}}
-    )
+    assert polled.data == {
+        "builtOn": "2026-12-23",
+        "reference": "1234567890",
+        "branch": "main",
+    }
+    event = polled.model_copy(update={"data": {"builtOn": "2026-12-23", **fields}})
     assert events.evaluate(event) == polled
     assert reads == ["0"]
 
@@ -190,11 +255,18 @@ def test_evaluate_rejects_invalid_reader_data_without_a_filter() -> None:
     class Count(BaseModel, strict=True):
         total: int
 
+        @field_serializer("total")
+        def as_text(self, total: int) -> str:
+            return str(total)
+
     @events.reader(Count)
     async def counts(poll: EventPoll) -> EventBatch:
         raise AssertionError("Evaluation must not call the reader")
 
     event = occurrence()
+    event.data = {"total": 1}
+    delivered = events.evaluate(event)
+    assert delivered is not None and delivered.data == {"total": "1"}
     event.data = {"total": "1"}
     with pytest.raises(ValidationError, match="total"):
         events.evaluate(event)
@@ -370,7 +442,9 @@ async def test_filter_errors_reach_the_worker_with_their_code_and_data() -> None
     class Retired(BaseModel):
         def for_subscription(self) -> Retired | None:
             raise MCPError(
-                code=-32026, message="No longer supported", data={"regions": {"eu"}}
+                code=-32026,
+                message="No longer supported",
+                data={"regions": (region for region in ["eu", "us"])},
             )
 
     response = await post(serve(events), evaluation(occurrence(), {"id": "a"}))
@@ -378,7 +452,7 @@ async def test_filter_errors_reach_the_worker_with_their_code_and_data() -> None
     assert result["error"] == {
         "code": -32026,
         "message": "No longer supported",
-        "data": {"regions": ["eu"]},
+        "data": {"regions": ["eu", "us"]},
     }
 
 

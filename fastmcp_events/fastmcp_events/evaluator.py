@@ -61,41 +61,37 @@ class _Error(BaseModel):
     error: ErrorData
 
 
-class _Results(BaseModel):
-    results: list[_Deliver | _Skip | _Error]
-
-
 def _evaluate(
     events: EventsExtension, event: EventOccurrence, sub: _Subscription
 ) -> _Deliver | _Skip | _Error:
     try:
-        try:
-            view = events.evaluate(event, sub.arguments, sub.identity)
-        except MCPError as error:
-            result = _Error(id=sub.id, error=error.error)
-        else:
-            result = (
-                _Skip(id=sub.id)
-                if view is None
-                else _Deliver(id=sub.id, data=view.data)
-            )
-        # A hook can return values that JSON can't encode. Find out here, while
-        # the failure still belongs to one subscription.
-        result.model_dump_json()
-        return result
+        view = events.evaluate(event, sub.arguments, sub.identity)
+    except MCPError as error:
+        return _Error(id=sub.id, error=error.error)
+    if view is None:
+        return _Skip(id=sub.id)
+    return _Deliver(id=sub.id, data=view.data)
+
+
+def _encode_result(
+    events: EventsExtension, event: EventOccurrence, sub: _Subscription
+) -> str:
+    # Keep serialization failures local to the subscription that produced them.
+    try:
+        return _evaluate(events, event, sub).model_dump_json()
     except Exception as exc:
         # Both user exceptions and validation errors can include payload data.
         logger.warning("Evaluation of %r failed (%s)", event.name, type(exc).__name__)
         failure = ErrorData(code=INTERNAL_ERROR, message="Evaluation failed")
-        return _Error(id=sub.id, error=failure)
+        return _Error(id=sub.id, error=failure).model_dump_json()
 
 
 def evaluator_route(events: EventsExtension) -> Route:
     """The host must restrict this route to workers trusted to supply identities."""
 
     def evaluate_all(pairs: list[tuple[EventOccurrence, _Subscription]]) -> str:
-        results = [_evaluate(events, event, sub) for event, sub in pairs]
-        return _Results(results=results).model_dump_json()
+        results = (_encode_result(events, event, sub) for event, sub in pairs)
+        return '{"results":[' + ",".join(results) + "]}"
 
     async def evaluate(request: Request) -> Response:
         body = bytearray()

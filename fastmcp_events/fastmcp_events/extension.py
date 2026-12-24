@@ -396,7 +396,10 @@ class EventsExtension(ServerExtension):
         arguments: dict[str, Any] | None = None,
         identity: AccessToken | None = None,
     ) -> EventOccurrence | None:
-        """What one subscription receives of an occurrence, without reading a log.
+        """Evaluate an event before delivery to one subscription.
+
+        Supply the JSON stored in the log or the reader's original row as
+        JSON. A poll result has already been filtered and serialized.
 
         The hook sees `identity` without its bearer token, or an anonymous
         subscriber when omitted. The caller owns authorization and delivery:
@@ -409,12 +412,10 @@ class EventsExtension(ServerExtension):
 
         registration = self._registration(event.name)
         with as_subscriber(identity):
-            view = registration.deliver(
-                Event(data=event.data),
-                registration.arguments(arguments or {}),
-                from_json=True,
+            data = registration.evaluate(
+                event.data, registration.arguments(arguments or {})
             )
-        return None if view is None else event.model_copy(update={"data": view.data})
+        return None if data is None else event.model_copy(update={"data": data})
 
     def _http_routes(self) -> Sequence[BaseRoute]:
         if not _EventsSettings().evaluator_enabled:
