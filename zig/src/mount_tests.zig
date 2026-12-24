@@ -118,10 +118,10 @@ fn sorted(jw: *json.Stringify, value: json.Value) !void {
 
 fn versioned(arena: Allocator, params: *json.ObjectMap, version: ?[]const u8) !void {
     const v = version orelse return;
-    var fastmcp: json.ObjectMap = .empty;
-    try fastmcp.put(arena, "version", .{ .string = v });
+    var version_meta: json.ObjectMap = .empty;
+    try version_meta.put(arena, "version", .{ .string = v });
     var meta: json.ObjectMap = .empty;
-    try meta.put(arena, "fastmcp", .{ .object = fastmcp });
+    try meta.put(arena, "fastmcp", .{ .object = version_meta });
     try params.put(arena, "_meta", .{ .object = meta });
 }
 

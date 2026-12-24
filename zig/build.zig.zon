@@ -1,7 +1,7 @@
 .{
     .name = .fastmcp,
     .version = "0.1.0-alpha.3",
-    .fingerprint = 0x29576fb9a98f8e75,
+    .fingerprint = 0xb257c6a1029e209e,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zschema = .{

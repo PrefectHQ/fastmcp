@@ -8,10 +8,11 @@ specification as written.
 
 ## install
 
-zig 0.17.1.
+zig 0.17.1. each release attaches a tarball of this package to a GitHub release
+tagged `zig/vX.Y.Z` (none yet):
 
 ```sh
-zig fetch --save https://tangled.org/zzstoatzz.io/fastmzp/archive/v0.1.0-alpha.3.tar.gz
+zig fetch --save=fastmcp https://github.com/PrefectHQ/fastmcp/releases/download/zig/vX.Y.Z/fastmcp-zig-X.Y.Z.tar.gz
 ```
 
 ```zig
