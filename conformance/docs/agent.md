@@ -1,6 +1,6 @@
 # Adding a language
 
-A language joins the suite with one small program, its agent. Give the driver the command that starts it, mark the language as available, and list the features it doesn't have yet with the reason. Every case then runs against it.
+A language joins the suite with one small program, its agent. Give the driver the command that starts it, mark the language as available, and list the features it doesn't have yet with the reason. Every case then runs against it. A language that speaks only the 2026-07-28 revision says so with `modern_only`, and the checks on older clients don't run.
 
 The agent has two commands. The driver runs them from the repository root.
 

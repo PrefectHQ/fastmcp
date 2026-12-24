@@ -2,6 +2,10 @@
 # that starts the implementation's agent, run from the repository root. It
 # follows the contract in docs/agent.md. Name a built program or an interpreter, not
 # a tool that builds or resolves first, because each run starts it several times.
+# `build` is the command that makes a built program.
+#
+# modern_only says why an implementation has no older protocol revisions. Its
+# legacy lanes don't run, and a case with no other lane shows as excluded.
 #
 # An implementation with available = false is listed so the tables show where
 # it will go, and the driver skips it. Turn it on once its code and agent are
@@ -34,22 +38,25 @@ events = "The TypeScript library has no events yet."
 name = "Rust"
 package = "unreleased"
 path = "rust/"
-available = false
-note = "Not in this repository yet."
+available = true
+modern_only = "Speaks only the 2026-07-28 revision, so older clients can't connect."
 agent = ["rust/target/debug/conformance-agent"]
+build = "cd rust && cargo build --package fastmcp-rs-conformance --bin conformance-agent"
 
 [implementations.go]
 name = "Go"
 package = "unreleased"
 path = "go/"
-available = false
-note = "Not in this repository yet."
-agent = ["go/bin/conformance-agent"]
+available = true
+modern_only = "Speaks only the 2026-07-28 revision, so older clients can't connect."
+agent = ["go/.bin/conformance-agent"]
+build = "cd go && go build -o .bin/conformance-agent ./conformance/agent"
 
 [implementations.zig]
 name = "Zig"
 package = "unreleased"
 path = "zig/"
-available = false
-note = "Not in this repository yet."
+available = true
+modern_only = "Speaks only the 2026-07-28 revision, so older clients can't connect."
 agent = ["zig/zig-out/bin/conformance-agent"]
+build = "cd zig && zig build install"

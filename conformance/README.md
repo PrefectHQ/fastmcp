@@ -13,6 +13,8 @@ uv sync
 npm ci
 ```
 
+that runs Python and TypeScript. Go, Rust and Zig run once their agents are built, and the suite prints the command for each one that isn't.
+
 ## use
 
 ```sh

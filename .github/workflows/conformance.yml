@@ -10,6 +10,9 @@ on:
       - "fastmcp_tasks/**"
       - "fastmcp_events/**"
       - "ts/src/**"
+      - "go/**"
+      - "rust/**"
+      - "zig/**"
       - "conformance/**"
       - ".github/workflows/conformance.yml"
       - "pyproject.toml"
@@ -24,6 +27,9 @@ on:
       - "fastmcp_tasks/**"
       - "fastmcp_events/**"
       - "ts/src/**"
+      - "go/**"
+      - "rust/**"
+      - "zig/**"
       - "conformance/**"
       - ".github/workflows/conformance.yml"
       - "status-site/conformance.js"
@@ -57,6 +63,25 @@ jobs:
           uv sync --frozen --quiet &
           npm ci --ignore-scripts --no-audit --no-fund
           wait $!
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache-dependency-path: go/go.sum
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@1.59.0
+      - uses: ./.github/actions/setup-zig
+      - name: Build the Go agent
+        working-directory: go
+        run: go build -o .bin/conformance-agent ./conformance/agent
+      - name: Build the Rust agent
+        working-directory: rust
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: cargo build --locked --package fastmcp-rs-conformance --bin conformance-agent
+      - name: Build the Zig agent
+        working-directory: zig
+        run: zig build install
       - name: Check every implementation
         # Fails on a failure that isn't in known.toml, and on one that is but
         # passes now.
