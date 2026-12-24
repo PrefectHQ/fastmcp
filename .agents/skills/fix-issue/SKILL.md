@@ -15,7 +15,7 @@ Trace the public request to the failing operation. Confirm supported behavior is
 
 ## Red, green, review
 
-Use [python-tests](../python-tests/SKILL.md). Reproduce the failure on unchanged code, confirm it fails for the right reason, then make the smallest causal fix. Test explicit overrides and neighboring supported paths that share the changed branch. Avoid expanding the fix to unrelated standards gaps.
+Use the testing skill for the library the issue is about: [python-tests](../python-tests/SKILL.md) for Python, [ts-tests](../ts-tests/SKILL.md) for TypeScript in `ts/`. Reproduce the failure on unchanged code, confirm it fails for the right reason, then make the smallest causal fix. Test explicit overrides and neighboring supported paths that share the changed branch. Avoid expanding the fix to unrelated standards gaps.
 
 Self-review the full change with [review-pr](../review-pr/SKILL.md), including docs and dependency bounds. Separate necessary compatibility changes from accidental regressions and say whether a breaking change remains. Do not infer compatibility from passing tests.
 

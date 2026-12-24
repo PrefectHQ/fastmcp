@@ -10,19 +10,19 @@ provenance.
    [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
 2. The **TypeScript release** workflow (`.github/workflows/ts-release.yml`) runs on every push
    to `main` that touches `ts/`, `.changeset/` or the root npm files:
-   - If unreleased changesets exist, it opens/updates a **"Version Packages"**
+   - If unreleased changesets exist, it opens/updates a **"Release fastmcp-ts"**
      PR that bumps `package.json` and regenerates `CHANGELOG.md`.
    - When you **merge that PR**, the workflow publishes to npm (dist-tag
      `latest`, with provenance), pushes the matching `@prefecthq/fastmcp-ts@<version>` git tag, and
      creates a **GitHub Release** with the changelog notes.
 
-**To cut a release: merge the open "Version Packages" PR.**
+**To cut a release: merge the open "Release fastmcp-ts" PR.**
 
 ## Choosing the version
 
 The version is computed from the bump levels in the pending changesets (the
 highest wins): `patch` → `0.0.x`, `minor` → `0.x.0`, `major` → `x.0.0`. To force
-a specific version, edit `package.json` in the "Version Packages" PR before
+a specific version, edit `package.json` in the "Release fastmcp-ts" PR before
 merging, or add a changeset of the desired level.
 
 ## dist-tags
@@ -48,7 +48,7 @@ pre-release mode:
 
 ```bash
 npx changeset pre enter next   # subsequent releases become x.y.z-next.N on the `next` dist-tag
-# ... merge Version Packages PRs as usual ...
+# ... merge "Release fastmcp-ts" PRs as usual ...
 npx changeset pre exit         # return to normal releases
 ```
 
@@ -63,7 +63,7 @@ prerelease versions.
 
 How it works:
 
-- Each merged "Version Packages" PR cuts the next candidate — `1.0.0-rc.0`,
+- Each merged "Release fastmcp-ts" PR cuts the next candidate — `1.0.0-rc.0`,
   then `1.0.0-rc.1`, and so on. The counter starts at `0`.
 - `changeset publish` sends each candidate to the **`rc`** npm dist-tag, not
   `latest`. Pre mode selects the tag from `pre.json` on its own, because the
@@ -81,6 +81,6 @@ How it ends — cut stable 1.0.0:
 npx changeset pre exit    # leave pre mode; commit the pre.json change
 ```
 
-After `pre exit`, the next "Version Packages" PR versions the pending
+After `pre exit`, the next "Release fastmcp-ts" PR versions the pending
 changesets as a normal release: `1.0.0` stable, published to **`latest`**.
 That is the point where `latest` moves off the 0.x line.

@@ -10,9 +10,10 @@ export type {
 export type { CustomRouteConfig, CustomRouteHandler, HealthOptions } from './customRoutes'
 export type { CorsOptions } from './cors'
 export type { Logger, FrameworkLogLevel } from './logger'
-// Re-exported for fetch-native integrations and FastMCPOptions.eventBus implementers.
+// Re-exported for fetch-native integrations and FastMCPOptions field types.
 export type {
   AuthInfo,
+  Icon,
   McpHandlerRequestOptions,
   ServerEventBus,
 } from '@modelcontextprotocol/server'

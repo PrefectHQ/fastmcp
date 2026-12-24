@@ -18,7 +18,7 @@ from fastmcp_events import (
 
 pytest.importorskip("docket")
 
-from fastmcp_events.redis_log import RedisEventLog  # noqa: E402
+from fastmcp_events.redis_log import RedisEventLog, _rows  # noqa: E402
 
 
 class AlertFired(BaseModel):
@@ -132,23 +132,41 @@ def test_a_log_needs_a_url_or_a_docket():
 
 
 async def test_a_source_position_outlives_the_server(url: str):
-    server, events = make_server(url)
-    async with client(server):
-        assert await events._log.source_position("firehose") is None
-        await events._log.save_source_position("firehose", "1764700000000000")
-    server, events = make_server(url)
-    async with client(server):
-        assert await events._log.source_position("firehose") == "1764700000000000"
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        assert await log.source_position("firehose") is None
+        await log.save_source_position("firehose", "1764700000000000")
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        assert await log.source_position("firehose") == "1764700000000000"
 
 
 async def test_one_replica_at_a_time_holds_a_source(url: str):
-    first, first_events = make_server(url)
-    second, second_events = make_server(url)
-    async with client(first), client(second):
-        first_log, second_log = first_events._log, second_events._log
+    first_log, second_log = RedisEventLog(url), RedisEventLog(url)
+    async with first_log.lifespan(), second_log.lifespan():
         assert await first_log.hold_source("firehose", "a", ttl=60)
         assert not await second_log.hold_source("firehose", "b", ttl=60)
         assert await first_log.hold_source("firehose", "a", ttl=0.05)
         await anyio.sleep(0.1)
         assert await second_log.hold_source("firehose", "b", ttl=60)
         assert not await first_log.hold_source("firehose", "a", ttl=60)
+
+
+ENTRIES = [(b"1-0", {b"event": b"{}"}), (b"2-0", {b"event": b"{}"})]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param([(b"events", ENTRIES)], id="resp2"),
+        pytest.param({b"events": [ENTRIES]}, id="resp3"),
+        pytest.param({b"events": ENTRIES}, id="resp3-unwrapped"),
+    ],
+)
+def test_xread_replies_are_read_in_every_protocol_shape(response):
+    assert _rows(response) == ENTRIES
+
+
+@pytest.mark.parametrize("response", [None, [], {}])
+def test_an_empty_xread_reply_has_no_rows(response):
+    assert _rows(response) == []

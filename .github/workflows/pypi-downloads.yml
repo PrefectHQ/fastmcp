@@ -1,15 +1,17 @@
 name: PyPI downloads
 on:
-  # PyPI's daily counts land overnight UTC; collect after they do.
+  # PyPI's daily counts land overnight UTC, and the fastmcp-stats flow in
+  # Prefect Cloud collects them at 10:15; publish after both.
   schedule:
-    - cron: "41 9 * * *"
+    - cron: "41 10 * * *"
   workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/pypi-downloads.yml"
       - "scripts/pypi_downloads.py"
+      - "scripts/fastmcp_stats_export.py"
       - "tests/test_pypi_downloads.py"
-      - "status-site/downloads.js"
+      - "status-site/downloads-panel.js"
 permissions: {}
 concurrency:
   group: pypi-downloads-${{ github.event.pull_request.number || 'publisher' }}
@@ -28,11 +30,18 @@ jobs:
       - name: Collect daily downloads and releases
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/pypi_downloads.py --output "$RUNNER_TEMP/downloads.json"
+        run: python scripts/pypi_downloads.py --output "$RUNNER_TEMP/out/downloads.json"
+      # Lifetime totals and GitHub counts come from the fastmcp-stats flow's latest
+      # artifacts in Prefect Cloud. Pull requests never see the key.
+      - name: Read the fastmcp-stats flow's results
+        if: github.event_name != 'pull_request'
+        env:
+          PREFECT_API_KEY: ${{ secrets.PREFECT_API_KEY }}
+        run: python scripts/fastmcp_stats_export.py --output "$RUNNER_TEMP/out/stats.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: downloads
-          path: ${{ runner.temp }}/downloads.json
+          path: ${{ runner.temp }}/out
           retention-days: 3
   # Holds the only write token and runs no repository code.
   publish:
@@ -61,8 +70,8 @@ jobs:
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPOSITORY}.git"
           git fetch -q --depth 1 origin status
           git checkout -q -b status FETCH_HEAD
-          cp ../snapshot/downloads.json .
-          git add downloads.json
+          cp ../snapshot/downloads.json ../snapshot/stats.json .
+          git add downloads.json stats.json
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -q -m "downloads: $(jq -r .as_of downloads.json)"

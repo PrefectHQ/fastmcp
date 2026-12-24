@@ -32,8 +32,11 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import _task_dispatch, get_access_token
+from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.providers.addressing import parse_hashed_backend_name
+from fastmcp.server.transforms.catalog import reading_catalog
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -65,6 +68,77 @@ def _is_continuation_leg(context: MiddlewareContext[Any]) -> bool:
     return (
         fastmcp_ctx.input_responses is not None or fastmcp_ctx.request_state is not None
     )
+
+
+# A cached answer is only valid while the component that produced it still
+# answers the request. Each entry stores the `key` of its producer, and a hit is
+# served only if the same lookup the core path makes, with the same visibility,
+# session transforms and component auth, still resolves to that key. A disabled
+# component, or another version taking over a versionless request, falls
+# through to `call_next`. Without a server there is nothing to resolve, so the
+# entry is served as before.
+_NO_SERVER_PRODUCER = "__no_server__"
+
+
+async def _tool_producer(
+    context: MiddlewareContext[mcp_types.CallToolRequestParams],
+) -> str | None:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return _NO_SERVER_PRODUCER
+    server = fastmcp_ctx.fastmcp
+    name = context.message.name
+    version = _requested_version(context.message.meta)
+    tool = await server.get_tool(name, version=version)
+    if (
+        tool is not None
+        and _task_dispatch(tool.task_config.mode, fastmcp_ctx) != "inline"
+    ):
+        # Let the tasks extension submit the call or report a missing capability.
+        return None
+    if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
+        digest, local_name = hashed
+        tool = await server.get_tool_by_hash(digest, local_name, version=version)
+    return tool.key if tool is not None else None
+
+
+async def _resource_producer(
+    context: MiddlewareContext[mcp_types.ReadResourceRequestParams],
+) -> str | None:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return _NO_SERVER_PRODUCER
+    server = fastmcp_ctx.fastmcp
+    uri = str(context.message.uri)
+    version = _requested_version(context.message.meta)
+    resource, exists = await server._lookup_resource(uri, version=version)
+    if resource is not None:
+        return resource.key
+    # A hidden concrete resource shadows templates for its URI, as in
+    # `FastMCP.read_resource`.
+    if exists:
+        return None
+    template = await server.get_resource_template(uri, version=version)
+    return template.key if template is not None else None
+
+
+async def _prompt_producer(
+    context: MiddlewareContext[mcp_types.GetPromptRequestParams],
+) -> str | None:
+    fastmcp_ctx = context.fastmcp_context
+    if fastmcp_ctx is None:
+        return _NO_SERVER_PRODUCER
+    version = _requested_version(context.message.meta)
+    prompt = await fastmcp_ctx.fastmcp.get_prompt(context.message.name, version)
+    return prompt.key if prompt is not None else None
+
+
+def _same_producer(cached: str | None, current: str | None) -> bool:
+    """Whether a cache entry was produced by the component now answering.
+
+    Entries written before producers were recorded have none, so they miss.
+    """
+    return current is not None and cached == current
 
 
 # Constants
@@ -105,12 +179,13 @@ class CacheableResourceResult(FastMCPBaseModel):
     meta: dict[str, Any] | None = None
     ttl_ms: int | None = None
     cache_scope: CacheScope | None = None
+    producer: str | None = None
 
     def get_size(self) -> int:
         return len(self.model_dump_json())
 
     @classmethod
-    def wrap(cls, value: ResourceResult) -> Self:
+    def wrap(cls, value: ResourceResult, producer: str | None = None) -> Self:
         return cls(
             contents=[
                 CacheableResourceContent(
@@ -128,6 +203,7 @@ class CacheableResourceResult(FastMCPBaseModel):
             meta=value.meta,
             ttl_ms=value.ttl_ms,
             cache_scope=value.cache_scope,
+            producer=producer,
         )
 
     def unwrap(self) -> ResourceResult:
@@ -154,15 +230,17 @@ class CacheableToolResult(FastMCPBaseModel):
     meta: dict[str, Any] | None
     is_error: bool = False
     raw_structured_content: bool = False
+    producer: str | None = None
 
     @classmethod
-    def wrap(cls, value: ToolResult) -> Self:
+    def wrap(cls, value: ToolResult, producer: str | None = None) -> Self:
         return cls(
             content=value.content,
             structured_content=value.structured_content,
             meta=value.meta,
             is_error=value.is_error,
             raw_structured_content=isinstance(value, RawStructuredToolResult),
+            producer=producer,
         )
 
     def unwrap(self) -> ToolResult:
@@ -197,18 +275,20 @@ class CacheablePromptResult(FastMCPBaseModel):
     messages: list[CacheableMessage]
     description: str | None = None
     meta: dict[str, Any] | None = None
+    producer: str | None = None
 
     def get_size(self) -> int:
         return len(self.model_dump_json())
 
     @classmethod
-    def wrap(cls, value: PromptResult) -> Self:
+    def wrap(cls, value: PromptResult, producer: str | None = None) -> Self:
         return cls(
             messages=[
                 CacheableMessage(role=m.role, content=m.content) for m in value.messages
             ],
             description=value.description,
             meta=value.meta,
+            producer=producer,
         )
 
     def unwrap(self) -> PromptResult:
@@ -382,7 +462,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Tool]:
         """List tools from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_tools_settings.get("enabled") is False:
+        if self._list_tools_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -415,7 +495,10 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Resource]:
         """List resources from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_resources_settings.get("enabled") is False:
+        if (
+            self._list_resources_settings.get("enabled") is False
+            or reading_catalog.get()
+        ):
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -448,7 +531,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Prompt]:
         """List prompts from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_prompts_settings.get("enabled") is False:
+        if self._list_prompts_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -479,14 +562,15 @@ class ResponseCachingMiddleware(Middleware):
     ) -> ToolResult:
         """Call a tool from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        tool_name = context.message.name
-
-        if self._call_tool_settings.get(
-            "enabled"
-        ) is False or not self._matches_tool_cache_settings(tool_name=tool_name):
+        if (
+            self._call_tool_settings.get("enabled") is False
+            or not self._matches_tool_cache_settings(tool_name=context.message.name)
+            or _is_continuation_leg(context)
+        ):
             return await call_next(context)
 
-        if _is_continuation_leg(context):
+        producer = await _tool_producer(context)
+        if producer is None:
             return await call_next(context)
 
         cache_key: str = _make_call_tool_cache_key(
@@ -498,7 +582,8 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        if cached_value := await self._call_tool_cache.get(key=cache_key):
+        cached_value = await self._call_tool_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         tool_result: ToolResult = await call_next(context)
@@ -529,7 +614,7 @@ class ResponseCachingMiddleware(Middleware):
             return tool_result
 
         cacheable_tool_result: CacheableToolResult = CacheableToolResult.wrap(
-            value=tool_result
+            value=tool_result, producer=producer
         )
 
         await self._call_tool_cache.put(
@@ -565,9 +650,9 @@ class ResponseCachingMiddleware(Middleware):
         cache_key: str = _make_read_resource_cache_key(
             msg=context.message, auth_key=_get_auth_partition_key()
         )
-        cached_value: CacheableResourceResult | None
-
-        if cached_value := await self._read_resource_cache.get(key=cache_key):
+        producer = await _resource_producer(context)
+        cached_value = await self._read_resource_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         value: ResourceResult = await call_next(context)
@@ -579,7 +664,7 @@ class ResponseCachingMiddleware(Middleware):
         if isinstance(value, InputRequiredResourceResult):
             return value
 
-        cached_value = CacheableResourceResult.wrap(value)
+        cached_value = CacheableResourceResult.wrap(value, producer=producer)
 
         await self._read_resource_cache.put(
             key=cache_key,
@@ -607,7 +692,9 @@ class ResponseCachingMiddleware(Middleware):
             msg=context.message, auth_key=_get_auth_partition_key()
         )
 
-        if cached_value := await self._get_prompt_cache.get(key=cache_key):
+        producer = await _prompt_producer(context)
+        cached_value = await self._get_prompt_cache.get(key=cache_key)
+        if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
 
         value: PromptResult = await call_next(context)
@@ -619,7 +706,7 @@ class ResponseCachingMiddleware(Middleware):
         if isinstance(value, InputRequiredPromptResult):
             return value
 
-        cached_value = CacheablePromptResult.wrap(value)
+        cached_value = CacheablePromptResult.wrap(value, producer=producer)
 
         await self._get_prompt_cache.put(
             key=cache_key,
@@ -680,18 +767,23 @@ def _hash_cache_key(value: str) -> str:
 
 
 def _get_auth_partition_key() -> str:
-    """Return a stable, hashed identifier for the current access token.
+    """Return a stable, hashed identifier for the current access token and
+    what it grants.
 
     Cache entries are partitioned by access token so that responses filtered
     by per-component authorization (e.g. `auth=require_scopes(...)`) are not
-    leaked across users with different permissions. Unauthenticated callers
-    (including STDIO) share a single anonymous partition.
+    leaked across users with different permissions. The token's client, scopes
+    and claims are part of the key too: a verifier that re-checks the token on
+    every request, such as introspection, can return fewer scopes for the same
+    token string, and a response cached under the old ones must not be served.
+    Unauthenticated callers (including STDIO) share a single anonymous partition.
     """
 
     token = get_access_token()
     if token is None:
         return ANONYMOUS_AUTH_KEY
-    return _hash_cache_key(token.token)
+    grant = [token.token, token.client_id, sorted(token.scopes), token.claims]
+    return _hash_cache_key(json.dumps(grant, sort_keys=True, default=str))
 
 
 def _get_component_version_cache_key(msg: mcp_types.RequestParams) -> str:

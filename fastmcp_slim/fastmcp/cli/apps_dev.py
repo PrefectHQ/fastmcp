@@ -288,6 +288,15 @@ _HOST_HTML_TEMPLATE = """\
       const loaded = new Promise(r => {{ iframe.addEventListener("load", r, {{ once: true }}); }});
       iframe.src = frameUrl;
       await loaded;
+
+      // Whatever loads after the app must not inherit its bridge.
+      iframe.addEventListener("load", async () => {{
+        await bridge.close();
+        iframe.style.display = "none";
+        status.style.display = "flex";
+        status.textContent =
+          "The app left its page, so it was disconnected. Open external links with ui/open-link. Reload to relaunch.";
+      }}, {{ once: true }});
     }}
 
     main().catch(err => {{
@@ -1586,7 +1595,7 @@ def _make_dev_app(
         since = int(request.query_params.get("since", "0"))
         entries = message_log.get_since(since)
         return Response(
-            content=json.dumps(entries),
+            content=json.dumps(entries, allow_nan=False),
             media_type="application/json",
         )
 

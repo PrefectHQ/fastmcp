@@ -342,10 +342,26 @@ mcp = FastMCP("Platform")
 mcp.add_provider(app)
 ```
 
-Multiple apps can coexist; each gets its own global keys, so there's no collision even if two apps have a tool named `save`.
+Multiple apps can coexist on one server, but backend tool names must be unique across all of them. If two apps on the same server each register a tool named `save`, the server lists only one `save` tool and calls by that name reach only the app registered first. Give each backend tool a name specific to its app:
 
 ```python
-mcp = FastMCP("Platform", providers=[contacts_app, inventory_app, billing_app])
+from fastmcp import FastMCP, FastMCPApp
+
+contacts_app = FastMCPApp("Contacts")
+inventory_app = FastMCPApp("Inventory")
+
+
+@contacts_app.tool()
+def save_contact(name: str, email: str) -> dict:
+    return {"name": name, "email": email}
+
+
+@inventory_app.tool()
+def save_item(sku: str, quantity: int) -> dict:
+    return {"sku": sku, "quantity": quantity}
+
+
+mcp = FastMCP("Platform", providers=[contacts_app, inventory_app])
 ```
 
 ### Running standalone

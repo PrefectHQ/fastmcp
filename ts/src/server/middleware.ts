@@ -241,6 +241,16 @@ export class CachingMiddleware implements Middleware {
     return createHash('sha256').update(token).digest('hex')
   }
 
+  // A client with a progress handler stamps a fresh `_meta.progressToken` on every
+  // request. Leave it out of the default key so identical calls still match.
+  private static _withoutProgressToken(request: unknown): unknown {
+    if (typeof request !== 'object' || request === null) return request
+    const meta = (request as { _meta?: unknown })._meta
+    if (typeof meta !== 'object' || meta === null || !('progressToken' in meta)) return request
+    const { progressToken: _progressToken, ...rest } = meta as Record<string, unknown>
+    return { ...request, _meta: rest }
+  }
+
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
     // Side-effectful control RPC exclusion: never serve or store a method that
     // mutates per-session state (see _nonCacheableMethods).
@@ -264,7 +274,7 @@ export class CachingMiddleware implements Middleware {
     // owner is then responsible for any identity partitioning (see CacheKeyFn docs).
     const key = this._keyFn
       ? this._keyFn(ctx as MiddlewareContext)
-      : `${ctx.method}:${CachingMiddleware._authPartition(ctx)}:${JSON.stringify(ctx.request)}`
+      : `${ctx.method}:${CachingMiddleware._authPartition(ctx)}:${JSON.stringify(CachingMiddleware._withoutProgressToken(ctx.request))}`
     const entry = this._cache.get(key)
     if (entry && entry.expiresAt > Date.now()) return entry.value
     const result = await next()

@@ -1,5 +1,6 @@
 """Tests for type constraints in JSON schema conversion."""
 
+import sys
 from dataclasses import Field
 from datetime import UTC, datetime
 
@@ -70,6 +71,15 @@ class TestStringConstraints:
         validator = TypeAdapter(email_string)
         with pytest.raises(ValidationError):
             validator.validate_python("not-an-email")
+
+    def test_email_without_email_validator_is_plain_text(self, monkeypatch):
+        """email-validator is optional in fastmcp-slim core (#6503)."""
+        monkeypatch.setitem(sys.modules, "email_validator", None)
+        email_type = json_schema_to_type(
+            {"type": "string", "format": "email", "description": "no validator"}
+        )
+        validator = TypeAdapter(email_type)
+        assert validator.validate_python("not-an-email") == "not-an-email"
 
 
 class TestNumberConstraints:
@@ -344,3 +354,85 @@ class TestHugeCounts:
     def test_huge_minimum_still_rejects(self, schema, value):
         with pytest.raises(ValidationError):
             TypeAdapter(json_schema_to_type(schema)).validate_python(value)
+
+
+class TestFractionalIntegerConstraints:
+    """JSON Schema permits non-integral bounds and multipleOf on integers."""
+
+    @pytest.mark.parametrize(
+        ("schema", "valid", "invalid"),
+        [
+            ({"type": "integer", "minimum": 0.5}, [1, 2], [0, -1]),
+            ({"type": "integer", "minimum": -4.5}, [-4, 0], [-5]),
+            ({"type": "integer", "maximum": 4.5}, [4, 0], [5]),
+            ({"type": "integer", "maximum": -0.5}, [-1, -2], [0, 1]),
+            ({"type": "integer", "exclusiveMinimum": 0.5}, [1, 2], [0, -1]),
+            ({"type": "integer", "exclusiveMinimum": -0.5}, [0, 1], [-1, -2]),
+            ({"type": "integer", "exclusiveMaximum": 2.5}, [2, 1], [3, 4]),
+            ({"type": "integer", "exclusiveMaximum": -0.5}, [-1, -2], [0, 1]),
+            (
+                {"type": "integer", "minimum": 1.5, "exclusiveMinimum": True},
+                [2, 3],
+                [1],
+            ),
+            (
+                {"type": "integer", "maximum": 2.5, "exclusiveMaximum": True},
+                [2, 1],
+                [3],
+            ),
+            ({"type": "integer", "multipleOf": 0.5}, [-1, 0, 1, 2], []),
+            ({"type": "integer", "multipleOf": 1.5}, [-3, 0, 3, 6], [1, 2, 4, 5]),
+        ],
+    )
+    def test_fractional_constraints_on_integer(self, schema, valid, invalid):
+        validator = TypeAdapter(json_schema_to_type(schema))
+        for item in valid:
+            assert validator.validate_python(item) == item
+        for item in invalid:
+            with pytest.raises(ValidationError):
+                validator.validate_python(item)
+
+    @pytest.mark.parametrize(
+        "bounds",
+        [
+            {},
+            {"minimum": 1.000000000000001e18, "maximum": 1.000000000000001e18},
+        ],
+        ids=["divisor-alone", "with-equal-bounds"],
+    )
+    def test_integral_float_multiple_of_keeps_its_exact_value(self, bounds):
+        """The divisor is the integer the float holds, not its shortest decimal form."""
+        divisor = 1.000000000000001e18
+        exact, shortest_decimal = 1000000000000001024, 1000000000000001000
+        assert int(divisor) == exact
+
+        validator = TypeAdapter(
+            json_schema_to_type({"type": "integer", "multipleOf": divisor, **bounds})
+        )
+        assert validator.validate_python(exact) == exact
+        with pytest.raises(ValidationError):
+            validator.validate_python(shortest_decimal)
+
+    async def test_client_call_tool_hydrates_fractional_integer_output_schema(self):
+        from fastmcp import Client, FastMCP
+
+        mcp = FastMCP("demo")
+
+        @mcp.tool(
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "rating": {"type": "integer", "minimum": 0, "maximum": 4.5},
+                },
+                "required": ["name", "rating"],
+            }
+        )
+        def get_item() -> dict[str, object]:
+            return {"name": "widget", "rating": 4}
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_item", {})
+            assert result.structured_content == {"name": "widget", "rating": 4}
+            assert result.data is not None
+            assert result.data.rating == 4

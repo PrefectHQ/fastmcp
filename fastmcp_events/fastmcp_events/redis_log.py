@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from fastmcp_events.extension import Event
-from fastmcp_events.log import EventLog, LogRead
+from fastmcp_events.log import LogRead, SourceLog
 
 if TYPE_CHECKING:
     from docket import Docket
@@ -30,12 +30,30 @@ def _text(value: bytes | str) -> str:
     return value.decode() if isinstance(value, bytes) else value
 
 
+def _rows(response: Any) -> list[tuple[Any, Any]]:
+    """The entries of a one-stream XREAD reply, in any shape redis-py gives it.
+
+    Under RESP2 the reply is a list of (stream, entries) pairs. Under RESP3,
+    which a URL selects with `?protocol=3`, it is a map from the stream to its
+    entries, wrapped in a one-item list unless redis-py's legacy responses are
+    off.
+    """
+    if not response:
+        return []
+    if isinstance(response, dict):
+        entries = next(iter(response.values()))
+        if entries and isinstance(entries[0], list):
+            entries = entries[0]
+        return list(entries)
+    return list(response[0][1])
+
+
 def _order(stream_id: str) -> tuple[int, int]:
     milliseconds, _, sequence = stream_id.partition("-")
     return int(milliseconds), int(sequence)
 
 
-class RedisEventLog(EventLog):
+class RedisEventLog(SourceLog):
     """Keeps about the last `max_events` emitted events per type in a Redis stream.
 
     Every server pointed at the same `url` and `name` reads and writes the
@@ -144,8 +162,9 @@ class RedisEventLog(EventLog):
             info = None
             if await redis.exists(self._key(name)):
                 info = await redis.xinfo_stream(self._key(name))
-        rows = response[0][1] if response else []
-        entries = [(_text(stream_id), _event(fields)) for stream_id, fields in rows]
+        entries = [
+            (_text(stream_id), _event(fields)) for stream_id, fields in _rows(response)
+        ]
         page = entries[:count]
         if info is None:
             # No stream yet: nothing was ever emitted for this type.

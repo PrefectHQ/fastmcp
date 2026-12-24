@@ -1,6 +1,6 @@
 ---
 name: python-tests
-description: Write regression tests for FastMCP changes using its pytest fixtures, in-memory clients, and protocol boundaries.
+description: Write regression tests for changes to the FastMCP Python library using its pytest fixtures, in-memory clients, and protocol boundaries. For the TypeScript library in ts/, use ts-tests.
 ---
 
 # FastMCP tests

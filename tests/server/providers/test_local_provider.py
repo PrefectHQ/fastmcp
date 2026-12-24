@@ -151,6 +151,64 @@ class TestLocalProviderStorage:
         assert "prompt:test_prompt@" not in provider._components
 
 
+class TestLocalProviderNameIndex:
+    """Lookups by name stay in step with storage as components come and go."""
+
+    @staticmethod
+    def _tool(name: str, version: str | None = None, description: str = "") -> Tool:
+        return Tool(
+            name=name,
+            version=version,
+            description=description,
+            parameters={"type": "object", "properties": {}},
+        )
+
+    async def test_replaced_tool_is_returned_by_lookup(self):
+        provider = LocalProvider(on_duplicate="replace")
+        provider.add_tool(self._tool("t", description="first"))
+        provider.add_tool(self._tool("t", description="second"))
+
+        found = await provider._get_tool("t")
+        assert found is not None
+        assert found.description == "second"
+
+    async def test_removing_one_version_leaves_the_others(self):
+        provider = LocalProvider()
+        provider.add_tool(self._tool("t", version="1"))
+        provider.add_tool(self._tool("t", version="2"))
+
+        provider.remove_tool("t", version="2")
+        found = await provider._get_tool("t")
+        assert found is not None
+        assert found.version == "1"
+
+        provider.remove_tool("t")
+        assert await provider._get_tool("t") is None
+
+    def test_version_mixing_only_considers_registered_components(self):
+        provider = LocalProvider()
+        provider.add_tool(self._tool("t"))
+        with pytest.raises(ValueError, match="unversioned tool with this name"):
+            provider.add_tool(self._tool("t", version="1"))
+
+        provider.remove_tool("t")
+        provider.add_tool(self._tool("t", version="1"))
+        provider.add_tool(self._tool("other"))
+
+    async def test_lookups_are_scoped_by_component_type(self):
+        provider = LocalProvider()
+        provider.add_tool(self._tool("shared"))
+
+        @provider.prompt(name="shared")
+        def shared_prompt() -> str:
+            return "hi"
+
+        tool = await provider._get_tool("shared")
+        prompt = await provider._get_prompt("shared")
+        assert isinstance(tool, Tool)
+        assert isinstance(prompt, Prompt)
+
+
 class TestLocalProviderInterface:
     """Tests for LocalProvider's Provider interface."""
 

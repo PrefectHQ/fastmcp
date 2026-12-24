@@ -125,6 +125,14 @@ describe('verification availability', () => {
     }
   })
 
+  it('bounds a body read that ignores the abort signal', async () => {
+    const stalled = { ok: true, headers: new Headers(), body: null, json: () => new Promise(() => {}) }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(stalled as unknown as Response)
+    const started = Date.now()
+    await expect(verifier('http://127.0.0.1:1', { timeoutMs: 100 }).verify('fixture-token')).rejects.toBeInstanceOf(VerificationUnavailableError)
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+
   it('does not follow an introspection redirect or forward credentials', async () => {
     const target = await fixture(res => res.end(JSON.stringify({ active: true })))
     const redirect = await fixture(res => res.writeHead(302, { Location: target.endpoint }).end())

@@ -21,6 +21,17 @@ body:
         - **Keep it short.** A clear description plus a concise MRE is ideal — aim to fit in a single screen. Issues that include unsolicited root cause analysis, proposed fixes, or multi-section diagnostic writeups will be labeled `too-long` and not triaged until condensed.
         - **Using an LLM?** Great — but it must follow these guidelines. Generic LLM output that ignores our contributing conventions will be closed. See [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      description: Which FastMCP library is this about?
+      options:
+        - Python
+        - TypeScript
+    validations:
+      required: true
+
   - type: textarea
     id: description
     attributes:
@@ -40,6 +51,7 @@ body:
         If applicable, please provide a self-contained,
         [minimal, reproducible example](https://stackoverflow.com/help/minimal-reproducible-example)
         demonstrating the bug. If possible, your example should be a single-file script.
+        The placeholder is Python; for TypeScript, show the same thing with `fastmcp-ts`.
 
       placeholder: |
         import asyncio
@@ -60,13 +72,15 @@ body:
     attributes:
       label: Version Information
       description: |
-        Please tell us about your FastMCP version, MCP version, Python version, and OS, as well as any other relevant details about your environment.
+        Please tell us about your FastMCP version, MCP version, Python or Node.js version, and OS, as well as any other relevant details about your environment.
 
-        To get the basic information, run the following command in your terminal and paste the output below:
+        For Python, run the following command in your terminal and paste the output below:
 
         ```bash
         fastmcp version --copy
         ```
+
+        For TypeScript, paste the output of `npm ls @prefecthq/fastmcp-ts` and `node --version`.
       render: Text
     validations:
       required: true

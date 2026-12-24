@@ -1,0 +1,118 @@
+name: CI
+
+# One workflow for every language in this repository. The `changes` job decides
+# which language stacks a pull request can affect, each stack runs as a reusable
+# workflow, and `CI OK` is the only check branch protection requires. A skipped
+# stack counts as passing, so adding a language means adding a job here, not
+# changing the required checks.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+# Only newer revisions of the same PR supersede a run. Main and manual runs
+# use unique groups so they always complete. The called workflows have no
+# concurrency of their own: inside them github.workflow is this workflow's
+# name, so their groups would collide with each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  PY_COLORS: 1
+
+jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      python: ${{ steps.classify.outputs.python }}
+      python-docs: ${{ steps.classify.outputs.python-docs }}
+      ts: ${{ steps.classify.outputs.ts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        id: classify
+        with:
+          script: |
+            const { classifyEvent } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/classify-changes.mjs`);
+            const result = await classifyEvent(github, context, core);
+            for (const [key, value] of Object.entries(result)) core.setOutput(key, String(value));
+            core.summary.addTable([
+              [{ data: "Stack", header: true }, { data: "Runs", header: true }],
+              ...Object.entries(result).map(([key, value]) => [key, value ? "yes" : "no"]),
+            ]);
+            await core.summary.write();
+
+  static:
+    name: Static
+    permissions:
+      contents: read
+    uses: ./.github/workflows/run-static.yml
+
+  python:
+    name: Python
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/run-tests.yml
+    secrets: inherit
+
+  python-docs:
+    name: Python documentation tests
+    needs: changes
+    if: needs.changes.outputs.python-docs == 'true' && needs.changes.outputs.python != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: ./.github/actions/setup-uv
+        with:
+          python-version: "3.11"
+          resolution: locked
+      - name: Run documentation tests
+        run: uv run pytest tests/docs -n 0
+
+  ts:
+    name: TypeScript
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ts-ci.yml
+
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [changes, static, python, python-docs, ts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Fail if any stack failed or was cancelled
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
+          if [ -n "$bad" ]; then
+            echo "::error::These jobs did not pass: $(echo $bad)"
+            exit 1
+          fi

@@ -72,7 +72,12 @@ dependencies = [
     # in `working` forever.
     # pydocket 0.26.1 supports Redis credential providers and token rotation.
     # pydocket 0.29.1 can parent task spans to the span that scheduled them.
-    "pydocket>=0.29.1",
+    # pydocket 0.33.1 runs a task whose parameter has a list or dict default.
+    # Earlier versions cached task annotations by signature, so such a task
+    # stopped the worker and every later task stayed in `working` forever.
+    # pydocket 0.34.0 also keeps the worker running when the exception a task
+    # raised has a __str__ that raises (chrisguidry/docket#693).
+    "pydocket>=0.34.0",
     # Redis 8.1.0 reuses server-closed connections instead of reconnecting.
     # Remove after the fix in redis/redis-py#4260 is released.
     "redis!=8.1.0",
