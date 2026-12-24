@@ -187,7 +187,11 @@ class EventRegistration:
     ) -> dict[str, Any] | None:
         """Prepare pre-delivery JSON for one subscription."""
         if self.reader is not None:
-            instance = self.model.model_validate_json(json.dumps(data))
+            try:
+                instance = self.model.model_validate(copy.deepcopy(data))
+            except ValidationError:
+                # Strict models only accept a date string in JSON mode.
+                instance = self.model.model_validate_json(json.dumps(data))
         elif self._hook is None:
             return data
         else:

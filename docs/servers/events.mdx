@@ -316,7 +316,7 @@ If a worker already has an event and a set of authorized subscriptions, it can a
 
 Set the occurrence's `data` to the payload **before delivery**. For an emitted event, use the JSON stored in the log. For an event type with a reader, use the reader's original `data` as JSON. Avoid feeding a result from `events/poll` back into evaluation. It already reflects one subscription's filter and the model's serializers, so you could apply a transformation twice.
 
-For an event type with a reader, evaluation uses Pydantic's `model_validate_json()` on the supplied data. Polling uses `model_validate()` on the reader's Python values. Pydantic can resolve a union such as `datetime | str` differently in the two modes. Use `str` for identifiers that must stay strings. Both paths apply the model's defaults and serialization even without a filter. Logged events without a filter pass through unchanged.
+For an event type with a reader, evaluation validates the supplied data as polling does, and also accepts dates as JSON strings on strict models. If a strict model needs that conversion, a string in a `datetime | str` field can become a date too. Both paths apply the model's defaults and serialization even without a filter. Logged events without a filter pass through unchanged.
 
 When a filter runs, evaluation rebuilds the model from the supplied JSON. Keep fields the filter needs in that JSON. If you exclude a field, the filter may see its default value instead.
 

@@ -175,6 +175,29 @@ def test_reader_filter_sees_pydantics_json_types(ref: str) -> None:
     )
 
 
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("ref", ["1234567890", "2026-12-23T00:00:00.000+00:00"])
+async def test_evaluate_matches_poll_for_a_string_that_looks_like_a_date(
+    ref: str, strict: bool
+) -> None:
+    events = EventsExtension()
+
+    @events.event("build")
+    class Build(BaseModel, strict=strict):
+        reference: datetime | str
+
+    @events.reader(Build)
+    async def builds(poll: EventPoll) -> EventBatch:
+        return EventBatch(events=[Event(data={"reference": ref})], cursor="1")
+
+    async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
+        result = await poll_events_mcp(client, "build", cursor="0")
+
+    [polled] = result.events
+    assert polled.data == {"reference": ref}
+    assert events.evaluate(polled) == polled
+
+
 def test_reader_serialization_only_sees_the_filtered_event() -> None:
     events = EventsExtension()
     serialized: list[int] = []
