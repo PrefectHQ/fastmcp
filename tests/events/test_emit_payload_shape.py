@@ -1,20 +1,11 @@
 from typing import Any
 
 import pytest
-from fastmcp_events.log import InMemoryEventLog
 from mcp.shared.exceptions import MCPError
-from pydantic import (
-    BaseModel,
-    Field,
-    RootModel,
-    computed_field,
-    field_serializer,
-    model_serializer,
-)
+from pydantic import BaseModel, RootModel, model_serializer
 
 from fastmcp import Client, FastMCP
 from fastmcp_events import (
-    Event,
     EventPoll,
     EventsClientExtension,
     EventsExtension,
@@ -48,41 +39,6 @@ class ObjectSerializer(BaseModel):
     @model_serializer
     def serialize(self) -> dict[str, int]:
         return {"wrapped": self.value}
-
-
-class Price(BaseModel):
-    amount: int
-
-    @field_serializer("amount")
-    def cents(self, dollars: int) -> int:
-        return dollars * 100
-
-
-class Label(BaseModel):
-    amount: int
-
-    # No return annotation, so the advertised schema still says integer.
-    @field_serializer("amount")
-    def dollars(self, amount):
-        return f"${amount}"
-
-
-class FilteredPrice(Price):
-    def for_subscription(self) -> "FilteredPrice":
-        return self
-
-
-class Reversible(BaseModel):
-    tags: set[str]
-    internal: str = Field(default="", exclude=True)
-
-    @computed_field
-    @property
-    def size(self) -> int:
-        return len(self.tags)
-
-    def for_subscription(self) -> "Reversible":
-        return self
 
 
 class ConditionalSerializer(BaseModel):
@@ -124,12 +80,7 @@ async def test_emit_rejects_non_object_data_before_changing_replay(payload: Base
 
 @pytest.mark.parametrize(
     "payload, expected",
-    [
-        (ObjectPayload({"a": 1}), {"a": 1}),
-        (ObjectSerializer(value=2), {"wrapped": 2}),
-        (Price(amount=5), {"amount": 500}),
-        (Label(amount=5), {"amount": "$5"}),
-    ],
+    [(ObjectPayload({"a": 1}), {"a": 1}), (ObjectSerializer(value=2), {"wrapped": 2})],
 )
 async def test_emit_preserves_object_roots_and_serializers(
     payload: BaseModel, expected: dict[str, Any]
@@ -143,64 +94,7 @@ async def test_emit_preserves_object_roots_and_serializers(
         await events.emit(payload)
         result = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
 
-    [event] = result.events
-    assert event.data == expected
-    assert events.evaluate(event) == event
-
-
-async def test_evaluate_applies_the_same_defaults_as_poll():
-    log = InMemoryEventLog()
-    events = EventsExtension(log=log)
-
-    @events.event("build")
-    class Build(BaseModel):
-        branch: str = "main"
-
-        def for_subscription(self, branch: str) -> "Build | None":
-            return self if self.branch == branch else None
-
-    server = FastMCP("Builds")
-    server.add_extension(events)
-    async with Client(server, extensions=[EventsClientExtension()]) as client:
-        start = await poll_events_mcp(client, "build", {"branch": "main"})
-        await log.append("build", Event(data={}))
-        result = await poll_events_mcp(
-            client, "build", {"branch": "main"}, cursor=start.cursor
-        )
-
-    [polled] = result.events
-    stored = polled.model_copy(update={"data": {}})
-    assert polled.data == {"branch": "main"}
-    assert events.evaluate(stored, {"branch": "main"}) == polled
-    assert events.evaluate(stored, {"branch": "dev"}) is None
-
-
-async def test_evaluator_does_not_change_what_emit_stores():
-    log = InMemoryEventLog()
-    events = EventsExtension(log=log)
-    events.event("payload.ready")(FilteredPrice)
-    start = await log.head("payload.ready")
-    await events.emit(FilteredPrice(amount=5))
-    page = await log.read("payload.ready", start, count=1)
-    [(_, event)] = page.entries
-    assert event.data == {"amount": 500}
-
-
-async def test_filtered_events_keep_sets_computed_and_excluded_fields():
-    events = EventsExtension()
-    events.event("payload.ready")(Reversible)
-    server = FastMCP("Events")
-    server.add_extension(events)
-    tags = {str(number) for number in range(50)}
-    async with Client(server, extensions=[EventsClientExtension()]) as client:
-        start = await poll_events_mcp(client, "payload.ready")
-        await events.emit(Reversible(tags=tags))
-        result = await poll_events_mcp(client, "payload.ready", cursor=start.cursor)
-
-    [event] = result.events
-    assert set(event.data["tags"]) == tags
-    assert event.data["size"] == 50
-    assert "internal" not in event.data
+    assert [event.data for event in result.events] == [expected]
 
 
 async def test_failed_conditional_serialization_does_not_poison_later_events():

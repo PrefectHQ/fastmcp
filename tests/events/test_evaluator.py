@@ -10,16 +10,23 @@ from typing import Any
 
 import httpx2
 import pytest
+from fastmcp_events.log import InMemoryEventLog
 from fastmcp_events.remote_log import RemoteEventLog
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, Field
 
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.server.dependencies import get_access_token, get_http_headers
 from fastmcp.utilities.tests import asgi_server
-from fastmcp_events import EventOccurrence, EventsExtension
+from fastmcp_events import (
+    Event,
+    EventOccurrence,
+    EventsClientExtension,
+    EventsExtension,
+    poll_events_mcp,
+)
 
 PATH = "/_events/evaluate"
 
@@ -69,10 +76,23 @@ def enable_evaluator(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FASTMCP_EVENTS_EVALUATOR_ENABLED", "true")
 
 
+def evaluation(
+    event: EventOccurrence, *subscriptions: dict[str, Any]
+) -> dict[str, Any]:
+    return {"event": event.model_dump(by_alias=True), "subscriptions": subscriptions}
+
+
+def serve(events: EventsExtension) -> FastMCP:
+    server = FastMCP("events")
+    server.add_extension(events)
+    return server
+
+
 async def post(
-    client: httpx2.AsyncClient, *evaluations: dict[str, Any]
+    server: FastMCP, *evaluations: dict[str, Any], **headers: str
 ) -> httpx2.Response:
-    return await client.post(PATH, json={"evaluations": evaluations})
+    async with asgi_server(server) as app, app.http_client(headers=headers) as client:
+        return await client.post(PATH, json={"evaluations": evaluations})
 
 
 def test_evaluate_uses_no_log_or_request_and_preserves_the_event() -> None:
@@ -112,6 +132,43 @@ def test_evaluate_rebuilds_strict_dates_and_serialization_aliases() -> None:
     assert events.evaluate(event) == event
 
 
+def test_evaluate_passes_unfiltered_events_through_unchanged() -> None:
+    events = EventsExtension()
+
+    @events.event("alert.fired")
+    class Count(BaseModel):
+        total: int
+
+    event = occurrence()
+    event.data = {"total": "not a number"}
+    assert events.evaluate(event) == event
+
+
+async def test_evaluate_applies_the_same_defaults_as_poll() -> None:
+    log = InMemoryEventLog()
+    events = EventsExtension(log=log)
+
+    @events.event("build")
+    class Build(BaseModel):
+        branch: str = "main"
+
+        def for_subscription(self, branch: str) -> Build | None:
+            return self if self.branch == branch else None
+
+    async with Client(serve(events), extensions=[EventsClientExtension()]) as client:
+        start = await poll_events_mcp(client, "build", {"branch": "main"})
+        await log.append("build", Event(data={}))
+        result = await poll_events_mcp(
+            client, "build", {"branch": "main"}, cursor=start.cursor
+        )
+
+    [polled] = result.events
+    stored = polled.model_copy(update={"data": {}})
+    assert polled.data == {"branch": "main"}
+    assert events.evaluate(stored, {"branch": "main"}) == polled
+    assert events.evaluate(stored, {"branch": "dev"}) is None
+
+
 @pytest.mark.parametrize("enabled", [None, "false"])
 async def test_route_requires_explicit_opt_in(
     server: FastMCP, monkeypatch: pytest.MonkeyPatch, enabled: str | None
@@ -131,59 +188,33 @@ async def test_route_is_not_inherited_by_mounts(server: FastMCP) -> None:
         assert (await client.post(PATH)).status_code == 404
 
 
-async def test_enabled_evaluator_accepts_plain_json(server: FastMCP) -> None:
+async def test_malformed_batches_are_rejected(server: FastMCP) -> None:
+    unencodable_id = json.dumps(
+        {"evaluations": [evaluation(occurrence(), {"id": "\ud800"})]}
+    )
     async with asgi_server(server) as app, app.http_client() as client:
-        response = await client.post(
-            PATH,
-            json={
-                "evaluations": [
-                    {
-                        "event": occurrence().model_dump(by_alias=True),
-                        "subscriptions": [{"id": "a", "arguments": {"topic": "ops"}}],
-                    }
-                ]
-            },
-        )
-        assert response.status_code == 200
-        assert response.json()["results"] == [
-            {"id": "a", "status": "deliver", "data": {"topic": "ops", "fields": {}}}
-        ]
-        assert (await client.post(PATH, content=b"{")).status_code == 400
-
-
-async def test_batch_rejects_ids_that_cannot_be_echoed(server: FastMCP) -> None:
-    item = {
-        "event": occurrence().model_dump(by_alias=True),
-        "subscriptions": [{"id": "\ud800"}],
-    }
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await client.post(PATH, content=json.dumps({"evaluations": [item]}))
-    assert response.status_code == 400
+        for body in ("{", unencodable_id):
+            assert (await client.post(PATH, content=body)).status_code == 400
 
 
 async def test_batch_isolates_subscribers_and_errors(
     server: FastMCP, caplog: pytest.LogCaptureFixture
 ) -> None:
-    event = occurrence().model_dump(by_alias=True)
     identity = {"client_id": "ci", "scopes": ["details"], "claims": {"name": "CI"}}
-    async with (
-        asgi_server(server) as app,
-        app.http_client(headers={"Authorization": "Bearer worker"}) as client,
-    ):
-        response = await post(
-            client,
-            {
-                "event": event,
-                "subscriptions": [
-                    {"id": "a", "arguments": {"topic": "ops"}},
-                    {"id": "b", "arguments": {"topic": "builds"}},
-                    {"id": "c", "arguments": {"topic": "fail"}, "identity": identity},
-                    {"id": "d"},
-                    {"id": "e", "arguments": {"topic": "ops"}, "identity": identity},
-                ],
-            },
-            {"event": {**event, "name": "unknown"}, "subscriptions": [{"id": "f"}]},
-        )
+    unknown = occurrence().model_copy(update={"name": "unknown"})
+    response = await post(
+        server,
+        evaluation(
+            occurrence(),
+            {"id": "a", "arguments": {"topic": "ops"}},
+            {"id": "b", "arguments": {"topic": "builds"}},
+            {"id": "c", "arguments": {"topic": "fail"}, "identity": identity},
+            {"id": "d"},
+            {"id": "e", "arguments": {"topic": "ops"}, "identity": identity},
+        ),
+        evaluation(unknown, {"id": "f"}),
+        Authorization="Bearer worker",
+    )
     assert response.status_code == 200
     assert "RuntimeError" in caplog.text
     assert "private diagnostics" not in caplog.text
@@ -245,20 +276,15 @@ async def test_invalid_output_only_fails_its_subscription(
                 return Reading(value=self.value * 1e308)
             return self
 
-    server = FastMCP("readings")
-    server.add_extension(events)
-    event = occurrence()
-    event.name = "reading"
-    event.data = {"value": 2}
-    item = {
-        "event": event.model_dump(by_alias=True),
-        "subscriptions": [
+    event = occurrence().model_copy(update={"name": "reading", "data": {"value": 2}})
+    response = await post(
+        serve(events),
+        evaluation(
+            event,
             {"id": "bad", "arguments": {"mode": failure}},
             {"id": "good", "arguments": {"mode": "pass"}},
-        ],
-    }
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await post(client, item)
+        ),
+    )
     assert response.status_code == 200
     assert "private diagnostics" not in caplog.text
     assert response.json()["results"] == [
@@ -272,41 +298,32 @@ async def test_invalid_output_only_fails_its_subscription(
 
 
 async def test_one_subscription_can_replay_several_events(server: FastMCP) -> None:
-    events = [occurrence(), occurrence()]
-    events[1].data["fields"] = {"region": "eu"}
-    items = [
-        {
-            "event": event.model_dump(by_alias=True),
-            "subscriptions": [{"id": "sub", "arguments": {"topic": "ops"}}],
-        }
-        for event in events
-    ]
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await post(client, *items)
+    first, second = occurrence(), occurrence()
+    second.data["fields"] = {"region": "eu"}
+    sub = {"id": "sub", "arguments": {"topic": "ops"}}
+    response = await post(server, evaluation(first, sub), evaluation(second, sub))
     results = response.json()["results"]
     assert [result["id"] for result in results] == ["sub", "sub"]
     assert [result["data"]["fields"] for result in results] == [{}, {"region": "eu"}]
 
 
-async def test_filter_errors_reach_the_worker_unchanged() -> None:
+async def test_filter_errors_reach_the_worker_with_their_code_and_data() -> None:
     events = EventsExtension()
 
     @events.event("alert.fired")
     class Retired(BaseModel):
         def for_subscription(self) -> Retired | None:
-            raise MCPError(code=-32026, message="No longer supported")
+            raise MCPError(
+                code=-32026, message="No longer supported", data={"regions": {"eu"}}
+            )
 
-    server = FastMCP("events")
-    server.add_extension(events)
-    item = {
-        "event": occurrence().model_dump(by_alias=True),
-        "subscriptions": [{"id": "a"}],
-    }
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await post(client, item)
+    response = await post(serve(events), evaluation(occurrence(), {"id": "a"}))
     [result] = response.json()["results"]
-    assert result["error"]["code"] == -32026
-    assert result["error"]["message"] == "No longer supported"
+    assert result["error"] == {
+        "code": -32026,
+        "message": "No longer supported",
+        "data": {"regions": ["eu"]},
+    }
 
 
 async def test_identity_ignores_unknown_fields_and_hides_a_bearer_token(
@@ -319,14 +336,8 @@ async def test_identity_ignores_unknown_fields_and_hides_a_bearer_token(
         "tenant": "acme",
         "token": "private",
     }
-    item = {
-        "event": occurrence().model_dump(by_alias=True),
-        "subscriptions": [
-            {"id": "a", "arguments": {"topic": "ops"}, "identity": identity}
-        ],
-    }
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await post(client, item)
+    sub = {"id": "a", "arguments": {"topic": "ops"}, "identity": identity}
+    response = await post(server, evaluation(occurrence(), sub))
     # The filter itself asserts that the token it sees is empty.
     [result] = response.json()["results"]
     assert result["status"] == "deliver"
@@ -334,17 +345,15 @@ async def test_identity_ignores_unknown_fields_and_hides_a_bearer_token(
 
 
 async def test_batch_limits_total_work_and_bytes(server: FastMCP) -> None:
-    event = occurrence().model_dump(by_alias=True)
     async with asgi_server(server) as app, app.http_client() as client:
         large = await client.post(PATH, content=b"x" * (1024 * 1024 + 1))
-        assert large.status_code == 413
-        rows = [{"id": str(i)} for i in range(101)]
-        response = await post(
-            client,
-            {"event": event, "subscriptions": rows[:50]},
-            {"event": event, "subscriptions": rows[50:]},
-        )
-        assert response.status_code == 413
+    assert large.status_code == 413
+    rows = [{"id": str(i)} for i in range(101)]
+    event = occurrence()
+    response = await post(
+        server, evaluation(event, *rows[:50]), evaluation(event, *rows[50:])
+    )
+    assert response.status_code == 413
 
 
 async def test_filters_leave_the_server_loop_free() -> None:
@@ -358,12 +367,5 @@ async def test_filters_leave_the_server_loop_free() -> None:
             loop.call_soon_threadsafe(ready.set)
             return self if ready.wait(timeout=5) else None
 
-    server = FastMCP("events")
-    server.add_extension(events)
-    item = {
-        "event": occurrence().model_dump(by_alias=True),
-        "subscriptions": [{"id": "a"}],
-    }
-    async with asgi_server(server) as app, app.http_client() as client:
-        response = await post(client, item)
+    response = await post(serve(events), evaluation(occurrence(), {"id": "a"}))
     assert response.json()["results"][0]["status"] == "deliver"
