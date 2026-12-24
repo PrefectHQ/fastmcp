@@ -303,12 +303,17 @@ def bundle(
 ) -> dict:
     """Everything the agents read about one item, bounded."""
     number = item["number"]
+    comments = pages(f"{ROOT}/issues/{number}/comments")
     evidence = {
         **item_summary(item),
         "author_association": item.get("author_association"),
         "created_at": item.get("created_at"),
         "body": trim(item.get("body"), 4000),
-        "comments": talk(pages(f"{ROOT}/issues/{number}/comments"), 25, 1200),
+        "comments": talk(comments, 25, 1200),
+        # From every comment, since the agents only get the newest ones.
+        "maintainer_commented": any(
+            comment.get("author_association") in MAINTAINERS for comment in comments
+        ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
         "related": related[:5],
@@ -438,10 +443,7 @@ def judgment_refusal(
         return "the verdict isn't high confidence"
     if item.get("assignees"):
         return "someone is assigned to it"
-    if any(
-        comment.get("association") in MAINTAINERS
-        for comment in gathered.get("comments") or []
-    ):
+    if gathered.get("maintainer_commented"):
         return "a maintainer has commented on it"
     if any(
         other.get("kind") == "pr" and other.get("state") == "open"

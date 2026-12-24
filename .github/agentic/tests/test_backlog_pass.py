@@ -12,6 +12,7 @@ from flows.backlog import (
     BacklogConfig,
     asks,
     assign_checker,
+    bundle,
     deliver_plans,
     gather,
     plan_writes,
@@ -225,13 +226,13 @@ def test_closes_are_held_unless_every_check_passes(change, held):
     "proposed, item, gathered, held",
     [
         ({}, {}, {}, None),
-        ({}, {}, {"comments": [{"association": "NONE"}]}, None),
+        ({}, {}, {"maintainer_commented": False}, None),
         ({}, {}, {"linked": [{"kind": "pr", "state": "closed"}]}, None),
         ({"confidence": "medium"}, {}, {}, "high confidence"),
         ({}, {"pull_request": {"merged_at": None}}, {}, "maintainer's call"),
         ({}, {"assignees": [{"login": "someone"}]}, {}, "assigned"),
         ({}, {"author_association": "MEMBER"}, {}, "a maintainer opened it"),
-        ({}, {}, {"comments": [{"association": "MEMBER"}]}, "has commented"),
+        ({}, {}, {"maintainer_commented": True}, "has commented"),
         ({}, {}, {"linked": [{"kind": "pr", "state": "open"}]}, "open pull request"),
     ],
 )
@@ -264,6 +265,17 @@ def test_judgment_closes_are_only_for_issues_nobody_took_up(
         assert plan["act"] == "close" and plan["held"] is None
     else:
         assert plan["act"] is None and held in plan["held"]
+
+
+def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
+    target = issue(10)
+    talk = [{"author_association": "MEMBER", "body": "Confirmed."}] + [
+        {"author_association": "NONE", "body": f"me too {n}"} for n in range(30)
+    ]
+    rows = {f"{ROOT}/issues/10/comments": talk}
+    evidence = bundle(reader({}), lambda path: rows.get(path, []), target, None, [])
+    assert all(c["association"] == "NONE" for c in evidence["comments"])
+    assert evidence["maintainer_commented"]
 
 
 def test_low_value_close_tells_github_it_is_not_planned():
