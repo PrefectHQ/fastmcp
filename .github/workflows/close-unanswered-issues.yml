@@ -1,5 +1,10 @@
-name: Auto-close duplicate issues
-description: Auto-closes issues that are duplicates of existing issues
+name: Close unanswered issues
+
+# Once a day: closes issues flagged as duplicates after 3 days without a
+# person's reply, and `needs MRE` issues after 7 days without their author's.
+# A reply to one of those closures reopens the issue. The rules are in
+# scripts/close_unanswered_issues.py.
+
 on:
   schedule:
     - cron: "0 9 * * *" # Run daily at 9 AM UTC
@@ -8,17 +13,20 @@ on:
     types: [created]
 
 concurrency:
-  group: auto-close-duplicates-${{ github.event_name == 'issue_comment' && github.event.issue.number || 'scheduled' }}
+  group: close-unanswered-issues-${{ github.event.issue.number || 'scheduled' }}
   cancel-in-progress: false
 
 jobs:
-  auto-close-duplicates:
+  close-unanswered-issues:
+    # Runs for every comment in the repository, so skip all but the few that
+    # could reopen an issue.
     if: >-
       github.event_name != 'issue_comment' ||
       (!github.event.issue.pull_request &&
         github.event.issue.state == 'closed' &&
         github.event.comment.user.type == 'User' &&
-        contains(github.event.issue.labels.*.name, 'duplicate'))
+        (contains(github.event.issue.labels.*.name, 'duplicate') ||
+          contains(github.event.issue.labels.*.name, 'needs MRE')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -34,9 +42,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Process duplicate lifecycle
-        run: uv run scripts/auto_close_duplicates.py
+      - name: Close unanswered issues, or reopen one that got a reply
+        run: uv run scripts/close_unanswered_issues.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-          GITHUB_REPOSITORY_NAME: ${{ github.event.repository.name }}
