@@ -286,7 +286,7 @@ def claim_work(target: Target, worker: Worker, agent: Agent = "agent") -> dict:
     30-minute lease that every report_progress renews, and context: the item's
     triage labels, related past items from triage memory, and earlier attempts.
 
-    Claims are public records (sites.wisp.place/prefect.io/triage-floor shows
+    Claims are public records (sites.wisp.place/fastmcp-triage.prefect.io/triage-floor shows
     them), carrying only the target, phase, agent kind and outcome. Never claim
     security work.
     """
