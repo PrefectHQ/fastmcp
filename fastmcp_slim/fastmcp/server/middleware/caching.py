@@ -32,7 +32,7 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import _task_dispatch, get_access_token
 from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import parse_hashed_backend_name
@@ -90,6 +90,12 @@ async def _tool_producer(
     name = context.message.name
     version = _requested_version(context.message.meta)
     tool = await server.get_tool(name, version=version)
+    if (
+        tool is not None
+        and _task_dispatch(tool.task_config.mode, fastmcp_ctx) != "inline"
+    ):
+        # Let the tasks extension submit the call or report a missing capability.
+        return None
     if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
@@ -556,14 +562,15 @@ class ResponseCachingMiddleware(Middleware):
     ) -> ToolResult:
         """Call a tool from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        tool_name = context.message.name
-
-        if self._call_tool_settings.get(
-            "enabled"
-        ) is False or not self._matches_tool_cache_settings(tool_name=tool_name):
+        if (
+            self._call_tool_settings.get("enabled") is False
+            or not self._matches_tool_cache_settings(tool_name=context.message.name)
+            or _is_continuation_leg(context)
+        ):
             return await call_next(context)
 
-        if _is_continuation_leg(context):
+        producer = await _tool_producer(context)
+        if producer is None:
             return await call_next(context)
 
         cache_key: str = _make_call_tool_cache_key(
@@ -575,7 +582,6 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        producer = await _tool_producer(context)
         cached_value = await self._call_tool_cache.get(key=cache_key)
         if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()

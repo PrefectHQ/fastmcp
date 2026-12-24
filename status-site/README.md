@@ -44,6 +44,15 @@ For a local preview, copy the public `backlog.json` into this folder and run
 Do not commit the copied data. Charts support touch, pointer inspection, and
 arrow keys; Enter opens the selected activity day's linked items.
 
+## Goals for open issues and PRs
+
+`.github/goals.json` says how many open issues and PRs are okay. Each goal is a
+shared part plus a part for each SDK listed in `.github/languages.json`, so adding
+an SDK raises it. `slack` is how far past a goal the count can sit before
+triage looks into it. `backlog_status.py` works the goals out and publishes them in
+`backlog.json`, and the chart draws each as a dotted line. Counts include
+everything open: drafts, bot PRs and work in progress.
+
 ## Latest release and release list
 
 Both panels read the `software.release` records and release notes that

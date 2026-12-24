@@ -15,6 +15,29 @@ from zoneinfo import ZoneInfo
 REPO = "PrefectHQ/fastmcp"
 SCHEMA = "fastmcp-backlog/1"
 CENTRAL = ZoneInfo("America/Chicago")
+GITHUB_DIR = Path(__file__).resolve().parents[1] / ".github"
+
+
+def goals(declared: dict, sdks: int) -> dict:
+    """How many open issues and PRs are okay with this many SDKs in the repository.
+
+    `declared` is .github/goals.json: a shared part plus a part for each SDK, so a
+    new entry in .github/languages.json raises the goals. `slack` is how far past
+    a goal the count can sit before triage looks into it.
+    """
+    return {
+        category: {
+            "goal": part["shared"] + part["each_sdk"] * sdks,
+            "slack": part["slack"],
+        }
+        for category, part in declared.items()
+    }
+
+
+def declared_goals() -> dict:
+    declared = json.loads((GITHUB_DIR / "goals.json").read_text())
+    sdks = json.loads((GITHUB_DIR / "languages.json").read_text())
+    return goals(declared, len(sdks))
 
 
 def fetch_items() -> list[dict]:
@@ -147,6 +170,7 @@ def build(items: list[dict], previous: dict, now: datetime) -> dict:
         "repo": REPO,
         "as_of": now.isoformat(),
         "timezone": "America/Chicago",
+        "goals": declared_goals(),
         "samples": samples,
         "daily": list(daily.values()),
         "events": sorted(events, key=lambda event: event["at"], reverse=True),

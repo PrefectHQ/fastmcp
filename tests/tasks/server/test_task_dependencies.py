@@ -388,6 +388,34 @@ async def test_background_tool_resolves_bare_call_argument():
     assert final.result["structuredContent"] == {"result": "Hello, Alice!"}
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [({"workspace": "acme"}, "items in acme"), ({}, "items in default")],
+)
+async def test_background_tool_with_dependency_owned_argument(
+    arguments: dict[str, str], expected: str
+):
+    """An argument only a dependency declares reaches the dependency, not the tool."""
+    mcp = FastMCP("dependency-owned-argument-task")
+    mcp.add_extension(TasksExtension())
+
+    async def current_workspace(
+        workspace: str | None = CallArgument(default=None),
+    ) -> str:
+        return workspace or "default"
+
+    @mcp.tool(task=True)
+    async def list_items(resolved: str = Depends(current_workspace)) -> str:
+        return f"items in {resolved}"
+
+    async with running_task_server(mcp):
+        final = await run_task(mcp, "list_items", arguments)
+
+    assert final.status == "completed"
+    assert final.result is not None
+    assert final.result["structuredContent"] == {"result": expected}
+
+
 async def test_background_tool_resolves_call_argument_binding():
     """A Depends(..., param=CallArgument("name")) binding resolves in a worker."""
     mcp = FastMCP("call-argument-binding-task")

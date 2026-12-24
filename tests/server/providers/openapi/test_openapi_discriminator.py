@@ -403,6 +403,78 @@ class TestNestedDiscriminatorRequestBodies:
         assert set(defs["PetBase"]["properties"]) == {"petType", "parent"}
 
 
+def tagged_union_spec() -> dict[str, Any]:
+    """A tagged union of references, as FastAPI generates it.
+
+    ``Card`` lists its tag in ``required``. ``Bank`` gives the tag a default, so
+    only the discriminator makes it mandatory.
+    """
+    method = {
+        "oneOf": [
+            {"$ref": "#/components/schemas/Card"},
+            {"$ref": "#/components/schemas/Bank"},
+        ],
+        "discriminator": {
+            "propertyName": "kind",
+            "mapping": {
+                "card": "#/components/schemas/Card",
+                "bank": "#/components/schemas/Bank",
+            },
+        },
+    }
+    spec = discriminator_spec(body_ref="Order")
+    spec["components"]["schemas"] = {
+        "Order": {
+            "type": "object",
+            "properties": {
+                "method": method,
+                "backups": {"type": "array", "items": method},
+            },
+            "required": ["method"],
+        },
+        "Card": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "const": "card"},
+                "number": {"type": "string"},
+                "cvc": {"type": "string"},
+            },
+            "required": ["kind", "number", "cvc"],
+        },
+        "Bank": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "const": "bank", "default": "bank"},
+                "iban": {"type": "string"},
+            },
+            "required": ["iban"],
+        },
+    }
+    return spec
+
+
+class TestTaggedUnionRequestBodies:
+    """A union of references keeps every variant's own constraints."""
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            pytest.param(("method",), id="property"),
+            pytest.param(("backups", "items"), id="array_items"),
+        ],
+    )
+    async def test_variants_keep_their_required_fields(self, path: tuple[str, ...]):
+        """The reported failure: each variant advertised only its tag as required."""
+        schema = await tool_schema(tagged_union_spec())
+
+        union = schema["properties"][path[0]]
+        for key in path[1:]:
+            union = union[key]
+        card, bank = union["anyOf"]
+        assert card["required"] == ["kind", "number", "cvc"]
+        assert bank["required"] == ["iban", "kind"]
+
+
 def implicit_mapping_spec(body_ref: str = "Pet") -> dict[str, Any]:
     """The spec's Pet example: no `mapping`, so schema names are the values."""
     spec = discriminator_spec(body_ref=body_ref)
