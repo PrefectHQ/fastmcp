@@ -47,7 +47,8 @@ the API as `fastmcp::protocol`.
 - `conformance/`: the unpublished server and client binaries that the MCP
   conformance suite runs against, and `expected-failures.yml`, which gives
   a reason for each scenario the server is expected to fail.
-  `scripts/conformance.sh` runs the suite.
+  `scripts/conformance.sh` runs the suite.  `conformance-agent` is the program
+  that the cross-language suite in the repository's `conformance/` runs.
 - `interop/skills_python.py`: the Python FastMCP peer for
   `crates/fastmcp-rs/tests/interop_skills_python.rs`.
 - `interop/manifest_python.py`: prints Python's `fastmcp inspect --format
