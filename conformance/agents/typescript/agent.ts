@@ -1,183 +1,287 @@
 /**
- * TypeScript FastMCP conformance agent.
+ * The TypeScript side of the cross-language conformance suite.
  *
- * `serve --port P` runs the fixture server described in conformance/README.md.
- * `observe --url U` connects to any fixture server, runs every scenario in
- * conformance/scenarios.toml, and prints one JSON object of observations.
- *
- * Run from the repository root with `npx tsx conformance/agents/typescript/agent.ts`.
+ * `serve` runs the fixture server and `drive` runs FastMCP's client. The
+ * contract both follow is in conformance/docs/agent.md.
  */
+import { createInterface } from 'node:readline'
 import { z } from 'zod'
-import { FastMCP } from '../../../ts/src/server/index.js'
+import {
+  FastMCP,
+  Image,
+  PromptResult,
+  Skill,
+  ToolResult,
+  inputRequired,
+  staticTokenVerifier,
+} from '../../../ts/src/server/index.js'
 import { Client } from '../../../ts/src/client/index.js'
 
-function buildServer(): FastMCP {
-  const server = new FastMCP({ name: 'conformance-fixture', version: '1.0.0' })
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==',
+  'base64',
+)
+const LANGUAGES = ['python', 'pytorch', 'typescript']
+
+async function buildServer(auth = false): Promise<FastMCP> {
+  const server = new FastMCP({
+    name: 'conformance-fixture',
+    version: '1.0.0',
+    instructions: 'Call echo first.',
+    logLevel: 'error',
+    ...(auth ? { auth: staticTokenVerifier({ good: { clientId: 'conformance', scopes: [] } }) } : {}),
+  })
 
   server.tool(
     { name: 'echo', description: 'Return the text unchanged.', input: z.object({ text: z.string() }) },
-    async ({ text }) => text,
+    ({ text }) => text,
   )
   server.tool(
     { name: 'add', description: 'Add two numbers.', input: z.object({ a: z.number(), b: z.number() }) },
-    async ({ a, b }) => a + b,
+    ({ a, b }) => a + b,
   )
-  server.tool({ name: 'fail', description: 'Always fail.' }, async () => {
+  server.tool({ name: 'fail', description: 'Fail with a message meant for the caller.' }, () => {
     throw new Error('boom')
   })
-
-  server.resource(
-    { uri: 'fixture://greeting', name: 'greeting', mimeType: 'text/plain' },
-    () => 'hello',
+  server.tool({ name: 'crash', description: 'Fail with an exception nobody planned for.' }, () => {
+    throw new TypeError('kaboom')
+  })
+  server.tool(
+    {
+      name: 'typed',
+      description: 'Return the arguments as the tool received them.',
+      input: z.object({
+        count: z.int(),
+        flag: z.boolean(),
+        tags: z.array(z.string()),
+        ratio: z.number().default(0.5),
+        note: z.string().nullable().default(null),
+      }),
+    },
+    (args) => args,
   )
+  server.tool(
+    {
+      name: 'search',
+      description: 'Take the kinds of arguments that published servers take.',
+      input: z.object({
+        query: z.string().describe('Text to look for.'),
+        state: z.enum(['open', 'closed', 'all']).default('open'),
+        labels: z.array(z.string()).default([]),
+        filters: z.array(z.object({ field: z.string(), value: z.string() })).default([]),
+        limit: z.int().min(1).max(100).default(20),
+      }),
+    },
+    (args) => args,
+  )
+  server.tool(
+    { name: 'links', description: 'Return text, a link to a resource, and a resource.' },
+    () =>
+      new ToolResult({
+        content: [
+          { type: 'text', text: 'two files' },
+          { type: 'resource_link', uri: 'fixture://greeting', name: 'greeting' },
+          { type: 'resource', resource: { uri: 'fixture://files/a.txt', mimeType: 'text/plain', text: 'a.txt' } },
+        ],
+      }),
+  )
+  server.tool(
+    {
+      name: 'chart',
+      description: 'Show a chart to a host that renders apps.',
+      ui: { resourceUri: 'ui://fixture/chart.html' },
+    },
+    () => 'chart',
+  )
+  server.resource(
+    { uri: 'ui://fixture/chart.html', name: 'chart_page', mimeType: 'text/html;profile=mcp-app' },
+    () => '<h1>chart</h1>',
+  )
+  server.tool(
+    {
+      name: 'build',
+      description: 'Run as a background task for a client that supports them.',
+      input: z.object({ target: z.string() }),
+    },
+    ({ target }) => `built ${target}`,
+  )
+  server.skills([
+    await Skill.create({
+      name: 'release-notes',
+      description: 'Write release notes.',
+      instructions: 'List what changed.',
+      files: { 'template.md': '# Release' },
+    }),
+  ])
+  server.tool(
+    {
+      name: 'report',
+      title: 'City report',
+      description: 'Return an object with a declared output schema.',
+      annotations: { readOnlyHint: true },
+      input: z.object({ city: z.string() }),
+      output: z.object({ city: z.string(), celsius: z.number(), conditions: z.array(z.string()) }),
+    },
+    ({ city }) => ({ city, celsius: 21.5, conditions: ['clear', 'dry'] }),
+  )
+  server.tool({ name: 'numbers', description: 'Return a list.' }, () => [1, 2, 3])
+  server.tool({ name: 'nothing', description: 'Return nothing.' }, () => undefined)
+  server.tool({ name: 'picture', description: 'Return an image.' }, () => new Image(PIXEL, 'image/png'))
+  server.tool(
+    { name: 'progress', description: 'Report progress once per step.', input: z.object({ steps: z.int() }) },
+    async ({ steps }) => {
+      const ctx = server.getContext()
+      for (let step = 1; step <= steps; step++) await ctx.reportProgress(step, steps, `step ${step}`)
+      return 'done'
+    },
+  )
+  server.tool({ name: 'logs', description: 'Send one info and one warning message.' }, async () => {
+    const ctx = server.getContext()
+    await ctx.info('one')
+    await ctx.warning('two')
+    return 'logged'
+  })
+  server.tool({ name: 'ask', description: 'Ask the client for a name, then greet it.' }, () => {
+    const answer = server.getContext().inputResponses?.name as
+      | { action?: string; content?: { name?: string } }
+      | undefined
+    if (!answer) {
+      return inputRequired({
+        inputRequests: {
+          name: inputRequired.elicit({
+            message: 'What is your name?',
+            requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+          }),
+        },
+      })
+    }
+    return answer.action === 'accept' ? `Hello, ${answer.content?.name}!` : 'No name given.'
+  })
+  server.tool({ name: 'slow', description: 'Run past its own timeout.', timeout: 50 }, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    return 'too late'
+  })
+  server.tool(
+    { name: 'hidden', description: 'Never listed, because it is disabled.', disabled: true },
+    () => 'you should not see this',
+  )
+
+  server.resource({ uri: 'fixture://greeting', name: 'greeting', mimeType: 'text/plain' }, () => 'hello')
+  server.resource({ uri: 'fixture://pixel', name: 'pixel', mimeType: 'image/png' }, () => PIXEL)
   server.resource(
     { uri: 'fixture://users/{user_id}/profile', name: 'profile', mimeType: 'application/json' },
     (params) => ({ id: params?.user_id, name: `user-${params?.user_id}` }),
   )
+  server.resource(
+    { uri: 'fixture://files/{path*}', name: 'files', mimeType: 'text/plain' },
+    (params) => params?.path ?? '',
+  )
 
   server.prompt(
-    {
-      name: 'greet',
-      description: 'Greet someone.',
-      arguments: [{ name: 'name', required: true }],
-    },
+    { name: 'greet', description: 'Greet someone.', arguments: [{ name: 'name', required: true }] },
     (args) => `Say hello to ${args?.name}.`,
   )
+  server.prompt(
+    {
+      name: 'review',
+      description: 'Ask for a code review.',
+      arguments: [
+        { name: 'code', required: true },
+        {
+          name: 'language',
+          required: false,
+          complete: (value) => LANGUAGES.filter((name) => name.startsWith(value)),
+        },
+      ],
+    },
+    (args) =>
+      new PromptResult([
+        { role: 'user', content: { type: 'text', text: `Review this ${args?.language ?? 'python'}: ${args?.code}` } },
+        { role: 'assistant', content: { type: 'text', text: 'On it.' } },
+      ]),
+  )
+
+  const kit = new FastMCP({ name: 'kit' })
+  kit.tool({ name: 'ping', description: 'Answer from the mounted server.' }, () => 'pong')
+  kit.prompt({ name: 'hello', description: 'Prompt from the mounted server.' }, () => 'Hello from the kit.')
+  server.mount(kit, 'kit')
   return server
 }
 
-type Block = { type: string; text?: string }
-
-function texts(content: Block[] | undefined): string[] {
-  return (content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '')
+type Params = {
+  name: string
+  uri: string
+  arguments?: Record<string, never>
+  ref: { type: 'ref/prompt'; name: string }
+  argument: { name: string; value: string }
 }
 
-function numberFrom(result: { content?: Block[]; structuredContent?: unknown }): number | null {
-  const structured = result.structuredContent as Record<string, unknown> | undefined
-  if (structured && typeof structured.result === 'number') return structured.result
-  for (const text of texts(result.content)) {
-    const value = Number(text)
-    if (text.trim() !== '' && !Number.isNaN(value)) return value
+/** Make the client call that a user would write for this MCP method. */
+async function send(client: Client, method: string, params: Params): Promise<unknown> {
+  switch (method) {
+    case 'tools/list':
+      return { tools: await client.listTools() }
+    case 'tools/call': {
+      const updates: unknown[] = []
+      const result = await client.callToolRaw(params.name, params.arguments, {
+        onProgress: (progress, total, message) => {
+          updates.push({ progress, total, message })
+        },
+      })
+      return { ...result, ...(updates.length ? { progress: updates } : {}) }
+    }
+    case 'resources/list':
+      return { resources: await client.listResources() }
+    case 'resources/templates/list':
+      return { resourceTemplates: await client.listResourceTemplates() }
+    case 'resources/read':
+      return client.readResourceRaw(params.uri)
+    case 'prompts/list':
+      return { prompts: await client.listPrompts() }
+    case 'prompts/get':
+      return client.getPrompt(params.name, params.arguments)
+    case 'completion/complete':
+      return { completion: await client.complete(params.ref, params.argument) }
   }
-  return null
+  throw new Error(`no client call for ${method}`)
 }
 
-/** The JSON-RPC error code the server sent; anything without one is a client bug and should crash. */
-function errorCode(error: unknown): number {
-  const code = (error as { code?: unknown }).code
-  if (typeof code !== 'number') throw error
-  return code
-}
-
-async function call(client: Client, name: string, args: Record<string, unknown>) {
-  try {
-    const result = (await client.callToolRaw(name, args)) as unknown as {
-      content?: Block[]
-      structuredContent?: unknown
-      isError?: boolean
-    }
-    return {
-      outcome: result.isError ? 'tool_error' : 'ok',
-      text: texts(result.content),
-      value: numberFrom(result),
-      structured: result.structuredContent ?? null,
-    }
-  } catch (error) {
-    return { outcome: 'protocol_error', code: errorCode(error) }
-  }
-}
-
-async function observe(url: string): Promise<Record<string, unknown>> {
-  const out: Record<string, unknown> = {}
-  const client = new Client(url)
-  await client.connect()
-  try {
-    const era = client.getProtocolEra()
-    out['handshake'] = { era: era ?? null }
-    const tools = await client.listTools()
-    out['tools-list'] = { names: tools.map((t) => t.name).sort() }
-    out['tool-schemas'] = Object.fromEntries(tools.map((t) => [t.name, schemaShape(t.inputSchema)]))
-    const resources = await client.listResources()
-    out['resources-list'] = { uris: resources.map((r) => r.uri).sort() }
-    const templates = await client.listResourceTemplates()
-    out['templates-list'] = { uri_templates: templates.map((t) => t.uriTemplate).sort() }
-    const prompts = await client.listPrompts()
-    out['prompts-list'] = {
-      names: prompts.map((p) => p.name).sort(),
-      arguments: Object.fromEntries(
-        prompts.map((p) => [p.name, (p.arguments ?? []).map((a) => ({ name: a.name, required: Boolean(a.required) }))]),
-      ),
-    }
-    out['tool-echo'] = await call(client, 'echo', { text: 'hi' })
-    out['tool-add-integers'] = await call(client, 'add', { a: 2, b: 3 })
-    out['tool-add-floats'] = await call(client, 'add', { a: 0.1, b: 0.2 })
-    out['tool-error'] = await call(client, 'fail', {})
-    out['tool-unknown'] = await call(client, 'no_such_tool', {})
-    out['tool-bad-arguments'] = await call(client, 'add', { a: 'two' })
-
-    let contents = (await client.readResource('fixture://greeting')) as Array<{ mimeType?: string; text?: string }>
-    out['resource-read'] = { mime_type: contents[0]?.mimeType ?? null, text: contents[0]?.text ?? null }
-    contents = (await client.readResource('fixture://users/42/profile')) as Array<{ mimeType?: string; text?: string }>
-    out['resource-template'] = {
-      mime_type: contents[0]?.mimeType ?? null,
-      json: JSON.parse(contents[0]?.text ?? 'null'),
-    }
+async function drive(): Promise<void> {
+  let client: Client | undefined
+  for await (const line of createInterface({ input: process.stdin })) {
+    const command = JSON.parse(line)
+    let reply: unknown
     try {
-      await client.readResource('fixture://missing')
-      out['resource-missing'] = { outcome: 'ok' }
+      if (command.do === 'connect') {
+        await client?.close()
+        client = undefined
+        const candidate = new Client(command.url, {
+          handlers: { log: () => {}, elicitation: () => ({ action: 'accept', content: { name: 'Ada' } }) },
+        })
+        await candidate.connect()
+        client = candidate
+        reply = { result: { era: client.getProtocolEra() } }
+      } else {
+        if (!client) throw new Error('connect first')
+        reply = { result: await send(client, command.method, command.params) }
+      }
     } catch (error) {
-      out['resource-missing'] = { outcome: 'protocol_error', code: errorCode(error) }
+      const { code, message } = error as { code?: unknown; message?: string }
+      reply = typeof code === 'number' ? { error: { code, message } } : { raised: String(error) }
     }
-
-    const prompt = await client.getPrompt('greet', { name: 'Ada' })
-    out['prompt-get'] = {
-      messages: prompt.messages.map((m) => ({
-        role: m.role,
-        text: (m.content as Block).text ?? null,
-      })),
-    }
-    out['prompt-unknown'] = await getPromptOutcome(client, 'no_such_prompt', {})
-    out['prompt-missing-argument'] = await getPromptOutcome(client, 'greet', {})
-  } finally {
-    await client.close()
+    process.stdout.write(JSON.stringify(reply) + '\n')
   }
-  return out
-}
-
-async function getPromptOutcome(client: Client, name: string, args: Record<string, string>) {
-  try {
-    await client.getPrompt(name, args)
-    return { outcome: 'ok' }
-  } catch (error) {
-    return { outcome: 'protocol_error', code: errorCode(error) }
-  }
-}
-
-/** The parts of an input schema every SDK should agree on. */
-function schemaShape(schema: unknown) {
-  const s = (schema ?? {}) as { type?: string; properties?: Record<string, { type?: string }>; required?: string[] }
-  return {
-    type: s.type ?? null,
-    properties: Object.fromEntries(Object.entries(s.properties ?? {}).map(([k, v]) => [k, v.type ?? null])),
-    required: [...(s.required ?? [])].sort(),
-  }
-}
-
-function arg(name: string): string {
-  const index = process.argv.indexOf(`--${name}`)
-  if (index === -1 || index + 1 >= process.argv.length) {
-    throw new Error(`missing --${name}`)
-  }
-  return process.argv[index + 1]
-}
-
-const command = process.argv[2]
-if (command === 'serve') {
-  await buildServer().run({ transport: 'http', host: '127.0.0.1', port: Number(arg('port')), path: '/mcp' })
-} else if (command === 'observe') {
-  process.stdout.write(JSON.stringify(await observe(arg('url'))) + '\n')
   process.exit(0)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === 'drive') {
+  await drive()
+} else if (command === 'serve') {
+  const port = rest.indexOf('--port')
+  if (port === -1) await (await buildServer()).run({ transport: 'stdio' })
+  else await (await buildServer(rest.includes('--auth'))).run({ transport: 'http', port: Number(rest[port + 1]) })
 } else {
-  process.stderr.write('usage: agent.ts serve --port P | observe --url U\n')
+  process.stderr.write('usage: agent.ts serve [--port P] [--auth] | drive\n')
   process.exit(2)
 }

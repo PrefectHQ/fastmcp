@@ -121,15 +121,24 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
 // Adapter
 // ---------------------------------------------------------------------------
 
+/**
+ * The part of an `@anthropic-ai/sdk` client this adapter uses. Naming the SDK's own type here
+ * would put its import in the published types, and type checking would then
+ * fail for everyone who doesn't have that optional package installed.
+ */
+interface AnthropicClient {
+  messages: { stream(body: never): unknown }
+}
+
 export class AnthropicSamplingAdapter implements SamplingAdapter {
   private readonly _client: Anthropic
   private readonly _options: SamplingAdapterOptions & { defaultModel?: string }
 
   constructor(
-    client: Anthropic,
+    client: AnthropicClient,
     options?: SamplingAdapterOptions & { defaultModel?: string },
   ) {
-    this._client = client
+    this._client = client as Anthropic
     this._options = options ?? {}
   }
 

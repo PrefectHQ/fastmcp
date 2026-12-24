@@ -8,6 +8,14 @@ pull:
       commit_sha: "{{ $FASTMCP_AGENTIC_REF }}"
   - prefect.deployments.steps.set_working_directory:
       directory: "{{ source.directory }}/.github/agentic"
+definitions:
+  # Cloud's managed pool accepts only tags like this one, never an exact version: it
+  # crashes the run before it starts. The packages below replace the image's Prefect.
+  locked: &locked
+    image: prefecthq/prefect:3-python3.12
+    # The deploy fills these in from uv.lock (scripts/locked.py), so runs use the
+    # versions the tests ran against.
+    pip_packages: __LOCKED_REQUIREMENTS__
 deployments:
   - name: cloud-triage-intake
     version: "{{ $FASTMCP_AGENTIC_REF }}"
@@ -18,11 +26,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
+        <<: *locked
         compute_profile: medium
         timeout: 7800
   - name: cloud-triage-follow-through
@@ -38,11 +42,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
+        <<: *locked
         compute_profile: small
         timeout: 900
   - name: cloud-triage-health
@@ -58,11 +58,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
+        <<: *locked
         compute_profile: small
         timeout: 600
   - name: cloud-pr-review
@@ -74,11 +70,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - PyJWT[crypto]==2.15.1
+        <<: *locked
         compute_profile: small
         timeout: 1500
   - name: contributor-reassess
@@ -90,10 +82,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
+        <<: *locked
         compute_profile: small
         timeout: 1500
   - name: fastmcp-stats
@@ -108,10 +97,7 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
+        <<: *locked
         compute_profile: small
         timeout: 600
   - name: cloud-triage-memory-sync
@@ -127,10 +113,6 @@ deployments:
     work_pool:
       name: managed
       job_variables:
-        image: prefecthq/prefect:3-python3.12
-        pip_packages:
-          - prefect==3.8.2
-          - fastapi==0.141.1
-          - turbopuffer==3.2.2
+        <<: *locked
         compute_profile: small
         timeout: 1800

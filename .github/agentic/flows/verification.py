@@ -451,11 +451,13 @@ def execute(
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+        # Tests can leave servers running after they pass. Left alone, the base
+        # run's servers still hold memory while the head run needs it.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
         output.seek(0, os.SEEK_END)
         size = output.tell()
         output.seek(max(0, size - 24000))

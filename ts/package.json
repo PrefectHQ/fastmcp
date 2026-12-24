@@ -1,16 +1,16 @@
 {
   "name": "@prefecthq/fastmcp-ts",
-  "version": "1.20.1",
+  "version": "1.21.0",
   "description": "🏎️  The official FastMCP TypeScript library - build MCP servers and clients, fast 🏎️",
   "type": "module",
   "exports": {
     "./server": {
       "types": "./dist/server.d.ts",
-      "import": "./dist/server.js"
+      "default": "./dist/server.js"
     },
     "./client": {
       "types": "./dist/client.d.ts",
-      "import": "./dist/client.js"
+      "default": "./dist/client.js"
     }
   },
   "browser": {
@@ -79,12 +79,12 @@
     "@types/node": "^26.0.0",
     "@types/url-template": "^3.0.0",
     "@vitest/coverage-v8": "^4.1.12",
-    "arktype": "^2.2.0",
+    "arktype": "^3.0.0",
     "esbuild": "^0.28.1",
     "execa": "^10.0.0",
     "fake-indexeddb": "^6.2.5",
     "get-bin-path": "^11.0.1",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.0.0",
     "openai": "^6.34.0",
     "tsup": "^8.5.1",
     "tsx": "^4.21.0",

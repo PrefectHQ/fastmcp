@@ -25,6 +25,8 @@ import { FastMCP } from '@prefecthq/fastmcp-ts/server'
 import { Client } from '@prefecthq/fastmcp-ts/client'
 ```
 
+Both load in ES module and CommonJS projects. Most examples in these docs use a top-level `await`, which only works in an ES module project, so run `npm pkg set type=module` if your `package.json` has no `"type": "module"`.
+
 It also installs the [`fastmcp` CLI](/cli) as a self-contained binary:
 
 ```bash

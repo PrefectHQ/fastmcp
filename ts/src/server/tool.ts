@@ -1,4 +1,3 @@
-import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { isInputRequiredResult, assertInputRequestsAllowedStateless } from './mrtr'
@@ -163,18 +162,25 @@ export async function toJsonSchema(
   return { type: 'object' }
 }
 
-export async function validateInput<S extends StandardSchemaV1>(
+/** Says which field an issue is about, e.g. `filters[0].value: Invalid input`. */
+function describeIssue(issue: StandardSchemaV1.Issue): string {
+  let path = ''
+  for (const segment of issue.path ?? []) {
+    const key = typeof segment === 'object' ? segment.key : segment
+    if (typeof key === 'number') path += `[${key}]`
+    else path += path ? `.${String(key)}` : String(key)
+  }
+  return path ? `${path}: ${issue.message}` : issue.message
+}
+
+/** Validates a tool's arguments or return value. Throws an `Error` listing every issue. */
+export async function validateValue<S extends StandardSchemaV1>(
   schema: S,
   input: unknown,
-  throwAsProtocolError = false,
 ): Promise<StandardSchemaV1.InferOutput<S>> {
   const result = await schema['~standard'].validate(input)
   if (result.issues) {
-    const messages = result.issues.map((i) => i.message).join('; ')
-    if (throwAsProtocolError) {
-      throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Validation failed: ${messages}`)
-    }
-    throw new Error(`Validation failed: ${messages}`)
+    throw new Error(`Validation failed: ${result.issues.map(describeIssue).join('; ')}`)
   }
   return result.value as StandardSchemaV1.InferOutput<S>
 }

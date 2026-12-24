@@ -36,6 +36,7 @@ from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import parse_hashed_backend_name
+from fastmcp.server.transforms.catalog import reading_catalog
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -455,7 +456,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Tool]:
         """List tools from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_tools_settings.get("enabled") is False:
+        if self._list_tools_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -488,7 +489,10 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Resource]:
         """List resources from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_resources_settings.get("enabled") is False:
+        if (
+            self._list_resources_settings.get("enabled") is False
+            or reading_catalog.get()
+        ):
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()
@@ -521,7 +525,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Prompt]:
         """List prompts from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_prompts_settings.get("enabled") is False:
+        if self._list_prompts_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key: str = _get_auth_partition_key()

@@ -3,10 +3,12 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 from prefect.server.events.schemas.automations import AutomationCore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,12 +16,26 @@ TRIGGERS = ("fastmcp-triage-on-github-issue", "fastmcp-triage-on-github-pr")
 
 FAKE_UV = """\
 import json, os, pathlib, sys
+if sys.argv[1] == "export":
+    print("prefect==3.9.8")
+    print("pywin32==312 ; sys_platform == 'win32'")
+    print("pendulum==3.3.0 ; python_full_version < '3.13'")
+    if "--group=memory-server" in sys.argv:
+        print("fastmcp==4.2.11")
+    sys.exit(0)
+if sys.argv[1:4] == ["run", "--locked", "python"]:
+    os.execv(sys.executable, [sys.executable, *sys.argv[4:]])
 state = pathlib.Path(os.environ["STATE"])
 args = sys.argv[sys.argv.index("--no-prompt") + 1 :]
 automations = json.loads((state / "automations.json").read_text())
 if args[0] == "deploy":
+    prefect_file = json.loads(pathlib.Path(args[2]).read_text())
     (state / "deploy.json").write_text(
-        json.dumps({"ref": os.environ["FASTMCP_AGENTIC_REF"], "args": args[1:]})
+        json.dumps({
+            "ref": os.environ["FASTMCP_AGENTIC_REF"],
+            "args": args[1:],
+            "prefect_file": prefect_file,
+        })
     )
     with (state / "calls.jsonl").open("a") as calls:
         calls.write(json.dumps({"method": "DEPLOY", "path": "", "body": None}) + "\\n")
@@ -214,7 +230,8 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert f"Deployed {revision} (was {live})" in result.stdout
     registered = json.loads((state / "deploy.json").read_text())
     assert registered["ref"] == revision
-    names = registered["args"][registered["args"].index("prefect.yaml") + 1 :][1::2]
+    assert registered["args"][0] == "--prefect-file"
+    names = registered["args"][2:][1::2]
     drained = set(
         json.loads((state / "active-filter.json").read_text())["deployments"]["name"][
             "any_"
@@ -242,6 +259,69 @@ def test_deploy_registers_and_repins_both_automations(stack):
         assert body["actions"][0]["parameters"]["runtime"]["source_sha"] == revision
         assert "id" not in body and "workspace" not in body
         AutomationCore.model_validate(body)
+
+
+def test_deploy_installs_the_locked_versions(stack):
+    commit, deploy, state, _ = stack
+    commit("notes.txt", "code change\n")
+
+    assert deploy().returncode == 0
+    # Markers are settled for Cloud's Linux and Python 3.12.
+    flows = ["prefect==3.9.8", "pendulum==3.3.0"]
+    registered = json.loads((state / "deploy.json").read_text())["prefect_file"]
+    for deployment in registered["deployments"]:
+        variables = deployment["work_pool"]["job_variables"]
+        assert variables["pip_packages"] == flows
+        # Cloud's managed pool refuses exact versions such as 3.9.8-python3.12.
+        assert variables["image"] == "prefecthq/prefect:3-python3.12"
+    calls = map(json.loads, (state / "calls.jsonl").read_text().splitlines())
+    declared = [
+        tomllib.loads(
+            "\n".join(
+                line.removeprefix("# ")
+                for line in node["script"].split("# ///", 2)[1].splitlines()[1:]
+            )
+        )["dependencies"]
+        for call in calls
+        if call["path"].endswith("/execution-plan/versions")
+        for node in call["body"]["plan"]["nodes"].values()
+        if node["kind"] == "CodeNode"
+    ]
+    assert flows in declared and [*flows, "fastmcp==4.2.11"] in declared
+    assert all(d in (flows, [*flows, "fastmcp==4.2.11"]) for d in declared)
+
+
+def test_deploy_of_a_commit_without_placeholders_keeps_its_packages(stack):
+    commit, deploy, state, _ = stack
+    old = yaml.safe_load((ROOT / "prefect.yaml").read_text())
+    for deployment in old["deployments"]:
+        deployment["work_pool"]["job_variables"] |= {
+            "image": "prefecthq/prefect:3-python3.12",
+            "pip_packages": ["prefect==3.8.2"],
+        }
+    commit("prefect.yaml", yaml.safe_dump(old))
+
+    assert deploy().returncode == 0
+    registered = json.loads((state / "deploy.json").read_text())["prefect_file"]
+    for deployment in registered["deployments"]:
+        variables = deployment["work_pool"]["job_variables"]
+        assert variables["pip_packages"] == ["prefect==3.8.2"]
+        assert variables["image"] == "prefecthq/prefect:3-python3.12"
+
+
+def test_servers_accept_the_locked_versions():
+    # The two MCP servers deploy from their own package lists, not from uv.lock.
+    locked = {
+        package["name"]: package["version"]
+        for package in tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    }
+    declared = (ROOT / "contributor_graph/requirements.txt").read_text().split()
+    for path in ("fastmcp.json", "contributor_graph/fastmcp.json"):
+        config = json.loads((ROOT / path).read_text())
+        declared += config["environment"]["dependencies"]
+    for line in declared:
+        requirement = Requirement(line)
+        assert requirement.specifier.contains(locked[requirement.name]), line
 
 
 def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
