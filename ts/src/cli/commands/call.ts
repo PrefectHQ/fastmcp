@@ -9,7 +9,7 @@ import { theme } from '../ui/theme.js'
 import { cliError, formatError, EXIT } from '../utils/error.js'
 import { closestMatch } from '../utils/fuzzy.js'
 
-function parseKvArgs(rawArgs: string[]): Record<string, unknown> {
+function parseKvArgs(rawArgs: string[], forPrompt: boolean): Record<string, unknown> {
   const result: Record<string, unknown> = {}
   for (const arg of rawArgs) {
     const idx = arg.indexOf('=')
@@ -20,7 +20,8 @@ function parseKvArgs(rawArgs: string[]): Record<string, unknown> {
     const key = arg.slice(0, idx)
     const raw = arg.slice(idx + 1)
     try {
-      result[key] = JSON.parse(raw)
+      const parsed: unknown = JSON.parse(raw)
+      result[key] = forPrompt && typeof parsed !== 'string' ? raw : parsed
     } catch {
       result[key] = raw
     }
@@ -140,9 +141,10 @@ export default defineCommand({
     // bare word to exclude from key=value parsing.
     const flagValues = new Set([target, args.url, args.command, args.file, args.export, args.auth, args['input-json'], args.pin].filter(Boolean) as string[])
     const kvRaw = (rawArgs as string[]).filter((a) => !a.startsWith('-') && !flagValues.has(a))
+    const forPrompt = !matchedTool && !matchedResource && Boolean(matchedPrompt)
     let input: Record<string, unknown> = args['input-json']
       ? (JSON.parse(args['input-json']) as Record<string, unknown>)
-      : parseKvArgs(kvRaw)
+      : parseKvArgs(kvRaw, forPrompt)
     if (matchedTool?.inputSchema) {
       input = coerceToSchema(input, matchedTool.inputSchema as JsonSchema, Boolean(args['input-json']))
     }

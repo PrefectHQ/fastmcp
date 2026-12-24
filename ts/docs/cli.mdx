@@ -85,7 +85,7 @@ fastmcp list --url http://localhost:3000 --resources --prompts --json
 
 ## Call tools and read resources
 
-`fastmcp call` invokes a tool by name or reads a resource by URI. Arguments are `key=value` pairs, and values that parse as JSON are passed as their parsed type rather than strings:
+`fastmcp call` invokes a tool or gets a prompt by name, or reads a resource by URI. For tools, the CLI parses `key=value` arguments as JSON when possible and applies the tool's input schema. For prompts, values are strings, so `id=42` and `id='"42"'` both pass the text `42`.
 
 ```bash
 fastmcp call add --file server.ts a=1 b=2

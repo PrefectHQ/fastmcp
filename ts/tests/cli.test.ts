@@ -446,6 +446,51 @@ describe.sequential('CLI — list', () => {
 // call
 // ---------------------------------------------------------------------------
 
+describe.sequential('CLI — call prompt arguments', () => {
+  function call(target: string, ...args: string[]) {
+    return withTempDir(async (dir) => {
+      const file = join(dir, 'app.mjs')
+      const server = new URL('../dist/server.js', import.meta.url).href
+      await writeFile(file, `
+        import { FastMCP } from '${server}'
+        export const app = new FastMCP({ name: 'tickets' })
+        const echo = ({ id }) => typeof id + ':' + id
+        app.prompt({ name: 'ticket', arguments: [{ name: 'id', required: true }] }, echo)
+        app.prompt({ name: 'echo' }, () => 'prompt')
+        app.tool({ name: 'echo', inputSchema: { type: 'object', properties: { id: {} } } }, echo)
+      `)
+      return runCli(['call', target, ...args, '--file', file, '--export', 'app', '--json'])
+    })
+  }
+
+  it.each([
+    [['id=42'], '42'],
+    [['id=42', '--legacy'], '42'],
+    [['id=42', '--pin', '2026-07-28'], '42'],
+    [['id=false'], 'false'],
+    [['id=9007199254740993'], '9007199254740993'],
+    [['id=a=b'], 'a=b'],
+    [['id="42"'], '42'],
+    [['id=ignored', '--input-json', '{"id":"42"}'], '42'],
+  ] as const)('passes %j to the prompt as text', async (args, expected) => {
+    const { exitCode, stdout, stderr } = await call('ticket', ...args)
+    expect(exitCode, stderr).toBe(0)
+    expect(JSON.parse(stdout).messages[0].content.text).toBe(`string:${expected}`)
+  })
+
+  it('rejects a non-string prompt argument in --input-json', async () => {
+    const { exitCode, stderr } = await call('ticket', '--input-json', '{"id":42}')
+    expect(exitCode).toBe(3)
+    expect(stderr).toMatch(/expected string/i)
+  })
+
+  it('keeps numeric input for a tool that shares a name with a prompt', async () => {
+    const { exitCode, stdout, stderr } = await call('echo', 'id=42')
+    expect(exitCode, stderr).toBe(0)
+    expect(JSON.parse(stdout).content[0].text).toBe('number:42')
+  })
+})
+
 describe.sequential('CLI — call', () => {
   it('invokes the named tool and prints a text result', async () => {
     const { exitCode, stdout } = await runCli([
