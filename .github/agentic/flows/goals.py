@@ -438,6 +438,18 @@ def message(context: dict, causes: list[dict], revisiting: list[int]) -> str:
     return "\n".join(lines)
 
 
+def unposted(record: dict | None, posts: list[dict], now: datetime) -> dict | None:
+    """The latest finding, unless a recent post already carried it or it no longer stands.
+
+    No newer finding replaces one whose goals are met again, so its age retires it.
+    """
+    from flows import fix_batch
+
+    if record is None or now - parse_time(record["at"]) >= AGAIN:
+        return None
+    return fix_batch.unposted(record, posts)
+
+
 def start_backlog(numbers: list[int], now: datetime) -> list[str]:
     """Run the backlog pass on these items, a few at a time."""
     from flows.runtime import api

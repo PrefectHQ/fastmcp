@@ -353,7 +353,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
             "now": now.isoformat(),
             "queue_url": QUEUE_URL,
             "batch": batch,
-            "goals": fix_batch.unposted(finding[0] if finding else None, recent),
+            "goals": goals.unposted(finding[0] if finding else None, recent, now),
             "asks": asks,
             "queue": [queue_entry(item, now) for item in waiting(open_items)],
             "closed_contributions": gate_closed(read.request, load_standing(), now)

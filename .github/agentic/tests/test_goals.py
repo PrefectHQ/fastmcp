@@ -199,3 +199,15 @@ def test_arrivals_show_who_opened_the_most_and_what_is_left():
 def test_stopped_publishers_fail_the_check():
     with pytest.raises(ValueError, match="publisher stopped"):
         goals.fresh((NOW - timedelta(hours=4)).isoformat(), "backlog.json", NOW)
+
+
+def test_a_finding_is_posted_once_and_retires_by_itself():
+    record = {"at": NOW.isoformat(), "text": "70 open PRs, 60 over the goal"}
+    later = NOW + timedelta(hours=5)
+    assert goals.unposted(record, [], later) == record
+    assert (
+        goals.unposted(record, [{"text": f"{record['text']}\n\nmore"}], later) is None
+    )
+    # Its own post has long scrolled out of the recent ones.
+    assert goals.unposted(record, [], NOW + goals.AGAIN) is None
+    assert goals.unposted(None, [], later) is None
