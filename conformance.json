@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-24T12:44:40+00:00",
-  "source_commit": "cbd0fbe9544985c55282c279ed64cd4fdae57789",
+  "generated_at": "2026-12-24T21:32:50+00:00",
+  "source_commit": "f539745aa0502b33ff1b0fdab14b7fec638d2eea",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -61,14 +61,14 @@
   "pairs": [
     {
       "server": "python",
-      "client": "python",
+      "client": "typescript",
       "passed": 50,
       "total": 50,
       "problems": {}
     },
     {
       "server": "python",
-      "client": "typescript",
+      "client": "python",
       "passed": 50,
       "total": 50,
       "problems": {}
@@ -1116,7 +1116,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+cbd0fbe"
+                  "version": "0.0.1.dev1+f539745"
                 }
               }
             }
@@ -1176,7 +1176,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+cbd0fbe"
+                  "version": "0.0.1.dev1+f539745"
                 }
               }
             }
@@ -1902,7 +1902,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+cbd0fbe"
+                  "version": "0.0.1.dev1+f539745"
                 }
               }
             }
@@ -2525,7 +2525,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+cbd0fbe"
+                  "version": "0.0.1.dev1+f539745"
                 }
               }
             }
@@ -5455,7 +5455,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+cbd0fbe"
+                  "version": "0.0.1.dev1+f539745"
                 }
               }
             }
