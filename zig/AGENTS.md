@@ -14,10 +14,9 @@ derives everything it can from zig types and gets out of the way.
 - every feature lands with a test through `fastmcp.testing.Harness`, i.e. the
   real protocol.
 - `zig build test --summary all`, `zig fmt --check $(git ls-files '*.zig' '*.zon')`
-- `conformance-agent/` serves and observes the fixture of the cross-SDK suite in
-  [PrefectHQ/fastmcp](https://github.com/PrefectHQ/fastmcp/tree/main/conformance).
-  its driver starts `zig-out/bin/conformance-agent`. a new scenario there needs
-  its observation here.
+- `conformance-agent/` serves the fixture of the cross-SDK suite in
+  [`conformance/`](../conformance) at the repo root, and drives the client for it.
+  its driver starts `zig-out/bin/conformance-agent`.
 - `scripts/campaign run smoke --out <new dir>` runs the property campaigns in
   `pbt`, and `scripts/campaign calibrate calibration --out <new dir>` plants
   each bug in `pbt/mutants.zon`. A new one is caught before it lands.
