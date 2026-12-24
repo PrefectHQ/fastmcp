@@ -1,7 +1,6 @@
 """Core tool transform functionality."""
 
 import asyncio
-import inspect
 import json
 import re
 import time
@@ -161,309 +160,30 @@ async def test_tool_defaults_are_maintained_on_mapped_args(add_tool):
     assert result.structured_content == {"result": 11}
 
 
-async def test_omitted_arg_uses_parent_python_default():
-    @Tool.from_function
-    def connect(token: SecretStr = SecretStr("s3cr3t")) -> str:
-        return token.get_secret_value()
-
-    renamed = Tool.from_tool(connect, name="connect_renamed")
-    result = await renamed.run(arguments={})
-    assert result.structured_content == {"result": "s3cr3t"}
-
-
-async def test_omitted_arg_uses_transform_fn_python_default():
-    @Tool.from_function
-    def parent(token: str) -> str:
-        return token
-
-    async def child(token: SecretStr = SecretStr("s3cr3t")) -> ToolResult:
-        return await forward(token=token.get_secret_value())
-
-    tool = Tool.from_tool(parent, transform_fn=child)
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": "s3cr3t"}
-
-
-async def test_arg_transform_default_applies_when_name_is_none():
-    @Tool.from_function
-    def parent(x: int) -> int:
-        return x
-
-    config = ArgTransformConfig(name=None, default=5)
-    tool = Tool.from_tool(parent, transform_args={"x": config.to_arg_transform()})
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 5}
-
-
-async def test_omitted_arg_gets_parent_default_advertised_over_transform_fn():
-    @Tool.from_function
-    def parent(x: int = 1) -> int:
-        return x
-
-    async def child(x: int = 2) -> ToolResult:
-        return await forward(x=x)
-
-    tool = Tool.from_tool(parent, transform_fn=child)
-    assert tool.parameters["properties"]["x"]["default"] == 1
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 1}
-
-
-async def test_omitted_arg_gets_parent_default_when_transform_fn_has_none():
-    @Tool.from_function
-    def parent(x: int = 1) -> int:
-        return x
-
-    async def child(x: int) -> ToolResult:
-        return await forward(x=x)
-
-    tool = Tool.from_tool(parent, transform_fn=child)
-    assert tool.parameters["properties"]["x"]["default"] == 1
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 1}
-
-
-async def test_omitted_arg_default_reaches_kwargs_transform_fn():
-    @Tool.from_function
-    def parent(x: int = 1) -> int:
-        return x
-
-    async def child(**kwargs: Any) -> int:
-        return kwargs["x"]
-
-    tool = Tool.from_tool(parent, transform_fn=child)
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 1}
-
-
-async def test_renamed_arg_uses_arg_transform_default():
-    @Tool.from_function
-    def parent(x: int = 1) -> int:
-        return x
-
-    tool = Tool.from_tool(
-        parent, transform_args={"x": ArgTransform(name="y", default=5)}
-    )
-    result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 5}
-
-
-async def test_omitted_arg_uses_python_default_through_client():
+async def test_copied_tool_keeps_default_that_json_cannot_hold():
     mcp = FastMCP("demo")
 
     @mcp.tool
     def connect(token: SecretStr = SecretStr("s3cr3t")) -> str:
         return token.get_secret_value()
 
-    parent = await mcp.get_tool("connect")
-    assert parent is not None
-    mcp.add_tool(Tool.from_tool(parent, name="connect_renamed"))
+    mcp.add_tool(Tool.from_tool(connect, name="connect_renamed"))
 
     async with Client(mcp) as client:
         result = await client.call_tool("connect_renamed", {})
     assert result.data == "s3cr3t"
 
 
-async def test_inherited_mutable_default_is_fresh_on_each_call():
-    def tag(tags: list[str] = []) -> list[str]:  # noqa: B006
-        return tags
-
-    async def append_tag(tags: list[str]) -> ToolResult:
-        tags.append("seen")
-        return await forward(tags=tags)
-
-    mcp = FastMCP("demo")
-    mcp.add_tool(Tool.from_tool(Tool.from_function(tag), transform_fn=append_tag))
-
-    async with Client(mcp) as client:
-        first = await client.call_tool("tag", {})
-        second = await client.call_tool("tag", {})
-    assert first.data == second.data == ["seen"]
-    assert inspect.signature(tag).parameters["tags"].default == []
-
-
-async def test_transform_fn_mutable_default_is_fresh_on_each_call():
-    def tag(tags: list[str]) -> list[str]:
-        return tags
-
-    async def append_tag(tags: list[str] = []) -> ToolResult:  # noqa: B006
-        tags.append("seen")
-        return await forward(tags=tags)
-
-    mcp = FastMCP("demo")
-    mcp.add_tool(Tool.from_tool(Tool.from_function(tag), transform_fn=append_tag))
-
-    async with Client(mcp) as client:
-        first = await client.call_tool("tag", {})
-        second = await client.call_tool("tag", {})
-    assert first.data == second.data == ["seen"]
-    assert inspect.signature(append_tag).parameters["tags"].default == []
-
-
-async def test_omitted_arg_with_field_default_on_transform_fn():
-    @Tool.from_function
-    def parent(limit: int = 10) -> int:
-        return limit
-
-    async def child(limit: int = Field(10, description="Max results")) -> ToolResult:
-        return await forward(limit=limit)
-
-    async def annotated_child(
-        limit: Annotated[int, Field(default=10, description="Max results")],
-    ) -> ToolResult:
-        return await forward(limit=limit)
-
-    for fn in (child, annotated_child):
-        tool = Tool.from_tool(parent, transform_fn=fn)
-        result = await tool.run(arguments={})
-        assert result.structured_content == {"result": 10}
-
-
-async def _secret_field_child(
-    token: SecretStr = Field(default=SecretStr("s3cr3t")),
-) -> ToolResult:
-    return await forward(token=token.get_secret_value())
-
-
-async def _secret_annotated_child(
-    token: Annotated[SecretStr, Field(default=SecretStr("s3cr3t"))],
-) -> ToolResult:
-    return await forward(token=token.get_secret_value())
-
-
-async def _secret_factory_child(
-    token: SecretStr = Field(default_factory=lambda: SecretStr("s3cr3t")),
-) -> ToolResult:
-    return await forward(token=token.get_secret_value())
-
-
-@pytest.mark.parametrize(
-    "child", [_secret_field_child, _secret_annotated_child, _secret_factory_child]
-)
-async def test_omitted_arg_uses_transform_fn_field_default_through_client(child):
-    mcp = FastMCP("demo")
-
-    @mcp.tool
-    def connect(token: str) -> str:
-        return token
-
-    parent = await mcp.get_tool("connect")
-    assert parent is not None
-    mcp.add_tool(Tool.from_tool(parent, name="connect_child", transform_fn=child))
-
-    async with Client(mcp) as client:
-        result = await client.call_tool("connect_child", {})
-    assert result.data == "s3cr3t"
-
-
-async def test_omitted_arg_gets_parent_default_advertised_over_field_default():
+@pytest.mark.parametrize("new_name", [None, "y"])
+async def test_arg_transform_default_wins_over_parent_default(new_name: str | None):
     @Tool.from_function
     def parent(x: int = 1) -> int:
         return x
 
-    async def child(x: int = Field(default=2)) -> ToolResult:
-        return await forward(x=x)
-
-    tool = Tool.from_tool(parent, transform_fn=child)
-    assert tool.parameters["properties"]["x"]["default"] == 1
+    config = ArgTransformConfig(name=new_name, default=5)
+    tool = Tool.from_tool(parent, transform_args={"x": config.to_arg_transform()})
     result = await tool.run(arguments={})
-    assert result.structured_content == {"result": 1}
-
-
-async def _call_through_client(*tools: Tool, name: str) -> Any:
-    mcp = FastMCP("demo")
-    for t in tools:
-        mcp.add_tool(t)
-    async with Client(mcp) as client:
-        result = await client.call_tool(name, {})
-    return result.data
-
-
-def _secret_parent(default: str = "parent") -> FunctionTool:
-    def connect(token: SecretStr = SecretStr(default)) -> str:
-        return token.get_secret_value()
-
-    return Tool.from_function(connect)
-
-
-async def _forward_secret_plain(token: SecretStr = SecretStr("child")) -> ToolResult:
-    return await forward(token=token)
-
-
-async def _forward_secret_field(
-    token: SecretStr = Field(default=SecretStr("child")),
-) -> ToolResult:
-    return await forward(token=token)
-
-
-@pytest.mark.parametrize(
-    "transform_fn", [None, _forward_secret_plain, _forward_secret_field]
-)
-async def test_secret_arg_transform_default_wins_through_client(transform_fn):
-    """An ArgTransform's non-JSON default is passed as its Python value."""
-    transformed = Tool.from_tool(
-        _secret_parent(),
-        name="override",
-        transform_fn=transform_fn,
-        transform_args={"token": ArgTransform(default=SecretStr("override"))},
-    )
-
-    assert await _call_through_client(transformed, name="override") == "override"
-
-
-@pytest.mark.parametrize("transform_fn", [_forward_secret_plain, _forward_secret_field])
-async def test_parent_secret_default_wins_over_transform_fn_secret_default(
-    transform_fn,
-):
-    """The parent's default is the advertised one, so an omitted argument gets
-    the parent's secret, not the transform_fn's, even though both show the
-    same masked value in the schema."""
-    transformed = Tool.from_tool(
-        _secret_parent(), name="child", transform_fn=transform_fn
-    )
-
-    assert transformed.parameters["properties"]["token"]["default"] == "**********"
-    assert await _call_through_client(transformed, name="child") == "parent"
-
-
-async def test_required_transform_fn_param_gets_parent_secret_default():
-    async def child(token: SecretStr) -> ToolResult:
-        return await forward(token=token)
-
-    transformed = Tool.from_tool(_secret_parent(), name="child", transform_fn=child)
-
-    assert await _call_through_client(transformed, name="child") == "parent"
-
-
-async def test_kwargs_transform_fn_gets_parent_secret_default():
-    seen: dict[str, Any] = {}
-
-    async def child(**kwargs: Any) -> ToolResult:
-        seen.update(kwargs)
-        return await forward(**kwargs)
-
-    transformed = Tool.from_tool(_secret_parent(), name="child", transform_fn=child)
-
-    assert await _call_through_client(transformed, name="child") == "parent"
-    assert isinstance(seen["token"], SecretStr)
-
-
-async def test_chained_transform_keeps_python_default():
-    """A transform of a transform gets the inner transform's Python default."""
-    inner = Tool.from_tool(
-        _secret_parent(),
-        name="inner",
-        transform_args={"token": ArgTransform(default=SecretStr("inner"))},
-    )
-
-    async def child(**kwargs: Any) -> ToolResult:
-        return await forward(**kwargs)
-
-    outer = Tool.from_tool(inner, name="outer", transform_fn=child)
-    renamed = Tool.from_tool(inner, name="renamed")
-
-    assert await _call_through_client(outer, name="outer") == "inner"
-    assert await _call_through_client(renamed, name="renamed") == "inner"
+    assert result.structured_content == {"result": 5}
 
 
 def test_tool_change_arg_name(add_tool):

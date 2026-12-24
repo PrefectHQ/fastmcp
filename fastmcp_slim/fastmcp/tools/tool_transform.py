@@ -6,13 +6,13 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal, LiteralString, cast, get_type_hints
+from typing import Annotated, Any, Literal, LiteralString, cast
 
 import mcp_types
 from mcp_types import ToolAnnotations
-from pydantic import ConfigDict, PrivateAttr
+from pydantic import ConfigDict
 from pydantic import ValidationError as PydanticValidationError
-from pydantic.fields import Field, FieldInfo
+from pydantic.fields import Field
 from pydantic.functional_validators import BeforeValidator
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import InitErrorDetails, PydanticCustomError
@@ -398,75 +398,6 @@ def _apply_meta_override(
     return merged
 
 
-DefaultFactory = Callable[[], Any]
-
-
-def _fresh_default(value: Any) -> Any:
-    """`value`, deep-copied when it is mutable, so no call shares it.
-
-    Like pydantic, an unhashable value counts as mutable; a hashable one, such
-    as a `SecretStr` or a sentinel object, is returned as-is.
-    """
-    try:
-        hash(value)
-    except TypeError:
-        return deepcopy(value)
-    return value
-
-
-def _copied_default(value: Any) -> DefaultFactory:
-    """A factory returning a fresh copy of `value` on each call."""
-    return lambda: _fresh_default(value)
-
-
-def _signature_defaults(fn: Callable[..., Any]) -> dict[str, DefaultFactory]:
-    """Python defaults of `fn`'s parameters, by name, as zero-argument factories.
-
-    Each factory returns a fresh copy of a mutable default. A `Field(...)`
-    default, written as `x = Field(default=1)` or
-    `Annotated[int, Field(default=1)]`, is evaluated too, calling a
-    `default_factory` on each call.
-    """
-    try:
-        signature = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return {}
-    try:
-        hints = get_type_hints(fn, include_extras=True)
-    except Exception:
-        hints = {}
-    defaults: dict[str, DefaultFactory] = {}
-    for name, param in signature.parameters.items():
-        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
-            continue
-        annotation = hints.get(name, Any)
-        if isinstance(param.default, FieldInfo):
-            field = FieldInfo.from_annotated_attribute(annotation, param.default)
-        elif param.default is inspect.Parameter.empty:
-            field = FieldInfo.from_annotation(annotation)
-        else:
-            defaults[name] = _copied_default(param.default)
-            continue
-        if not field.is_required():
-            defaults[name] = lambda field=field: _fresh_default(
-                field.get_default(call_default_factory=True)
-            )
-    return defaults
-
-
-def _tool_python_defaults(tool: Tool) -> dict[str, DefaultFactory]:
-    """The Python defaults `tool` applies to omitted arguments, by name.
-
-    Empty for tools that aren't built from a Python function, whose defaults
-    are known only from their schema.
-    """
-    if isinstance(tool, TransformedTool):
-        return tool._default_factories
-    if isinstance(tool, FunctionTool):
-        return _signature_defaults(tool.fn)
-    return {}
-
-
 class TransformedTool(Tool):
     """A tool that is transformed from another tool.
 
@@ -495,13 +426,6 @@ class TransformedTool(Tool):
         Callable[..., Any]
     ]  # Always present, handles arg transformation
     transform_args: dict[str, ArgTransform]
-    # The Python value of each advertised default, by argument name. The
-    # schema holds only its JSON form, which can be lossy (a SecretStr
-    # default is "**********").
-    _default_factories: dict[str, DefaultFactory] = PrivateAttr(default_factory=dict)
-    # Arguments whose default `run` fills in when omitted, because `fn` won't
-    # apply that default itself.
-    _filled_defaults: frozenset[str] = PrivateAttr(default_factory=frozenset)
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         """Run the tool with context set for forward() functions.
@@ -517,12 +441,23 @@ class TransformedTool(Tool):
             ToolResult object containing content and optional structured output.
         """
 
-        # Fill in omitted arguments whose winning default `fn` won't apply
-        # itself, such as an ArgTransform default, using its Python value.
+        # Fill in missing arguments with schema defaults to ensure
+        # ArgTransform defaults take precedence over function defaults.
+        # Without a transform_fn, the parent applies its own defaults: their
+        # schema form can lose the value (a SecretStr shows as "**********").
         arguments = arguments.copy()
-        for param_name in self._filled_defaults:
-            if param_name not in arguments:
-                arguments[param_name] = self._default_factories[param_name]()
+        forwards_directly = self.fn is self.forwarding_fn
+        transform_defaults = {
+            transform.name if isinstance(transform.name, str) else old_name
+            for old_name, transform in self.transform_args.items()
+            if not transform.hide and transform.default is not NotSet
+        }
+        for param_name, param_schema in self.parameters.get("properties", {}).items():
+            if param_name in arguments or "default" not in param_schema:
+                continue
+            if forwards_directly and param_name not in transform_defaults:
+                continue
+            arguments[param_name] = deepcopy(param_schema["default"])
 
         token = _current_tool.set(self)
         try:
@@ -681,9 +616,7 @@ class TransformedTool(Tool):
             )
 
         # Always create the forwarding transform
-        schema, forwarding_fn, forwarded_defaults = cls._create_forwarding_transform(
-            tool, transform_args
-        )
+        schema, forwarding_fn = cls._create_forwarding_transform(tool, transform_args)
 
         # Handle output schema
         if output_schema is NotSet:
@@ -825,35 +758,6 @@ class TransformedTool(Tool):
         )
         transformed_tool._result_transforms = tool._result_transforms
 
-        # Record the Python value of each advertised default, and which ones
-        # `run` fills in. Without a transform_fn, the parent applies its own
-        # defaults to arguments forwarded without them, so only ArgTransform
-        # defaults are filled in. A transform_fn receives arguments directly,
-        # so every advertised default is filled in: the transformed schema's
-        # (an ArgTransform's or the parent's, which win over its own), or its
-        # own, as a fresh copy rather than the object Python would share
-        # between calls.
-        default_factories: dict[str, DefaultFactory] = {}
-        filled: set[str] = set()
-        for arg_name, (from_transform, factory) in forwarded_defaults.items():
-            default_factories[arg_name] = factory
-            if from_transform or transform_fn is not None:
-                filled.add(arg_name)
-        if transform_fn is not None:
-            fn_defaults = _signature_defaults(transform_fn)
-            for arg_name, arg_schema in final_schema.get("properties", {}).items():
-                if arg_name in default_factories:
-                    continue
-                factory = fn_defaults.get(arg_name)
-                if factory is None:
-                    if "default" not in arg_schema:
-                        continue
-                    factory = _copied_default(arg_schema["default"])
-                default_factories[arg_name] = factory
-                filled.add(arg_name)
-        transformed_tool._default_factories = default_factories
-        transformed_tool._filled_defaults = frozenset(filled)
-
         return transformed_tool
 
     @classmethod
@@ -861,9 +765,7 @@ class TransformedTool(Tool):
         cls,
         parent_tool: Tool,
         transform_args: dict[str, ArgTransform] | None,
-    ) -> tuple[
-        dict[str, Any], Callable[..., Any], dict[str, tuple[bool, DefaultFactory]]
-    ]:
+    ) -> tuple[dict[str, Any], Callable[..., Any]]:
         """Create schema and forwarding function that encapsulates all transformation logic.
 
         This method builds a new JSON schema for the transformed tool and creates a
@@ -878,9 +780,6 @@ class TransformedTool(Tool):
             A tuple containing:
             - The new JSON schema for the transformed tool as a dictionary
             - Async function that validates and forwards calls to the parent tool
-            - The Python value of each default the new schema advertises, by new
-              argument name, flagged True when it comes from an ArgTransform
-              rather than the parent
         """
 
         # Build transformed schema and mapping
@@ -893,8 +792,6 @@ class TransformedTool(Tool):
         new_required = set()
         new_to_old = {}
         hidden_defaults = {}  # Track hidden parameters with constant values
-        advertised_defaults: dict[str, tuple[bool, DefaultFactory]] = {}
-        parent_python_defaults = _tool_python_defaults(parent_tool)
 
         for old_name, old_schema in parent_props.items():
             # Check if parameter is in transform_args
@@ -934,17 +831,6 @@ class TransformedTool(Tool):
                 new_name, new_schema, is_required, extracted_defs = transform_result
                 new_props[new_name] = new_schema
                 new_to_old[new_name] = old_name
-                if "default" in new_schema:
-                    if transform.default is not NotSet:
-                        advertised_defaults[new_name] = (
-                            True,
-                            _copied_default(transform.default),
-                        )
-                    else:
-                        parent_default = parent_python_defaults.get(old_name)
-                        if parent_default is None:
-                            parent_default = _copied_default(old_schema["default"])
-                        advertised_defaults[new_name] = (False, parent_default)
                 if is_required:
                     new_required.add(new_name)
                 # Hoist any $defs introduced by an ArgTransform(type=...) so that
@@ -1026,7 +912,7 @@ class TransformedTool(Tool):
                     str(renamed), log_level=exc.log_level
                 ) from renamed
 
-        return schema, _forward, advertised_defaults
+        return schema, _forward
 
     @staticmethod
     def _apply_single_transform(
