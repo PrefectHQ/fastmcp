@@ -58,7 +58,9 @@ COVER_PROFILE := coverage.out
 #   internal/conformance/cmd: a main that only starts the conformance
 #     server and stops it on a signal. The server it starts is covered
 #     through internal/conformance.
-COVER_EXCLUDE := examples internal/conformance/cmd
+#   conformance/agent: the program that ../conformance runs, whose cases are
+#     its tests.
+COVER_EXCLUDE := examples internal/conformance/cmd conformance/agent
 
 MODULE := github.com/PrefectHQ/fastmcp/go
 empty :=
