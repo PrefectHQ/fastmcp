@@ -32,6 +32,7 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
         pub const prompt_names = @typeInfo(@TypeOf(prompts)).@"struct".field_names;
 
         pub const tool_modes = blk: {
+            @setEvalBranchQuota(100_000);
             var modes: [tool_names.len]TaskMode = undefined;
             for (tool_names, &modes) |method, *mode| {
                 mode.* = coerce(ToolOptions, @field(tools, method)).task;
@@ -182,6 +183,7 @@ pub fn Declared(comptime App: type, comptime spec: anytype) type {
         };
 
         comptime {
+            @setEvalBranchQuota(100_000);
             if (settings.list_page_size == 0) @compileError(".list_page_size must be at least 1");
             if (settings.cache_scope == .public and authorizer_names.len > 0)
                 @compileError(".cache_scope = .public lets one caller's lists be shown to another, which middleware.Authorize must not allow");
