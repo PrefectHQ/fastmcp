@@ -70,6 +70,9 @@ NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
 PASSING = frozenset({"success", "skipped", "neutral"})
+# The labelers' jobs (label-pr-type.yml). They fail when GitHub or the model does, and
+# say nothing about the code.
+LABELERS = frozenset({"label", "language", "format"})
 STRIPPED = {
     "user_error": "User error, not a FastMCP bug",
     "not_worth_it": "Real, but not worth carrying",
@@ -135,6 +138,8 @@ def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
         return "its tests never ran on the latest commit"
     for name, run in latest.items():
         if name == GATE_CHECK and GATE_BYPASS in labels:
+            continue
+        if name in LABELERS:
             continue
         outcome = run.get("conclusion") or run.get("status")
         if outcome not in PASSING:

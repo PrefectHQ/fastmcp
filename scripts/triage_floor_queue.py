@@ -294,7 +294,8 @@ def pr_group(
         # A run that broke says nothing about the PR; the next batch judges it again.
         if not fix.get("broke") and fix.get("status") in BATCH_GROUPS:
             group = BATCH_GROUPS[fix["status"]]
-            if fix.get("conflicts"):
+            # Main can have moved under the PR since the batch judged it.
+            if fix.get("conflicts") or detail.get("conflicts"):
                 group = "batch-changes"
             elif fix.get("fails_together"):
                 group = "batch-apart"
@@ -354,6 +355,8 @@ def pr_detail(number: int, author: str) -> dict:
     )
     return {
         "head": head,
+        # null while GitHub works it out, which isn't a conflict
+        "conflicts": pull.get("mergeable") is False,
         "review": triage_review(reviews, head),
         "reviewed": reviewed,
         "pushed": pushed,
