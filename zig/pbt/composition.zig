@@ -252,11 +252,11 @@ fn checkList(case: *TestCase, h: anytype, arena: Allocator, rows: []const Row) !
         const tool = tools[seen].object;
         seen += 1;
         if (!std.mem.eql(u8, tool.get("name").?.string, row.name)) return case.fail("the list is out of order or has the wrong tool");
-        const fastmcp = tool.get("_meta").?.object.get("fastmcp").?.object;
+        const listed = tool.get("_meta").?.object.get("fastmcp").?.object;
         const top = best(rows, row.name, null).?;
-        if (!std.mem.eql(u8, fastmcp.get("version").?.string, try std.fmt.allocPrint(arena, "{d}", .{top.version})))
+        if (!std.mem.eql(u8, listed.get("version").?.string, try std.fmt.allocPrint(arena, "{d}", .{top.version})))
             return case.fail("the version listed is not the highest shown");
-        var left = fastmcp.get("versions").?.array.items;
+        var left = listed.get("versions").?.array.items;
         var v: u8 = 10;
         while (v > 0) : (v -= 1) if (best(rows, row.name, v) != null) {
             if (left.len == 0 or !std.mem.eql(u8, left[0].string, try std.fmt.allocPrint(arena, "{d}", .{v})))
@@ -273,10 +273,10 @@ fn checkCall(case: *TestCase, h: anytype, arena: Allocator, rows: []const Row, n
     var params: json.ObjectMap = .empty;
     try params.put(arena, "name", .{ .string = name });
     if (version) |v| {
-        var fastmcp: json.ObjectMap = .empty;
-        try fastmcp.put(arena, "version", .{ .string = try std.fmt.allocPrint(arena, "{d}", .{v}) });
+        var version_meta: json.ObjectMap = .empty;
+        try version_meta.put(arena, "version", .{ .string = try std.fmt.allocPrint(arena, "{d}", .{v}) });
         var meta: json.ObjectMap = .empty;
-        try meta.put(arena, "fastmcp", .{ .object = fastmcp });
+        try meta.put(arena, "fastmcp", .{ .object = version_meta });
         try params.put(arena, "_meta", .{ .object = meta });
     }
     case.note("call {s} version {?d}", .{ name, version });
