@@ -427,7 +427,7 @@ def message(context: dict, causes: list[dict], revisiting: list[int]) -> str:
         )
         more = f" and {len(numbers) - SHOWN} more" if len(numbers) > SHOWN else ""
         lines.append(
-            f"• {counted(numbers, kinds)}: {cause['what']} {cause['step']} "
+            f"• {counted(numbers, kinds)} {cause['what']} {cause['step']} "
             f"({links}{more})"
         )
     rest = len(kinds) - sum(len(cause["numbers"]) for cause in causes)

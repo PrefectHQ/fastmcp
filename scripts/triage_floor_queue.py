@@ -107,6 +107,11 @@ GROUPS = {
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
     ),
+    "takeover": (
+        "maintainer",
+        "outside PRs worth landing that their author won't finish",
+        "finish the PR here, with credit to its author",
+    ),
     "gate-assign": (
         "maintainer",
         "contributor fixes closed by the issue-link gate",
@@ -191,7 +196,7 @@ GROUPS = {
     "drafts": (
         "contributor",
         "outside draft PRs",
-        "the author marks them ready",
+        "the author marks them ready; triage closes a draft after 14 quiet days",
     ),
     "gated": (
         "contributor",
@@ -265,7 +270,12 @@ BATCH_GROUPS = {
     "unproven": "batch-unproven",
 }
 # The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
-VERDICT_GROUPS = {"DECIDE": "decision", "CLOSE": "close", "DEFER": "on-hold"}
+VERDICT_GROUPS = {
+    "DECIDE": "decision",
+    "CLOSE": "close",
+    "DEFER": "on-hold",
+    "TAKEOVER": "takeover",
+}
 
 
 def verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
