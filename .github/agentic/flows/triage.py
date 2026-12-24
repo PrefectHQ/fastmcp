@@ -23,8 +23,8 @@ from prefect.client.schemas.sorting import ArtifactSort
 from prefect.context import FlowRunContext
 from prefect.events import emit_event
 from prefect.states import Completed
-from prefect.variables import Variable
 
+from flows import settings
 from flows.assessment import (
     Batch,
     claim_work,
@@ -33,17 +33,14 @@ from flows.assessment import (
 from flows.digest import maintainer_answered, record_next_step
 from flows.github import (
     ASSIGN_PERMISSIONS,
-    CONFIG_VARIABLE,
     GATE_LABEL,
     LABEL_PERMISSIONS,
     REPOSITORY,
     RERUN_PERMISSIONS,
-    BurstConfig,
     Intake,
     admission_labels,
     apply_writes,
     burst,
-    burst_config,
     burst_line,
     can_write,
     cleared_by_person,
@@ -55,7 +52,6 @@ from flows.github import (
     hold_reason,
     inventory,
     labels_of,
-    mode,
     next_steps,
     plain,
     published_reviews,
@@ -76,13 +72,13 @@ from flows.runtime import (
     github_read,
     secret_sync,
 )
+from flows.settings import BurstConfig
 from flows.vouch import (
     PASSWORD_BLOCK,
     VOUCH,
     SpaceStore,
     burst_record,
     load_standing,
-    vouch_config,
 )
 
 # Assign an outside contributor whose gate-closed PR triage found worth reviewing.
@@ -581,7 +577,7 @@ def sender_burst(config: Intake, read: Callable[[str], object] = github) -> dict
     if vouched(config.sender):
         return None
     try:
-        limits = burst_config(Variable.get(CONFIG_VARIABLE, default={}))
+        limits = settings.load().burst
         return burst(read, config.sender, trigger, limits, datetime.now(UTC))
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError, KeyError):
         return None
@@ -596,7 +592,7 @@ def note_burst(
     The graph is advisory: a failure here never stops the hold.
     """
     try:
-        config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+        config = settings.load().vouch
         if config.mode == "off":
             return
         user = read(f"users/{sender}")
@@ -653,7 +649,7 @@ def ignore_denounced(config: Intake, runtime: Runtime, owner: UUID) -> list[int]
         return list(config.pull_requests)
     try:
         writes = ignored_items(list(config.issues), live_item, standing)
-        current_mode = mode(Variable.get(CONFIG_VARIABLE, default={}), "ignore")
+        current_mode = settings.load().github_writes.ignore
         if writes and current_mode == "on":
             app = runtime.reviewer_app
             if app is None:
@@ -1175,8 +1171,8 @@ def write_assignments(
     on the run but never fails the intake.
     """
     try:
-        config = Variable.get(CONFIG_VARIABLE, default={})
-        current_mode = mode(config, "assign")
+        config = settings.load()
+        current_mode = config.github_writes.assign
         if current_mode == "off":
             return {}
         lookup = load_standing()
@@ -1185,7 +1181,7 @@ def write_assignments(
             return lookup(login)["standing"] if lookup else "unknown"
 
         ready, held = plan_assignments(
-            review, github, standing, burst_config(config), datetime.now(UTC)
+            review, github, standing, config.burst, datetime.now(UTC)
         )
         made = ready
         if ready and current_mode == "on":
@@ -1242,7 +1238,7 @@ def write_labels(
     A failure here is reported on the run but never fails the intake.
     """
     try:
-        current_mode = mode(Variable.get(CONFIG_VARIABLE, default={}))
+        current_mode = settings.load().github_writes.labels
         if current_mode == "off":
             return
         writes = plan()
