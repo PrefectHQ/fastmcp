@@ -26,9 +26,6 @@ path = "ts/"
 available = true
 agent = ["node", "--import", "tsx", "conformance/agents/typescript/agent.ts"]
 
-[implementations.typescript.excluded]
-tasks = "The TypeScript library has no background tasks yet."
-
 [implementations.rust]
 name = "Rust"
 package = "unreleased"

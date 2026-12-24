@@ -108,6 +108,7 @@ async function buildServer(auth = false): Promise<FastMCP> {
       name: 'build',
       description: 'Run as a background task for a client that supports them.',
       input: z.object({ target: z.string() }),
+      task: { pollIntervalMs: 20 },
     },
     ({ target }) => `built ${target}`,
   )

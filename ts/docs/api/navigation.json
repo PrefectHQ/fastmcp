@@ -966,6 +966,12 @@
             "isDeprecated": false
           },
           {
+            "title": "TaskOptions",
+            "kind": 256,
+            "path": "server/interfaces/TaskOptions.mdx",
+            "isDeprecated": false
+          },
+          {
             "title": "TokenVerifier",
             "kind": 256,
             "path": "server/interfaces/TokenVerifier.mdx",

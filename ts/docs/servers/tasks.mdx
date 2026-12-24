@@ -1,19 +1,78 @@
 ---
-title: "Tasks"
-description: "Planned support for long-running tools with background execution and client polling"
-icon: "clock"
+title: Tasks
+description: Run slow tools in the background while the client polls for the result.
+icon: clock
 ---
 
-FastMCP does not support tasks yet. This page describes planned work, not a current feature.
+<Warning>
+Tasks are experimental. The protocol extension is still changing, and FastMCP may change this API in a minor release.
+</Warning>
 
-Tasks let a tool return a handle right away, run the handler in the background, and let the client poll for the result later. This helps with work that outlives a normal request, such as rendering a large report or training a model.
+A client waits for a tool call to finish, and it usually gives up after a minute or so. Work that takes longer, such as rendering a report, needs another way to return its result. With the MCP Tasks extension ([SEP-2663](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2663)), the server answers the call at once with a task, does the work in the background, and lets the client ask for the result later.
 
-In MCP, tasks are an optional extension, not a core protocol feature. The extension is defined in a separate, experimental specification: [SEP-2663](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2663) and the [`ext-tasks`](https://github.com/modelcontextprotocol/ext-tasks) reference repository. The MCP maintainers may still change this design, or drop it.
+Set `task: true` on a tool to run it this way:
 
-FastMCP will add task support once the extension stabilizes. Until then, use these tools for long-running work:
+```typescript
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { z } from 'zod'
 
-- **Multi round-trip requests.** A handler can ask the client for more input mid-call and resume once the client replies. See [Context](/servers/context).
-- **Progress notifications.** A handler can send progress updates while it runs. See [Context](/servers/context).
-- **Resource subscriptions.** A client can watch a resource and get notified when it changes. See [Resources](/servers/resources).
+const mcp = new FastMCP({ name: 'Reports' })
 
-This page will describe the real API once tasks ship.
+mcp.tool(
+  {
+    name: 'render_report',
+    description: 'Render the report for one quarter.',
+    input: z.object({ quarter: z.string() }),
+    task: true,
+  },
+  async ({ quarter }) => {
+    const ctx = mcp.getContext()
+    for (let page = 1; page <= 10; page++) {
+      await sleep(5000, undefined, { signal: ctx.signal })
+      await ctx.reportProgress(page, 10, `Rendered page ${page} of 10`)
+    }
+    return `The ${quarter} report is ready.`
+  },
+)
+
+await mcp.run({ transport: 'http' })
+```
+
+The handler is an ordinary handler. A client that supports tasks gets a task, and every other client waits for the result as usual. Tasks need a [modern connection](/concepts/protocol-eras), so a client on an older protocol version always waits.
+
+## Progress and cancellation
+
+The original request is over while a task runs, so some of the [context](/servers/context) works differently. `ctx.reportProgress()` sets the status message that the client reads when it polls. Log messages sent with `ctx.info()` and its siblings are dropped.
+
+`ctx.signal` aborts when the client cancels the task, when the task expires, and when the server closes. FastMCP cannot stop a handler that ignores it, so pass the signal to `fetch()` and to other work that can stop early.
+
+## Asking for input
+
+A task can ask the client a question in the same way as any other tool: return [`inputRequired(...)`](/concepts/input-required) and read the answer when the handler runs again. The task waits in the `input_required` status until the client answers. If the client did not declare the capability that the question needs, the task fails.
+
+## Polling and expiry
+
+Pass an object instead of `true` to change how long the server keeps a task and how often it asks clients to poll:
+
+```typescript
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+
+const mcp = new FastMCP({ name: 'Reports' })
+
+mcp.tool(
+  { name: 'render_report', task: { pollIntervalMs: 1000, ttlMs: 60 * 60 * 1000 } },
+  () => 'The report is ready.',
+)
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `pollIntervalMs` | 5 seconds | How often clients should ask for the status |
+| `ttlMs` | 24 hours | How long the server keeps the task, counted from its start. A task that is still running then is stopped. `null` keeps tasks until the server closes |
+
+## Where tasks live
+
+Tasks run in the server's process, and their results stay in its memory. A restart loses them. If you run several replicas, a client must reach the replica that started its task, or it gets "Task not found". Serverless platforms that stop a process between requests cannot run tasks.
+
+With [authentication](/servers/auth/overview), only the caller who started a task can read, answer, or cancel it. The caller is identified by the token's client ID and subject. Without authentication, anyone who knows a task's random ID can use it.

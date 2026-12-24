@@ -1,0 +1,40 @@
+---
+title: "TaskOptions"
+---
+
+Defined in: server/tasks.ts:12
+
+**`Experimental`**
+
+How a tool runs as a task.
+
+ Tasks may change in a minor release while the MCP extension settles.
+
+## Properties
+
+### pollIntervalMs?
+
+```ts
+pollIntervalMs?: number;
+```
+
+Defined in: server/tasks.ts:14
+
+**`Experimental`**
+
+How often clients should ask for the task's status, in milliseconds. Defaults to 5000.
+
+***
+
+### ttlMs?
+
+```ts
+ttlMs?: number | null;
+```
+
+Defined in: server/tasks.ts:19
+
+**`Experimental`**
+
+How long the server keeps the task after it starts, in milliseconds. A task that is
+still running then is stopped. Defaults to 24 hours; `null` keeps it until the server closes.
