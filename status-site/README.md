@@ -150,7 +150,7 @@ The operations page is a static dashboard over the public `status` branch's `sta
 
 For local preview, build a snapshot with `uv run scripts/maintenance_status.py .local/status-preview`, then run `uv run python -m http.server 4174 --directory .local/status-preview` from the repository root. The collector copies the dashboard assets alongside the data.
 
-The browser checks for a new snapshot every five minutes. This does not change the collector's twice-daily publication schedule. A snapshot older than 24 hours displays a warning. Public contributor information stays factual; private triage judgments are not loaded.
+The browser checks for a new snapshot every five minutes. This does not change the collector's twice-daily publication schedule. A snapshot older than 24 hours displays a warning. "Closed by the issue-link gate" counts PRs closed in the last 7 days that still carry `missing-issue-link`; the gate closes a PR as it adds that label, so open PRs never have it. Public contributor information stays factual; private triage judgments are not loaded.
 
 `scripts/rank_issues.py` prints the private ranking; `--public` uses the dashboard's scoring profile. Public scores exclude author reputation, cross-repository activity, and contributor-quality assessments before sorting; the JSON exporter allowlists issue fields and explanations. Never publish the private CLI's JSON output.
 
