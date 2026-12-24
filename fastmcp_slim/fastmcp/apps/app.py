@@ -31,6 +31,7 @@ import inspect
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from weakref import WeakKeyDictionary
 
 from mcp_types import Icon, ToolAnnotations
 
@@ -52,12 +53,14 @@ F = TypeVar("F", bound=Callable[..., Any])
 # CallTool resolver
 # ---------------------------------------------------------------------------
 
+# The tool names each function is registered under, by app name.
+# `@app.tool("name")` leaves the function itself unaware of that name.
+_registered_names: WeakKeyDictionary[Callable[..., Any], dict[str, list[str]]] = (
+    WeakKeyDictionary()
+)
 
-def _make_resolver(
-    app_name: str | None = None,
-    *,
-    resolve_local_name: Callable[[Any], str | None] | None = None,
-) -> Any:
+
+def _make_resolver(app_name: str | None = None) -> Any:
     """Create a CallTool resolver that addresses peer tools by identity.
 
     ``app_name`` is the FastMCPApp's name, known at serialization time from
@@ -72,11 +75,6 @@ def _make_resolver(
     an ordinary tool name (see ``server.providers.prefab_payload``). A
     reference no server could resolve keeps this form, which the dispatcher
     still routes via ``get_tool_by_hash``.
-
-    ``resolve_local_name`` maps a callable to the name this app registered it
-    under, or ``None`` if the app didn't register it. It is consulted before
-    the callable's own metadata, since ``@app.tool("name")`` can give the
-    function a different name than the one it was defined with.
     """
     from fastmcp.server.providers.addressing import (
         hashed_backend_name,
@@ -97,29 +95,25 @@ def _make_resolver(
         if isinstance(fn, str):
             return ResolvedTool(name=_prefix(fn))
 
-        if resolve_local_name is not None:
-            local_name = resolve_local_name(fn)
-            if local_name is not None:
-                return ResolvedTool(name=_prefix(local_name))
-
-        fmeta: Any = None
+        name: str | None = None
         try:
             from fastmcp.decorators import get_fastmcp_meta
 
-            fmeta = get_fastmcp_meta(fn)
+            name = getattr(get_fastmcp_meta(fn), "name", None)
         except Exception:
             logger.debug("Failed to resolve FastMCP metadata for %r", fn, exc_info=True)
 
-        if fmeta is not None:
-            name: str | None = getattr(fmeta, "name", None)
-            if name is not None:
-                return ResolvedTool(name=_prefix(name))
+        if name is None:
+            name = getattr(fn, "__name__", None)
+        if name is None:
+            raise ValueError(f"Cannot resolve tool reference: {fn!r}")
 
-        fn_name = getattr(fn, "__name__", None)
-        if fn_name is not None:
-            return ResolvedTool(name=_prefix(fn_name))
-
-        raise ValueError(f"Cannot resolve tool reference: {fn!r}")
+        # The function's own name wins if this app has it registered that way.
+        if app_name:
+            registered = _registered_names.get(fn, {}).get(app_name)
+            if registered and name not in registered:
+                name = registered[-1]
+        return ResolvedTool(name=_prefix(name))
 
     return _resolve_tool_ref
 
@@ -186,37 +180,19 @@ class FastMCPApp(Provider):
         self.name = name
         self._local: LocalProvider = LocalProvider(on_duplicate="error")
 
-        # A plain closure, not a bound method: tools are deep-copied (e.g. by
-        # transforms), and deep-copying a bound method would copy this app too.
-        def _resolve(fn: Any) -> str | None:
-            return self._local_tool_name(fn)
-
-        self._resolve_local_tool_name = _resolve
-
     def __repr__(self) -> str:
         return f"FastMCPApp({self.name!r})"
 
     def _add_tool_component(self, tool: Tool) -> None:
-        """Register a tool, letting it resolve ``CallTool(fn)`` against this app."""
-        # Register first so a rejected duplicate is never mutated.
-        self._local._add_component(tool)
-        tool._local_tool_name_resolver = self._resolve_local_tool_name
-
-    def _local_tool_name(self, fn: Any) -> str | None:
-        """Return the name this app registered ``fn`` under, if any.
-
-        A function registered under more than one name has no single answer,
-        so it falls back to the resolver's usual lookup (its FastMCP metadata
-        or ``__name__``); pass the tool name as a string to pick one.
-        """
+        """Register a tool, recording its name for `CallTool(fn)`."""
         from fastmcp.tools.function_tool import FunctionTool
 
-        names = {
-            tool.name
-            for tool in self._local._components.values()
-            if isinstance(tool, FunctionTool) and tool.fn == fn
-        }
-        return names.pop() if len(names) == 1 else None
+        self._local._add_component(tool)
+        if isinstance(tool, FunctionTool) and inspect.isfunction(tool.fn):
+            by_app = _registered_names.setdefault(tool.fn, {})
+            names = by_app.setdefault(self.name, [])
+            if tool.name not in names:
+                names.append(tool.name)
 
     # ------------------------------------------------------------------
     # @app.tool() — backend tools called by the UI
