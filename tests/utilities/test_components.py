@@ -43,6 +43,12 @@ class TestConvertSetDefaultNone:
         result = _convert_set_default_none(test_tuple)
         assert result == {"tag1", "tag2"}
 
+    @pytest.mark.parametrize("tag", ["admin", b"admin"])
+    def test_single_string_is_one_tag(self, tag):
+        """Test that a str or bytes value is not split into characters."""
+        component = FastMCPComponent.model_validate({"name": "test", "tags": tag})
+        assert component.tags == {"admin"}
+
 
 class TestFastMCPComponent:
     """Tests for the FastMCPComponent class."""

@@ -88,9 +88,14 @@ def apply_enabled_visibility(
 
 
 def _convert_set_default_none(maybe_set: set[T] | Sequence[T] | None) -> set[T]:
-    """Convert a sequence to a set, defaulting to an empty set if None."""
+    """Convert a sequence to a set, defaulting to an empty set if None.
+
+    A single string or bytes value becomes a one-element set.
+    """
     if maybe_set is None:
         return set()
+    if isinstance(maybe_set, (str, bytes)):
+        return {cast(T, maybe_set)}
     if isinstance(maybe_set, set):
         return maybe_set
     return set(maybe_set)
