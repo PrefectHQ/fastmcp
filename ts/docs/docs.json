@@ -42,6 +42,7 @@
               "servers/tools",
               "servers/resources",
               "servers/skills",
+              "servers/events",
               "servers/prompts",
               "servers/context",
               "servers/running",

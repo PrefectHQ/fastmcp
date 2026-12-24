@@ -65,6 +65,8 @@ The auth token is the right identity dimension. `ctx.mcpContext.auth?.clientId` 
 
 ## What is never cached
 
-Two kinds of request are never served or stored, whatever your key. Resource subscription control — `resources/subscribe` and `resources/unsubscribe` — mutates the connection's subscription set rather than computing a value from its params. Serving a cached acknowledgement would skip the real subscription change, and the next update would never reach the client, so the middleware always runs these.
+Three kinds of request are never served or stored, whatever your key. Resource subscription control — `resources/subscribe` and `resources/unsubscribe` — mutates the connection's subscription set rather than computing a value from its params. Serving a cached acknowledgement would skip the real subscription change, and the next update would never reach the client, so the middleware always runs these.
+
+The second kind is any method that a protocol extension adds, such as `skills/list` or [`events/poll`](/servers/events). FastMCP can't tell whether an extension's answer changes between two identical calls, and a cached poll would hide new events.
 
 Input-required rounds are also excluded. A retried call re-sends byte-identical params, so a cache key cannot tell one round from the next; caching would replay the first round's `input_required` result forever and the flow could never finish. The middleware skips any request that carries per-round input, and never stores an `input_required` result, because each embeds a single-use flow token. This keeps the [input-required](/concepts/input-required) pattern correct even behind a cache. The [middleware guide](/servers/middleware) covers the caching middleware alongside the rest of the built-ins.

@@ -197,24 +197,20 @@ export class CachingMiddleware implements Middleware {
   private readonly _cache = new Map<string, { value: unknown; expiresAt: number }>()
 
   /**
-   * Side-effectful control RPCs that must never be cached. The cache keys on method
-   * + params, but these methods MUTATE per-session state (the resource subscription
-   * set) instead of computing a pure function of their params. A repeated
-   * `resources/subscribe` sends byte-identical params, so serving the cached `{}`
-   * would skip the handler: after subscribe → unsubscribe → subscribe within the
-   * TTL the client believes it re-subscribed, but the server never re-added the URI
-   * and `notifyResourceUpdated` delivers nothing. Same class as the inputRequired
-   * exclusion in `onRequest`.
-   *
-   * `completion/complete` is deliberately NOT here: it is read-only — a pure
-   * function of `ref` + `argument` with no state mutation — so caching it is correct,
-   * exactly like `tools/list` or `resources/read`. (Its auth-per-identity concern is
-   * the same one every read method has and is handled by the default key's auth
-   * partitioning — see _authPartition — not by excluding it here.)
+   * The methods whose result depends only on their params and the caller. Anything else
+   * goes to its handler every time: `resources/subscribe` and `unsubscribe` change session
+   * state, `skills/*` must match the files on disk, and FastMCP can't know what a method
+   * from `addExtension()` does. A cached `events/poll` would hide new events.
    */
-  private static readonly _nonCacheableMethods = new Set<string>([
-    'resources/subscribe',
-    'resources/unsubscribe',
+  private static readonly _cacheableMethods = new Set<string>([
+    'tools/list',
+    'tools/call',
+    'resources/list',
+    'resources/templates/list',
+    'resources/read',
+    'prompts/list',
+    'prompts/get',
+    'completion/complete',
   ])
 
   constructor(
@@ -252,10 +248,7 @@ export class CachingMiddleware implements Middleware {
   }
 
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
-    // Side-effectful control RPC exclusion: never serve or store a method that
-    // mutates per-session state (see _nonCacheableMethods).
-    if (CachingMiddleware._nonCacheableMethods.has(ctx.method)) return next()
-    if (ctx.method.startsWith('skills/')) return next()
+    if (!CachingMiddleware._cacheableMethods.has(ctx.method)) return next()
     if (ctx.method === 'resources/read' && typeof ctx.request === 'object' && ctx.request !== null
       && 'uri' in ctx.request && typeof ctx.request.uri === 'string' && ctx.request.uri.startsWith('skill://')) return next()
 
