@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from fastmcp.utilities.openapi.models import ResponseInfo
 from fastmcp.utilities.openapi.schemas import extract_output_schema_from_responses
@@ -49,6 +50,27 @@ def test_json_success_response_keeps_output_schema(content: dict[str, Any]):
 
     assert schema is not None
     assert schema["properties"]["name"] == {"type": "string"}
+
+
+def test_media_type_parameters_can_distinguish_response_schemas():
+    schema = _output_schema(
+        {
+            "application/json; version=1": {**ITEM, "required": ["name"]},
+            "application/json; version=2": {"type": "integer"},
+        }
+    )
+
+    assert schema is not None
+    validator = Draft202012Validator(schema)
+    assert validator.is_valid({"name": "lamp"})
+    assert validator.is_valid({"result": 42})
+    assert not validator.is_valid({"result": "lamp"})
+
+
+@pytest.mark.parametrize("alternate", [ITEM, {}])
+def test_no_distinct_media_schema_keeps_the_primary_schema(alternate: dict[str, Any]):
+    content = {"application/json": ITEM, "application/hal+json": alternate}
+    assert _output_schema(content) == ITEM
 
 
 @pytest.mark.parametrize(

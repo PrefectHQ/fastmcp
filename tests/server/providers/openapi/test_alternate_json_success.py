@@ -49,20 +49,18 @@ async def call_report(
     payload: Any,
     *,
     validate_output: bool = True,
+    media_type: str = "application/json",
 ):
     calls = 0
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
+        headers = {"content-type": media_type}
         if payload is None:
             # httpx2 sends an empty body for json=None.
-            return httpx2.Response(
-                status_code,
-                content=b"null",
-                headers={"content-type": "application/json"},
-            )
-        return httpx2.Response(status_code, json=payload)
+            return httpx2.Response(status_code, content=b"null", headers=headers)
+        return httpx2.Response(status_code, json=payload, headers=headers)
 
     async with httpx2.AsyncClient(
         base_url="https://reports.example.test", transport=httpx2.MockTransport(respond)
@@ -111,6 +109,61 @@ async def test_alternate_json_success_reaches_client(
         assert result.data.report_id == 42
     else:
         assert result.data.job_id == "job-42"
+
+
+@pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize("status_code", [200, 202])
+async def test_alternate_json_media_type_reaches_client(
+    version: str, status_code: int
+) -> None:
+    media_type = "application/vnd.reports.job+json"
+    responses = {"200": response(READY_SCHEMA), "202": response(READY_SCHEMA)}
+    responses[str(status_code)]["content"][media_type] = {
+        "schema": {"$ref": "#/components/schemas/Queued"}
+    }
+    spec = spec_for(responses, version)
+    spec["components"] = {"schemas": {"Queued": QUEUED_SCHEMA}}
+    job = {"job_id": "job-42"}
+
+    tool, result = await call_report(spec, status_code, job, media_type=media_type)
+
+    assert result.structured_content == job
+    assert result.data.job_id == "job-42"
+    assert tool.output_schema is not None
+    validator = Draft202012Validator(tool.output_schema)
+    assert validator.is_valid({"report_id": 42})
+    assert not validator.is_valid({"job_id": 42})
+
+
+async def test_extra_media_type_preserves_other_status_result_type() -> None:
+    ready = response(READY_SCHEMA)
+    ready["content"]["application/vnd.reports+json"] = {"schema": {"type": "object"}}
+    spec = spec_for({"200": ready, "202": response(QUEUED_SCHEMA)})
+
+    _, result = await call_report(spec, 202, {"job_id": "job-42"})
+
+    assert result.data.job_id == "job-42"
+
+
+@pytest.mark.parametrize("validate_output", [True, False])
+async def test_preferred_json_media_type_still_controls_wrapping(
+    validate_output: bool,
+) -> None:
+    media_type = "application/vnd.reports.job+json"
+    content = {
+        media_type: {"schema": QUEUED_SCHEMA},
+        "application/json": {"schema": {"type": "integer"}},
+    }
+    spec = spec_for({"200": {"description": "OK", "content": content}})
+    job = {"job_id": "job-42"}
+
+    _, result = await call_report(
+        spec, 200, job, media_type=media_type, validate_output=validate_output
+    )
+
+    assert result.structured_content == {"result": job}
+    data = asdict(result.data) if is_dataclass(result.data) else result.data
+    assert data == job
 
 
 @pytest.mark.parametrize(

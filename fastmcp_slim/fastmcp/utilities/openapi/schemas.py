@@ -1089,9 +1089,8 @@ def extract_output_schema_from_responses(
     """
     Extract output schema from OpenAPI responses for use as MCP tool output schema.
 
-    The primary success response keeps its schema, and distinct JSON schemas
-    from other declared successes form a union, since any of them can be
-    returned. Non-object results are wrapped to comply with MCP requirements.
+    Distinct JSON schemas across success statuses and media types form a union.
+    The primary response's preferred media type still determines wrapping.
     When any successful response has no content, or can return a non-JSON body
     (files, text) through any of its media types, there is no output schema,
     since the operation may answer without structured content.
@@ -1143,36 +1142,42 @@ def extract_output_schema_from_responses(
     if response_info is None or not response_info.content_schema:
         return None
 
-    primary_schema = _extract_response_output_schema(
-        response_info, schema_definitions, openapi_version
-    )
-    if primary_schema is None:
-        return None
-
-    # Every success response is JSON by now, so each one joins the union.
-    output_schemas = [primary_schema]
-    for status_code, alternative in responses.items():
-        if alternative is response_info or not status_code.startswith("2"):
+    # The primary schema controls wrapping. Keep each status's preferred schema
+    # ahead of new alternatives so overlapping shapes hydrate as before.
+    preferred: list[JsonSchema] = []
+    alternatives: list[JsonSchema] = []
+    for status_code, response in responses.items():
+        if not status_code.startswith("2"):
             continue
-        schema = _extract_response_output_schema(
-            alternative, schema_definitions, openapi_version
-        )
-        if schema is None:
+        schema = _preferred_media_schema(response)
+        if not schema:
             return None
-        if not any(_json_values_equal(schema, existing) for existing in output_schemas):
-            output_schemas.append(schema)
+        if response is response_info:
+            preferred.insert(0, schema)
+        else:
+            preferred.append(schema)
+        # Parameters such as version=2 can distinguish schemas with the same bare type.
+        alternatives.extend(
+            other
+            for other in response.content_schema.values()
+            if other and other is not schema
+        )
+
+    output_schemas: list[JsonSchema] = []
+    for schema in preferred + alternatives:
+        output = _extract_response_output_schema(
+            schema, schema_definitions, openapi_version
+        )
+        if not any(_json_values_equal(output, existing) for existing in output_schemas):
+            output_schemas.append(output)
 
     if len(output_schemas) == 1:
-        return primary_schema
+        return output_schemas[0]
     return _combine_response_output_schemas(output_schemas)
 
 
-def _extract_response_output_schema(
-    response_info: ResponseInfo,
-    schema_definitions: dict[str, Any] | None,
-    openapi_version: str | None,
-) -> dict[str, Any] | None:
-    """Convert one response using the established media-type and wrapping rules."""
+def _preferred_media_schema(response_info: ResponseInfo) -> JsonSchema:
+    """Select the preferred schema of a nonempty, JSON-only response."""
     # Declared types may carry parameters or odd casing (`Application/JSON;
     # charset=utf-8`), so compare on the bare lowercase media type.
     bare_types = {
@@ -1182,24 +1187,19 @@ def _extract_response_output_schema(
         )
     }
 
-    schema = None
-    # Prefer application/json, then fall back to other JSON-compatible types
     for content_type in _JSON_COMPATIBLE_TYPES:
         if content_type in bare_types:
-            schema = bare_types[content_type]
-            break
+            return bare_types[content_type]
+    # Only other +json types remain. Keep the existing fallback order.
+    return next(iter(bare_types.values()))
 
-    # Any other structured-syntax JSON type (e.g. application/vnd.acme+json)
-    if schema is None:
-        for content_type, content_schema in bare_types.items():
-            if content_type.endswith("+json"):
-                schema = content_schema
-                break
 
-    if not schema or not isinstance(schema, dict):
-        return None
-
-    # Convert refs if needed
+def _extract_response_output_schema(
+    schema: JsonSchema,
+    schema_definitions: dict[str, Any] | None,
+    openapi_version: str | None,
+) -> JsonSchema:
+    """Convert one media type's schema using the established wrapping rules."""
     output_schema = _replace_ref_with_defs(schema)
 
     # If schema has a $ref, resolve it first before processing nullable fields
