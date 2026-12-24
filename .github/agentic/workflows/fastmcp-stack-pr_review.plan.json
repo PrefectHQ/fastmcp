@@ -1,5 +1,5 @@
 {
-  "schema_version": "0.2",
+  "schema_version": "0.5",
   "kind": "ExecutionPlan",
   "inputs": {
     "instructions": {
@@ -101,6 +101,14 @@
             ],
             "title": "PrReview",
             "type": "object"
+          },
+          "expectations": {
+            "checks_named": {
+              "text": "The checks field lists at least one check by name (a command, test or probe), or says that no check could run."
+            },
+            "result_is_a_conclusion": {
+              "text": "The result field states a conclusion about the pull request in plain words, not a plan or a list of steps still to do."
+            }
           }
         }
       },
@@ -128,7 +136,7 @@
         "evaluate_when": "all_required_inputs_produced",
         "on_failure": {
           "retry": {
-            "max_attempts": 1
+            "max_attempts": 2
           }
         },
         "limits": {

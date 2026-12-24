@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import weakref
 from collections.abc import Callable, Generator, Mapping
@@ -789,14 +791,22 @@ class Context:
             return session_cached
 
         # For HTTP, prefer the connection's negotiated session id, then the
-        # incoming request header.
+        # incoming request header. A 2026-07-28 request has no session, so its
+        # header can only name someone else's.
         session_id: str | None = None
+        state_key: str | None = None
         if connection is not None:
             session_id = connection.session_id
-        if session_id is None and request_ctx is not None:
+        if (
+            session_id is None
+            and request_ctx is not None
+            and not self._is_modern_protocol()
+        ):
             request = request_ctx.request
             if request:
                 session_id = request.headers.get("mcp-session-id")
+            if session_id is not None:
+                state_key = _client_session_key(session_id)
 
         # For STDIO/SSE/in-memory, generate a UUID.
         if session_id is None:
@@ -805,14 +815,38 @@ class Context:
         # Cache on the connection (falling back to the session).
         if connection is not None:
             connection.state["_fastmcp_state_prefix"] = session_id
+            connection.state["_fastmcp_state_key"] = state_key
         else:
             session._fastmcp_state_prefix = session_id  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
+            session._fastmcp_state_key = state_key  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
         return session_id
+
+    def _session_key(self) -> str:
+        """Key that session-scoped data is stored under.
+
+        This is `session_id` when the server issued it. A stateless server
+        issues none and takes the id from the request header, which the client
+        can set to anything, so that id is bound to the authenticated user.
+
+        Raises:
+            RuntimeError if no session is available.
+        """
+        session_id = self.session_id
+        request_ctx = self.request_context
+        session = request_ctx.session if request_ctx is not None else self._session
+        if session is None:
+            from fastmcp.server.dependencies import _background_task_session_key
+
+            return _background_task_session_key.get() or session_id
+        connection = getattr(session, "_connection", None)
+        if connection is not None:
+            return connection.state.get("_fastmcp_state_key") or session_id
+        return getattr(session, "_fastmcp_state_key", None) or session_id
 
     def _session_scope_key(self) -> str | None:
         """Key for data that follows one client across requests.
 
-        On a handshake-era connection this is `session_id`. A 2026-07-28
+        On a handshake-era connection this is the session. A 2026-07-28
         connection has no session, so the scope is the authenticated user (the
         identity `UserSession` keys on) or, on stdio and in-memory transports,
         the server process, which serves a single client. Returns None for an
@@ -823,7 +857,7 @@ class Context:
             RuntimeError if no session is available.
         """
         if not self._is_modern_protocol():
-            return self.session_id
+            return self._session_key()
 
         from fastmcp.server.sessions import _principal_segment, current_principal
 
@@ -1149,7 +1183,7 @@ class Context:
 
     def _make_state_key(self, key: str) -> str:
         """Create session-prefixed key for state storage."""
-        return f"{self.session_id}:{key}"
+        return f"{self._session_key()}:{key}"
 
     async def set_state(
         self, key: str, value: Any, *, serializable: bool = True
@@ -1363,6 +1397,18 @@ def _detached_request_context(context: Context) -> ServerRequestContext:
 
 # `Connection.state` key holding the level a client set with logging/setLevel.
 _CONNECTION_LOG_LEVEL_KEY = "_fastmcp_client_log_level"
+
+
+def _client_session_key(session_id: str) -> str:
+    """Storage key for a session id the client chose, bound to its user.
+
+    The prefix keeps it apart from server-issued ids and from the `user:` keys
+    of 2026-07-28 connections.
+    """
+    from fastmcp.server.sessions import current_principal
+
+    parts = json.dumps([current_principal(), session_id]).encode()
+    return f"client:{hashlib.sha256(parts).hexdigest()}"
 
 
 def _get_client_log_level(session: ServerSession | None) -> LoggingLevel | None:

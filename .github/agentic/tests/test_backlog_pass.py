@@ -10,8 +10,10 @@ from flows.audit import outcome
 from flows.backlog import (
     MAX_WRITES,
     BacklogConfig,
+    asks,
     assign_checker,
     deliver_plans,
+    gather,
     plan_writes,
     select,
     summary,
@@ -154,7 +156,6 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     }
     chosen = select(items, records, {7}, BacklogConfig(per_run=8), NOW)
     assert [i["number"] for i in chosen] == [8, 2, 1]
-    assert len(select(items, {}, set(), BacklogConfig(per_run=1), NOW)) == 1
 
 
 def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
@@ -657,8 +658,9 @@ def test_backlog_code_nodes_install_the_client_work_claims_use():
     plans = build_code_plans(AGENTIC_DIR / "workflows")
     nodes = plans["backlog"]["plan"]["nodes"]
     for name in ("gather", "deliver"):
-        assert '"fastmcp[events]>=4.2.6,<5"' in nodes[name]["script"]
-    assert "fastmcp[" not in plans["digest"]["plan"]["nodes"]["gather"]["script"]
+        assert "__LOCKED_REQUIREMENTS_memory-server__" in nodes[name]["script"]
+    digest = plans["digest"]["plan"]["nodes"]["gather"]["script"]
+    assert "__LOCKED_REQUIREMENTS__" in digest
 
 
 def test_a_note_that_links_this_repo_is_posted_with_short_links():
@@ -709,3 +711,81 @@ def test_a_note_naming_the_company_is_still_held():
         NOW,
     )
     assert plans[0]["held"] == "the public note is empty, too long or not plain"
+
+
+def test_a_huge_pull_request_gives_bounded_evidence():
+    # 12-20: a 1,257-file PR made every hourly backlog run fail on its file list.
+    pull = {"head": {"sha": "abc"}, "base": {"ref": "main"}, "changed_files": 1257}
+    files = [{"filename": f"go/{n}.go", "patch": "+x"} for n in range(100)]
+
+    def read(path):
+        if path.endswith("/pulls/7558"):
+            return pull
+        if "/pulls/7558/files" in path:
+            return files
+        return None
+
+    def pages(path):
+        if path.endswith("/files"):
+            raise AssertionError("the file list is read one page at a time")
+        return []
+
+    evidence = backlog.pull_evidence(read, pages, 7558)
+    assert len(evidence["files"]) == 60
+    assert evidence["files_left_out"] == 1197
+
+
+def test_the_pass_leaves_out_what_something_else_decides():
+    fix = issue(1, pull_request={}, body="Fixes #2")
+    items = [fix, issue(2), issue(3), issue(4, pull_request={}), issue(5)]
+    config = BacklogConfig(per_run=2)
+    # 2 follows its fix PR and 3 is on hold.
+    chosen = select(items, {}, {3}, config, NOW)
+    assert [i["number"] for i in chosen] == [1, 4, 5]
+    found = gather(
+        lambda path: None,
+        lambda path: items if "state=open" in path else [],
+        NOW,
+        config,
+        {},
+        {3},
+        lambda number: None,
+        lambda item: [],
+        ready_fix=lambda item: item["number"] == 1,
+    )
+    # 1 is ready, so the fix batch judges it.
+    assert [i["number"] for i in found["items"]] == [4, 5]
+
+
+def test_asks_are_upheld_open_and_decided_nowhere_else():
+    def verdict(number: int, **changes) -> dict:
+        return {
+            "number": number,
+            "verdict": "DECIDE",
+            "upheld": True,
+            "question": "Should we? Recommend yes.",
+            "why": "it depends",
+            "at": f"2026-12-{number:02}T00:00:00+00:00",
+            **changes,
+        }
+
+    records = {
+        1: verdict(1),
+        2: verdict(2, upheld=False),
+        3: verdict(3, verdict="WAIT"),
+        4: verdict(4, verdict="CLOSE", done=True),
+        5: verdict(5),
+        6: verdict(6, verdict="MERGE"),
+        7: verdict(7),
+        8: verdict(8),
+    }
+    items = [issue(n) for n in (1, 2, 3, 4, 5, 7)]
+    items.append(issue(6, pull_request={}, body="Fixes #7"))
+    # 5 is on hold, 7 follows its PR and 8 is closed.
+    found = asks(records, items, {}, {5})
+    assert [(a["number"], a["kind"]) for a in found] == [(1, "issue"), (6, "pr")]
+    # The batch's own judgment wins until the pass decides again, which it does only
+    # once the PR changed.
+    at = records[6]["at"]
+    assert [a["number"] for a in asks(records, items, {6: at}, {5})] == [1]
+    assert len(asks(records, items, {6: "2020-01-01T00:00:00+00:00"}, {5})) == 2

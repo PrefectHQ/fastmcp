@@ -20,6 +20,7 @@ import httpx2
 from key_value.aio.protocols import AsyncKeyValue
 from pydantic import AnyHttpUrl, BaseModel, model_validator
 
+from fastmcp.experimental.auth.workload_grant import WorkloadGrant
 from fastmcp.server.auth import TokenVerifier
 from fastmcp.server.auth.identity_assertion import IdentityAssertion
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
@@ -309,6 +310,8 @@ class OIDCProxy(OAuthProxy):
         enable_cimd: bool = True,
         # Identity assertion (SEP-990 ID-JAG) support
         identity_assertion: IdentityAssertion | None = None,
+        # Workload authorization grant (WAG) support
+        workload_grant: WorkloadGrant | None = None,
     ) -> None:
         """Initialize the OIDC proxy provider.
 
@@ -413,6 +416,11 @@ class OIDCProxy(OAuthProxy):
             identity_assertion: Beta. Optional SEP-990 identity assertion (ID-JAG) configuration.
                 When provided, the token endpoint accepts the RFC 7523 jwt-bearer grant
                 carrying an ID-JAG issued by one of the configured trusted issuers.
+            workload_grant: Experimental, may change without deprecation. Optional
+                workload authorization grant configuration (`fastmcp.experimental.auth`).
+                When provided, the token endpoint accepts the RFC 7523 jwt-bearer grant
+                carrying a workload authorization grant from one of the configured
+                trusted issuers, without client authentication.
         """
         if not config_url:
             raise ValueError("Missing required config URL")
@@ -507,6 +515,7 @@ class OIDCProxy(OAuthProxy):
             "client_registration_ttl_seconds": client_registration_ttl_seconds,
             "enable_cimd": enable_cimd,
             "identity_assertion": identity_assertion,
+            "workload_grant": workload_grant,
         }
 
         if redirect_path:

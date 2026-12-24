@@ -1309,18 +1309,26 @@ def _combine_response_output_schemas(schemas: list[dict[str, Any]]) -> dict[str,
     if conflicting_defs:
         definitions = {}
     for index, schema in enumerate(schemas):
-        if wrap_result and schema.get("x-fastmcp-wrap-result"):
-            branch = _copy_schema(schema["properties"]["result"])
-        else:
-            branch = _copy_schema(schema)
-            branch.pop("x-fastmcp-wrap-result", None)
-        if "$id" in branch:
-            branches.append(branch)
-            continue
-        if conflicting_defs:
-            branch["$defs"] = _copy_schema(schema.get("$defs", {}))
-        else:
-            branch.pop("$defs", None)
+        # A standalone union gets a wrapper even when some of its values are
+        # objects. With an object primary, _structure_json returns those directly.
+        branch = schema
+        split_by_type = False
+        if schema.get("x-fastmcp-wrap-result"):
+            value_schema = schema["properties"]["result"]
+            value_type = value_schema.get("type")
+            split_by_type = not wrap_result and (
+                value_type is None
+                or (isinstance(value_type, list) and "object" in value_type)
+            )
+            if wrap_result or split_by_type:
+                branch = value_schema
+        branch = _copy_schema(branch)
+        branch.pop("x-fastmcp-wrap-result", None)
+        if "$id" not in branch:
+            if conflicting_defs:
+                branch["$defs"] = _copy_schema(schema.get("$defs", {}))
+            else:
+                branch.pop("$defs", None)
 
         # A local pointer into a response's own properties must also keep that
         # root after nesting under anyOf (shared #/$defs pointers can stay put).
@@ -1331,7 +1339,7 @@ def _combine_response_output_schemas(schemas: list[dict[str, Any]]) -> dict[str,
             and ref.startswith("#/")
             and (conflicting_defs or not ref.startswith("#/$defs/"))
         ]
-        if local_refs:
+        if local_refs or split_by_type:
             name = f"Response{index}"
             while name in definitions:
                 name = f"_{name}"
@@ -1341,6 +1349,17 @@ def _combine_response_output_schemas(schemas: list[dict[str, Any]]) -> dict[str,
             definitions[name] = branch
             branch = {"$ref": prefix}
         branches.append(branch)
+        if split_by_type:
+            # The union root already restricts the direct branch to objects.
+            # Keep the value schema intact for client-side type conversion.
+            branches.append(
+                {
+                    "type": "object",
+                    "properties": {"result": branch},
+                    "required": ["result"],
+                    "not": {"properties": {"result": {"type": "object"}}},
+                }
+            )
 
     union: dict[str, Any] = {"anyOf": branches}
     if wrap_result:

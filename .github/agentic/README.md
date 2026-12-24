@@ -30,6 +30,10 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check  # lint a
 uv run python -m flows.plans     # rebuild the generated plans after changing an agent's model or prompt
 ```
 
+production installs the exact versions in `uv.lock`: the deploy writes them into every
+deployment and code node. to change a version, change the lockfile (`uv lock --upgrade`) and
+deploy.
+
 merging doesn't deploy. run [deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml)
 to deploy the tip of `main`, or pass an older commit as `ref` to roll back.
 

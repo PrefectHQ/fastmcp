@@ -13,6 +13,7 @@ from prefect.client.schemas.filters import FlowRunFilter
 from prefect.states import Completed, Failed, Running
 from prefect.testing.utilities import prefect_test_harness
 
+from flows import triage as triage_module
 from flows.assessment import revalidate
 from flows.github import (
     Intake,
@@ -25,7 +26,7 @@ from flows.github import (
     route_intake,
     settle,
 )
-from flows.runtime import AgentPlan, Runtime, gh_api, record
+from flows.runtime import AgentPlan, Runtime
 from flows.triage import (
     admit,
     attention,
@@ -204,6 +205,12 @@ def test_late_human_reply_invalidates_mre_and_prevents_acknowledgement(
         revalidate(result, {number: original}, {number: "main"}, read_evidence)
         == result
     )
+    # Main moving on its own keeps the outcome: it names the baseline it judged.
+    responses[f"/fresh/{number}"] = {**original, "base_sha": "f" * 40}
+    assert (
+        revalidate(result, {number: original}, {number: "main"}, read_evidence)
+        == result
+    )
     responses[f"/fresh/{number}"] = {
         **original,
         "comments": [
@@ -265,9 +272,38 @@ def test_refresh_outage_preserves_other_completed_outcomes(github_server, eviden
     assert remaining == [{"issue_number": 1, "attempts": 1}]
 
 
-@pytest.mark.parametrize("saved_stage", ["review-bins", "triage-outcome"])
-def test_queue_recovers_same_controller_and_commits_only_saved_outcomes(
-    github_server, evidence, saved_stage
+class ItemRuns:
+    """Prefect Cloud's item-plan endpoints, over the test harness's flow runs."""
+
+    def __init__(self, client, monkeypatch):
+        self.client = client
+        self.runs: dict[str, str] = {}
+        self.outputs: dict[str, dict] = {}
+        self.started = 0
+        monkeypatch.setattr(triage_module.api, "fn", self.api)
+
+    def api(self, method, path, body=None):
+        if path == f"/flows/name/{triage_module.ITEM_FLOW}":
+            return {"id": "item-flow"}
+        if method == "POST" and path.endswith("/execution-plan/runs"):
+            key = body["idempotency_key"]
+            if key not in self.runs:
+                self.started += 1
+                run = self.client.create_flow_run(controller_stub, state=Running())
+                self.runs[key] = str(run.id)
+            return {"id": self.runs[key]}
+        run_id = path.split("/")[2]
+        if run_id not in self.outputs:
+            raise RuntimeError("Not Found")
+        return self.outputs[run_id]
+
+    def finish(self, run_id, step, done):
+        self.client.set_flow_run_state(run_id, Completed(), force=True)
+        self.outputs[run_id] = {step: done}
+
+
+def test_queue_recovers_and_commits_only_finished_item_outcomes(
+    github_server, evidence, monkeypatch
 ):
     read, responses, requests = github_server
     for number in (1, 2, 3):
@@ -281,24 +317,16 @@ def test_queue_recovers_same_controller_and_commits_only_saved_outcomes(
     ] = []
     config = Intake(issues=[1, 2, 3], max_items=2)
     with prefect_test_harness(), get_client(sync_client=True) as client:
-        client.create_work_pool(WorkPoolCreate(name="managed", type="process"))
-        flow_id = client.create_flow(controller_stub)
-        deployment = client.create_deployment(
-            flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
-        )
+        items = ItemRuns(client, monkeypatch)
         runtime = Runtime(
             plans={
                 role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in (
-                    "assess",
-                    "reproduce",
-                    "triage_review",
-                )
+                for role in ("triage_review",)
             },
             source_sha="b" * 40,
         )
         owner = client.create_flow_run(controller_stub, state=Running()).id
-        plan = admit(config, runtime, deployment, owner, read)
+        plan = admit(config, runtime, uuid4(), owner, read)
         assert len(plan["pending"]) == 3
         assert len(plan["batch"]["groups"][0]["items"]) == 2
         # What each admitted issue looked like, for the follow-through pass.
@@ -308,56 +336,51 @@ def test_queue_recovers_same_controller_and_commits_only_saved_outcomes(
         }
         assert {item["mode"] for item in plan["batch"]["groups"][0]["items"]} == {"mre"}
         assert checkpoint(config.scope())[1] == plan
-        child = dispatch.fn(plan)
-        assert dispatch.fn(plan) == child
-        with pytest.raises(ValueError, match="still owns"):
-            finish(plan, owner, config.scope(), child)
+        runs = dispatch.fn(plan)
+        assert set(runs) == {"1", "2"}
+        # A retried intake finds the same runs instead of starting new ones.
+        assert dispatch.fn(plan) == runs and items.started == 2
         replacement = client.create_flow_run(controller_stub, state=Running()).id
         with pytest.raises(ValueError, match="still owns"):
-            admit(config, runtime, deployment, replacement, read)
+            admit(config, runtime, uuid4(), replacement, read)
         client.set_flow_run_state(owner, Failed(), force=True)
         before = len(requests)
-        recovered = admit(config, runtime, deployment, replacement, read)
+        recovered = admit(config, runtime, uuid4(), replacement, read)
         assert recovered == plan and len(requests) == before
-        assert dispatch.fn(recovered) == child
-        result = {
-            "batch_id": plan["batch"]["id"],
-            "bins": {
-                "evidence": [
-                    {"issue_number": 1, "reason": "Needs a concrete reproduction"}
-                ],
-                "operational": [
-                    {"issue_number": 2, "reason": "Verification setup failed"}
-                ],
-            },
-        }
-        record.fn(child, f"{plan['batch']['id']}-{saved_stage}", result)
+        assert dispatch.fn(recovered) == runs
         original = {
             **evidence,
             "stacks": [],
             "issue": {**evidence["issue"], "number": 1},
         }
-        record.fn(
-            child,
-            f"{plan['batch']['id']}-issue-1-intake",
-            {"evidence": original, "route": {"revision": "a" * 64}},
-        )
         accepted = {**original, "base_sha": "b" * 40}
-        record.fn(child, f"{plan['batch']['id']}-issue-1-review-evidence", accepted)
+        items.finish(
+            runs["1"],
+            "deliver",
+            {
+                "issue_number": 1,
+                "destination": "evidence",
+                "result": {
+                    "issue_number": 1,
+                    "reason": "Needs a concrete reproduction",
+                },
+                "evidence": accepted,
+            },
+        )
+        # Issue 2's run crashed without an outcome.
+        client.set_flow_run_state(runs["2"], Failed(), force=True)
         responses["/fresh/1"] = accepted
 
         def read_evidence(number, branch):
             return read(f"fresh/{number}")
 
-        client.set_flow_run_state(
-            child, Failed(message="Result saved, rendering interrupted"), force=True
-        )
         state = finish(
-            plan, replacement, config.scope(), child, read_evidence=read_evidence
+            plan, replacement, config.scope(), runs, read_evidence=read_evidence
         )
         assert state["completed"] == [1]
         assert [row["issue_number"] for row in state["pending"]] == [2, 3]
         assert state["pending"][0]["attempts"] == 1
+        assert state["review"]["bins"]["operational"][0]["issue_number"] == 2
         assert latest(f"{config.scope()}-issue-1")["status"] == "triaged"
         assert latest(f"{config.scope()}-issue-1")[
             "evidence_revision"
@@ -375,9 +398,7 @@ def test_queue_recovers_same_controller_and_commits_only_saved_outcomes(
         before = len(requests)
         responses["/fresh/1"] = (503, {"message": "Unavailable after finalization"})
         assert (
-            finish(
-                plan, replacement, config.scope(), child, read_evidence=read_evidence
-            )
+            finish(plan, replacement, config.scope(), runs, read_evidence=read_evidence)
             == state
         )
         assert len(requests) == before
@@ -397,10 +418,7 @@ def test_event_queue_adds_new_issues_to_retained_pending(github_server):
             flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         previous = client.create_flow_run(controller_stub, state=Completed()).id
@@ -431,10 +449,7 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
             flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
         )
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         scope = Intake(queue="events").scope()
@@ -455,58 +470,37 @@ def test_event_target_preserves_a_separate_retained_backlog(github_server):
         ] == [3]
 
 
-def test_gh_api_failure_reports_stderr(tmp_path):
-    gh = tmp_path / "gh"
-    gh.write_text("#!/bin/sh\necho 'gh: Bad credentials (HTTP 401)' >&2\nexit 1\n")
-    gh.chmod(0o755)
-
-    with pytest.raises(RuntimeError, match=r"issues/2026 exited 1: .*Bad credentials"):
-        gh_api("repos/PrefectHQ/fastmcp/issues/2026", {"PATH": str(tmp_path)}, 5)
-
-
-def test_finish_commits_policy_decisions_saved_by_an_older_controller(
-    github_server, evidence
+def test_finish_upgrades_policy_decisions_from_an_item_run(
+    github_server, evidence, monkeypatch
 ):
     read, responses, _ = github_server
     responses["/repos/PrefectHQ/fastmcp/issues/1"] = issue(1)
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     config = Intake(issues=[1], queue="events")
     with prefect_test_harness(), get_client(sync_client=True) as client:
-        client.create_work_pool(WorkPoolCreate(name="managed", type="process"))
-        flow_id = client.create_flow(controller_stub)
-        deployment = client.create_deployment(
-            flow_id, "cloud-stack-batch", version="b" * 40, work_pool_name="managed"
-        )
-        runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
-            source_sha="b" * 40,
-        )
+        items = ItemRuns(client, monkeypatch)
+        runtime = Runtime(plans={}, source_sha="b" * 40)
         owner = client.create_flow_run(controller_stub, state=Running()).id
-        plan = admit(config, runtime, deployment, owner, read)
-        child = dispatch.fn(plan)
+        plan = admit(config, runtime, uuid4(), owner, read)
+        runs = dispatch.fn(plan)
         original = {
             **evidence,
             "stacks": [],
             "issue": {**evidence["issue"], "number": 1, "labels": ["security"]},
         }
         legacy = route_intake(original)
-        record.fn(
-            child, f"{plan['batch']['id']}-issue-1-intake", {"evidence": original}
-        )
-        record.fn(
-            child,
-            f"{plan['batch']['id']}-review-bins",
+        items.finish(
+            runs["1"],
+            "prepare",
             {
-                "batch_id": plan["batch"]["id"],
-                "bins": {"decisions": [legacy], "operational": []},
+                "issue_number": 1,
+                "destination": "decisions",
+                "result": legacy,
+                "evidence": original,
             },
         )
-        client.set_flow_run_state(child, Completed(), force=True)
         state = finish(
-            plan, owner, config.scope(), child, read_evidence=lambda *_: original
+            plan, owner, config.scope(), runs, read_evidence=lambda *_: original
         )
         assert state["completed"] == [1]
         assert state["review"]["bins"]["decisions"] == [policy_outcome(1, legacy)]
@@ -525,10 +519,7 @@ def test_different_manual_pr_request_does_not_resume_previous_pr(github_server):
     responses["/repos/PrefectHQ/fastmcp/commits/main"] = {"sha": "a" * 40}
     with prefect_test_harness(), get_client(sync_client=True) as client:
         runtime = Runtime(
-            plans={
-                role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-                for role in ("assess", "reproduce")
-            },
+            plans={},
             source_sha="b" * 40,
         )
         old = client.create_flow_run(controller_stub, state=Running())

@@ -55,6 +55,13 @@ async def call_report(
     def respond(request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
+        if payload is None:
+            # httpx2 sends an empty body for json=None.
+            return httpx2.Response(
+                status_code,
+                content=b"null",
+                headers={"content-type": "application/json"},
+            )
         return httpx2.Response(status_code, json=payload)
 
     async with httpx2.AsyncClient(
@@ -131,6 +138,64 @@ async def test_mixed_object_and_non_object_successes(
     assert result.structured_content == structured
     data = asdict(result.data) if is_dataclass(result.data) else result.data
     assert data == (structured if primary_object else expected)
+
+
+@pytest.mark.parametrize("payload", [{"job_id": "job-42"}, {"retry_in": 15}])
+async def test_alternate_union_returns_each_object_directly(
+    payload: dict[str, Any],
+) -> None:
+    # FastAPI emits an anyOf of references for a model like Queued | Delayed.
+    alternate = {
+        "anyOf": [
+            {"$ref": "#/components/schemas/Queued"},
+            {"$ref": "#/components/schemas/Delayed"},
+        ]
+    }
+    spec = spec_for({"200": response(READY_SCHEMA), "202": response(alternate)})
+    spec["components"] = {
+        "schemas": {
+            "Queued": QUEUED_SCHEMA,
+            "Delayed": {
+                "type": "object",
+                "properties": {"retry_in": {"type": "integer"}},
+                "required": ["retry_in"],
+            },
+        }
+    }
+
+    _, result = await call_report(spec, 202, payload)
+
+    assert result.structured_content == payload
+    assert is_dataclass(result.data)
+    assert asdict(result.data) == payload
+
+
+async def test_mixed_alternate_wraps_only_non_objects() -> None:
+    alternate = {"anyOf": [QUEUED_SCHEMA, {"type": "array", "items": QUEUED_SCHEMA}]}
+    spec = spec_for({"200": response(READY_SCHEMA), "202": response(alternate)})
+    job = {"job_id": "job-42"}
+
+    tool, result = await call_report(spec, 202, [job])
+
+    assert result.structured_content == {"result": [job]}
+    assert result.data.result[0].job_id == "job-42"
+    assert tool.output_schema is not None
+    validator = Draft202012Validator(tool.output_schema)
+    assert validator.is_valid(job)
+    assert not validator.is_valid({"job_id": 42})
+    assert not validator.is_valid({"result": job})
+
+
+async def test_nullable_alternate_wraps_only_null() -> None:
+    alternate = {**QUEUED_SCHEMA, "type": ["object", "null"]}
+    spec = spec_for({"200": response(READY_SCHEMA), "202": response(alternate)})
+    job = {"job_id": "job-42"}
+
+    _, queued = await call_report(spec, 202, job)
+    _, empty = await call_report(spec, 202, None)
+
+    assert queued.structured_content == job
+    assert empty.structured_content == {"result": None}
 
 
 async def test_overlapping_json_success_schemas_accept_a_shared_result() -> None:

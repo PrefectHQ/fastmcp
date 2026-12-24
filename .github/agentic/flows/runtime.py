@@ -2,16 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import platform
 import re
-import shutil
-import subprocess
-import tarfile
 import time
-import urllib.request
 from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
@@ -29,9 +22,11 @@ from prefect.utilities.asyncutils import run_coro_as_sync
 from prefect.variables import Variable
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from flows import evidence, instructions
 from flows.github import (
     CONFIG_VARIABLE,
     EvidenceChanged,
+    GitHub,
     ReviewApp,
     assessment_candidates,
     assessment_key,
@@ -39,7 +34,7 @@ from flows.github import (
 )
 from flows.memory import SECRET_BLOCK as MEMORY_SECRET
 from flows.memory import Index, memory_config, related
-from flows.plans import OUTPUTS, STANDALONE_ROLES, digest, same_json
+from flows.plans import OUTPUTS, STANDALONE_ROLES, TRIAGE_PLAN_ROLES, digest, same_json
 from flows.vouch import load_standing
 
 Read = Callable[[str], dict]
@@ -171,8 +166,10 @@ def revisions(pr: dict, read: Read) -> dict:
         if sha and sha not in references:
             references.append(sha)
     compared = [comparison(read, sha, head, 12000) for sha in references[:4]]
+    # Only a new head invalidates these diffs. updated_at also moves on comments,
+    # labels, CI and our own reviewer's review, which land while an item runs.
     latest = read(f"{REPOSITORY}/pulls/{pr['number']}")
-    if latest["head"]["sha"] != head or latest["updated_at"] != pr["updated_at"]:
+    if latest["head"]["sha"] != head:
         raise EvidenceChanged("Contribution changed while collecting revision evidence")
     return {
         "current_diff": current,
@@ -291,79 +288,12 @@ def secret_sync(name: str) -> str:
     return value
 
 
-def run_json(
-    command: list[str], environment: dict[str, str] | None, timeout: int
-) -> Any:
-    result = subprocess.run(
-        command,
-        env=environment,
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-    )
-    if result.returncode:
-        raise RuntimeError(
-            f"{' '.join(command[:4])} exited {result.returncode}: "
-            f"{result.stderr.strip()[-500:]}"
-        )
-    return json.loads(result.stdout)
-
-
-def gh_api(endpoint: str, environment: dict[str, str], timeout: int) -> Any:
-    return run_json(["gh", "api", endpoint], environment, timeout)
-
-
-# GitHub's release downloads have 504'd for longer than a few seconds (12-10),
-# failing a whole intake over a tool fetch; back off for about two minutes.
-@task(
-    retries=4,
-    retry_delay_seconds=[5, 15, 30, 60],
-    retry_jitter_factor=1,
-    persist_result=False,
-)
-def intake_tools(directory: Path) -> None:
-    directory.mkdir(parents=True, exist_ok=True)
-    downloads = (
-        (
-            "gh",
-            "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_linux_amd64.tar.gz",
-            "83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60",
-        ),
-        (
-            "jq",
-            "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64",
-            "020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d",
-        ),
-    )
-    for name, url, expected in downloads:
-        if shutil.which(name):
-            continue
-        if platform.system() != "Linux" or platform.machine() not in {
-            "x86_64",
-            "amd64",
-        }:
-            raise RuntimeError("Install gh and jq for this development platform")
-        with urllib.request.urlopen(url, timeout=120) as response:
-            content = response.read()
-        if hashlib.sha256(content).hexdigest() != expected:
-            raise ValueError(f"Checksum mismatch for {name}")
-        destination = directory / name
-        destination.write_bytes(content)
-        if name == "gh":
-            with tarfile.open(destination) as archive:
-                archive.extractall(directory, filter="data")
-            destination.unlink()
-        else:
-            destination.chmod(0o755)
-    os.environ["PATH"] = os.pathsep.join(
-        [
-            str(directory),
-            str(directory / "gh_2.96.0_linux_amd64/bin"),
-            os.environ["PATH"],
-        ]
-    )
-    if any(shutil.which(name) is None for name in ("gh", "jq", "git")):
-        raise RuntimeError("Controller requires gh, jq and git")
+def github_read(endpoint: str) -> Any:
+    """A GitHub REST read with triage's token; a missing item is an error."""
+    value = GitHub(secret_sync("fastmcp-triage-gh-token")).request(endpoint)
+    if value is None:
+        raise RuntimeError(f"GitHub {endpoint}: Not Found (HTTP 404)")
+    return value
 
 
 class AgentPlan(BaseModel):
@@ -375,34 +305,18 @@ class AgentPlan(BaseModel):
 class Runtime(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     plans: dict[str, AgentPlan]
-    verification_id: UUID | None = None
-    triage_plan: AgentPlan | None = None
-    triage_verify_id: UUID | None = None
-    triage_finalize_id: UUID | None = None
     source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
     publish_reviews: bool = False
     reviewer_app: ReviewApp | None = None
 
     @model_validator(mode="after")
     def check_roles(self) -> Runtime:
-        required = set(OUTPUTS) - {"triage_review"} - STANDALONE_ROLES
-        if not required <= set(self.plans) <= set(OUTPUTS):
-            raise ValueError("Expected every stack agent role")
+        if not set(self.plans) <= set(OUTPUTS) - STANDALONE_ROLES - TRIAGE_PLAN_ROLES:
+            raise ValueError("Unexpected stack agent role")
         if self.publish_reviews and "triage_review" not in self.plans:
             raise ValueError("Automatic publication requires independent triage review")
         if self.publish_reviews and self.reviewer_app is None:
             raise ValueError("Review publication requires a separate GitHub App")
-        native = (self.triage_plan, self.triage_verify_id, self.triage_finalize_id)
-        if any(value is not None for value in native) and any(
-            value is None for value in native
-        ):
-            raise ValueError("Native triage requires its plan and both deployments")
-        if (
-            self.triage_plan is not None
-            and self.publish_reviews
-            and "triage_review" not in self.plans
-        ):
-            raise ValueError("Native triage requires adversarial triage review")
         return self
 
 
@@ -486,23 +400,8 @@ def record(owner: UUID, key: str, data: dict) -> str:
     persist_result=False,
 )
 def collect(issue: int, branch: str, publication: bool = False) -> dict:
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in {"PREFECT_API_KEY", "PREFECT_API_AUTH_STRING", "GITHUB_TOKEN"}
-    }
-    environment["GH_TOKEN"] = secret_sync("fastmcp-triage-gh-token")
-    return run_json(
-        [
-            "bash",
-            str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"),
-            str(issue),
-            branch,
-            "publication" if publication else "route",
-        ],
-        environment,
-        240,
-    )
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    return evidence.collect(github.request, issue, branch, publication)
 
 
 @task(
@@ -512,32 +411,17 @@ def collect(issue: int, branch: str, publication: bool = False) -> dict:
     persist_result=False,
 )
 def skills(base_sha: str) -> dict:
-    return run_json(
-        [
-            "bash",
-            str(ROOT / "scripts/load_fastmcp_skills.sh"),
-            base_sha,
-            "https://github.com/PrefectHQ/fastmcp.git",
-            str(ROOT / "workflows/stack-skills.json"),
-        ],
-        None,
-        180,
-    )
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    return instructions.load(github.request, base_sha)
 
 
 @task(retries=2, retry_delay_seconds=[2, 5], persist_result=False)
 def assessment_context(item: dict) -> dict:
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in {"PREFECT_API_KEY", "PREFECT_API_AUTH_STRING", "GITHUB_TOKEN"}
-    }
-    environment["GH_TOKEN"] = secret_sync("fastmcp-triage-gh-token")
     cache: dict[str, dict] = {}
 
     def read(endpoint: str) -> dict:
         if endpoint not in cache:
-            cache[endpoint] = gh_api(endpoint, environment, 30)
+            cache[endpoint] = github_read(endpoint)
         return cache[endpoint]
 
     return with_related(project_assessment(item, read), item["evidence"]["issue"])

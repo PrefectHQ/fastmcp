@@ -5,12 +5,10 @@ from __future__ import annotations
 import http.client
 import json
 import re
-import tempfile
 import time
 import urllib.error
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from prefect import flow, get_run_logger
 from prefect.context import FlowRunContext
@@ -30,7 +28,7 @@ from flows.github import (
     review_client,
     verdict,
 )
-from flows.runtime import AgentPlan, intake_tools, judge, secret_sync, skills
+from flows.runtime import AgentPlan, judge, secret_sync, skills
 
 # An adversarial review of every PR head, posted by the reviewer App.
 #
@@ -260,8 +258,12 @@ def pr_context(github: GitHub, pr: dict) -> dict:
             "additions": item["additions"],
             "deletions": item["deletions"],
         }
-        for item in github.pages(f"repos/{REPOSITORY}/pulls/{number}/files")
-    ][:MAX_FILES]
+        # A huge PR (a vendored tree, a new language) lists thousands of files;
+        # the review only reads the first MAX_FILES.
+        for item in github.pages(
+            f"repos/{REPOSITORY}/pulls/{number}/files", limit=MAX_FILES
+        )
+    ]
     return {
         "number": number,
         "title": pr["title"],
@@ -320,57 +322,52 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
     assert context is not None and context.flow_run is not None
     owner = context.flow_run.id
     reviewer = config.app.slug + "[bot]"
-    # The skills loader shells out to git and jq, which the managed image lacks.
-    with tempfile.TemporaryDirectory(prefix="fastmcp-pr-review-") as temporary:
-        intake_tools(Path(temporary))
-        with review_client(
-            config.app, secret_sync(config.app.private_key_block)
-        ) as github:
-            pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
-            assert isinstance(pr, dict)
-            if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
-                return {"reviewed": False, "why": why}
-            head, base = pr["head"]["sha"], pr["base"]["sha"]
-            latest = latest_review(github, number, reviewer)
-            if latest and latest.get("commit_id") == head:
-                return {"reviewed": False, "why": "head already reviewed"}
-            state = pr_context(github, pr)
-            if floor := minimum_tier(author_standing(pr["user"]["login"])):
-                state["minimum_tier"] = floor
-            state |= previous_review(github, latest, head, base, state["files"])
-            deadline = datetime.now(UTC) + timedelta(minutes=18)
-            result, run_id = judge(
-                "pr_review",
-                config.plan,
-                skills(skills_revision(pr))["pr_review_instructions"],
-                state,
-                owner,
-                deadline,
-                f"pr-{number}-{head[:12]}",
+    with review_client(config.app, secret_sync(config.app.private_key_block)) as github:
+        pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
+        assert isinstance(pr, dict)
+        if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
+            return {"reviewed": False, "why": why}
+        head, base = pr["head"]["sha"], pr["base"]["sha"]
+        latest = latest_review(github, number, reviewer)
+        if latest and latest.get("commit_id") == head:
+            return {"reviewed": False, "why": "head already reviewed"}
+        state = pr_context(github, pr)
+        if floor := minimum_tier(author_standing(pr["user"]["login"])):
+            state["minimum_tier"] = floor
+        state |= previous_review(github, latest, head, base, state["files"])
+        deadline = datetime.now(UTC) + timedelta(minutes=18)
+        result, run_id = judge(
+            "pr_review",
+            config.plan,
+            skills(skills_revision(pr))["pr_review_instructions"],
+            state,
+            owner,
+            deadline,
+            f"pr-{number}-{head[:12]}",
+        )
+        logger.info(
+            "PR review agent (%s): %s %s", run_id, result["tier"], result["outcome"]
+        )
+        if below_minimum(result.get("tier"), state.get("minimum_tier")):
+            logger.warning(
+                "PR review agent picked %s under a %s minimum",
+                result["tier"],
+                state["minimum_tier"],
             )
-            logger.info(
-                "PR review agent (%s): %s %s", run_id, result["tier"], result["outcome"]
+        guard: Callable[[], None] = lambda: None  # noqa: E731
+        try:
+            receipt = with_retries(
+                lambda: post_review(
+                    github,
+                    number,
+                    head,
+                    base,
+                    reviewer,
+                    review_text(number, head, base, result),
+                    guard,
+                )
             )
-            if below_minimum(result.get("tier"), state.get("minimum_tier")):
-                logger.warning(
-                    "PR review agent picked %s under a %s minimum",
-                    result["tier"],
-                    state["minimum_tier"],
-                )
-            guard: Callable[[], None] = lambda: None  # noqa: E731
-            try:
-                receipt = with_retries(
-                    lambda: post_review(
-                        github,
-                        number,
-                        head,
-                        base,
-                        reviewer,
-                        review_text(number, head, base, result),
-                        guard,
-                    )
-                )
-            except EvidenceChanged as error:
-                # A new head gets its own run from its synchronize event.
-                return {"reviewed": False, "why": str(error)}
+        except EvidenceChanged as error:
+            # A new head gets its own run from its synchronize event.
+            return {"reviewed": False, "why": str(error)}
     return {"reviewed": True, "head": head, "outcome": result["outcome"], **receipt}

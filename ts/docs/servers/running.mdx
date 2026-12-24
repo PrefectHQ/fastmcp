@@ -146,11 +146,12 @@ When you run over HTTP, the same three settings — `host`, `port`, and `path` �
 await server.run({ transport: 'http', host: '127.0.0.1', port: 8080, path: '/api/mcp' })
 ```
 
-After `run()` resolves, the bound address is available as `server.address`. This matters most when you let the OS choose the port by binding `port: 0`: the actual port isn't known until the socket is open, and `server.address` is how you read it back — useful in tests and in code that needs to advertise its own URL. It is `null` for stdio, which has no address, and `null` before `run()` has resolved.
+After `run()` resolves, the bound address is available as `server.address`, an object with `host`, `port`, and `path`. This matters most when you let the OS choose the port by binding `port: 0`: the actual port isn't known until the socket is open, and `server.address` is how you read it back — useful in tests and in code that needs to advertise its own URL. It is `null` for stdio, which has no address, and `null` before `run()` has resolved.
 
 ```typescript server.ts
 await server.run({ transport: 'http', host: '127.0.0.1', port: 0 }) // OS picks a free port
-console.log(server.address)                                          // e.g. http://127.0.0.1:54123/mcp
+const { host, port, path } = server.address!                         // e.g. 127.0.0.1, 54123, /mcp
+console.log(`http://${host}:${port}${path}`)                         // e.g. http://127.0.0.1:54123/mcp
 ```
 
 ## Health endpoint

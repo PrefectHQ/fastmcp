@@ -245,7 +245,7 @@ The AWS Cognito provider validates every token it receives:
 
 - **Signature Verification**: Validates tokens against AWS Cognito's public keys (JWKS)
 - **Expiration Checking**: Automatically rejects expired tokens
-- **Issuer Validation**: Ensures tokens come from your specific AWS Cognito user pool
+- **Issuer Validation**: Ensures tokens come from your specific AWS Cognito user pool, on either its original or its [updated issuer](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html#user-pool-oidc-issuer)
 - **Client Validation**: Ensures the token's `client_id` claim matches your app client
 - **Scope Enforcement**: Verifies required OAuth scopes are present
 

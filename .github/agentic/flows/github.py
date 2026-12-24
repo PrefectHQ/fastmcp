@@ -48,6 +48,7 @@ REPOSITORY = "PrefectHQ/fastmcp"
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
 RETRY_STATUSES = frozenset({500, 502, 503, 504})
 READ_DELAYS = (2.0, 10.0)
+RATE_LIMIT_WAIT_CAP = 60.0
 
 
 def can_write(read: Callable[[str], object], login: str) -> bool:
@@ -59,6 +60,31 @@ def can_write(read: Callable[[str], object], login: str) -> bool:
     return (
         grant.get("role_name") in WRITE_ROLES or grant.get("permission") in WRITE_ROLES
     )
+
+
+def rate_limit_wait(error: urllib.error.HTTPError) -> float | None:
+    """Seconds to wait when GitHub refused for a rate limit, else None."""
+    headers = error.headers or {}
+    retry_after = headers.get("retry-after")
+    remaining = headers.get("x-ratelimit-remaining")
+    if error.code == 429 or retry_after is not None or remaining == "0":
+        pass
+    elif error.code == 403:
+        try:
+            text = error.read().decode(errors="replace").lower()
+        except OSError:
+            text = ""
+        if "rate limit" not in text:
+            return None
+    else:
+        return None
+    if retry_after is not None and retry_after.isdigit():
+        return min(float(retry_after), RATE_LIMIT_WAIT_CAP)
+    reset = headers.get("x-ratelimit-reset")
+    if remaining == "0" and reset is not None and reset.isdigit():
+        return min(max(float(reset) - time.time(), 1.0), RATE_LIMIT_WAIT_CAP)
+    # GitHub: with no timing header, wait at least a minute before retrying.
+    return RATE_LIMIT_WAIT_CAP
 
 
 class GitHub:
@@ -80,9 +106,11 @@ class GitHub:
                 "X-GitHub-Api-Version": "2026-03-10",
             },
         )
-        # Reads retry GitHub's brief 5xx outages; writes are not idempotent.
+        # Reads retry GitHub's brief 5xx outages, rate limits and dropped
+        # connections; writes are not idempotent.
         delays = READ_DELAYS if body is None else ()
         for attempt in range(len(delays) + 1):
+            last = attempt == len(delays)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
                     return None if response.status == 204 else json.load(response)
@@ -90,12 +118,21 @@ class GitHub:
                 # Absent (404) or deleted (410): a read finds nothing.
                 if error.code in (404, 410) and body is None:
                     return None
-                if error.code not in RETRY_STATUSES or attempt == len(delays):
+                if last:
+                    raise
+                wait = rate_limit_wait(error)
+                if wait is None and error.code not in RETRY_STATUSES:
+                    raise
+                time.sleep(max(delays[attempt], wait or 0.0))
+            except (urllib.error.URLError, ConnectionError, TimeoutError):
+                if last:
                     raise
                 time.sleep(delays[attempt])
         raise AssertionError("unreachable")
 
-    def pages(self, path: str) -> list[dict]:
+    def pages(self, path: str, *, limit: int | None = None) -> list[dict]:
+        """Every item of a collection, or only its first `limit` items. Without a
+        limit, a collection past ten pages raises rather than come back partial."""
         result = []
         for page in range(1, 11):
             separator = "&" if "?" in path else "?"
@@ -103,6 +140,8 @@ class GitHub:
             if not isinstance(batch, list):
                 raise ValueError("Expected a complete GitHub collection")
             result.extend(batch)
+            if limit is not None and len(result) >= limit:
+                return result[:limit]
             if len(batch) < 100:
                 return result
         raise ValueError("GitHub collection exceeded the publication bound")
@@ -420,7 +459,7 @@ def retain_artifact(
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
-# {"labels": "on", "sweep": "dry_run"}; default "dry_run") is read on every run, so
+# {"labels": "on", "assign": "dry_run"}; default "dry_run") is read on every run, so
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
@@ -808,7 +847,12 @@ def still_open(live: Live | None, number: int) -> bool:
 def next_steps(
     review: dict, issues: list[dict], live: Live | None = None
 ) -> dict[int, str]:
-    """The next step for each open issue still waiting on a maintainer."""
+    """The next step for each open issue still waiting on a maintainer.
+
+    An issue triage left unchanged can still carry `needs:triage` from intake (a
+    request only a maintainer can carry out, say). It keeps the reviewer's next
+    step too, so the label never sits there without one.
+    """
     steps: dict[int, str] = {}
     for name in ATTENTION_BINS:
         for item in review["bins"].get(name, []):
@@ -816,6 +860,17 @@ def next_steps(
             if isinstance(number, int) and number not in steps:
                 if still_open(live, number):
                     steps[number] = action(name, item, live)
+    for item in review["bins"].get("unchanged", []):
+        number = item.get("issue_number")
+        if (
+            isinstance(number, int)
+            and number not in steps
+            and item.get("next_step")
+            and live is not None
+            and TRIAGE_LABEL in labels_of(live(number))
+            and still_open(live, number)
+        ):
+            steps[number] = action("unchanged", item, live)
     return steps
 
 
@@ -1301,6 +1356,17 @@ def addressed(pulls: list[dict]) -> dict[int, list[dict]]:
         for number in referenced_issues(body):
             if directly_addresses(body, number):
                 found.setdefault(number, []).append(pull)
+    return found
+
+
+def followed(open_items: list[dict]) -> set[int]:
+    """Issues an open PR says it closes. Each one follows its PR, so whatever is
+    asked about the PR isn't asked a second time about the issue."""
+    found = set()
+    for item in open_items:
+        if "pull_request" in item:
+            body = item.get("body") or ""
+            found |= {n for n in referenced_issues(body) if directly_addresses(body, n)}
     return found
 
 

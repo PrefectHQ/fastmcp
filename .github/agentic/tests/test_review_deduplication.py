@@ -1,8 +1,6 @@
 import contextvars
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
-from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from http.client import RemoteDisconnected
 from uuid import uuid4
@@ -10,11 +8,9 @@ from uuid import uuid4
 import pytest
 from prefect.testing.utilities import prefect_test_harness
 
-from flows import assessment as delivery
-from flows.assessment import Batch, claim_work, revalidate
-from flows.github import GitHub, format_review, post_review, published_reviews
+from flows.assessment import claim_work
+from flows.github import GitHub, format_review, post_review
 from flows.plans import ReviewFeedback, attach_feedback, read_feedback
-from flows.runtime import Runtime
 from tests.test_review_publication import BASE, BOT, HEAD
 
 
@@ -281,128 +277,6 @@ def test_lost_structured_post_is_reconciled_and_crlf_is_accepted(endpoint):
         client, 7, HEAD, base, BOT, feedback_body(base=base), lambda: None
     )
     assert result["status"] == "unchanged_feedback"
-    assert len(state["reviews"]) == 1
-
-
-def test_suppression_retains_fresh_verification_without_relabeling_old_review(
-    endpoint, evidence, monkeypatch
-):
-    state, url, _ = endpoint
-    client = GitHub("test-installation", url)
-    previous = post_review(client, 7, HEAD, BASE, BOT, feedback_body(), lambda: None)
-    head = HEAD
-    base = "d" * 40
-    state["pr"]["head"]["sha"] = head
-    original = {
-        **evidence,
-        "stacks": [],
-        "base_sha": base,
-        "prs": [
-            {
-                "number": 7,
-                "state": "open",
-                "head_sha": head,
-                "reviews": deepcopy(state["reviews"]),
-                "timeline": [],
-            }
-        ],
-    }
-    public = {
-        "pr_number": 7,
-        "outcome": "no_findings",
-        "summary": "No actionable defects found.",
-        "requested_change": "",
-        "evidence": "Fresh focused checks completed.",
-    }
-    review = {"decision": "review_existing", "public_reviews": [public]}
-    check = {
-        "pr_number": 7,
-        "status": "verification_recorded",
-        "head_sha": head,
-        "baseline_sha": base,
-    }
-    outcome = {
-        "issue_number": 2692,
-        "adversarial_review": review,
-        "triage_review_run_id": "independent",
-        "verification": [check],
-    }
-    records = {
-        "dedupe-issue-2692-triage-review": {"run_id": "independent", "result": review}
-    }
-    reads = []
-    monkeypatch.setattr(delivery, "saved", lambda owner, key: records.get(key))
-    monkeypatch.setattr(
-        delivery, "record", lambda owner, key, value: records.setdefault(key, value)
-    )
-    monkeypatch.setattr(delivery, "owner_alive", lambda *_: None)
-    monkeypatch.setattr(delivery, "secret_sync", lambda *_: "dummy")
-    monkeypatch.setattr(delivery, "review_client", lambda *_: nullcontext(client))
-    monkeypatch.setattr(delivery, "claim_work", lambda *_: nullcontext())
-
-    def collect(*_):
-        reads.append(True)
-        return original
-
-    monkeypatch.setattr(delivery, "collect", collect)
-    now = datetime.now(UTC)
-    batch = Batch(
-        id="dedupe",
-        started_at=now,
-        expires_at=now + timedelta(minutes=5),
-        groups=[
-            {
-                "name": "dedupe",
-                "rationale": "Check fresh contribution",
-                "base_sha": base,
-                "branch": "main",
-                "items": [{"issue_number": 2692}],
-            }
-        ],
-    )
-    runtime = Runtime(
-        plans={
-            role: {"flow_id": uuid4(), "version_id": uuid4()}
-            for role in ("assess", "reproduce", "triage_review")
-        },
-        source_sha=base,
-        publish_reviews=True,
-        reviewer_app={"app_id": 42, "slug": "reviewer", "private_key_block": "dummy"},
-    )
-    owner = uuid4()
-    for _ in range(2):
-        result = delivery.deliver_reviews.fn(
-            owner, batch, batch.groups[0], runtime, outcome, original
-        )
-        assert not result["posted"]
-        suppressed = result["skipped"][0]
-        assert suppressed["status"] == "unchanged_feedback"
-        assert suppressed["verified_head_sha"] == head
-        assert suppressed["previous_review"]["head_sha"] == previous["head_sha"]
-    assert len(reads) == 2  # A retained suppression never bypasses freshness on retry.
-    bins = {
-        "existing_review": [
-            {
-                **outcome,
-                "review_delivery": result,
-                "published_reviews": result["posted"],
-            }
-        ],
-        "operational": [],
-    }
-    retained = {"bins": bins}
-    assert published_reviews(retained) == []
-    assert (
-        revalidate(retained, {2692: original}, {2692: "main"}, lambda *_: original)
-        == retained
-    )
-    changed = deepcopy(original)
-    changed["prs"][0]["reviews"][0]["body"] += "\nHuman correction."
-    stale = revalidate(retained, {2692: original}, {2692: "main"}, lambda *_: changed)
-    assert stale["bins"]["operational"][0]["status"] == "stale"
-    assert stale["bins"]["operational"][0]["retained_outcomes"][0]["result"][
-        "verification"
-    ] == [check]
     assert len(state["reviews"]) == 1
 
 

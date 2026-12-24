@@ -138,7 +138,7 @@ def inspect_pr(number: int, now: datetime) -> dict:
     except (GitHubReadError, ValueError, KeyError, AssertionError) as exc:
         result["collection_diagnostics"].append(diagnostic(exc, "target_baseline"))
     try:
-        result["activity"] = read_activity(number, pr, result["baseline_sha"])
+        result["activity"] = read_activity(number, pr)
     except (
         GitHubReadError,
         subprocess.SubprocessError,
@@ -152,7 +152,7 @@ def inspect_pr(number: int, now: datetime) -> dict:
     return result
 
 
-def read_activity(number: int, pr: dict, baseline: str | None) -> dict:
+def read_activity(number: int, pr: dict) -> dict:
     comments = github(f"issues/{number}/comments?per_page=100", paginate=True)
     reviews = github(f"pulls/{number}/reviews?per_page=100", paginate=True)
     if (
@@ -188,12 +188,7 @@ def read_activity(number: int, pr: dict, baseline: str | None) -> dict:
         "last_maintainer_account_activity_at": max(human, default=None),
         "triage_app_review_seen": bool(bot_reviews),
         "triage_app_review_on_snapshot_revision": (
-            any(
-                b["head_sha"] == pr["head"]["sha"] and b["baseline_sha"] == baseline
-                for b in bindings
-            )
-            if baseline is not None
-            else None
+            any(b["head_sha"] == pr["head"]["sha"] for b in bindings)
         ),
         "triage_app_review_bindings": bindings,
         "collected_at": datetime.now(UTC).isoformat(),
@@ -285,7 +280,7 @@ def build(items: list[dict], now: datetime, limit: int = 5) -> dict:
             "GitHub reads are sequential, not an atomic snapshot. Recheck current head, holds and discussion before acting.",
             "Discussion includes issue comments and submitted reviews, not inline review threads or all timeline activity.",
             "Maintainer account activity can be agent-assisted; it is not acknowledgement, approval or disposition.",
-            "A triage-app review, including on the snapshot head and target baseline, does not establish executable or independent verification.",
+            "A triage-app review, including on the snapshot head, does not establish executable or independent verification.",
             "Missing activity is unknown. Absence from this bounded queue does not mean handled. No closure or merge is authorized.",
         ],
     }

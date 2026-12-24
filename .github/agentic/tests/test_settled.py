@@ -1,31 +1,24 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from uuid import uuid4
 
-from flows.assessment import (
-    Item,
-    evidence_revision,
-    find_settled,
-    retain_settled,
-    reused,
-    settled,
-    settled_revision,
-)
+from flows.assessment import Item, evidence_revision
 from flows.github import route_intake
+from flows.item import find_settled, is_settled, keep_settled, revision
 from flows.plans import REPAIR_PREFIX
-from flows.runtime import AgentPlan, Runtime
 
 BOT = "fastmcp-triage-reviewer[bot]"
 HEAD = "a" * 40
 
 
-def runtime(**changes) -> Runtime:
-    plans = {
-        role: AgentPlan(flow_id=uuid4(), version_id=uuid4())
-        for role in ("assess", "reproduce", "triage_review")
-    }
-    return Runtime(plans=plans, source_sha="b" * 40, **changes)
+SETTINGS = {
+    "publish_reviews": True,
+    "reviewer_app": {
+        "app_id": 1,
+        "slug": "fastmcp-triage-reviewer",
+        "private_key_block": "key",
+    },
+}
 
 
 def evidence() -> dict:
@@ -131,25 +124,24 @@ def test_people_and_code_change_the_revision():
         assert evidence_revision(changed, BOT) != evidence_revision(base, BOT)
 
 
-def test_prompts_and_plans_change_the_settled_revision():
-    item = {
-        "evidence": evidence(),
-        "route": {"route": "review_existing", "revision": "x"},
+def outcome(**changes) -> dict:
+    return {
+        "issue_number": 6731,
+        "next_step": "Review PR #7097",
+        "adversarial_review": {"decision": "review_existing"},
+        **changes,
     }
-    current = runtime()
-    bundles = {"assess_instructions": {"base_sha": "c" * 40, "skill": "v1"}}
+
+
+def test_triage_code_does_not_change_the_settled_revision():
+    value = evidence()
+    route = {"route": "review_existing", "revision": "x", "policy_version": 1}
     requested = Item(issue_number=6731)
-    revision = settled_revision(item, bundles, current, requested)
-    assert revision is not None
+    key = revision(value, route, requested, SETTINGS)
+    assert key is not None
     # The route's own revision hashes the baseline; it doesn't count.
-    moved = {**item, "route": {**item["route"], "revision": "y"}}
-    assert settled_revision(moved, bundles, current, requested) == revision
-    rebased = {"assess_instructions": {"base_sha": "e" * 40, "skill": "v1"}}
-    assert settled_revision(item, rebased, current, requested) == revision
-    edited = {"assess_instructions": {"base_sha": "c" * 40, "skill": "v2"}}
-    assert settled_revision(item, edited, current, requested) != revision
-    assert settled_revision(item, bundles, runtime(), requested) != revision
-    # A batch asking for different work (a mode, a probe) gets it done.
+    assert revision(value, {**route, "revision": "y"}, requested, SETTINGS) == key
+    # Asking for different work (a mode, a probe) gets it done.
     for asked in (
         Item(issue_number=6731, mode="review"),
         Item(
@@ -159,7 +151,9 @@ def test_prompts_and_plans_change_the_settled_revision():
             },
         ),
     ):
-        assert settled_revision(item, bundles, current, asked) != revision
+        assert revision(value, route, asked, SETTINGS) != key
+    # Publishing or not is part of the ask.
+    assert revision(value, route, requested, {"publish_reviews": False}) != key
 
 
 def test_triage_area_label_does_not_change_the_settled_revision():
@@ -174,79 +168,52 @@ def test_triage_area_label_does_not_change_the_settled_revision():
             "actor": {"login": BOT, "type": "Bot"},
         }
     )
-    current = runtime()
     requested = Item(issue_number=6731)
-    revisions = {
-        settled_revision(
-            {"evidence": value, "route": route_intake(value)}, {}, current, requested
-        )
+    keys = {
+        revision(value, route_intake(value), requested, SETTINGS)
         for value in (before, after)
     }
-    assert len(revisions) == 1
+    assert len(keys) == 1
 
 
 def test_unreadable_evidence_never_reuses():
-    item = {"evidence": {**evidence(), "complete": False}, "route": {"route": "triage"}}
-    assert settled_revision(item, {}, runtime(), Item(issue_number=6731)) is None
-
-
-def outcome(**changes) -> dict:
-    return {
-        "issue_number": 6731,
-        "next_step": "Review PR #7097",
-        "adversarial_review": {"decision": "review_existing"},
-        **changes,
-    }
+    value = {**evidence(), "complete": False}
+    key = revision(value, {"route": "triage"}, Item(issue_number=6731), SETTINGS)
+    assert key is None
+    assert find_settled(6731, key) is None
 
 
 def test_only_actionable_outcomes_settle():
-    current = runtime()
-    assert settled("existing_review", outcome(), current)
-    assert not settled("operational", outcome(), current)
-    assert not settled("existing_review", outcome(status="stale"), current)
-    assert not settled("existing_review", outcome(adversarial_review=None), current)
+    assert is_settled("existing_review", outcome())
+    assert is_settled("unchanged", outcome(adversarial_review=None))
+    assert not is_settled("operational", outcome())
+    assert not is_settled("existing_review", outcome(status="stale"))
+    assert not is_settled("existing_review", outcome(adversarial_review=None))
     flagged = outcome(adversarial_review={"decision": "repair_evidence"})
-    assert not settled("evidence", flagged, current)
+    assert not is_settled("evidence", flagged)
     asked = outcome(question=f"{REPAIR_PREFIX}: recheck the reproduction")
-    assert not settled("decisions", asked, current)
+    assert not is_settled("decisions", asked)
     failed = outcome(review_delivery={"status": "failed"})
-    assert not settled("existing_review", failed, current)
+    assert not is_settled("existing_review", failed)
 
 
 def test_settled_outcome_is_found_only_on_its_revision():
-    from prefect import flow
-    from prefect.client.orchestration import get_client
-    from prefect.states import Running
     from prefect.testing.utilities import prefect_test_harness
 
-    @flow(name="controller-stub")
-    def controller_stub() -> None:
-        return None
-
-    current = runtime()
-    with prefect_test_harness(), get_client(sync_client=True) as client:
-        owner = client.create_flow_run(controller_stub, state=Running()).id
+    with prefect_test_harness():
         result = outcome(
             review_delivery={"posted": [{"review_id": 1}]},
             published_reviews=[{"review_id": 1}],
         )
-        retain_settled(
-            owner, 6731, "rev-1", "existing_review", result, current, "b1", "c" * 40
-        )
-        assert find_settled(6731, "rev-2", current) is None
-        found = find_settled(6731, "rev-1", current)
+        keep_settled(6731, "rev-1", "existing_review", result, "c" * 40, "run-1")
+        assert find_settled(6731, "rev-2") is None
+        found = find_settled(6731, "rev-1")
         assert found is not None and found["destination"] == "existing_review"
-        again = reused(found)
-        assert again["reused_from"] == {
-            "batch_id": "b1",
-            "controller_run_id": str(owner),
-            "baseline_sha": "c" * 40,
-        }
+        assert found["controller_run_id"] == "run-1"
+        assert found["baseline_sha"] == "c" * 40
         # Delivery receipts stay with the run that posted them.
-        assert "review_delivery" not in again and "published_reviews" not in again
+        assert "review_delivery" not in found["result"]
+        assert "published_reviews" not in found["result"]
         # An outcome that isn't settled is never recorded.
-        other = client.create_flow_run(controller_stub, state=Running()).id
-        retain_settled(
-            other, 6732, "rev-1", "operational", outcome(), current, "b2", None
-        )
-        assert find_settled(6732, "rev-1", current) is None
+        keep_settled(6732, "rev-1", "operational", outcome(), "c" * 40, "run-2")
+        assert find_settled(6732, "rev-1") is None

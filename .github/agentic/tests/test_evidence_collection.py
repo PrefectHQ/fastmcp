@@ -1,40 +1,37 @@
 import json
-import subprocess
-import sys
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qsl
 
 ROOT = Path(__file__).resolve().parents[1]
 
-FAKE_GH = """\
-import json, re, sys
-from urllib.parse import parse_qsl
 
-routes = json.load(open(sys.argv[1]))
-args = sys.argv[2:]
-assert args[0] == "api"
-fields, positional, rest = {}, [], iter(args[1:])
-for arg in rest:
-    if arg == "-f":
-        name, _, value = next(rest).partition("=")
-        fields[name] = value
-    elif arg.startswith("-"):
-        next(rest)
-    else:
-        positional.append(arg)
-endpoint = positional[0]
-path, _, query = endpoint.partition("?")
-if path == "search/issues":
-    key = "search:" + fields["q"]
-else:
-    key = path
-    if dict(parse_qsl(query)).get("page", "1") != "1":
-        print("[]")
-        sys.exit(0)
-if key not in routes:
-    print("unrouted " + key, file=sys.stderr)
-    sys.exit(1)
-print(json.dumps(routes[key]))
-"""
+def run_collector(routes, mode="route", calls=None):
+    """Collect evidence for #2026 over canned GitHub responses.
+
+    Routes are keyed by API path without its query, or "search:<q>" for a
+    search; a route may be a function of how often its path was read.
+    """
+    from flows.evidence import collect
+
+    calls = [] if calls is None else calls
+
+    def read(path):
+        path, _, query = path.partition("?")
+        params = dict(parse_qsl(query))
+        key = "search:" + params["q"] if path == "search/issues" else path
+        if key != path or params.get("page", "1") == "1":
+            calls.append(key)
+        else:
+            return []
+        body = routes.get(key)
+        return body(calls.count(key)) if callable(body) else body
+
+    try:
+        evidence = collect(read, 2026, "main", mode == "publication")
+    except Exception as error:  # noqa: BLE001 - the tests read the message
+        return SimpleNamespace(returncode=1, stdout="", stderr=str(error))
+    return SimpleNamespace(returncode=0, stdout=json.dumps(evidence), stderr="")
 
 
 def pr(number, body):
@@ -54,7 +51,7 @@ def pr(number, body):
     }
 
 
-def test_route_evidence_links_referencing_prs_and_summarizes_keyword_matches(tmp_path):
+def test_route_evidence_links_referencing_prs_and_summarizes_keyword_matches():
     repo = "repos/PrefectHQ/fastmcp"
     linked = pr(9001, "Related to #2026")
     unrelated = [
@@ -99,24 +96,7 @@ def test_route_evidence_links_referencing_prs_and_summarizes_keyword_matches(tmp
         f"{repo}/commits/{'c' * 40}/check-runs": {"check_runs": []},
         f"{repo}/commits/{'c' * 40}/statuses": [],
     }
-    (tmp_path / "routes.json").write_text(json.dumps(routes))
-    (tmp_path / "fake_gh.py").write_text(FAKE_GH)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path / "fake_gh.py"}" '
-        f'"{tmp_path / "routes.json"}" "$@"\n'
-    )
-    gh.chmod(0o755)
-
-    result = subprocess.run(
-        ["bash", str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"), "2026"],
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    result = run_collector(routes)
 
     assert result.returncode == 0, result.stderr
     evidence = json.loads(result.stdout)
@@ -124,26 +104,14 @@ def test_route_evidence_links_referencing_prs_and_summarizes_keyword_matches(tmp
     full, summary = evidence["prs"]
     assert "reviews" in full and "discussion_collected" not in full
     assert summary["discussion_collected"] is False and "reviews" not in summary
-    publication = subprocess.run(
-        [
-            "bash",
-            str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"),
-            "2026",
-            "main",
-            "publication",
-        ],
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    publication = run_collector(routes, "publication")
     assert publication.returncode == 0, publication.stderr
     fresh = json.loads(publication.stdout)
     assert fresh["prs"] == evidence["prs"]
     assert fresh["searches"] == evidence["searches"]
 
 
-def test_too_many_keyword_matches_are_bounded_instead_of_failing(tmp_path):
+def test_too_many_keyword_matches_are_bounded_instead_of_failing():
     repo = "repos/PrefectHQ/fastmcp"
     leads = list(range(200, 240))
     routes = {
@@ -185,24 +153,7 @@ def test_too_many_keyword_matches_are_bounded_instead_of_failing(tmp_path):
         f"{repo}/commits/{'c' * 40}/statuses": [],
         **{f"{repo}/pulls/{n}": pr(n, "unrelated") for n in leads},
     }
-    (tmp_path / "routes.json").write_text(json.dumps(routes))
-    (tmp_path / "fake_gh.py").write_text(FAKE_GH)
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(
-        f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path / "fake_gh.py"}" '
-        f'"{tmp_path / "routes.json"}" "$@"\n'
-    )
-    gh.chmod(0o755)
-
-    result = subprocess.run(
-        ["bash", str(ROOT / "scripts/collect_fastmcp_stack_evidence.sh"), "2026"],
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"},
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = run_collector(routes)
 
     assert result.returncode == 0, result.stderr
     evidence = json.loads(result.stdout)
