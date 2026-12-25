@@ -53,7 +53,7 @@
     "prepublishOnly": "npm run build && node scripts/test-dist.mjs && npm run test:browser-bundle",
     "test": "vitest run",
     "test:browser-bundle": "node scripts/test-browser-bundle.mjs",
-    "test:python-interop": "vitest run tests/interop/skills-python.test.ts tests/interop/events.test.ts",
+    "test:python-interop": "vitest run tests/interop/skills-python.test.ts tests/interop/events.test.ts tests/interop/tasks.test.ts",
     "test:e2e": "playwright test",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
