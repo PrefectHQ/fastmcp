@@ -23,9 +23,34 @@ gateway.mount(maps, 'maps')         // → maps_<tool_name>
 
 A prefix keeps two children from colliding. Tool and prompt names become `${prefix}_${name}`, and resource display names are prefixed the same way, so `weather` mounted under `weather` advertises `weather_forecast`. Mounting also cascades: mount a child into a parent that is itself mounted into a grandparent, and registrations propagate up the whole chain, because each mirror fires the next level's callbacks in turn.
 
-### The URI invariant
+### Mounted resource URIs
 
-Prefixing renames tools, prompts, and resource display names, but it never touches resource *URIs*, and that asymmetry is deliberate. A resource URI is an identifier under [RFC 3986](https://datatracker.ietf.org/doc/html/rfc3986), and its scheme — the part before the `://` — is structurally significant. Rewriting `data://reports/q1` to `weather_data://reports/q1` produces a string that is no longer a valid URI: `weather_data` is not a registered scheme, and clients that parse the URI to dereference it will fail. A display name is a human-facing label and is free to change; a URI is the address the client reads by, and changing it would break dereferencing. So mounting prefixes the name a client sees in a list and leaves the URI alone — the client reads the resource by its original, valid URI, and routing already matches it there.
+To read a mounted resource, connect your client to the parent, call `listResources()`, and pass the resource's `uri` to `readResource()`. For URIs of the form `scheme://…`, `mount()` inserts the prefix and a slash immediately after `://`, keeping the scheme intact.
+
+With the prefix `v1`, the parent lists the child's `memo://readme` as `v1_readme` at `memo://v1/readme`. Reading that URI returns the child's original text.
+
+```typescript
+import { Client } from '@prefecthq/fastmcp-ts/client'
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+
+const child = new FastMCP({ name: 'child' })
+child.resource({ uri: 'memo://readme', name: 'readme' }, () => 'readme content')
+
+const parent = new FastMCP({ name: 'parent' })
+parent.mount(child, 'v1')
+
+await using client = await Client.connect(parent)
+const resources = await client.listResources()
+const readme = resources.find(({ name }) => name === 'v1_readme')
+if (!readme) throw new Error('Missing v1_readme')
+
+const [content] = await client.readResource(readme.uri)
+if ('text' in content) console.log(content.text)
+```
+
+Resource templates follow the same rule, so the parent lists `memo://entry/{id}` as `memo://v1/entry/{id}` and you can read `memo://v1/entry/7`.
+
+Mounting without a prefix (`parent.mount(child)`) preserves the original URI, `memo://readme`. If you apply only [`new NamespaceTransform('v1_')`](/servers/transforms#the-uri-invariant), the displayed name changes to `v1_readme` and clients still read `memo://readme`.
 
 ## Why it composes
 
