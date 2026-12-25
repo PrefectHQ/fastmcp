@@ -316,9 +316,7 @@ default to 15 minutes, 10, and 5 seconds; `MaxTasks` (1000) and
 `MaxTasksPerCaller` (100) refuse more with error -32000. A missing or
 hidden tool, or bad arguments, get the call's error at once. A tool
 whose provider implements `tasks.Forbidder`, as `ProxyProvider` does,
-runs at once. tools/list shows `execution.taskSupport` for Optional and
-Required tools. A mounted
-server's `tasks.Tool` modes apply under its own tool names, and the
+runs at once. A mounted server's `tasks.Tool` modes apply under its own tool names, and the
 parent's extension holds those tasks. Call `Server.Start` (or `Run`)
 before serving tasks; `Shutdown` cancels them and waits. Tasks live in
 memory, so one process serves them. Read `docs/tasks.md`.

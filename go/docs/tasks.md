@@ -155,15 +155,6 @@ Python FastMCP has no limit on how many tasks it holds; the last two keep
 one caller from filling the server's memory. A call past either limit is
 refused with error -32000 and a message that says which limit it hit.
 
-## What tools/list shows
-
-The tools/list a client gets marks each tool that runs as a task with
-`execution.taskSupport`, `"optional"` or `"required"`, as Python
-FastMCP's `to_mcp_tool` does. A `tasks.Forbidden` tool, a tool with no
-mode, and a tool whose provider [forbids tasks](#providers-that-forbid-tasks)
-have no `execution` field. A mounted server's tool shows the mode its
-calls run by, as the next section describes.
-
 ## Mounted servers
 
 A server that [mounts](extending.md#mounting-servers) another runs the

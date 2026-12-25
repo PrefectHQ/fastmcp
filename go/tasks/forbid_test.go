@@ -147,10 +147,9 @@ func TestATwinThatStandsInForADisabledToolDecidesWhetherItRunsAsATask(t *testing
 			cl := fastmcptest.Connect(t, s)
 
 			_, err := cl.CallToolTask(t.Context(), "far", map[string]any{})
-			listed := executions(listedTools(t, s))
 
-			if (err == nil) != c.asTask || (listed["far"] != nil) != c.asTask {
-				t.Fatalf("task call %v, listed %v", err, listed)
+			if (err == nil) != c.asTask {
+				t.Fatalf("task call %v", err)
 			}
 		})
 	}

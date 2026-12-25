@@ -382,8 +382,7 @@ the client sent, so an interceptor can act on the client's call only.
 the tool, and that server's name for it, or false for a tool `s` or one
 of its own providers serves. `s.Extension(id)` returns the extension
 registered on `s` under an identifier, so that an extension can ask a
-mounted server's extension about a tool, as the tasks extension asks for
-a mounted server's mode.
+mounted server's extension about a tool.
 
 An extension that implements `fastmcp.ToolAdvertiser` adds fields to the
 tools a client lists, after every middleware layer, which go-sdk's

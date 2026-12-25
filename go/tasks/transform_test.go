@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http/httptest"
-	"reflect"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,16 +33,6 @@ func renamingServer(t *testing.T) *fastmcp.Server {
 	}
 	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
 	return s
-}
-
-func TestATaskModeFollowsItsToolThroughATransformInTheList(t *testing.T) {
-	t.Parallel()
-	found := executions(listedTools(t, renamingServer(t)))
-
-	want := map[string]any{"rep": map[string]any{"taskSupport": "required"}, "nearby": map[string]any{"taskSupport": "optional"}}
-	if !reflect.DeepEqual(found, want) {
-		t.Fatalf("got %v, want %v", found, want)
-	}
 }
 
 func TestARenamedRequiredToolNeedsTheExtension(t *testing.T) {
@@ -118,37 +106,14 @@ func TestAReusedNameDoesNotGiveTheNewToolTheOldToolsMode(t *testing.T) {
 	}
 }
 
-func advertisedModes(t *testing.T, s *fastmcp.Server) map[string]any {
-	t.Helper()
-	response := httptest.NewRecorder()
-	s.Handler().ServeHTTP(response, rpcRequest(t, "http://localhost/mcp", "tools/list", map[string]any{}))
-	return executions([]map[string]any{rpcResult(t, response.Body.Bytes())})
-}
-
-func TestTheListAdvertisesTheModeOfTheToolThatAnswers(t *testing.T) {
-	t.Parallel()
-	s := shadowingServer(t, tasks.Tool("ship", tasks.Required), tasks.Tool("deliver", tasks.Optional))
-	found := advertisedModes(t, s)
-
-	want := map[string]any{"deliver": map[string]any{"taskSupport": "required"}}
-	if !reflect.DeepEqual(found, want) {
-		t.Fatalf("got %v, want %v", found, want)
-	}
-}
-
 func TestRemovingTheRenamedToolRestoresTheShadowedToolsMode(t *testing.T) {
 	t.Parallel()
 	s := shadowingServer(t, tasks.Tool("ship", tasks.Required), tasks.Tool("deliver", tasks.Optional))
 	s.RemoveTool("ship")
-	found := advertisedModes(t, s)
 	cs := rawClient(t, s, false)
 
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "deliver", Arguments: map[string]any{}})
 
-	want := map[string]any{"deliver": map[string]any{"taskSupport": "optional"}}
-	if !reflect.DeepEqual(found, want) {
-		t.Errorf("got %v, want %v", found, want)
-	}
 	if err != nil || text(t, res) != "shadowed" {
 		t.Fatalf("got %v, %v", res, err)
 	}

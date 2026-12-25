@@ -191,6 +191,18 @@ func (e *Extension) InterceptToolCall(ctx context.Context, req *mcp.CallToolRequ
 	return owner.create(ctx, req, next, tc)
 }
 
+// A task setting belongs to the tool below the transforms. A rename can
+// take another tool's name without taking that tool's setting.
+func (e *Extension) toolConfig(ctx context.Context, s *fastmcp.Server, name string) (toolConfig, bool) {
+	if s != nil {
+		if below, ok := s.ToolNameBeforeTransforms(ctx, name); ok {
+			name = below
+		}
+	}
+	tc, ok := e.cfg.tools[name]
+	return tc, ok
+}
+
 // create starts a task for the call and returns its first state. The task
 // is in the extension's table before create returns, so a tasks/get that
 // follows finds it, as the extension requires. A call past MaxTasks or
