@@ -28,9 +28,15 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import ResourceError
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
+from fastmcp.utilities.strict_json import reject_nonfinite
 from fastmcp.utilities.types import CacheScope
+
+
+def _check_json(text: str) -> str:
+    return reject_nonfinite(text, source="Resource content", error=ResourceError)
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -83,7 +89,9 @@ class ResourceContent(pydantic.BaseModel):
             mime_type = mime_type or "application/octet-stream"
         else:
             # dict, list, BaseModel, etc → JSON
-            normalized_content = pydantic_core.to_json(content, fallback=str).decode()
+            normalized_content = _check_json(
+                pydantic_core.to_json(content, fallback=str).decode()
+            )
             mime_type = mime_type or "application/json"
 
         super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
@@ -203,7 +211,11 @@ class ResourceResult(pydantic.BaseModel):
             isinstance(contents, dict | list | tuple | int | float | bool)
             or contents is None
         ):
-            return [ResourceContent(json.dumps(contents), mime_type="application/json")]
+            return [
+                ResourceContent(
+                    _check_json(json.dumps(contents)), mime_type="application/json"
+                )
+            ]
         raise TypeError(
             f"contents must be str, bytes, or list[ResourceContent], got {type(contents).__name__}"
         )
@@ -330,7 +342,7 @@ def convert_raw_to_resource_result(
         return ResourceResult(
             [
                 ResourceContent(
-                    json.dumps(raw_value),
+                    _check_json(json.dumps(raw_value)),
                     mime_type=mime_type or "application/json",
                     meta=meta,
                 )

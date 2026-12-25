@@ -1,5 +1,9 @@
+from collections.abc import Callable
+from typing import Any
+
 import mcp_types
 import pytest
+from mcp import MCPError
 from pydantic import AnyUrl, BaseModel
 
 from fastmcp import Client, FastMCP
@@ -500,3 +504,71 @@ class TestResourceMetaPropagation:
         assert result.contents[0].text == "[]"
         assert result.contents[0].mime_type == "text/plain"
         assert result.contents[0].meta == {"csp": "default-src 'none'"}
+
+
+class Stats(BaseModel):
+    mean: float
+
+
+class TestNonFiniteFloats:
+    """JSON has no NaN or Infinity, so they must not reach the client as JSON text."""
+
+    @pytest.mark.parametrize(
+        ("value", "constant"),
+        [
+            ({"mean": float("nan")}, "NaN"),
+            ({"rows": [1.0, float("inf")]}, "Infinity"),
+            (float("-inf"), "-Infinity"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "convert",
+        [
+            pytest.param(lambda value: value, id="raw"),
+            pytest.param(ResourceResult, id="ResourceResult"),
+            pytest.param(lambda value: [ResourceContent(value)], id="ResourceContent"),
+        ],
+    )
+    async def test_read_raises(
+        self, convert: Callable[[Any], Any], value: Any, constant: str
+    ):
+        mcp = FastMCP()
+
+        @mcp.resource("data://stats")
+        def stats():
+            return convert(value)
+
+        @mcp.resource("data://stats/{column}")
+        def column_stats(column: str):
+            return convert(value)
+
+        async with Client(mcp) as client:
+            for uri in ("data://stats", "data://stats/price"):
+                with pytest.raises(MCPError, match=f"contains {constant}, which JSON"):
+                    await client.read_resource(uri)
+
+    async def test_finite_json_text_is_unchanged(self):
+        mcp = FastMCP()
+
+        @mcp.resource("data://stats")
+        def stats() -> dict[str, Any]:
+            return {"mean": 2.5, "note": "NaN or Infinity", "city": "Łódź"}
+
+        async with Client(mcp) as client:
+            [content] = await client.read_resource("data://stats")
+
+        assert isinstance(content, mcp_types.TextResourceContents)
+        assert content.text == (
+            '{"mean": 2.5, "note": "NaN or Infinity", "city": "\\u0141\\u00f3d\\u017a"}'
+        )
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param({"note": "NaN"}, '{"note":"NaN"}', id="string value"),
+            pytest.param(Stats(mean=float("nan")), '{"mean":null}', id="model policy"),
+            pytest.param('{"mean": NaN}', '{"mean": NaN}', id="text"),
+        ],
+    )
+    def test_other_content_is_unchanged(self, value: Any, expected: str):
+        assert ResourceContent(value).content == expected

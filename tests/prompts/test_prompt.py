@@ -796,6 +796,18 @@ class TestMessage:
         assert isinstance(msg.content, TextContent)
         assert '["item1"' in msg.content.text
 
+    async def test_message_with_non_finite_float_raises(self):
+        """JSON has no NaN, so it must not reach the client as JSON text."""
+        mcp = FastMCP()
+
+        @mcp.prompt
+        def summarize() -> list[Message]:
+            return [Message({"mean": float("nan")})]
+
+        async with Client(mcp) as client:
+            with pytest.raises(MCPError, match="contains NaN, which JSON"):
+                await client.get_prompt("summarize")
+
     def test_message_to_mcp_prompt_message(self):
         """Test conversion to MCP PromptMessage."""
         from mcp_types import TextContent

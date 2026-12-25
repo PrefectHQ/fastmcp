@@ -290,7 +290,7 @@ Message(["item1", "item2"])
 
 `Message` accepts two fields:
 
-**`content`** - The message content. Strings pass through directly. MCP content blocks (`TextContent`, `ImageContent`, `AudioContent`, `ResourceLink`, and `EmbeddedResource`) pass through unchanged. Other types (dict, list, BaseModel) are automatically JSON-serialized to text.
+**`content`** - The message content. Strings pass through directly. MCP content blocks (`TextContent`, `ImageContent`, `AudioContent`, `ResourceLink`, and `EmbeddedResource`) pass through unchanged. Other types (dict, list, BaseModel) are automatically JSON-serialized to text. JSON has no `NaN` or `Infinity`, so a dict or list that contains one raises an error; use `None` for a missing number.
 
 **`role`** - The message role, either `"user"` (default) or `"assistant"`.
 
