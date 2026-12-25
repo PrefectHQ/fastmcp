@@ -524,7 +524,7 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 
 **Resource routing:** `listResources()` and `listResourceTemplates()` populate an internal `Map<uri, serverName>`. `readResource(uri)` looks up that map for an O(1) dispatch. If the map is empty (i.e. `listResources()` was never called), it falls back to trying each server in order and returning the first success. Throws with a clear message if the URI is not found on any server.
 
-**Tool/prompt routing:** `callTool(namespacedName, ...)` and `getPrompt(namespacedName, ...)` split on the first `_` to extract `serverName` and `localName`, then dispatch to the matching `SdkClient`. Throws with the list of known servers if the prefix is unrecognised.
+**Tool/prompt routing:** `callTool(namespacedName, ...)` and `getPrompt(namespacedName, ...)` dispatch to the server whose name prefixes the item. When several do (`team` and `team_docs`), `_routeName` uses the routes recorded by the list calls, or lists from the matching servers until one has the item. If two servers produce the same name, the longest server name owns it, and `_mergeListings` leaves the other item out of the listing with a warning. Throws if no server name prefixes the item.
 
 **Per-server auth:** `McpServerEntry` accepts an `auth?` field (`BearerAuth | OAuth | AsyncHeaderAuth | string`, where `AsyncHeaderAuth` covers `ClientCredentials`, `JwtBearerAuth`, and `EnterpriseManagedAuth`). `resolveEntryTransport` resolves per-entry auth first, falling back to any auth passed at the `MultiServerClient` level. `BearerAuth` and the async token providers work per server; there is no interactive-OAuth (authorization-code) flow at the multi-server level.
 
