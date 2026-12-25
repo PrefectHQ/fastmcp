@@ -338,3 +338,9 @@ id = "client-sampling"
 area = "Client"
 name = "Sampling handler adapters (OpenAI, Anthropic, ...)"
 python = "client/sampling/"
+
+[[feature]]
+id = "client-group"
+area = "Client"
+name = "Client groups (tools and skills from several servers, each on its own connection)"
+python = "client/group.py"

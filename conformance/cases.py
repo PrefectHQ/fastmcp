@@ -68,10 +68,17 @@ class Case:
     # what the client must have sent.
     server: dict[str, Any] = field(default_factory=dict)
     sent: dict[str, Any] = field(default_factory=dict)
+    # Set on client group cases, where `servers` replaces `server` and holds one
+    # script per server name, and `sent` is by server name too. `hold` names the
+    # clients the caller connects itself, before the group does, and `before` is
+    # the commands that come between connecting and the request being checked.
+    servers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    hold: list[str] = field(default_factory=list)
+    before: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def role(self) -> str:
-        return "client" if self.server else "server"
+        return "client" if self.server or self.servers else "server"
 
     @property
     def ends_process(self) -> bool:
@@ -89,7 +96,7 @@ class Case:
     def plain(self) -> bool:
         """Whether an ordinary client could send this request."""
         return not (
-            self.server
+            self.role == "client"
             or self.auth
             or self.headers
             or self.meta
@@ -118,8 +125,10 @@ def mismatch(expected: Any, actual: Any, path: str = "") -> str | None:
         if rule == "$present":
             return None if actual is not None else f"{where} is missing"
         if rule == "$includes":
-            ok = isinstance(actual, str) and value in actual
-            return None if ok else f"{where} is {brief(actual)}, without {value!r}"
+            for text in value if isinstance(value, list) else [value]:
+                if not isinstance(actual, str) or text not in actual:
+                    return f"{where} is {brief(actual)}, without {text!r}"
+            return None
         if rule == "$json":
             # Languages write the same JSON or number in different ways.
             try:
