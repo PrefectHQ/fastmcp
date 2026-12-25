@@ -467,7 +467,9 @@ async def enable_components(
 
     # Add and save (notifications sent by save_visibility_rules)
     rules.append(rule)
-    await save_visibility_rules(context, rules, components=components)
+    await save_visibility_rules(
+        context, rules, components=None if match_all else components
+    )
 
 
 async def disable_components(
@@ -518,7 +520,9 @@ async def disable_components(
 
     # Add and save (notifications sent by save_visibility_rules)
     rules.append(rule)
-    await save_visibility_rules(context, rules, components=components)
+    await save_visibility_rules(
+        context, rules, components=None if match_all else components
+    )
 
 
 async def reset_visibility(context: Context) -> None:

@@ -126,3 +126,28 @@ async def test_empty_tags_with_component_filter_matches_no_components() -> None:
         result = await client.call_tool("configure")
 
     assert result.data == ["configure"]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_match_all_with_empty_components_still_notifies(enabled: bool) -> None:
+    server = FastMCP("Notifications")
+    received: list[str] = []
+
+    async def handler(message: object) -> None:
+        method = getattr(message, "method", None)
+        if isinstance(method, str):
+            received.append(method)
+
+    @server.tool
+    async def update(ctx: Context) -> None:
+        if enabled:
+            await ctx.enable_components(components=set(), match_all=True)
+        else:
+            await ctx.disable_components(components=set(), match_all=True)
+
+    async with Client(server, message_handler=handler) as client:
+        await client.call_tool("update")
+
+    assert "notifications/tools/list_changed" in received
+    assert "notifications/resources/list_changed" in received
+    assert "notifications/prompts/list_changed" in received
