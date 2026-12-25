@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-25T08:25:55+00:00",
-  "source_commit": "5566c58b2256ce202d67c180e96ee10d0995e537",
+  "generated_at": "2026-12-25T08:54:33+00:00",
+  "source_commit": "499f15b0a2bb03a4f4f48729b346374b7bfc0433",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -1166,7 +1166,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+5566c58"
+                  "version": "0.0.1.dev1+499f15b"
                 }
               }
             }
@@ -1226,7 +1226,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+5566c58"
+                  "version": "0.0.1.dev1+499f15b"
                 }
               }
             }
@@ -4169,6 +4169,44 @@
       }
     },
     {
+      "id": "client-task",
+      "title": "Answered with a task, the client polls it and returns the tool's result",
+      "name": "client waits for a task",
+      "call": "tools/call build",
+      "kind": "spec",
+      "role": "client",
+      "feature": "client-tasks-events",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "built"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
       "id": "client-error",
       "title": "A JSON-RPC error on a 400 reaches the caller with its code",
       "name": "client surfaces errors",
@@ -5273,7 +5311,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+5566c58"
+                  "version": "0.0.1.dev1+499f15b"
                 }
               }
             }
@@ -6057,13 +6095,15 @@
       "id": "client-tasks-events",
       "area": "Client",
       "name": "Client task results and events",
-      "scenarios": [],
+      "scenarios": [
+        "client-task"
+      ],
       "results": {
         "python": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "typescript": {
-          "state": "unchecked"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
