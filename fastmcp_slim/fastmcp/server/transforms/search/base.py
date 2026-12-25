@@ -31,6 +31,7 @@ import json
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated, Any
+from urllib.parse import unquote
 
 from fastmcp.exceptions import NotFoundError
 from fastmcp.server.context import Context
@@ -80,51 +81,121 @@ async def _invoke_serializer(
     return result
 
 
-def _union_type(branches: list[Any]) -> str:
-    branch_types = list(dict.fromkeys(_schema_type(b) for b in branches))
-    if "null" not in branch_types:
-        return " | ".join(branch_types) if branch_types else "any"
-    non_null = [b for b in branch_types if b != "null"]
+_NESTED_FIELD_LIMIT = 16
+
+
+def _lookup_ref(schema: Any, defs: dict[str, Any] | None) -> Any | None:
+    """Resolve one local `#/$defs/Name` step into `defs`, or return None."""
+    if not defs or not isinstance(schema, dict):
+        return None
+    ref = schema.get("$ref")
+    if not isinstance(ref, str) or not ref.startswith("#/$defs/"):
+        return None
+    key = ref[len("#/$defs/") :]
+    target = defs.get(key)
+    if target is None and ("%" in key or "~" in key):
+        decoded = unquote(key).replace("~1", "/").replace("~0", "~")
+        target = defs.get(decoded)
+    return target
+
+
+def _resolve_default(schema: dict[str, Any], defs: dict[str, Any] | None) -> Any:
+    """Return the first explicit `default` along a local `$ref` chain, or None."""
+    seen: set[int] = set()
+    node: Any = schema
+    while isinstance(node, dict) and id(node) not in seen:
+        if "default" in node:
+            return node["default"]
+        seen.add(id(node))
+        node = _lookup_ref(node, defs)
+    return None
+
+
+def _format_union_type(branch_types: list[str]) -> str:
+    deduped = list(dict.fromkeys(branch_types))
+    if "null" not in deduped:
+        return " | ".join(deduped) if deduped else "any"
+    non_null = [b for b in deduped if b != "null"]
     if not non_null:
         return "null"
     return f"{' | '.join(non_null)}?"
 
 
-def _schema_type(schema: Any) -> str:
+def _schema_type(schema: Any, defs: dict[str, Any] | None = None) -> str:
     # Intentionally heuristic: the goal is a concise readable label, not a
     # complete type system. Malformed schemas (e.g. {"type": ""}) → "any".
-    if not isinstance(schema, dict):
-        return "any"
-    t = schema.get("type")
-    if isinstance(t, str) and t:
-        if t == "array":
-            return f"{_schema_type(schema.get('items'))}[]"
-        if t == "null":
-            return "null"
-        return t
-    if "$ref" in schema:
-        return "object"
-    if "anyOf" in schema:
-        return _union_type(schema["anyOf"])
-    if "oneOf" in schema:
-        return _union_type(schema["oneOf"])
-    if "allOf" in schema:
-        # allOf = intersection / Pydantic composed model → always an object
-        return "object"
-    return "object" if "properties" in schema else "any"
+    # Iterative with memoization so deep shared `$defs` DAGs and recursive
+    # aliases run in O(V + E) without hitting Python's recursion limit.
+    memo: dict[int, str] = {}
+    visiting: set[int] = set()
+    stack: list[tuple[Any, ...]] = [("visit", schema)]
+    values: list[str] = []
 
+    while stack:
+        frame = stack.pop()
+        op = frame[0]
 
-_NESTED_FIELD_LIMIT = 16
+        if op == "finish_array":
+            _, node_id = frame
+            result = f"{values.pop()}[]"
+        elif op == "finish_ref":
+            _, node_id = frame
+            result = values.pop()
+        elif op == "finish_union":
+            _, node_id, count = frame
+            branch_types = values[-count:] if count else []
+            if count:
+                del values[-count:]
+            result = _format_union_type(branch_types)
+        else:
+            node = frame[1]
+            if not isinstance(node, dict):
+                values.append("any")
+                continue
 
+            node_id = id(node)
+            if node_id in memo:
+                values.append(memo[node_id])
+                continue
+            if node_id in visiting:
+                values.append("any")
+                continue
 
-def _resolve_ref(schema: Any, defs: dict[str, Any]) -> Any:
-    """Follow one local `$ref` (`#/$defs/Name`) into `defs`; otherwise return as-is."""
-    if isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
-        ref = schema["$ref"]
-        prefix = "#/$defs/"
-        if ref.startswith(prefix):
-            return defs.get(ref[len(prefix) :], schema)
-    return schema
+            t = node.get("type")
+            if isinstance(t, str) and t:
+                if t == "array":
+                    visiting.add(node_id)
+                    stack.append(("finish_array", node_id))
+                    stack.append(("visit", node.get("items")))
+                    continue
+                result = "null" if t == "null" else t
+            elif "$ref" in node:
+                target = _lookup_ref(node, defs)
+                if target is not None:
+                    visiting.add(node_id)
+                    stack.append(("finish_ref", node_id))
+                    stack.append(("visit", target))
+                    continue
+                result = "object"
+            elif "anyOf" in node or "oneOf" in node:
+                branches = node["anyOf"] if "anyOf" in node else node["oneOf"]
+                if isinstance(branches, list):
+                    visiting.add(node_id)
+                    stack.append(("finish_union", node_id, len(branches)))
+                    stack.extend(("visit", branch) for branch in reversed(branches))
+                    continue
+                result = "any"
+            elif "allOf" in node:
+                # allOf = intersection / Pydantic composed model → always an object
+                result = "object"
+            else:
+                result = "object" if "properties" in node else "any"
+
+        visiting.discard(node_id)
+        memo[node_id] = result
+        values.append(result)
+
+    return values[0]
 
 
 def _object_fields(schema: Any, defs: dict[str, Any]) -> list[str] | None:
@@ -151,7 +222,6 @@ def _object_fields(schema: Any, defs: dict[str, Any]) -> list[str] | None:
                 fields.update(dict.fromkeys(props))
             continue
 
-        node = _resolve_ref(node, defs)
         if not isinstance(node, dict) or id(node) in seen:
             continue
         seen.add(id(node))
@@ -159,12 +229,16 @@ def _object_fields(schema: Any, defs: dict[str, Any]) -> list[str] | None:
             pending.append((node.get("items"), False))
             continue
 
-        # Properties follow union branches, preserving the existing field order.
-        pending.append((node, True))
+        # Properties follow ref targets and union branches, preserving order.
+        if "properties" in node:
+            pending.append((node, True))
         for key in ("allOf", "oneOf", "anyOf"):
             branches = node.get(key)
             if isinstance(branches, list):
                 pending.extend((branch, False) for branch in reversed(branches))
+        target = _lookup_ref(node, defs)
+        if target is not None:
+            pending.append((target, False))
 
     return list(fields) or None
 
@@ -194,52 +268,140 @@ def _schema_section(schema: dict[str, Any] | None, title: str) -> list[str]:
         lines.append("- `value` (any)")
         return lines
 
-    props = schema.get("properties")
-    raw_required = schema.get("required")
+    raw_defs = schema.get("$defs")
+    defs = raw_defs if isinstance(raw_defs, dict) else {}
+
+    target = schema
+    if target.get("properties") is None and "$ref" in target:
+        seen_root: set[int] = set()
+        curr: Any = target
+        while isinstance(curr, dict) and id(curr) not in seen_root:
+            if curr.get("properties") is not None:
+                target = curr
+                break
+            seen_root.add(id(curr))
+            curr = _lookup_ref(curr, defs)
+
+    props = target.get("properties")
+    raw_required = target.get("required")
     req = set(raw_required) if isinstance(raw_required, list) else set()
     if props is None:
         # Not a properties-based schema — treat as a single unnamed value.
-        lines.append(f"- `value` ({_schema_type(schema)})")
+        rendered = _render_param("value", schema, required=False, defs=defs)
+        lines.append(f"- {rendered}{_nested_fields(schema, defs)}")
         return lines
     if not props:
         # Object schema with no properties — zero-argument tool.
         lines.append("*(no parameters)*")
         return lines
 
-    raw_defs = schema.get("$defs")
-    defs = raw_defs if isinstance(raw_defs, dict) else {}
     for name, field in props.items():
-        rendered = _render_param(name, field, required=name in req)
+        rendered = _render_param(name, field, required=name in req, defs=defs)
         lines.append(f"- {rendered}{_nested_fields(field, defs)}")
     return lines
 
 
-def _enum_values(schema: Any) -> list[Any] | None:
-    if not isinstance(schema, dict):
-        return None
-    if "const" in schema:
-        return [schema["const"]]
-    enum = schema.get("enum")
-    return enum if isinstance(enum, list) else None
+def _append_unique(target: list[Any], values: list[Any]) -> None:
+    for value in values:
+        if not any(
+            type(value) is type(existing) and value == existing for existing in target
+        ):
+            target.append(value)
 
 
-def _union_enum_values(variants: Any) -> list[Any] | None:
-    """Enum values of a union, only when every non-null branch is enumerated.
+def _is_null_branch(schema: Any, defs: dict[str, Any] | None) -> bool:
+    seen: set[int] = set()
+    node: Any = schema
+    while isinstance(node, dict) and id(node) not in seen:
+        if "const" in node or isinstance(node.get("enum"), list):
+            return False
+        t = node.get("type")
+        if isinstance(t, str) and t:
+            return t == "null"
+        seen.add(id(node))
+        node = _lookup_ref(node, defs)
+    return False
+
+
+def _enum_values(schema: Any, defs: dict[str, Any] | None = None) -> list[Any] | None:
+    """Closed set of allowed values for a schema, following local `$ref`s and unions.
 
     A union such as `Literal["a"] | int` has no closed set of valid values, so
-    listing "a" alone would contradict the rendered type.
+    every non-null branch must be enumerated; otherwise returns None.
     """
-    if not isinstance(variants, list):
-        return None
-    values: list[Any] = []
-    for variant in variants:
-        if isinstance(variant, dict) and variant.get("type") == "null":
-            continue
-        branch = _enum_values(variant)
-        if branch is None:
-            return None
-        values.extend(v for v in branch if v not in values)
-    return values or None
+    memo: dict[int, list[Any] | None] = {}
+    visiting: set[int] = set()
+    stack: list[tuple[Any, ...]] = [("visit", schema)]
+    values: list[list[Any] | None] = []
+
+    while stack:
+        frame = stack.pop()
+        op = frame[0]
+
+        if op == "finish_ref":
+            _, node_id = frame
+            result: list[Any] | None = values.pop()
+        elif op == "finish_union":
+            _, node_id, count = frame
+            branch_values = values[-count:] if count else []
+            if count:
+                del values[-count:]
+            combined: list[Any] = []
+            result = combined
+            for branch in branch_values:
+                if branch is None:
+                    result = None
+                    break
+                _append_unique(combined, branch)
+            if result is not None and not result:
+                result = None
+        else:
+            node = frame[1]
+            if not isinstance(node, dict):
+                values.append(None)
+                continue
+
+            node_id = id(node)
+            if node_id in memo:
+                values.append(memo[node_id])
+                continue
+            if node_id in visiting:
+                values.append(None)
+                continue
+
+            if "const" in node:
+                result = [node["const"]]
+            elif isinstance(node.get("enum"), list):
+                result = node["enum"]
+            elif "$ref" in node:
+                target = _lookup_ref(node, defs)
+                if target is not None:
+                    visiting.add(node_id)
+                    stack.append(("finish_ref", node_id))
+                    stack.append(("visit", target))
+                    continue
+                result = None
+            elif "anyOf" in node or "oneOf" in node:
+                variants = node["anyOf"] if "anyOf" in node else node["oneOf"]
+                non_null = (
+                    [v for v in variants if not _is_null_branch(v, defs)]
+                    if isinstance(variants, list)
+                    else []
+                )
+                if non_null:
+                    visiting.add(node_id)
+                    stack.append(("finish_union", node_id, len(non_null)))
+                    stack.extend(("visit", variant) for variant in reversed(non_null))
+                    continue
+                result = None
+            else:
+                result = None
+
+        visiting.discard(node_id)
+        memo[node_id] = result
+        values.append(result)
+
+    return values[0]
 
 
 def _dump(value: Any) -> str:
@@ -248,7 +410,9 @@ def _dump(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
-def _render_param(name: str, field: Any, *, required: bool) -> str:
+def _render_param(
+    name: str, field: Any, *, required: bool, defs: dict[str, Any] | None = None
+) -> str:
     """One compact line per parameter: type, enum values, default.
 
     Enums and defaults are what let a caller construct a valid value without a
@@ -257,15 +421,14 @@ def _render_param(name: str, field: Any, *, required: bool) -> str:
     costs ~300%. Descriptions stay in the `full` detail level, which emits the
     raw JSON schema that already carries them.
     """
-    qualifiers = [_schema_type(field)]
+    qualifiers = [_schema_type(field, defs)]
     if isinstance(field, dict):
-        enum = _enum_values(field)
-        if enum is None and "anyOf" in field:
-            enum = _union_enum_values(field["anyOf"])
+        enum = _enum_values(field, defs)
         if isinstance(enum, list) and 0 < len(enum) <= 8:
             qualifiers.append("one of " + "/".join(_dump(v) for v in enum))
-        if field.get("default") is not None:
-            qualifiers.append(f"default {_dump(field['default'])}")
+        default = _resolve_default(field, defs)
+        if default is not None:
+            qualifiers.append(f"default {_dump(default)}")
     if required:
         qualifiers.append("required")
 

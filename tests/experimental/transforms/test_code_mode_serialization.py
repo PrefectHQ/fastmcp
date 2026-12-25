@@ -1,9 +1,13 @@
 import datetime
+from enum import IntEnum, StrEnum
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
+from fastmcp.experimental.transforms.code_mode import CodeMode
+from fastmcp.server.transforms.search import BM25SearchTransform
 from fastmcp.server.transforms.search.base import (
     _schema_section,
     _schema_type,
@@ -175,7 +179,7 @@ def test_schema_section_stops_on_recursive_refs() -> None:
         "required": ["payload"],
     }
     lines = _schema_section(schema, "Parameters")
-    assert "- `payload` (object, required)" in lines
+    assert "- `payload` (any[] | integer, required)" in lines
     assert "- `tree` (object): `value`, `children`" in lines
 
 
@@ -238,8 +242,8 @@ def test_schema_section_preserves_order_through_mutually_recursive_refs() -> Non
 
     assert _schema_section(schema, "Parameters") == [
         "**Parameters**",
-        "- `first` (object): `shared`, `b`, `a`",
-        "- `second` (object): `shared`, `a`, `b`",
+        "- `first` (object[]): `shared`, `b`, `a`",
+        "- `second` (object[]): `shared`, `a`, `b`",
     ]
 
 
@@ -417,3 +421,287 @@ async def test_markdown_renders_non_json_defaults_and_enums() -> None:
 
     assert 'one of "2024-01-01"' in rendered
     assert 'default "2024-01-01"' in rendered
+
+
+# ---------------------------------------------------------------------------
+# $defs / $ref resolution for enums, aliases, and dereference_schemas=False
+# ---------------------------------------------------------------------------
+
+
+def test_schema_section_resolves_ref_enums_unions_and_aliases() -> None:
+    schema = {
+        "type": "object",
+        "$defs": {
+            "Status": {"type": "string", "enum": ["open", "closed"]},
+            "StatusAlias": {"$ref": "#/$defs/Status"},
+            "Priority": {"type": "integer", "enum": [1, 2]},
+            "Bare": {"enum": ["a", 2]},
+            "NullableStatus": {"anyOf": [{"$ref": "#/$defs/Status"}, {"type": "null"}]},
+            "StatusWithDefault": {
+                "type": "string",
+                "enum": ["open", "closed"],
+                "default": "open",
+            },
+            "UserId": {"type": "string"},
+            "Tags": {"type": "array", "items": {"type": "string"}},
+            "BoolOrInt": {"enum": [True]},
+            "My/Status 1": {"type": "string", "enum": ["ready"]},
+        },
+        "properties": {
+            "status": {"$ref": "#/$defs/Status"},
+            "aliased": {"$ref": "#/$defs/StatusAlias"},
+            "nullable_any": {"anyOf": [{"$ref": "#/$defs/Status"}, {"type": "null"}]},
+            "nullable_one": {"oneOf": [{"$ref": "#/$defs/Status"}, {"type": "null"}]},
+            "nullable_ref": {"$ref": "#/$defs/NullableStatus"},
+            "mixed_enums": {
+                "anyOf": [{"$ref": "#/$defs/Status"}, {"$ref": "#/$defs/Priority"}]
+            },
+            "open_union": {"anyOf": [{"$ref": "#/$defs/Status"}, {"type": "integer"}]},
+            "bare": {"$ref": "#/$defs/Bare"},
+            "statuses": {"type": "array", "items": {"$ref": "#/$defs/Status"}},
+            "defaulted_outer": {"$ref": "#/$defs/Status", "default": "closed"},
+            "defaulted_inner": {"$ref": "#/$defs/StatusWithDefault"},
+            "defaulted_null_override": {
+                "$ref": "#/$defs/StatusWithDefault",
+                "default": None,
+            },
+            "narrowed": {"$ref": "#/$defs/Status", "const": "open"},
+            "user_id": {"$ref": "#/$defs/UserId"},
+            "tags": {"$ref": "#/$defs/Tags"},
+            "bool_int": {
+                "anyOf": [
+                    {"$ref": "#/$defs/BoolOrInt"},
+                    {"const": 1, "type": "integer"},
+                ]
+            },
+            "escaped": {"$ref": "#/$defs/My~1Status%201"},
+        },
+        "required": ["status"],
+    }
+
+    lines = _schema_section(schema, "Parameters")
+    assert lines == [
+        "**Parameters**",
+        '- `status` (string, one of "open"/"closed", required)',
+        '- `aliased` (string, one of "open"/"closed")',
+        '- `nullable_any` (string?, one of "open"/"closed")',
+        '- `nullable_one` (string?, one of "open"/"closed")',
+        '- `nullable_ref` (string?, one of "open"/"closed")',
+        '- `mixed_enums` (string | integer, one of "open"/"closed"/1/2)',
+        "- `open_union` (string | integer)",
+        '- `bare` (any, one of "a"/2)',
+        "- `statuses` (string[])",
+        '- `defaulted_outer` (string, one of "open"/"closed", default "closed")',
+        '- `defaulted_inner` (string, one of "open"/"closed", default "open")',
+        '- `defaulted_null_override` (string, one of "open"/"closed")',
+        '- `narrowed` (string, one of "open")',
+        "- `user_id` (string)",
+        "- `tags` (string[])",
+        "- `bool_int` (any | integer, one of true/1)",
+        '- `escaped` (string, one of "ready")',
+    ]
+
+
+def test_schema_section_handles_ref_cycles_and_deep_enum_dags() -> None:
+    cycle_schema = {
+        "type": "object",
+        "$defs": {
+            "Self": {"$ref": "#/$defs/Self"},
+            "A": {"$ref": "#/$defs/B"},
+            "B": {"$ref": "#/$defs/A"},
+            "Lasso": {"$ref": "#/$defs/A"},
+            "CyclicUnion": {"anyOf": [{"$ref": "#/$defs/CyclicUnion"}, {"const": "a"}]},
+        },
+        "properties": {
+            "self_ref": {"$ref": "#/$defs/Self"},
+            "mutual": {"$ref": "#/$defs/A"},
+            "lasso": {"$ref": "#/$defs/Lasso"},
+            "cyclic_union": {"$ref": "#/$defs/CyclicUnion"},
+        },
+    }
+    assert _schema_section(cycle_schema, "Parameters") == [
+        "**Parameters**",
+        "- `self_ref` (any)",
+        "- `mutual` (any)",
+        "- `lasso` (any)",
+        "- `cyclic_union` (any)",
+    ]
+
+
+def test_schema_section_preserves_intermediate_ref_sibling_keywords() -> None:
+    schema = {
+        "type": "object",
+        "$defs": {
+            "Status": {"type": "string", "enum": ["open", "closed"]},
+            "NarrowStatus": {
+                "$ref": "#/$defs/Status",
+                "const": "open",
+                "default": "open",
+            },
+            "BareEnum": {"enum": ["a", 2]},
+            "TypedEnum": {"$ref": "#/$defs/BareEnum", "type": "string"},
+            "BaseObj": {"type": "object", "properties": {"id": {"type": "integer"}}},
+            "ExtendedObj": {
+                "$ref": "#/$defs/BaseObj",
+                "properties": {"extra": {"type": "string"}},
+            },
+        },
+        "properties": {
+            "narrow": {"$ref": "#/$defs/NarrowStatus"},
+            "typed": {"$ref": "#/$defs/TypedEnum"},
+            "extended": {"$ref": "#/$defs/ExtendedObj"},
+        },
+    }
+    assert _schema_section(schema, "Parameters") == [
+        "**Parameters**",
+        '- `narrow` (string, one of "open", default "open")',
+        '- `typed` (string, one of "a"/2)',
+        "- `extended` (object): `id`, `extra`",
+    ]
+
+    defs: dict[str, Any] = {"E0": {"type": "string", "enum": ["a", "b"]}}
+    for i in range(1, 1501):
+        defs[f"E{i}"] = {
+            "anyOf": [{"$ref": f"#/$defs/E{i - 1}"}, {"$ref": f"#/$defs/E{i - 1}"}]
+        }
+    assert _schema_section(
+        {"$defs": defs, "properties": {"choice": {"$ref": "#/$defs/E1500"}}},
+        "Parameters",
+    ) == ["**Parameters**", '- `choice` (string, one of "a"/"b")']
+
+
+def test_schema_section_resolves_top_level_ref() -> None:
+    enum_root = {
+        "$defs": {"Status": {"type": "string", "enum": ["open", "closed"]}},
+        "$ref": "#/$defs/Status",
+    }
+    assert _schema_section(enum_root, "Returns") == [
+        "**Returns**",
+        '- `value` (string, one of "open"/"closed")',
+    ]
+
+    obj_root = {
+        "$defs": {
+            "Status": {"type": "string", "enum": ["open", "closed"]},
+            "Issue": {
+                "type": "object",
+                "properties": {"status": {"$ref": "#/$defs/Status"}},
+                "required": ["status"],
+            },
+        },
+        "$ref": "#/$defs/Issue",
+    }
+    assert _schema_section(obj_root, "Returns") == [
+        "**Returns**",
+        '- `status` (string, one of "open"/"closed", required)',
+    ]
+
+
+async def test_markdown_serializer_enum_parity_with_dereference_schemas_false() -> None:
+    class Status(StrEnum):
+        OPEN = "open"
+        CLOSED = "closed"
+
+    class Priority(IntEnum):
+        LOW = 1
+        HIGH = 2
+
+    class Issue(BaseModel):
+        id: int
+        status: Status
+
+    outputs: dict[bool, str] = {}
+    for deref in (True, False):
+        mcp = FastMCP("demo", dereference_schemas=deref)
+
+        @mcp.tool
+        def list_issues(
+            status: Status,
+            fallback: Status | None = None,
+            defaulted: Status = Status.OPEN,
+            statuses: list[Status] | None = None,
+            priority: Priority = Priority.LOW,
+            mixed: Status | Priority = Status.OPEN,
+        ) -> Status:
+            """List issues filtered by status."""
+            return status
+
+        @mcp.tool
+        def get_issue() -> Issue:
+            """Get a single issue."""
+            return Issue(id=1, status=Status.OPEN)
+
+        mcp.add_transform(
+            BM25SearchTransform(
+                search_result_serializer=serialize_tools_for_output_markdown
+            )
+        )
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("search_tools", {"query": "issue status"})
+            outputs[deref] = result.data
+
+    assert outputs[False] == outputs[True]
+    assert '- `status` (string, one of "open"/"closed", required)' in outputs[False]
+    assert '- `fallback` (string?, one of "open"/"closed")' in outputs[False]
+    assert (
+        '- `defaulted` (string, one of "open"/"closed", default "open")'
+        in outputs[False]
+    )
+    assert "- `statuses` (string[]?)" in outputs[False]
+    assert "- `priority` (integer, one of 1/2, default 1)" in outputs[False]
+    assert (
+        '- `mixed` (string | integer, one of "open"/"closed"/1/2, default "open")'
+        in outputs[False]
+    )
+    assert '- `result` (string, one of "open"/"closed", required)' in outputs[False]
+
+
+async def test_code_mode_get_schema_renders_enums_with_dereference_schemas_false() -> (
+    None
+):
+    class Status(StrEnum):
+        OPEN = "open"
+        CLOSED = "closed"
+
+    mcp = FastMCP("demo", dereference_schemas=False)
+
+    @mcp.tool
+    def list_issues(status: Status, fallback: Status | None = None) -> Status:
+        """List issues filtered by status."""
+        return status
+
+    mcp.add_transform(CodeMode())
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_schema", {"tools": ["list_issues"]})
+        rendered = result.data
+
+    assert '- `status` (string, one of "open"/"closed", required)' in rendered
+    assert '- `fallback` (string?, one of "open"/"closed")' in rendered
+    assert '- `result` (string, one of "open"/"closed", required)' in rendered
+
+
+async def test_markdown_serializer_renders_enum_alongside_recursive_model() -> None:
+    """Even with default dereference_schemas=True, a recursive model keeps $defs."""
+
+    class Status(StrEnum):
+        OPEN = "open"
+        CLOSED = "closed"
+
+    class TreeNode(BaseModel):
+        value: int
+        children: list["TreeNode"] = []
+
+    mcp = FastMCP("demo")
+
+    @mcp.tool
+    def filter_tree(node: TreeNode, status: Status) -> Status:
+        return status
+
+    tools = await mcp.list_tools()
+    rendered = serialize_tools_for_output_markdown(tools)
+
+    assert '- `status` (string, one of "open"/"closed", required)' in rendered
+    assert "- `node` (object, required): `value`, `children`" in rendered
+    assert '- `result` (string, one of "open"/"closed", required)' in rendered
