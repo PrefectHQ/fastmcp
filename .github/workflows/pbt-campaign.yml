@@ -8,9 +8,9 @@ on:
     - cron: "17 7 * * *"
   workflow_dispatch:
     inputs:
-      budget:
-        description: "Seconds of hunting per property"
-        default: "120"
+      campaign:
+        description: "Seconds of hunting for the whole run"
+        default: "1200"
   # A short run checks harness changes before they merge.
   pull_request:
     paths:
@@ -24,7 +24,7 @@ concurrency:
 jobs:
   campaign:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
     env:
@@ -32,7 +32,9 @@ jobs:
       # Sizes only the `pbt_smoke` tests; budgeted properties size their own
       # passes from the time left.
       HYPOTHESIS_MAX_EXAMPLES: "200"
-      PBT_BUDGET_SECONDS: ${{ inputs.budget || (github.event_name == 'pull_request' && '20') || '120' }}
+      # The whole run's hunting time, shared across the properties so the job
+      # stays inside its timeout however many there are.
+      PBT_CAMPAIGN_SECONDS: ${{ inputs.campaign || (github.event_name == 'pull_request' && '120') || '1200' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
