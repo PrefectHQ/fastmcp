@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-25T01:34:57+00:00",
-  "source_commit": "51714f3f3bd645cf74c2c2fbb79fcbd1db7a946e",
+  "generated_at": "2026-12-25T02:00:16+00:00",
+  "source_commit": "c72c4d8b976f8dc142d09fb75275ddf0c567c4f0",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -75,14 +75,14 @@
     },
     {
       "server": "typescript",
-      "client": "typescript",
+      "client": "python",
       "passed": 49,
       "total": 49,
       "problems": {}
     },
     {
       "server": "typescript",
-      "client": "python",
+      "client": "typescript",
       "passed": 49,
       "total": 49,
       "problems": {}
@@ -1116,7 +1116,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+51714f3"
+                  "version": "0.0.1.dev1+c72c4d8"
                 }
               }
             }
@@ -1176,7 +1176,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+51714f3"
+                  "version": "0.0.1.dev1+c72c4d8"
                 }
               }
             }
@@ -1902,7 +1902,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+51714f3"
+                  "version": "0.0.1.dev1+c72c4d8"
                 }
               }
             }
@@ -2525,7 +2525,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+51714f3"
+                  "version": "0.0.1.dev1+c72c4d8"
                 }
               }
             }
@@ -4829,18 +4829,7 @@
       },
       "results": {
         "python": {
-          "state": "fail",
-          "observed": {
-            "why": "The MCP SDK lists tools after the first call to check the result, and a failure there discards a result the tool already produced.",
-            "problem": "result is null, not an object",
-            "lanes": [
-              "client"
-            ],
-            "error": {
-              "code": -32603,
-              "message": "no list today"
-            }
-          }
+          "state": "pass"
         },
         "typescript": {
           "state": "pass"
@@ -5455,7 +5444,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+51714f3"
+                  "version": "0.0.1.dev1+c72c4d8"
                 }
               }
             }
@@ -6221,7 +6210,7 @@
       ],
       "results": {
         "python": {
-          "state": "partial"
+          "state": "pass"
         },
         "typescript": {
           "state": "pass"
