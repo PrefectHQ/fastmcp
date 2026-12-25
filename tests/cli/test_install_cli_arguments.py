@@ -614,3 +614,47 @@ def test_native_windows_cmd_wrapper_receives_literal_arguments(
     assert not (wrapper_dir / "out.txt").exists()
     assert not (server.parent / "out.txt").exists()
     assert not (tmp_path / "out.txt").exists()
+
+
+class TestInstallerFailureOutput:
+    @pytest.mark.parametrize(
+        "stderr,reason",
+        [
+            ("", "exit code 3"),
+            ("   \n", "exit code 3"),
+            ("5 | [mcp_servers.demo]\n", "5 | [mcp_servers.demo]"),
+        ],
+        ids=["empty-stderr", "whitespace-stderr", "markup-in-stderr"],
+    )
+    def test_failed_install_does_not_leak_env_vars(
+        self,
+        installer: Installer,
+        run: Mock,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        stderr: str,
+        reason: str,
+    ):
+        use_platform(
+            monkeypatch,
+            installer,
+            "linux",
+            f"/usr/local/bin/{installer.executable_name}",
+        )
+
+        def fail(command: Any, *args: Any, **kwargs: Any) -> Any:
+            raise subprocess.CalledProcessError(3, command, stderr=stderr)
+
+        run.side_effect = fail
+
+        assert not installer.install(
+            file=Path("server.py"),
+            server_object=None,
+            name="demo",
+            env_vars={"API_KEY": "secret"},
+        )
+
+        output = " ".join(capsys.readouterr().out.split())
+        assert "Failed to install 'demo' in" in output
+        assert reason in output
+        assert "secret" not in output

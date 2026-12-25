@@ -8,6 +8,7 @@ from typing import Annotated
 
 import cyclopts
 from rich import print
+from rich.markup import escape
 
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
@@ -145,8 +146,10 @@ def install_claude_code(
         print(f"[green]Successfully installed '{name}' in Claude Code[/green]")
         return True
     except subprocess.CalledProcessError as e:
+        # str(e) would print the environment variables
+        reason = (e.stderr or "").strip() or f"exit code {e.returncode}"
         print(
-            f"[red]Failed to install '[bold]{name}[/bold]' in Claude Code: {e.stderr.strip() if e.stderr else str(e)}[/red]"
+            f"[red]Failed to install '[bold]{name}[/bold]' in Claude Code: {escape(reason)}[/red]"
         )
         return False
     except Exception as e:
