@@ -52,6 +52,7 @@ from fastmcp.utilities.types import (
     NotSet,
     NotSetT,
     get_cached_typeadapter,
+    is_plain_iterator,
 )
 
 logger = get_logger(__name__)
@@ -72,13 +73,14 @@ class _ToolBodyError(Exception):
 
 
 def _materialize_sync_generator(result: Any) -> Any:
-    """Consume a sync generator into a list, passing any other value through.
+    """Consume a sync generator or other plain iterator into a list.
 
-    A generator body runs during iteration, not creation, so this must be
-    called inside the same invocation the generator was created in — ideally
-    on a worker thread, so a blocking body cannot stall the event loop.
+    Any other value passes through. An iterator's work runs during iteration,
+    not creation, so this must be called inside the same invocation the
+    iterator was created in — ideally on a worker thread, so a blocking body
+    cannot stall the event loop.
     """
-    if inspect.isgenerator(result):
+    if is_plain_iterator(result):
         return list(result)
     return result
 
@@ -575,10 +577,10 @@ class FunctionTool(Tool):
 
     @staticmethod
     async def _materialize_generator(result: Any) -> Any:
-        """Consume generators/async generators into lists.
+        """Consume iterators/async generators into lists.
 
         Without this, async generators pass through as objects (repr string),
-        and sync generators get consumed during text serialization but are
+        and sync iterators get consumed during text serialization but are
         exhausted by the time structured content is built.
         """
         if inspect.isasyncgen(result):

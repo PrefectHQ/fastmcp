@@ -4,7 +4,8 @@ import base64
 import inspect
 import mimetypes
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import is_dataclass
 from functools import lru_cache
 from pathlib import Path
 from types import EllipsisType, UnionType
@@ -50,6 +51,21 @@ class FastMCPBaseModel(BaseModel):
     """Base model for FastMCP models."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+def is_plain_iterator(value: Any) -> bool:
+    """Check whether a value is an iterator without its own serialization.
+
+    Generators, `map()`, `zip()`, and `csv.DictReader` can be read only once, so
+    a result has to collect them before it is serialized. A model, dataclass, or
+    type with a Pydantic schema defines its own output, even if it can also be
+    iterated.
+    """
+    return (
+        isinstance(value, Iterator)
+        and not is_dataclass(value)
+        and not hasattr(type(value), "__get_pydantic_core_schema__")
+    )
 
 
 def get_function_type_hints(fn: Callable[..., Any]) -> dict[str, Any]:

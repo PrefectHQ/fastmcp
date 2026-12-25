@@ -11,6 +11,7 @@ materializes the generator the same way the synchronous path does.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import pytest
@@ -139,6 +140,14 @@ def _task_server() -> FastMCP:
     async def coroutine(n: int) -> int:
         return n * 2
 
+    @mcp.tool(task=True)
+    async def returns_generator(n: int) -> Iterable[int]:
+        return (i for i in range(n))
+
+    @mcp.tool(task=True)
+    async def returns_map(n: int) -> Iterable[int]:
+        return map(int, range(n))
+
     return mcp
 
 
@@ -163,3 +172,13 @@ async def test_task_result_matches_the_sync_result(
         task = await _task_outcome(server, name, arguments)
 
     assert task == sync
+
+
+@pytest.mark.parametrize("name", ["returns_generator", "returns_map"])
+async def test_task_collects_a_returned_iterator(name: str) -> None:
+    server = _task_server()
+
+    async with running_task_server(server):
+        outcome = await _task_outcome(server, name, {"n": 3})
+
+    assert outcome == ("[0,1,2]", False)

@@ -70,6 +70,26 @@ async def test_generator_result_keeps_dependency_open(kind: str, run_in_thread: 
     assert stream.closed
 
 
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_iterator_result_keeps_dependency_open(asynchronous: bool):
+    @asynccontextmanager
+    async def open_stream():
+        with io.StringIO("payload") as stream:
+            yield stream
+
+    def read(stream=Depends(open_stream)) -> Iterator[str]:
+        return map(stream.read, [7])
+
+    async def async_read(stream=Depends(open_stream)) -> Iterator[str]:
+        return map(stream.read, [7])
+
+    mcp = FastMCP("iterator-dependency")
+    mcp.tool(async_read if asynchronous else read, name="read")
+    async with Client(mcp) as client:
+        result = await client.call_tool("read", {})
+    assert result.content[0].text == '["payload"]'
+
+
 @pytest.mark.parametrize("failure", ["exception", "validation", "cancel"])
 async def test_generator_failure_closes_dependency_after_generator(failure: str):
     events = []

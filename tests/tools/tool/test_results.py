@@ -1,10 +1,13 @@
+import csv
 import json
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Annotated, Any
 
 import pytest
 from mcp_types import CallToolRequestParams, CallToolResult, TextContent
-from pydantic import BaseModel, ConfigDict, Field, with_config
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, with_config
+from pydantic_core import CoreSchema, core_schema
 
 from fastmcp import Client, FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
@@ -530,3 +533,92 @@ class TestUnserializableReturnValue:
         assert not result.is_error
         assert result.structured_content is None
         assert "db1" in result.content[0].text  # type: ignore[union-attr]
+
+
+class IterableModel(BaseModel):
+    page: int = 3
+
+    def __next__(self) -> int:
+        raise StopIteration
+
+
+@dataclass
+class IterableDataclass:
+    page: int = 3
+
+    def __iter__(self) -> Iterator[int]:
+        return self
+
+    def __next__(self) -> int:
+        raise StopIteration
+
+
+class IterableWithSchema:
+    page = 3
+
+    def __iter__(self) -> Iterator[int]:
+        return self
+
+    def __next__(self) -> int:
+        raise StopIteration
+
+    @classmethod
+    def __get_pydantic_core_schema__(
+        cls, source: Any, handler: GetCoreSchemaHandler
+    ) -> CoreSchema:
+        return core_schema.any_schema(
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda value: {"page": value.page}
+            )
+        )
+
+
+class TestIteratorResults:
+    """A returned iterator is collected into a list, as a generator is."""
+
+    @pytest.mark.parametrize("asynchronous", [False, True])
+    @pytest.mark.parametrize(
+        ("make_rows", "expected"),
+        [
+            (lambda: map(int, ["1", "2"]), [1, 2]),
+            (lambda: zip([1, 2], "ab"), [[1, "a"], [2, "b"]]),
+            (lambda: csv.DictReader(["name", "Ada"]), [{"name": "Ada"}]),
+        ],
+        ids=["map", "zip", "DictReader"],
+    )
+    async def test_items_reach_the_client(
+        self,
+        make_rows: Callable[[], Iterable[Any]],
+        expected: list[Any],
+        asynchronous: bool,
+    ):
+        def rows() -> Iterable[Any]:
+            return make_rows()
+
+        async def async_rows() -> Iterable[Any]:
+            return make_rows()
+
+        mcp = FastMCP()
+        mcp.tool(async_rows if asynchronous else rows, name="rows")
+        async with Client(mcp) as client:
+            result = await client.call_tool("rows")
+
+        assert result.structured_content == {"result": expected}
+        assert isinstance(result.content[0], TextContent)
+        assert json.loads(result.content[0].text) == expected
+
+    @pytest.mark.parametrize(
+        "result_type", [IterableModel, IterableDataclass, IterableWithSchema]
+    )
+    async def test_types_with_their_own_output_keep_it(self, result_type: type):
+        def fetch_page():
+            return result_type()
+
+        fetch_page.__annotations__["return"] = result_type
+        mcp = FastMCP()
+        mcp.tool(fetch_page)
+        async with Client(mcp) as client:
+            result = await client.call_tool("fetch_page")
+
+        assert isinstance(result.content[0], TextContent)
+        assert json.loads(result.content[0].text) == {"page": 3}
