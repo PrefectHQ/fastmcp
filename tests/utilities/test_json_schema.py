@@ -1609,3 +1609,47 @@ class TestIsObjectSchemaRefChains:
 
     def test_long_alias_chain_is_bounded(self):
         assert is_object_schema(_ref_alias_chain(40)) is False
+
+
+class TestIsObjectSchemaPointerDecoding:
+    """Local `$ref` pointers decode the same way `_resolve_local_ref` does."""
+
+    def test_percent_encoded_ref_resolves_to_object(self):
+        schema = {
+            "$ref": "#/$defs/User%20Profile",
+            "$defs": {
+                "User Profile": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"}},
+                }
+            },
+        }
+
+        assert is_object_schema(schema) is True
+
+    def test_percent_encoded_ref_to_non_object_is_false(self):
+        schema = {
+            "$ref": "#/$defs/Display%20Name",
+            "$defs": {"Display Name": {"type": "string"}},
+        }
+
+        assert is_object_schema(schema) is False
+
+    def test_percent_encoded_alias_chain_resolves(self):
+        schema = {
+            "$ref": "#/$defs/Profile%20Alias",
+            "$defs": {
+                "Profile Alias": {"$ref": "#/$defs/User%20Profile"},
+                "User Profile": {"type": "object"},
+            },
+        }
+
+        assert is_object_schema(schema) is True
+
+    def test_rfc6901_escaped_ref_resolves(self):
+        schema = {
+            "$ref": "#/$defs/a~1b",
+            "$defs": {"a/b": {"type": "object"}},
+        }
+
+        assert is_object_schema(schema) is True

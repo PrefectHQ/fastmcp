@@ -1135,9 +1135,12 @@ def is_object_schema(
     if ref in seen_refs or len(seen_refs) >= _MAX_ROOT_REF_HOPS:
         return False
 
-    # Walk the JSON Pointer path from the root schema, unescaping each
-    # token per RFC 6901 (~1 → /, ~0 → ~).
-    pointer = ref.removeprefix("#/")
+    # Walk the JSON Pointer path from the root schema. The fragment is a URI
+    # fragment identifier, so percent-decode it before splitting, then
+    # unescape each token per RFC 6901 (~1 → /, ~0 → ~). This matches
+    # `_resolve_local_ref`, so a definition named "User Profile" resolves
+    # through `#/$defs/User%20Profile` as well as through a spelled-out space.
+    pointer = unquote(ref.removeprefix("#/"))
     segments = pointer.split("/")
     target: Any = root_schema
     for segment in segments:
