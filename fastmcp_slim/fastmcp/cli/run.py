@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from watchfiles import Change, awatch
 
 import fastmcp
 from fastmcp.server.server import FastMCP, create_proxy
+from fastmcp.utilities.http import is_http_url
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config import (
     MCPServerConfig,
@@ -82,9 +82,8 @@ WATCHED_EXTENSIONS: set[str] = {
 
 
 def is_url(path: str) -> bool:
-    """Check if a string is a URL."""
-    url_pattern = re.compile(r"^https?://")
-    return bool(url_pattern.match(path))
+    """Check if a string is an HTTP or HTTPS URL."""
+    return is_http_url(path)
 
 
 def create_client_server(url: str) -> Any:

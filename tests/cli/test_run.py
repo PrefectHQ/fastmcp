@@ -16,6 +16,7 @@ from fastmcp.cli.cli import apps, inspector, run
 from fastmcp.cli.run import (
     create_mcp_config_server,
     is_url,
+    run_command,
     run_module_command,
     run_with_reload,
 )
@@ -48,6 +49,39 @@ class TestUrlDetection:
         assert not is_url("server.py:app")
         assert not is_url("ftp://example.com")  # Not http/https
         assert not is_url("file:///path/to/file")
+        assert not is_url("httpx://example.com/mcp")
+        assert not is_url("http_server.py")
+
+    @pytest.mark.parametrize(
+        "url",
+        ["HTTP://example.com/mcp", "Https://example.com/mcp", "HTTPS://localhost:8443"],
+    )
+    def test_is_url_case_insensitive_scheme(self, url):
+        assert is_url(url)
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://example.com/mcp",
+            "HTTP://example.com/mcp",
+            "HTTPS://example.com/mcp",
+            "Http://example.com/mcp",
+        ],
+    )
+    async def test_run_command_accepts_case_insensitive_url_scheme(self, url):
+        server = FastMCP("proxy")
+        with (
+            patch(
+                "fastmcp.cli.run.create_client_server", return_value=server
+            ) as create_mock,
+            patch.object(server, "run_async", new_callable=AsyncMock) as run_mock,
+        ):
+            await run_command(
+                url, transport="stdio", show_banner=False, skip_source=True
+            )
+
+        create_mock.assert_called_once_with(url)
+        run_mock.assert_called_once_with(transport="stdio", show_banner=False)
 
 
 class TestFileSystemSource:
