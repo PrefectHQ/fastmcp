@@ -16,11 +16,10 @@ from flows.memory import (
     Repo,
     WorkClaims,
     holder_of,
-    needs_retriage,
     rkey_of,
-    target_of,
     work_claims,
 )
+from flows.settings import Settings, read
 
 
 class Pds:
@@ -288,38 +287,9 @@ def test_session_is_cached_and_refreshed_on_expiry():
 
 def test_targets_are_a_fixed_shape():
     assert rkey_of("deploy:triage-stack") == "prefecthq.fastmcp:deploy-triage-stack"
-    assert target_of(rkey_of("pr:6680")) == "pr:6680"
     for bad in ("issue:0", "issue:abc", "deploy:prod", "security:1", "issue:1 x"):
         with pytest.raises(ValueError):
             rkey_of(bad)
-
-
-def test_needs_retriage_skips_triage_handbacks():
-    log = [
-        {"kind": "claimed", "target": "issue:1", "agent": "claude"},
-        {"kind": "expired", "target": "issue:1", "agent": "claude"},
-        {
-            "kind": "released",
-            "target": "issue:2",
-            "agent": "triage",
-            "outcome": "handed_back",
-        },
-        {
-            "kind": "released",
-            "target": "issue:3",
-            "agent": "codex",
-            "outcome": "handed_back",
-        },
-        {"kind": "released", "target": "issue:4", "agent": "claude", "outcome": "pr"},
-        {
-            "kind": "released",
-            "target": "issue:5",
-            "agent": "claude",
-            "outcome": "abandoned",
-        },
-        {"kind": "expired", "target": "pr:6", "agent": "claude"},
-    ]
-    assert needs_retriage(log) == [1, 3, 5]
 
 
 # ---------- the tools, through a real MCP client ----------
@@ -435,6 +405,19 @@ def test_tools_refuse_what_isnt_public(server):
     assert pds.records == {}
 
 
+def test_a_rate_limited_lookup_still_lets_work_be_claimed(monkeypatch):
+    import memory_server
+
+    monkeypatch.setattr(memory_server, "_items", {})
+    status = 403
+    monkeypatch.setattr(
+        memory_server.httpx, "get", lambda *a, **k: httpx.Response(status, json={})
+    )
+    assert memory_server._public_target("pr:7820") == {}
+    status = 404
+    assert memory_server._public_target("pr:7820") is None
+
+
 def test_tools_are_off_without_the_credential(monkeypatch):
     import memory_server
 
@@ -522,8 +505,8 @@ def test_triage_carries_on_when_the_server_is_down():
     claims = WorkClaims(down, "run")
     assert claims.claim(1) is None
     assert claims.claim(2) is None
-    assert work_claims({}, "owner")._call is None
-    assert work_claims({"work": {"mode": "off"}}, "owner")._call is None
+    assert work_claims(Settings(), "owner")._call is None
+    assert work_claims(read({"work": {"mode": "off"}}), "owner")._call is None
 
 
 def test_work_activity_over_the_events_protocol(server):
@@ -571,4 +554,4 @@ def test_work_records_fit_their_lexicons():
         assert set(schema["required"]) <= set(record), rkey
         assert set(record) - {"$type"} <= set(schema["properties"]), rkey
     # Claims need the server URL from the config; without it they stay off.
-    assert work_claims({"work": {"mode": "on"}}, "owner")._call is None
+    assert work_claims(read({"work": {"mode": "on"}}), "owner")._call is None

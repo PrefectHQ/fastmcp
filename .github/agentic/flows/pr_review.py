@@ -1,4 +1,8 @@
-"""Adversarial review of each ready maintainer PR at its current head."""
+"""Adversarial review of a ready PR at its current head.
+
+It runs on every push to a maintainer's PR. A contributor's PR is reviewed by intake with
+the issue it fixes, and here only when the hourly follow-through finds its head unreviewed.
+"""
 
 from __future__ import annotations
 
@@ -12,15 +16,12 @@ from datetime import UTC, datetime, timedelta
 
 from prefect import flow, get_run_logger
 from prefect.context import FlowRunContext
-from prefect.variables import Variable
-from pydantic import BaseModel, ConfigDict
 
+from flows import settings
 from flows.github import (
-    CONFIG_VARIABLE,
     REPOSITORY,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
     can_write,
     format_review,
     hold_reason,
@@ -28,7 +29,7 @@ from flows.github import (
     review_client,
     verdict,
 )
-from flows.runtime import AgentPlan, judge, secret_sync, skills
+from flows.runtime import judge, secret_sync, skills
 
 # An adversarial review of every PR head, posted by the reviewer App.
 #
@@ -54,17 +55,6 @@ MAX_FILES = 300
 # Contributor PRs get their review from the issue lane, which reviews them with
 # the issue they fix. This lane takes the PRs intake skips: the maintainers'.
 MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-
-
-class PrReviewConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    plan: AgentPlan
-    app: ReviewApp
-
-
-def review_config(config: object) -> PrReviewConfig | None:
-    raw = config.get("pr_review") if isinstance(config, dict) else None
-    return PrReviewConfig.model_validate(raw) if isinstance(raw, dict) else None
 
 
 def reviewed_base(ref: str) -> bool:
@@ -160,12 +150,6 @@ def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
         if review.get("user", {}).get("login") == reviewer
     ]
     return max(reviews, key=lambda review: review["id"]) if reviews else None
-
-
-def reviewed_at(github: GitHub, number: int, reviewer: str) -> str | None:
-    """The head the reviewer's latest review on this PR judged."""
-    latest = latest_review(github, number, reviewer)
-    return latest.get("commit_id") if latest else None
 
 
 # A head the reviewer judged, then the public part of what it said. Reviews
@@ -314,7 +298,7 @@ def review_text(number: int, head: str, base: str, result: dict) -> str:
 @flow(name="fastmcp-pr-review", timeout_seconds=1200)
 def pr_review(number: int, catch_up: bool = False) -> dict:
     logger = get_run_logger()
-    config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().pr_review
     if config is None:
         logger.info("No PR review plan configured; nothing to do")
         return {"reviewed": False, "why": "no pr_review plan configured"}

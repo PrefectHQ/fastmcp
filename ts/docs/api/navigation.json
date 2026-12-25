@@ -45,6 +45,12 @@
             "isDeprecated": false
           },
           {
+            "title": "ClientGroup",
+            "kind": 128,
+            "path": "client/classes/ClientGroup.mdx",
+            "isDeprecated": false
+          },
+          {
             "title": "EnterpriseManagedAuth",
             "kind": 128,
             "path": "client/classes/EnterpriseManagedAuth.mdx",
@@ -137,6 +143,12 @@
             "title": "BrowserOAuthOptions",
             "kind": 256,
             "path": "client/interfaces/BrowserOAuthOptions.mdx",
+            "isDeprecated": false
+          },
+          {
+            "title": "CacheableRequestOptions",
+            "kind": 256,
+            "path": "client/interfaces/CacheableRequestOptions.mdx",
             "isDeprecated": false
           },
           {
@@ -257,6 +269,12 @@
             "title": "SkillContents",
             "kind": 256,
             "path": "client/interfaces/SkillContents.mdx",
+            "isDeprecated": false
+          },
+          {
+            "title": "ToolRoute",
+            "kind": 256,
+            "path": "client/interfaces/ToolRoute.mdx",
             "isDeprecated": false
           }
         ]

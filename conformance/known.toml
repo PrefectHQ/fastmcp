@@ -14,11 +14,6 @@ why = "Answers with an isError result. Kept on purpose to match version 1 of the
 
 [[known]]
 in = "python"
-case = "bad-cursor"
-why = "With pagination off, which is the default, the cursor is ignored and the first page comes back."
-
-[[known]]
-in = "python"
 case = "input-not-supported"
 why = "Sends the question to a client that never said it could answer one."
 
@@ -28,32 +23,7 @@ case = "input-legacy"
 why = "A tool that returns InputRequiredResult refuses older clients, so authors need a second path with ctx.elicit()."
 
 [[known]]
-in = "python"
-case = "client-list-fails"
-why = "The MCP SDK lists tools after the first call to check the result, and a failure there discards a result the tool already produced."
-
-[[known]]
-in = "typescript"
-case = "result-wrapping-string"
-why = "Doesn't wrap bare values as structured content."
-
-[[known]]
-in = "typescript"
-case = "result-wrapping-number"
-why = "Doesn't wrap bare values as structured content."
-
-[[known]]
-in = "typescript"
-case = "result-wrapping-list"
-why = "Doesn't wrap lists as structured content."
-
-[[known]]
-in = "typescript"
-case = "tool-coercion"
-why = "Validates with the author's schema as written, and Zod doesn't convert strings."
-
-[[known]]
 in = "typescript"
 case = "unknown-version"
 lanes = ["stdio"]
-why = "Checks the version on the first message of a connection and not on later ones."
+why = "The MCP SDK checks the version on the first message of a connection and not on later ones: https://github.com/modelcontextprotocol/typescript-sdk/issues/3179"

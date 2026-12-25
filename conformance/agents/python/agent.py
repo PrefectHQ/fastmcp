@@ -70,6 +70,7 @@ def build_server(auth: bool = False) -> FastMCP:
         "conformance-fixture",
         instructions="Call echo first.",
         auth=verifier if auth else None,
+        list_page_size=50,
     )
 
     @mcp.tool

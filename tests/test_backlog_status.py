@@ -148,3 +148,21 @@ def test_backlog_cli_does_not_require_optional_triage(backlog, tmp_path, monkeyp
     report = json.loads(output.read_text())
     assert report["schema"] == "fastmcp-backlog/1"
     assert report["samples"][-1]["issues"]["open"] == 1
+
+
+def test_goals_grow_with_each_sdk(backlog):
+    declared = {
+        "issues": {"shared": 40, "each_sdk": 30, "slack": 0},
+        "prs": {"shared": 4, "each_sdk": 3, "slack": 2},
+    }
+    assert backlog.goals(declared, 2) == {
+        "issues": {"goal": 100, "slack": 0},
+        "prs": {"goal": 10, "slack": 2},
+    }
+    assert backlog.goals(declared, 5)["prs"]["goal"] == 19
+
+
+def test_published_history_carries_the_declared_goals(backlog):
+    doc = backlog.build([item(1)], {}, datetime(2026, 10, 20, tzinfo=UTC))
+    assert doc["goals"].keys() == {"issues", "prs"}
+    assert all(part["goal"] > 0 for part in doc["goals"].values())

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, assert } from 'vitest'
 import { z } from 'zod/v4'
 import { FastMCP } from 'fastmcp-ts/server'
-import { Client } from 'fastmcp-ts/client'
+import { Client, type CacheableRequestOptions } from 'fastmcp-ts/client'
 import { Server, createMcpHandler } from '@modelcontextprotocol/server'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { toNodeHandler } from '@modelcontextprotocol/node'
@@ -94,6 +94,47 @@ describe('Client', () => {
       } finally {
         await mcp.close()
       }
+    })
+
+    it.each(['modern', 'legacy'] as const)('close() during connect() leaves nothing open (%s)', async (era) => {
+      const mcp = new FastMCP({ name: 'slow', version: '1.0.0' })
+      const handler = toNodeHandler(mcp)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      await using server = createServer(async (req, res) => {
+        await gate
+        return handler(req, res)
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address() as AddressInfo
+      const options = era === 'legacy' ? { versionNegotiation: { mode: 'legacy' as const } } : {}
+
+      try {
+        await using client = new Client(`http://127.0.0.1:${port}/mcp`, options)
+        const rejected = expect(client.connect()).rejects.toThrow('closed while connecting')
+        await once(server, 'request')
+        await client.close()
+        release()
+        await rejected
+        expect(client.isConnected()).toBe(false)
+
+        await client.connect()
+        expect(client.getProtocolEra()).toBe(era)
+        await client.close()
+        expect(client.isConnected()).toBe(false)
+      } finally {
+        await mcp.close()
+      }
+    })
+
+    it('close() during connect() keeps the connection for a caller that joined since', async () => {
+      const client = new Client(makeServer())
+      const first = client.connect()
+      await client.close()
+      await Promise.all([first, client.connect()])
+      expect(client.isConnected()).toBe(true)
+      await client.close()
+      expect(client.isConnected()).toBe(false)
     })
 
     it('ping() resolves when connected', async () => {
@@ -243,6 +284,52 @@ describe('Client', () => {
   })
 
   describe('response cache passthrough', () => {
+    it.each<[string, (client: Client, options?: CacheableRequestOptions) => Promise<unknown>]>([
+      ['listTools', (client, options) => client.listTools(options)],
+      ['listResources', (client, options) => client.listResources(options)],
+      ['listResourceTemplates', (client, options) => client.listResourceTemplates(options)],
+      ['readResource', (client, options) => client.readResource('memo://a', options)],
+      ['listPrompts', (client, options) => client.listPrompts(options)],
+    ])('%s() asks the server again with cacheMode refresh', async (_name, request) => {
+      const hint = { ttlMs: 60_000, cacheScope: 'private' as const }
+      const mcp = new FastMCP({
+        name: 'cached',
+        version: '1.0.0',
+        cacheHints: {
+          'tools/list': hint,
+          'resources/list': hint,
+          'resources/templates/list': hint,
+          'resources/read': hint,
+          'prompts/list': hint,
+        },
+      })
+      mcp.tool({ name: 'ping', description: 'ping' }, () => 'pong')
+      mcp.resource({ uri: 'memo://a', name: 'a' }, () => 'a')
+      mcp.resource({ uri: 'memo://item/{id}', name: 'item' }, () => 'item')
+      mcp.prompt({ name: 'hello', description: 'hello' }, () => 'hello')
+      const handler = toNodeHandler(mcp)
+      let requests = 0
+      await using server = createServer((req, res) => {
+        requests++
+        return handler(req, res)
+      })
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address() as AddressInfo
+
+      try {
+        await using client = new Client(`http://127.0.0.1:${port}/mcp`)
+        await client.connect()
+        await request(client)
+        const first = requests
+        await request(client)
+        expect(requests).toBe(first)
+        await request(client, { cacheMode: 'refresh' })
+        expect(requests).toBe(first + 1)
+      } finally {
+        await mcp.close()
+      }
+    })
+
     it('accepts responseCacheStore/cachePartition/defaultCacheTtlMs without throwing', async () => {
       const client = await Client.connect(makeServer(), {
         cachePartition: 'principal-a',

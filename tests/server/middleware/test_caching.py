@@ -1242,6 +1242,37 @@ class TestAuthAwareCaching:
         with pytest.raises(NotFoundError):
             await mcp_server.call_tool(hashed, {"name": "alice"})
 
+    @pytest.mark.parametrize("namespace", ["", "crm"])
+    @pytest.mark.parametrize(
+        ("setting", "calls_expected"), [("excluded_tools", 2), ("included_tools", 1)]
+    )
+    async def test_tool_settings_apply_to_hashed_app_tool_name(
+        self, namespace: str, setting: str, calls_expected: int
+    ):
+        """The settings name an app tool as the server lists it, not by its hash."""
+        app = FastMCPApp("contacts")
+        calls = 0
+
+        @app.tool
+        def save(name: str) -> str:
+            nonlocal calls
+            calls += 1
+            return f"saved {name}"
+
+        mcp_server = FastMCP("test")
+        mcp_server.add_provider(app, namespace=namespace)
+        listed = [tool.name for tool in await mcp_server.list_tools()]
+        settings = CallToolSettings(**{setting: listed})
+        mcp_server.add_middleware(
+            ResponseCachingMiddleware(call_tool_settings=settings)
+        )
+        hashed = hashed_backend_name("contacts", "save")
+
+        async with Client(mcp_server) as client:
+            for _ in range(2):
+                await client.call_tool(hashed, {"name": "alice"})
+        assert calls == calls_expected
+
     async def test_list_resources_cache_does_not_leak_across_tokens(self):
         from fastmcp.server.auth import require_scopes
 
