@@ -371,22 +371,39 @@ describe.each(['legacy', 'modern'] as const)('OpenAPI text responses (%s)', (era
 })
 
 describe('OpenAPI response media types', () => {
-  const wrapMarker = { wrap_result: true }
   it.each([
-    ['text/plain', '{"version":1}', { version: 1 }, undefined],
-    ['text/plain', '{"result":"1.10"}', { result: '1.10' }, undefined],
-    ['text/plain', '[1,2]', { result: [1, 2] }, wrapMarker],
-    ['application/json', '"1.10"', { result: '1.10' }, wrapMarker],
-    ['text/json', 'true', { result: true }, wrapMarker],
-    ['text/vendor+json; charset=utf-8', '42', { result: 42 }, wrapMarker],
-  ] as const)('keeps %s body %s structured on a text route', async (type, body, expected, marker) => {
+    ['text/plain', '{"version":1}', { version: 1 }],
+    ['text/plain', '{"result":"1.10"}', { result: '1.10' }],
+    ['text/plain', '[1,2]', [1, 2]],
+    ['application/json', '"1.10"', '1.10'],
+    ['text/json', 'true', true],
+    ['text/vendor+json; charset=utf-8', '42', 42],
+  ] as const)('wraps %s body %s on a text route', async (type, body, expected) => {
     const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(body, type) })
     await using client = new Client(server)
     await client.connect()
     await client.listTools()
     const result = await client.callTool('getText')
-    expect(result.structuredContent).toEqual(expected)
-    expect(result._meta?.fastmcp).toEqual(marker)
+    expect(result.structuredContent).toEqual({ result: expected })
+    expect(result._meta?.fastmcp).toEqual({ wrap_result: true })
+  })
+
+  it('keeps JSON objects wrapped with output validation disabled', async () => {
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('{"version":1}'),
+      validateOutput: false,
+    })
+    await using client = new Client(server)
+    await client.connect()
+    const before = await client.callTool('getText')
+    await client.listTools()
+    const after = await client.callTool('getText')
+
+    for (const result of [before, after]) {
+      expect(result.structuredContent).toEqual({ result: { version: 1 } })
+      expect(result._meta?.fastmcp).toEqual({ wrap_result: true })
+    }
   })
 
   it('keeps JSON scalars structured when the response has no schema', async () => {
