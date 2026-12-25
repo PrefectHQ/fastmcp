@@ -872,6 +872,167 @@ params = { name = "count" }
 server."tools/call".result = { content = [{ type = "text", text = "[1,2]" }], structuredContent = [1, 2] }
 expect.result.structuredContent = [1, 2]
 
+# ---------------------------------------------------------------- a group of clients
+
+# `servers` has one script for each server in the group, and `sent` is the last
+# request each of them got with the case's method.
+
+[[case]]
+id = "group-eras"
+name = "group mixes protocol versions"
+feature = "client-group"
+title = "Each client in a group agrees on a protocol version with its own server"
+method = "connect"
+servers.current = { "tools/list" = { result = { tools = [] } } }
+expect.result.era = { current = "modern", older = "legacy" }
+[case.servers.older]
+"server/discover" = { status = 400, error = { code = -32601, message = "Method not found" } }
+initialize.result = { protocolVersion = "2025-11-25", capabilities = { tools = {} }, serverInfo = { name = "older", version = "1" } }
+
+[[case]]
+id = "group-lists"
+name = "group lists tools"
+feature = "client-group"
+title = "A group lists every server's tools as the server's name, an underscore and the tool's name"
+method = "tools/list"
+servers.jira."tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+servers.github."tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+expect.result.tools."$anyOrder" = [{ name = "jira_search" }, { name = "github_search" }]
+
+[[case]]
+id = "group-collision"
+name = "group refuses a repeated name"
+feature = "client-group"
+title = "Listing fails and names the tool when two servers' tools end up with the same name"
+method = "tools/list"
+servers.team."tools/list".result.tools = [{ name = "docs_search", inputSchema = { type = "object" } }]
+servers.team_docs."tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+expect.raised = { "$includes" = "team_docs_search" }
+
+[[case]]
+id = "group-routes"
+name = "group routes by listing"
+feature = "client-group"
+title = "A call goes to the server that listed the tool, even when another server's name also starts the tool's name"
+method = "tools/call"
+params = { name = "team_docs_read", arguments = { id = 7 } }
+before = [{ method = "tools/call", params = { name = "team_docs_search" } }]
+expect.result.content = [{ type = "text", text = "from team" }]
+sent.team.body.params = { name = "docs_read", arguments = { id = 7 } }
+sent.team_docs.body.params.name = "search"
+[case.servers.team]
+"tools/list".result.tools = [{ name = "docs_read", inputSchema = { type = "object" } }]
+"tools/call".result.content = [{ type = "text", text = "from team" }]
+[case.servers.team_docs]
+"tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+"tools/call".result.content = [{ type = "text", text = "from team_docs" }]
+
+[[case]]
+id = "group-refreshes"
+name = "group lists again"
+feature = "client-group"
+title = "Listing a group's tools asks the servers again, even when a cache hint says the last list is still fresh"
+method = "tools/list"
+before = [{ method = "tools/list" }]
+servers.github."tools/list" = [
+  { result = { ttlMs = 3600000, tools = [{ name = "old", inputSchema = { type = "object" } }] } },
+  { result = { ttlMs = 3600000, tools = [{ name = "new", inputSchema = { type = "object" } }] } },
+]
+expect.result.tools = [{ name = "github_new" }]
+
+[[case]]
+id = "group-unknown"
+name = "group rejects unknown names"
+feature = "client-group"
+title = "The first call lists the tools, and after that an unknown name fails without asking the servers again"
+method = "tools/call"
+params = { name = "github_new" }
+before = [{ method = "tools/call", params = { name = "github_old" } }]
+expect.raised = { "$includes" = "github_new" }
+sent.github.body.params.name = "old"
+# A group that listed again here would find the tool and call it.
+[case.servers.github]
+"tools/list" = [
+  { result = { tools = [{ name = "old", inputSchema = { type = "object" } }] } },
+  { result = { tools = [{ name = "old", inputSchema = { type = "object" } }, { name = "new", inputSchema = { type = "object" } }] } },
+]
+"tools/call".result.content = []
+
+[[case]]
+id = "group-connect-fails"
+name = "group names failed servers"
+feature = "client-group"
+title = "Connecting fails when any server can't be reached, and the error names every server that failed"
+method = "connect"
+servers.docs = { "tools/list" = { result = { tools = [] } } }
+servers.jira = { "server/discover" = { status = 503, error = { code = -32603, message = "down" } }, initialize = { status = 503, error = { code = -32603, message = "down" } } }
+servers.github = { "server/discover" = { status = 503, error = { code = -32603, message = "down" } }, initialize = { status = 503, error = { code = -32603, message = "down" } } }
+expect.raised = { "$includes" = ["jira", "github"] }
+
+[[case]]
+id = "group-server-down"
+name = "group survives a dead server"
+feature = "client-group"
+title = "Calls to the other servers still work after one server stops answering"
+method = "tools/call"
+params = { name = "github_search" }
+before = [{ method = "tools/list" }, { method = "tools/call", params = { name = "jira_search" } }]
+expect.result.content = [{ type = "text", text = "found" }]
+sent.jira.body.params.name = "search"
+[case.servers.jira]
+"tools/list" = [
+  { result = { tools = [{ name = "search", inputSchema = { type = "object" } }] } },
+  { status = 503, error = { code = -32603, message = "down" } },
+]
+"tools/call" = { status = 503, error = { code = -32603, message = "down" } }
+[case.servers.github]
+"tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+"tools/call".result.content = [{ type = "text", text = "found" }]
+
+[[case]]
+id = "group-closes"
+name = "group closes its clients"
+feature = "client-group"
+title = "Closing a group closes the clients that only the group had connected"
+method = "tools/call"
+params = { name = "github_search" }
+before = [{ method = "tools/list" }, { do = "close" }]
+expect.raised."$present" = true
+sent.github."$absent" = true
+[case.servers.github]
+"tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+"tools/call".result.content = []
+
+[[case]]
+id = "group-keeps-held"
+name = "group leaves your clients open"
+feature = "client-group"
+title = "A client that its owner connected still works after the group closes, and so do the tools the group listed for it"
+method = "tools/call"
+params = { name = "github_search" }
+hold = ["github"]
+before = [{ method = "tools/list" }, { do = "close" }]
+servers.jira."tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+expect.result.content = [{ type = "text", text = "found" }]
+[case.servers.github]
+"tools/list".result.tools = [{ name = "search", inputSchema = { type = "object" } }]
+"tools/call".result.content = [{ type = "text", text = "found" }]
+
+[[case]]
+id = "group-skills"
+name = "group lists skills by server"
+feature = "client-group"
+title = "Skills are listed under each server's name, and a server without the Skills extension is left out"
+method = "skills/list"
+servers.plain = { "tools/list" = { result = { tools = [] } } }
+expect.result.skills = { docs = [{ uri = "skill://deploy/SKILL.md", frontmatter = { description = "Ship docs" } }], ops = [{ uri = "skill://deploy/SKILL.md", frontmatter = { description = "Ship ops" } }], plain = { "$absent" = true } }
+[case.servers.docs]
+"server/discover".result = { supportedVersions = ["2026-07-28"], capabilities = { resources = {}, extensions = { "io.modelcontextprotocol/skills" = {} } } }
+"skills/list".result.skills = [{ uri = "skill://deploy/SKILL.md", frontmatter = { name = "deploy", description = "Ship docs" }, resources = "dynamic" }]
+[case.servers.ops]
+"server/discover".result = { supportedVersions = ["2026-07-28"], capabilities = { resources = {}, extensions = { "io.modelcontextprotocol/skills" = {} } } }
+"skills/list".result.skills = [{ uri = "skill://deploy/SKILL.md", frontmatter = { name = "deploy", description = "Ship ops" }, resources = "dynamic" }]
+
 # ---------------------------------------------------------------- what published servers use
 
 [[case]]

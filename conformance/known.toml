@@ -18,6 +18,11 @@ case = "input-legacy"
 why = "A tool that returns InputRequiredResult refuses older clients, so authors need a second path with ctx.elicit()."
 
 [[known]]
+in = "python"
+case = "group-connect-fails"
+why = "ClientGroup raises the first server's own error, which doesn't say which server it came from, and drops the errors from the others."
+
+[[known]]
 in = "typescript"
 case = "unknown-version"
 lanes = ["stdio"]
