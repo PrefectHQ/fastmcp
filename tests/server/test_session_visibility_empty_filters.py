@@ -74,3 +74,22 @@ async def test_empty_tags_session_enable_matches_nothing() -> None:
         tool_names = sorted(tool.name for tool in await client.list_tools())
 
     assert "delete_all" not in tool_names
+
+
+async def test_empty_tags_session_disable_matches_nothing() -> None:
+    server = FastMCP("Selection")
+
+    @server.tool
+    def status() -> str:
+        return "ok"
+
+    @server.tool
+    async def configure(ctx: Context) -> str:
+        await ctx.disable_components(tags=set(), components={"tool"})
+        return "configured"
+
+    async with Client(server) as client:
+        await client.call_tool("configure", {})
+        tool_names = sorted(tool.name for tool in await client.list_tools())
+
+    assert "status" in tool_names
