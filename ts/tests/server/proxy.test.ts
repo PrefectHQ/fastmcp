@@ -300,15 +300,17 @@ describe('Proxy — buildProxyFromClient', () => {
     expect(() => parent.mount(other, 'srv')).toThrow('Prompt name collision on mount: "srv_hello"')
   })
 
-  it('keeps local overrides on the proxy and parent without blocking later prompts', async () => {
+  it('keeps local overrides without blocking other prompts or losing mount ownership', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
     registerHello(backend, 'old')
     backend.prompt({ name: 'custom' }, () => 'remote')
     const proxyClient = trackClient(await connectBackendToClient(backend))
     const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
     proxy.prompt({ name: 'hello', disabled: true }, () => 'hidden')
+    const middle = trackFastMCP(new FastMCP({ name: 'middle' }))
+    middle.mount(proxy, 'srv')
     const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
-    parent.mount(proxy, 'srv')
+    parent.mount(middle)
     parent.prompt({ name: 'srv_custom' }, () => 'local')
     const consumer = trackClient(await connectConsumerToProxy(parent))
 
@@ -321,6 +323,12 @@ describe('Proxy — buildProxyFromClient', () => {
     })
     await expect(consumer.getPrompt({ name: 'srv_hello', arguments: { old: 'Ada' } }))
       .rejects.toThrow('Unknown prompt')
+    const middleClient = trackClient(await connectConsumerToProxy(middle))
+    backend._removePrompt('custom')
+    await vi.waitFor(async () => {
+      expect((await middleClient.listPrompts()).prompts.map((prompt) => prompt.name))
+        .toEqual(['srv_control'])
+    })
     expect((await consumer.getPrompt({ name: 'srv_custom' })).messages[0].content)
       .toEqual({ type: 'text', text: 'local' })
   })

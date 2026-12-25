@@ -1711,10 +1711,10 @@ export class FastMCP {
     if (!name) throw new Error('Prompt name must be provided in config or inferrable from the handler function name')
     const description = config.description ?? inferDescription(name)
     const resolvedConfig: ResolvedPromptConfig = { ...config, name, description }
-    const registered: RegisteredPrompt = { config: resolvedConfig, handler }
-    this._prompts.set(name, registered)
-    this._notifyPromptListChanged()
-    for (const cb of this._promptRegisteredCallbacks) cb(registered)
+    this._registerPrompt({
+      config: resolvedConfig,
+      handler,
+    })
   }
 
   resource(config: ResourceConfig, handler: (params?: Record<string, string>) => unknown): void {
@@ -1998,8 +1998,8 @@ export class FastMCP {
     const key = prefix ? `${prefix}_${originalName}` : originalName
     const existing = this._prompts.get(key)
     if (existing && existing.mountedFrom !== child) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
-    const forwardedConfig: PromptConfig = { ...(prompt.config as PromptConfig), name: key }
-    this.prompt(forwardedConfig, (args?: Record<string, string>) => {
+    const forwardedConfig = { ...prompt.config, name: key }
+    const handler = (args?: Record<string, string>) => {
       const ctx = contextStore.getStore()!
       // LOAD-BEARING for the stateless inputRequests guard, same reasoning as _mirrorTool's
       // matching comment above: wrapping an InputRequiredResult here would skip the parent's
@@ -2008,8 +2008,8 @@ export class FastMCP {
       return child._dispatchPrompt(originalName, args ?? {}, ctx).then((result) =>
         isInputRequiredResult(result) ? result : new PromptResult(result.messages, result.description),
       )
-    })
-    this._prompts.get(key)!.mountedFrom = child
+    }
+    this._registerPrompt({ config: forwardedConfig, handler, mountedFrom: child })
   }
 
   private _mountSkills(child: FastMCP, prefix?: string): void {
@@ -2907,6 +2907,12 @@ export class FastMCP {
     this._tasks?.close()
     this._tasks = undefined
     await this._primaryServer.close()
+  }
+
+  private _registerPrompt(registered: RegisteredPrompt): void {
+    this._prompts.set(registered.config.name, registered)
+    this._notifyPromptListChanged()
+    for (const cb of this._promptRegisteredCallbacks) cb(registered)
   }
 
   /** @internal */
