@@ -17,10 +17,14 @@ from fastmcp.server.transforms.search.base import (
 from fastmcp.tools.base import Tool
 
 
+#: A word boundary inside a camelCase name: `sendEmail` and `parseHTTPResponse` both split into words.
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
+
 def _tokenize(text: str) -> list[str]:
-    """Normalize and extract Unicode alphanumeric tokens."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.findall(r"[^\W_]{2,}", normalized)
+    """Normalize and extract Unicode alphanumeric tokens, splitting camelCase names into words."""
+    normalized = unicodedata.normalize("NFKC", text)
+    return re.findall(r"[^\W_]{2,}", _CAMEL_BOUNDARY.sub(" ", normalized).casefold())
 
 
 class _BM25Index:

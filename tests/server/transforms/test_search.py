@@ -526,6 +526,13 @@ class TestBM25Index:
         assert index.query("portfolio", 5) == [0]
         assert index.query("café", 5) == [0]
 
+    def test_camel_case_names_match_by_their_words(self):
+        index = _BM25Index()
+        index.build(["sendEmail", "create_invoice"])
+        assert index.query("email", 5) == [0]
+        assert index.query("send email", 5) == [0]
+        assert index.query("invoice", 5) == [1]
+
 
 # ---------------------------------------------------------------------------
 # call_tool self-reference guard
