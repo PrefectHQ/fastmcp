@@ -39,7 +39,7 @@ mcp.tool(
 await mcp.run({ transport: 'http' })
 ```
 
-The handler is an ordinary handler. A client that supports tasks gets a task, and the [FastMCP client](/clients/client#tasks) can wait for its result by itself. Every other client waits for the result as usual. Tasks need a [modern connection](/concepts/protocol-eras), so a client on an older protocol version always waits.
+The handler is an ordinary handler. A client that supports tasks gets a task, and the [FastMCP client](/clients/client#tasks) can wait for its result by itself. Every other client waits for the result as usual. Tasks need a [modern connection](/concepts/protocol-eras), so a client on an older protocol version always waits. A stdio connection offers tasks only if a tool has `task` set when the client connects.
 
 ## Progress and cancellation
 
@@ -71,8 +71,12 @@ mcp.tool(
 | `pollIntervalMs` | 5 seconds | How often clients should ask for the status |
 | `ttlMs` | 1 hour | How long the server keeps the task and its result, counted from the start of the task. A task that is still running then is stopped, so raise this for longer work. `null` keeps every task until the server closes |
 
+## Middleware
+
+The tool call inside a task runs through your [middleware](/servers/middleware) like any other call. Each poll is a `tasks/get` request that runs through it too, so `RateLimitingMiddleware` counts polls. Leave room for them in the limit.
+
 ## Where tasks live
 
 Tasks run in the server's process, and their results stay in its memory. A restart loses them. If you run several replicas, a client must reach the replica that started its task, or it gets "Task not found". Serverless platforms that stop a process between requests cannot run tasks.
 
-With [authentication](/servers/auth/overview), only the caller who started a task can read, answer, or cancel it. The caller is identified by the token's client ID and subject. Without authentication, anyone who knows a task's random ID can use it.
+With [authentication](/servers/auth/overview), only the caller who started a task can read, answer, or cancel it. The caller is identified by the token's client ID and subject, or by the token itself if it has neither. Without authentication, anyone who knows a task's random ID can use it.

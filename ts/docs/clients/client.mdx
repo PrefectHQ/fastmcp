@@ -155,7 +155,7 @@ const client = await Client.connect('http://localhost:3000/mcp', {
 const report = await client.callTool('render_report', { quarter: 'Q3' })
 ```
 
-If the task asks for input, the client answers with its [handlers](/clients/handlers), as it does for any other call. A `timeout` limits the whole call, including the time that the task runs, so leave it out for work that takes long. When the timeout passes or you abort the call, the client cancels the task. Progress handlers do not run for a task, because the server reports a task's progress only as text.
+If the task asks for input, the client answers with its [handlers](/clients/handlers), as it does for any other call. A `timeout` limits the whole call, including the time that the task runs, so leave it out for work that takes long. When the timeout passes, you abort the call, or you close the client, the client cancels the task. Progress handlers do not run for a task, because the server reports a task's progress only as text.
 
 Without the opt-in, or on a legacy connection, the server runs the tool inside the request as usual. The extension is experimental, so its behavior can change in a minor release.
 

@@ -46,8 +46,7 @@ import type {
   EventSubscription,
   SubscribeOptions,
 } from '@modelcontextprotocol/client/ext/events'
-import { TasksClientExtension } from '@modelcontextprotocol/client/ext/tasks'
-import { callToolAndWait, takeTasksOptIn } from './tasks.js'
+import { TaskCaller, takeTasksOptIn } from './tasks.js'
 import type { ClientTransportInput, McpConfig } from './transports.js'
 import { resolveTransport } from './transports.js'
 import type { MultiServerOptions } from './multi-server.js'
@@ -81,7 +80,7 @@ type OptionalHandlerKeys =
 export class Client implements IClient {
   private _sdkClient: SdkClient | null = null
   private _events: EventsClientExtension | undefined
-  private _tasks: TasksClientExtension | undefined
+  private _tasks: TaskCaller | undefined
   private _refCount = 0
   private _connectPromise: Promise<void> | null = null
   private readonly _resourceSubscriptions = new Map<string, ResourceUpdateHandler>()
@@ -190,12 +189,18 @@ export class Client implements IClient {
 
   private async _doConnect(): Promise<void> {
     const events = this._eventsOptIn ? new EventsClientExtension() : undefined
-    const tasks = this._tasksOptIn ? new TasksClientExtension() : undefined
+    const tasks = this._tasksOptIn
+      ? new TaskCaller({
+          handlers: { ...this._handlers, roots: this._roots },
+          inputRequired: this._inputRequired,
+          send: (request) => this._reauthRetry(request),
+        })
+      : undefined
     const sdkClient = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
-        extensions: [events, tasks].filter((extension) => extension !== undefined),
+        extensions: [events, tasks?.extension].filter((extension) => extension !== undefined),
         listChanged: this._buildListChangedConfig(),
         versionNegotiation: this._versionNegotiation,
         ...(this._inputRequired ? { inputRequired: this._inputRequired } : {}),
@@ -293,9 +298,11 @@ export class Client implements IClient {
     }
 
     const sdk = this._sdkClient
+    const tasks = this._tasks
     this._sdkClient = null
     this._events = undefined
     this._tasks = undefined
+    await tasks?.close()
     if (sdk) await sdk.close()
   }
 
@@ -437,13 +444,7 @@ export class Client implements IClient {
     const params = { name, arguments: args ?? {}, ...this._metaParams() }
     const sdk = this._sdk()
     const result = this._tasks
-      ? await callToolAndWait(
-          this._tasks,
-          params,
-          sdkOptions,
-          { ...this._handlers, roots: this._roots },
-          (request) => this._reauthRetry(request),
-        )
+      ? await this._tasks.callTool(params, sdkOptions)
       : await this._reauthRetry(() => sdk.callTool(params, sdkOptions))
     return normalizeCallToolResult<TData>(result)
   }

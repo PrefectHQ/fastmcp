@@ -2,7 +2,7 @@
 title: "ErrorNormalizationMiddleware"
 ---
 
-Defined in: [server/middleware.ts:345](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L345)
+Defined in: [server/middleware.ts:347](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L347)
 
 Normalises errors thrown by handlers to proper MCP shapes:
 - tools/call plain errors → \{ isError: true, content: [...] \}  (per MCP spec)
@@ -38,7 +38,7 @@ new ErrorNormalizationMiddleware(): ErrorNormalizationMiddleware;
 onCallTool(ctx, next): Promise<unknown>;
 ```
 
-Defined in: [server/middleware.ts:346](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L346)
+Defined in: [server/middleware.ts:348](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L348)
 
 #### Parameters
 
@@ -66,7 +66,7 @@ Defined in: [server/middleware.ts:346](https://github.com/PrefectHQ/fastmcp/blob
 onRequest(ctx, next): Promise<unknown>;
 ```
 
-Defined in: [server/middleware.ts:355](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L355)
+Defined in: [server/middleware.ts:357](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L357)
 
 #### Parameters
 

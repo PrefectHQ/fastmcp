@@ -2,7 +2,7 @@
 title: "MultiServerClient"
 ---
 
-Defined in: [client/multi-server.ts:70](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L70)
+Defined in: [client/multi-server.ts:69](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L69)
 
 ## Implements
 
@@ -16,7 +16,7 @@ Defined in: [client/multi-server.ts:70](https://github.com/PrefectHQ/fastmcp/blo
 new MultiServerClient(config, options?): MultiServerClient;
 ```
 
-Defined in: [client/multi-server.ts:105](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L105)
+Defined in: [client/multi-server.ts:104](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L104)
 
 #### Parameters
 
@@ -138,7 +138,7 @@ Defined in: [client/multi-server.ts:283](https://github.com/PrefectHQ/fastmcp/bl
 close(): Promise<void>;
 ```
 
-Defined in: [client/multi-server.ts:186](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L186)
+Defined in: [client/multi-server.ts:185](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L185)
 
 #### Returns
 
@@ -161,7 +161,7 @@ complete(
 ): Promise<CompletionResult>;
 ```
 
-Defined in: [client/multi-server.ts:525](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L525)
+Defined in: [client/multi-server.ts:521](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L521)
 
 #### Parameters
 
@@ -212,7 +212,7 @@ Defined in: [client/multi-server.ts:525](https://github.com/PrefectHQ/fastmcp/bl
 connect(): Promise<void>;
 ```
 
-Defined in: [client/multi-server.ts:130](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L130)
+Defined in: [client/multi-server.ts:129](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L129)
 
 #### Returns
 
@@ -236,7 +236,7 @@ getPrompt(
 }>;
 ```
 
-Defined in: [client/multi-server.ts:406](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L406)
+Defined in: [client/multi-server.ts:402](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L402)
 
 #### Parameters
 
@@ -317,7 +317,7 @@ listPrompts(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/multi-server.ts:392](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L392)
+Defined in: [client/multi-server.ts:388](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L388)
 
 #### Parameters
 
@@ -343,7 +343,7 @@ listResources(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/multi-server.ts:311](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L311)
+Defined in: [client/multi-server.ts:307](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L307)
 
 #### Parameters
 
@@ -369,7 +369,7 @@ listResourceTemplates(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/multi-server.ts:332](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L332)
+Defined in: [client/multi-server.ts:328](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L328)
 
 #### Parameters
 
@@ -451,7 +451,7 @@ readResource(uri, options?): Promise<(
 })[]>;
 ```
 
-Defined in: [client/multi-server.ts:353](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L353)
+Defined in: [client/multi-server.ts:349](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L349)
 
 #### Parameters
 
@@ -483,7 +483,7 @@ Defined in: [client/multi-server.ts:353](https://github.com/PrefectHQ/fastmcp/bl
 setLogLevel(level, options?): Promise<void>;
 ```
 
-Defined in: [client/multi-server.ts:582](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L582)
+Defined in: [client/multi-server.ts:578](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L578)
 
 See Client.setLogLevel's docs — the same era-routing applies here, per
 server: legacy sends the real `logging/setLevel` RPC; modern records the
@@ -521,7 +521,7 @@ subscribeResource(
 ): Promise<void>;
 ```
 
-Defined in: [client/multi-server.ts:426](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L426)
+Defined in: [client/multi-server.ts:422](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L422)
 
 See Client.subscribeResource's docs — the same era-routing applies here,
 per server, since each connected server negotiates its own era.
@@ -556,7 +556,7 @@ per server, since each connected server negotiates its own era.
 unsubscribeResource(uri, options?): Promise<void>;
 ```
 
-Defined in: [client/multi-server.ts:468](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L468)
+Defined in: [client/multi-server.ts:464](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/multi-server.ts#L464)
 
 #### Parameters
 

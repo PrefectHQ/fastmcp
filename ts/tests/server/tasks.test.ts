@@ -5,6 +5,7 @@ import type { ClientCapabilities } from '@modelcontextprotocol/client'
 import {
   AuthorizationError,
   CachingMiddleware,
+  SizeLimitingMiddleware,
   FastMCP,
   acceptedContent,
   inputRequired,
@@ -98,6 +99,13 @@ describe('a tool with task: true', () => {
   it('is not advertised without a task tool', async () => {
     const { client } = await connect(server())
     expect(client.getServerCapabilities()?.extensions).toBeUndefined()
+  })
+
+  it('keeps the default ttlMs when the option is undefined', async () => {
+    const mcp = server()
+    mcp.tool({ name: 'build', task: { ttlMs: undefined } }, () => 'built')
+    const { tasks } = await connect(mcp)
+    expect(await start(tasks, 'build')).toMatchObject({ ttlMs: 3_600_000 })
   })
 
   it('stops a task that outlives its ttlMs', async () => {
@@ -244,6 +252,23 @@ describe('input inside a task', () => {
 })
 
 describe('access to a task', () => {
+  it('does not start a task when the client gave up during the auth check', async () => {
+    const mcp = server({ auth: staticTokenVerifier({ good: { clientId: 'ada', scopes: [] } }) })
+    let checked = false
+    let ran = false
+    const slowCheck = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      checked = true
+    }
+    mcp.tool({ name: 'build', task: true, auth: slowCheck }, () => { ran = true })
+    const { tasks } = await connect(mcp, 'http-modern', { token: 'good' })
+    await expect(tasks.callTool({ name: 'build', arguments: {} }, { timeout: 50 })).rejects.toThrow()
+    await expect.poll(() => checked).toBe(true)
+    // The call itself would run the check once more before the handler.
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(ran).toBe(false)
+  })
+
   it('refuses a caller who may not use the tool without starting a task', async () => {
     const mcp = server({ auth: staticTokenVerifier({ good: { clientId: 'ada', scopes: [] } }) })
     mcp.tool({ name: 'build', task: true, auth: () => { throw new AuthorizationError('not you') } }, () => 'built')
@@ -251,10 +276,11 @@ describe('access to a task', () => {
     await expect(tasks.callTool({ name: 'build', arguments: {} })).rejects.toThrow('not you')
   })
 
-  it('hides a task from another caller', async () => {
-    const mcp = server({
-      auth: staticTokenVerifier({ a: { clientId: 'ada', scopes: [] }, b: { clientId: 'bob', scopes: [] } }),
-    })
+  it.each([
+    ['another client', { clientId: 'ada', scopes: [] }, { clientId: 'bob', scopes: [] }],
+    ['another token without an identity', { scopes: [] }, { scopes: [] }],
+  ])('hides a task from %s', async (_name, a, b) => {
+    const mcp = server({ auth: staticTokenVerifier({ a, b }) })
     mcp.tool({ name: 'build', task: FAST }, () => 'built')
     const { tasks } = await connect(mcp, 'http-modern', { token: 'a' })
     const { taskId } = await start(tasks, 'build')
@@ -295,4 +321,13 @@ it('gives each call its own task when CachingMiddleware is on', async () => {
   expect(second.taskId).not.toBe(first.taskId)
   // The second task reads the cached result, as an ordinary second call would.
   expect(await tasks.waitFor(second.taskId)).toMatchObject({ result: { content: [{ text: 'built 1' }] } })
+})
+
+it('measures the tool result, not the task around it, with SizeLimitingMiddleware', async () => {
+  const mcp = server({ middleware: [new SizeLimitingMiddleware(400)] })
+  mcp.tool({ name: 'fits', task: FAST }, () => 'x'.repeat(300))
+  mcp.tool({ name: 'too_big', task: FAST }, () => 'x'.repeat(500))
+  const { tasks } = await connect(mcp)
+  expect(await run(tasks, 'fits')).toMatchObject({ status: 'completed' })
+  expect(await run(tasks, 'too_big')).toMatchObject({ status: 'failed' })
 })

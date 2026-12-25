@@ -2,6 +2,7 @@ import { InMemoryTaskStore, TasksExtension } from '@modelcontextprotocol/server/
 import type { TaskHandle } from '@modelcontextprotocol/server/ext/tasks'
 import { ProtocolError, ProtocolErrorCode, isInputRequiredResult } from '@modelcontextprotocol/server'
 import type { CallToolResult, InputRequests, InputResponses, Result, ServerContext } from '@modelcontextprotocol/server'
+import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 /**
@@ -29,11 +30,14 @@ const STATE_ONLY_PAUSE_MS = 250
 export class TaskRunner {
   private readonly _store = new InMemoryTaskStore()
   /** Serves `tasks/get`, `tasks/update` and `tasks/cancel`. */
-  readonly extension = new TasksExtension(this._store)
+  readonly extension = new TasksExtension(this._store, { principal: taskOwner })
 
   /** Start `call` in the background and return the task that the client polls. */
   async start(sdkCtx: ServerContext, options: TaskOptions, call: (sdkCtx: ServerContext) => Promise<Result>): Promise<Result> {
-    const task = await this.extension.create(sdkCtx, { ttlMs: DEFAULT_TTL_MS, ...options })
+    // Work whose caller is already gone would run with nobody able to stop it.
+    sdkCtx.mcpReq.signal.throwIfAborted()
+    const ttlMs = options.ttlMs === undefined ? DEFAULT_TTL_MS : options.ttlMs
+    const task = await this.extension.create(sdkCtx, { ...options, ttlMs })
     void this._run(this._store.handle(task.taskId), sdkCtx, call)
     return task
   }
@@ -73,6 +77,18 @@ export class TaskRunner {
     }
     return result as CallToolResult
   }
+}
+
+/**
+ * Who may read, answer and cancel a task: the token's client ID and subject. A verifier may
+ * leave out both, and then only the same token will do.
+ */
+function taskOwner(sdkCtx: ServerContext): string | undefined {
+  const auth = sdkCtx.http?.authInfo
+  if (!auth) return undefined
+  const subject = auth.extra?.['sub']
+  if (auth.clientId || subject) return JSON.stringify([auth.clientId, subject])
+  return createHash('sha256').update(auth.token).digest('hex')
 }
 
 /** Ask through `tasks/get` and wait for `tasks/update`. A key may be used once per task, but a tool can ask the same question again. */

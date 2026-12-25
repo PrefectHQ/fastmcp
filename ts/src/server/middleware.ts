@@ -320,6 +320,8 @@ export class SizeLimitingMiddleware implements Middleware {
 
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
     const result = await next()
+    // The tool call inside a task was measured already, and this adds the task's own fields to it.
+    if (ctx.method === 'tasks/get') return result
     const size = Buffer.byteLength(JSON.stringify(result), 'utf8')
     if (size > this.maxBytes) {
       throw new ProtocolError(
