@@ -16,7 +16,7 @@ import {
   inputRequired,
   staticTokenVerifier,
 } from '../../../ts/src/server/index.js'
-import { Client, ClientGroup, SKILLS_EXTENSION_ID } from '../../../ts/src/client/index.js'
+import { Client, ClientGroup, SKILLS_EXTENSION_ID, TASKS_EXTENSION_ID } from '../../../ts/src/client/index.js'
 
 const PIXEL = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==',
@@ -282,7 +282,7 @@ async function send(client: Client | ClientGroup, method: string, params: Params
 
 async function drive(): Promise<void> {
   const handlers = { log: () => {}, elicitation: () => ({ action: 'accept' as const, content: { name: 'Ada' } }) }
-  const capabilities = { extensions: { [SKILLS_EXTENSION_ID]: {} } }
+  const capabilities = { extensions: { [SKILLS_EXTENSION_ID]: {}, [TASKS_EXTENSION_ID]: {} } }
   let client: Client | ClientGroup | undefined
   const opened: (Client | ClientGroup)[] = []
   for await (const line of createInterface({ input: process.stdin })) {
@@ -307,7 +307,7 @@ async function drive(): Promise<void> {
           client = await ClientGroup.connect(members)
           era = Object.fromEntries([...client.clients].map(([name, member]) => [name, member.getProtocolEra()]))
         } else {
-          client = await Client.connect(command.url, { handlers })
+          client = await Client.connect(command.url, { handlers, capabilities })
           era = client.getProtocolEra()
         }
         opened.push(client)
