@@ -563,7 +563,7 @@ class TestFormatToolSignature:
             name="my_tool",
             input_schema=Params.model_json_schema(),
         )
-        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = ...)"
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = None)"
 
     def test_empty_oneof_falls_back_to_any(self):
         tool = self._make_tool(
@@ -1110,6 +1110,14 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet(name: str) -> str" in captured.out
         assert "add(a: int, b: int) -> int" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_explicit_none_default(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await list_command("fake://server")
+
+        assert "total(values: list | None = None) -> int" in capsys.readouterr().out
 
     async def test_list_wrapped_results_with_refs_and_boolean_schemas(
         self, capsys: pytest.CaptureFixture[str]
