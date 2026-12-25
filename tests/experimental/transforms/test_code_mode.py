@@ -6,7 +6,13 @@ from typing import Any, cast
 
 import mcp_types
 import pytest
-from mcp_types import ElicitRequest, ImageContent, InputRequiredResult, TextContent
+from mcp_types import (
+    ElicitRequest,
+    ElicitRequestFormParams,
+    ImageContent,
+    InputRequiredResult,
+    TextContent,
+)
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -19,6 +25,7 @@ from fastmcp.experimental.transforms.code_mode import (
     Search,
     _ensure_async,
 )
+from fastmcp.prompts import Message
 from fastmcp.server.context import Context
 from fastmcp.server.transforms.namespace import Namespace
 from fastmcp.tools.base import Tool, ToolResult
@@ -338,10 +345,9 @@ async def test_code_mode_default_execute_description() -> None:
     assert "single block" in desc
     assert "await call_tool(" in desc
     assert "Use `return` to produce output." in desc
-    assert (
-        "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
-        in desc
-    )
+    assert "- `call_tool(tool_name: str, params: dict) -> Any`" in desc
+    assert "- `read_resource(uri: str) -> str`" in desc
+    assert "- `get_prompt(name: str, arguments: dict | None = None) -> str`" in desc
 
 
 # ---------------------------------------------------------------------------
@@ -1486,3 +1492,184 @@ async def test_detailed_schema_includes_single_value_literals() -> None:
     text = str(_unwrap_result(result))
     assert 'one of "email"' in text
     assert 'one of "sms"' in text
+
+
+# ---------------------------------------------------------------------------
+# read_resource and get_prompt
+# ---------------------------------------------------------------------------
+
+
+def _resource_prompt_server(**code_mode: Any) -> FastMCP:
+    mcp = FastMCP("CodeMode Resources")
+
+    @mcp.resource("resource://db/schema")
+    def schema() -> str:
+        return "orders(id, total)"
+
+    @mcp.resource("resource://users/{user_id}")
+    def user(user_id: str) -> str:
+        return f"user {user_id}"
+
+    @mcp.resource("resource://logo", mime_type="image/png")
+    def logo() -> bytes:
+        return b"\x89PNG"
+
+    @mcp.resource("resource://secret", auth=lambda _ctx: False)
+    def secret() -> str:
+        return "hidden"
+
+    @mcp.prompt
+    def review(topic: str) -> list[Message]:
+        return [
+            Message(f"Review {topic}."),
+            Message("Looks fine.", role="assistant"),
+        ]
+
+    @mcp.prompt
+    def greet() -> str:
+        return "Hello."
+
+    @mcp.prompt(auth=lambda _ctx: False)
+    def private() -> str:
+        return "hidden"
+
+    @mcp.tool
+    def count(text: str) -> int:
+        return len(text)
+
+    mcp.add_transform(
+        CodeMode(sandbox_provider=_UnsafeTestSandboxProvider(), **code_mode)
+    )
+    return mcp
+
+
+async def test_code_mode_read_resource_returns_text() -> None:
+    mcp = _resource_prompt_server()
+    code = "\n".join(
+        [
+            "schema = await read_resource('resource://db/schema')",
+            "user = await read_resource('resource://users/42')",
+            "n = await call_tool('count', {'text': schema})",
+            "return [schema, user, n['result']]",
+        ]
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    assert _unwrap_result(result) == ["orders(id, total)", "user 42", 17]
+
+
+async def test_code_mode_get_prompt_returns_messages_with_roles() -> None:
+    mcp = _resource_prompt_server()
+    code = "\n".join(
+        [
+            "a = await get_prompt('review', {'topic': 'the schema'})",
+            "b = await get_prompt('greet')",
+            "return [a, b]",
+        ]
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    assert _unwrap_result(result) == [
+        "user: Review the schema.\n\nassistant: Looks fine.",
+        "user: Hello.",
+    ]
+
+
+@pytest.mark.parametrize(
+    "code, message",
+    [
+        (
+            "await read_resource('resource://missing')",
+            r"read_resource\('resource://missing'\) failed",
+        ),
+        (
+            "await read_resource('resource://secret')",
+            r"read_resource\('resource://secret'\) failed",
+        ),
+        ("await read_resource('resource://logo')", r"binary content \(image/png\)"),
+        ("await get_prompt('missing')", r"get_prompt\('missing'\) failed"),
+        ("await get_prompt('private')", r"get_prompt\('private'\) failed"),
+        ("await get_prompt('review')", r"get_prompt\('review'\) failed"),
+    ],
+)
+async def test_code_mode_resource_and_prompt_failures_raise(
+    code: str, message: str
+) -> None:
+    mcp = _resource_prompt_server()
+    with pytest.raises(ToolError, match=message):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+async def test_code_mode_resource_and_prompt_reads_count_toward_call_limit() -> None:
+    mcp = _resource_prompt_server(max_tool_calls=3)
+    code = "\n".join(
+        [
+            "await read_resource('resource://db/schema')",
+            "await get_prompt('greet')",
+            "await call_tool('count', {'text': 'x'})",
+            "await read_resource('resource://db/schema')",
+        ]
+    )
+    with pytest.raises(ToolError, match=r"Tool call limit exceeded: at most 3"):
+        await _run_tool(mcp, "execute", {"code": code})
+
+
+async def test_code_mode_input_required_resource_and_prompt_raise() -> None:
+    ask = InputRequiredResult(
+        result_type="input_required",
+        input_requests={
+            "q": ElicitRequest(
+                method="elicitation/create",
+                params=ElicitRequestFormParams(
+                    message="Which?",
+                    requested_schema={
+                        "type": "object",
+                        "properties": {"v": {"type": "string"}},
+                    },
+                ),
+            )
+        },
+    )
+    mcp = FastMCP("CodeMode Input Required")
+
+    @mcp.resource("resource://ask")
+    def ask_resource() -> str | InputRequiredResult:
+        return ask
+
+    @mcp.prompt
+    def ask_prompt() -> str | InputRequiredResult:
+        return ask
+
+    mcp.add_transform(CodeMode(sandbox_provider=_UnsafeTestSandboxProvider()))
+
+    with pytest.raises(ToolError, match=r"asked the client for input"):
+        await _run_tool(
+            mcp, "execute", {"code": "return await read_resource('resource://ask')"}
+        )
+    with pytest.raises(ToolError, match=r"asked the client for input"):
+        await _run_tool(
+            mcp, "execute", {"code": "return await get_prompt('ask_prompt')"}
+        )
+
+
+@requires_monty
+async def test_code_mode_monty_read_resource_and_get_prompt() -> None:
+    mcp = FastMCP("CodeMode Monty Resources")
+
+    @mcp.resource("resource://db/schema")
+    def schema() -> str:
+        return "orders(id, total)"
+
+    @mcp.prompt
+    def review(topic: str) -> str:
+        return f"Review {topic}."
+
+    mcp.add_transform(CodeMode(sandbox_provider=MontySandboxProvider()))
+
+    code = "\n".join(
+        [
+            "schema = await read_resource('resource://db/schema')",
+            "prompt = await get_prompt('review', {'topic': schema})",
+            "return prompt",
+        ]
+    )
+    result = await _run_tool(mcp, "execute", {"code": code})
+    assert _unwrap_string_result(result) == "user: Review orders(id, total)."
