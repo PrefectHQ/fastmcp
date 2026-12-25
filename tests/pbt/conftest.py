@@ -98,7 +98,8 @@ def _share_campaign(items: list[pytest.Item]) -> None:
         and _budgeted(item)
         and not item.get_closest_marker("pbt_smoke")
     )
-    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1"))
+    # Idle workers add no hunting, so a share never exceeds one property each.
+    workers = min(int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1")), hunts)
     if hunts:
         BUDGET = CAMPAIGN * workers / hunts
 
