@@ -176,34 +176,52 @@ def run_pair(
     return problems
 
 
+def last_sent(server: ScriptedServer, method: str) -> dict[str, Any] | None:
+    requests = [seen for seen in server.seen if seen["body"]["method"] == method]
+    return requests[-1] if requests else None
+
+
 def run_scripted(client: Lines, cases: list[Case]) -> dict[str, dict[str, Outcome]]:
-    """Drive a client against the scripted server."""
+    """Drive a client, or a group of them, against scripted servers."""
     out: dict[str, dict[str, Outcome]] = {}
-    server = ScriptedServer()
+    # Every case reuses these, so there are as many as the largest group needs.
+    pool = [
+        ScriptedServer()
+        for _ in range(max((len(c.servers) or 1 for c in cases), default=0))
+    ]
     broken = ""
     for case in cases:
         if broken:
             out[case.id] = {"client": Outcome(broken)}
             continue
-        server.script, server.seen = case.server, []
+        for server, script in zip(pool, case.servers.values() or [case.server]):
+            server.script, server.seen = script, []
+        servers = dict(zip(case.servers, pool))
+        connect: dict[str, Any] = {"do": "connect", "url": pool[0].url}
+        if servers:
+            urls = {name: server.url for name, server in servers.items()}
+            connect = {"do": "connect", "servers": urls, "hold": case.hold}
         try:
-            client.write({"do": "connect", "url": server.url})
+            client.write(connect)
             got = client.read()
             if "result" in got and case.method != "connect":
+                for step in case.before:
+                    client.write({"do": "send", "params": {}, **step})
+                    client.read()
                 got = drive(client, case)
         except (OSError, RuntimeError) as exc:
             out[case.id] = {"client": Outcome(f"client stopped answering: {exc}")}
             broken = f"not sent, because the client stopped on {case.id}"
             continue
-        requests = [
-            seen for seen in server.seen if seen["body"]["method"] == case.method
-        ]
-        sent = requests[-1] if requests else None
+        sent = last_sent(pool[0], case.method)
+        if servers:
+            sent = {name: last_sent(s, case.method) for name, s in servers.items()}
         problem = mismatch(case.expect, got)
         if not problem and case.sent:
             problem = mismatch(case.sent, sent, "sent")
         out[case.id] = {"client": Outcome(problem, {**got, "sent": sent})}
-    server.http.shutdown()
+    for server in pool:
+        server.http.shutdown()
     return out
 
 

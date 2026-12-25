@@ -16,7 +16,7 @@ import {
   inputRequired,
   staticTokenVerifier,
 } from '../../../ts/src/server/index.js'
-import { Client } from '../../../ts/src/client/index.js'
+import { Client, ClientGroup, SKILLS_EXTENSION_ID } from '../../../ts/src/client/index.js'
 
 const PIXEL = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==',
@@ -245,7 +245,7 @@ type Params = {
 }
 
 /** Make the client call that a user would write for this MCP method. */
-async function send(client: Client, method: string, params: Params): Promise<unknown> {
+async function send(client: Client | ClientGroup, method: string, params: Params): Promise<unknown> {
   switch (method) {
     case 'tools/list':
       return { tools: await client.listTools() }
@@ -258,6 +258,11 @@ async function send(client: Client, method: string, params: Params): Promise<unk
       })
       return { ...result, ...(updates.length ? { progress: updates } : {}) }
     }
+    case 'skills/list':
+      return { skills: await client.listSkills() }
+  }
+  if (client instanceof ClientGroup) throw new Error(`no client group call for ${method}`)
+  switch (method) {
     case 'resources/list':
       return { resources: await client.listResources() }
     case 'resources/templates/list':
@@ -275,20 +280,40 @@ async function send(client: Client, method: string, params: Params): Promise<unk
 }
 
 async function drive(): Promise<void> {
-  let client: Client | undefined
+  const handlers = { log: () => {}, elicitation: () => ({ action: 'accept' as const, content: { name: 'Ada' } }) }
+  const capabilities = { extensions: { [SKILLS_EXTENSION_ID]: {} } }
+  let client: Client | ClientGroup | undefined
+  const opened: (Client | ClientGroup)[] = []
   for await (const line of createInterface({ input: process.stdin })) {
     const command = JSON.parse(line)
     let reply: unknown
     try {
       if (command.do === 'connect') {
-        await client?.close()
         client = undefined
-        const candidate = new Client(command.url, {
-          handlers: { log: () => {}, elicitation: () => ({ action: 'accept', content: { name: 'Ada' } }) },
-        })
-        await candidate.connect()
-        client = candidate
-        reply = { result: { era: client.getProtocolEra() } }
+        while (opened.length) await opened.pop()!.close()
+        let era: unknown
+        if (command.servers) {
+          const members = Object.fromEntries(
+            Object.entries<string>(command.servers).map(([name, url]) => [
+              name,
+              new Client(url, { handlers, capabilities }),
+            ]),
+          )
+          for (const name of command.hold) {
+            await members[name].connect()
+            opened.push(members[name])
+          }
+          client = await ClientGroup.connect(members)
+          era = Object.fromEntries([...client.clients].map(([name, member]) => [name, member.getProtocolEra()]))
+        } else {
+          client = await Client.connect(command.url, { handlers })
+          era = client.getProtocolEra()
+        }
+        opened.push(client)
+        reply = { result: { era } }
+      } else if (command.do === 'close') {
+        await opened.pop()?.close()
+        reply = { result: {} }
       } else {
         if (!client) throw new Error('connect first')
         reply = { result: await send(client, command.method, command.params) }
