@@ -554,11 +554,9 @@ class Tool(FastMCPComponent):
                 fastmcp_app_name=_get_fastmcp_app_name(self),
             )
 
-        content = _convert_to_content(raw_value)
-
         # Bytes can't be represented as structured JSON content
         if isinstance(raw_value, bytes):
-            return ToolResult(content=content)
+            return ToolResult(content=raw_value)
 
         is_content_result = isinstance(
             raw_value, ContentBlock | Audio | Image | File
@@ -573,7 +571,13 @@ class Tool(FastMCPComponent):
         # Skip structured content for ContentBlock types only if no output_schema
         # (if output_schema exists, MCP SDK requires structured_content)
         if self.output_schema is None and is_content_result:
-            return ToolResult(content=content)
+            return ToolResult(content=raw_value)
+
+        # Only prepare a text fallback when we can use it. Reading an iterator
+        # here would exhaust it before structured serialization.
+        fallback = None
+        if self.output_schema is None and not isinstance(raw_value, Iterator):
+            fallback = _convert_to_content(raw_value)
 
         try:
             structured = _serialize_to_jsonable(raw_value, self.return_type)
@@ -597,10 +601,12 @@ class Tool(FastMCPComponent):
                     "tool's output_schema to None to disable automatic "
                     f"serialization.{bytes_hint}"
                 ) from e
-            return ToolResult(content=content)
+            if fallback is None:
+                # Retrying a partially consumed iterator could truncate the result.
+                raise
+            return ToolResult(content=fallback)
 
-        if not is_content_result:
-            content = _convert_to_content(structured)
+        content = _convert_to_content(raw_value if is_content_result else structured)
 
         if self.output_schema is None:
             # No schema - only use structured_content for dicts

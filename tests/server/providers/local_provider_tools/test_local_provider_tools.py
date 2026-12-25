@@ -56,6 +56,34 @@ class PersonDataclass:
 
 
 class TestToolReturnTypes:
+    @pytest.mark.parametrize(
+        ("options", "expected"),
+        [({}, {"result": [1, 2]}), ({"output_schema": None}, None)],
+    )
+    async def test_iterator_result(self, options, expected):
+        mcp = FastMCP()
+
+        @mcp.tool(**options)
+        def numbers() -> Iterable[int]:
+            return map(int, ["1", "2"])
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("numbers")
+
+        assert result.structured_content == expected
+        assert isinstance(result.content[0], TextContent)
+        assert json.loads(result.content[0].text) == [1, 2]
+
+    async def test_iterator_error_does_not_return_remaining_items(self):
+        mcp = FastMCP()
+
+        @mcp.tool(output_schema=None)
+        def numbers() -> Iterable[int]:
+            return map(int, ["1", "invalid", "3"])
+
+        with pytest.raises(ToolError, match="invalid literal"):
+            await mcp.call_tool("numbers", {})
+
     async def test_string(self):
         mcp = FastMCP()
 
