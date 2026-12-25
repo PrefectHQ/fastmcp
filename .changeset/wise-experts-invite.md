@@ -3,4 +3,4 @@
 
 ---
 
-Refresh proxied prompts when the backend changes their arguments or description without renaming them.
+The proxy now refreshes a prompt's arguments and description even when the prompt name stays the same.
