@@ -726,7 +726,8 @@ export class FastMCP {
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)
-    if ([...this._tools.values()].some((tool) => tool.config.task)) this._setupTasks(server, state, opts)
+    // Tasks that already started stay reachable after their tool is replaced or removed.
+    if (this._tasks || [...this._tools.values()].some((tool) => tool.config.task)) this._setupTasks(server, state, opts)
     for (const extension of this._extensions) this._setupExtension(extension, server, state, opts)
     return server
   }

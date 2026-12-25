@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { TasksClientExtension, TASKS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/tasks'
 import type { ClientCapabilities } from '@modelcontextprotocol/client'
@@ -181,6 +181,23 @@ describe('the context inside a task', () => {
     await tasks.cancel(taskId)
     expect(signal!.aborted).toBe(true)
     expect(await tasks.get(taskId)).toMatchObject({ status: 'cancelled' })
+  })
+
+  it('keeps a running task reachable after its tool is replaced by one without tasks', async () => {
+    const mcp = server()
+    let aborted = false
+    mcp.tool({ name: 'build', task: FAST }, async () => {
+      await new Promise((resolve) => mcp.getContext().signal.addEventListener('abort', resolve))
+      aborted = true
+      return 'stopped'
+    })
+    const { client, tasks } = await connect(mcp)
+    const { taskId } = await start(tasks, 'build')
+    mcp.tool({ name: 'build' }, () => 'built')
+    expect(await tasks.get(taskId)).toMatchObject({ status: 'working' })
+    await tasks.cancel(taskId)
+    await vi.waitFor(() => expect(aborted).toBe(true))
+    expect(await client.callTool({ name: 'build' })).toMatchObject({ content: [{ text: 'built' }] })
   })
 
   it('aborts ctx.signal when the server closes, and can start tasks again after', async () => {
