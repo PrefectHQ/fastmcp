@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_collector(routes, mode="route", calls=None):
+def run_collector(routes, calls=None):
     """Collect evidence for #2026 over canned GitHub responses.
 
     Routes are keyed by API path without its query, or "search:<q>" for a
@@ -28,7 +28,7 @@ def run_collector(routes, mode="route", calls=None):
         return body(calls.count(key)) if callable(body) else body
 
     try:
-        evidence = collect(read, 2026, "main", mode == "publication")
+        evidence = collect(read, 2026)
     except Exception as error:  # noqa: BLE001 - the tests read the message
         return SimpleNamespace(returncode=1, stdout="", stderr=str(error))
     return SimpleNamespace(returncode=0, stdout=json.dumps(evidence), stderr="")
@@ -104,11 +104,6 @@ def test_route_evidence_links_referencing_prs_and_summarizes_keyword_matches():
     full, summary = evidence["prs"]
     assert "reviews" in full and "discussion_collected" not in full
     assert summary["discussion_collected"] is False and "reviews" not in summary
-    publication = run_collector(routes, "publication")
-    assert publication.returncode == 0, publication.stderr
-    fresh = json.loads(publication.stdout)
-    assert fresh["prs"] == evidence["prs"]
-    assert fresh["searches"] == evidence["searches"]
 
 
 def test_too_many_keyword_matches_are_bounded_instead_of_failing():

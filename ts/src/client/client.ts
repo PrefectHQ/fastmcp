@@ -248,6 +248,12 @@ export class Client implements IClient {
       }
     }
 
+    // close() released the last reference while this connection was opening.
+    if (this._refCount === 0) {
+      await sdkClient.close()
+      throw new Error('Client was closed while connecting')
+    }
+
     this._sdkClient = sdkClient
     this._events = events
   }

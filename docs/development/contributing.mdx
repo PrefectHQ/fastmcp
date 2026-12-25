@@ -24,11 +24,11 @@ Every issue says which library it is about, Python or TypeScript, and what happe
 
 ### Issues and assignment
 
-External PRs must link an issue with an auto-close keyword such as `Fixes #123`. The author must also be assigned to that issue, unless it carries the `prs welcome` label. A PR that doesn't meet both conditions is closed automatically. The issue stays open as your report, and the PR reopens on its own once the link is present and a maintainer assigns you.
+External PRs must link an issue with an auto-close keyword such as `Fixes #123`. The author must also be assigned to that issue, unless it carries the `prs welcome` label. A PR that doesn't meet both conditions is closed automatically. The issue stays open as your report, and the PR reopens on its own once the link is present and you are assigned. A maintainer can assign you, and so can triage when it has checked that your PR fixes the issue.
 
 Assignment commits maintainers to reviewing a contribution, not to merging it. Assigning an author reruns the gate and can reopen their previously closed PR. Update that PR rather than opening a duplicate. The issue reporter has first claim on implementing the fix; an open issue does not by itself mean a maintainer has accepted a proposed solution.
 
-Do not post comments just to claim an issue or ask to be assigned. A concise report, a scoped linked PR, or a substantive design discussion gives maintainers something concrete to evaluate. The gate exempts PRs from anyone with access to the repository, which includes maintainers and PrefectHQ organization members, and PRs labeled `trusted-contributor`. Draft PRs are checked when marked ready for review.
+Do not post comments just to claim an issue or ask to be assigned. A concise report, a scoped linked PR, or a substantive design discussion gives maintainers something concrete to evaluate. The gate exempts PRs from anyone with access to the repository, which includes maintainers and PrefectHQ organization members, and PRs labeled `trusted-contributor`. It also exempts people with a good record here: one merged PR with nothing suspicious around it is enough for the next 90 days. Draft PRs are checked when marked ready for review.
 
 ### Contributor credit
 
@@ -124,9 +124,22 @@ Read review-bot comments and maintainer replies, evaluate concrete findings, and
 
 The [public status page](https://sites.wisp.place/prefect.io/fastmcp/) charts open issues and PRs, incoming work, and closure outcomes. Backlog snapshots update every 30 minutes; older reconstructed counts and the limits of closure history are identified on the page. The [maintenance status page](https://sites.wisp.place/prefect.io/fastmcp/operations.html) reports automation health and the contributor queue twice a day. Check its timestamp before treating a status as current. The accompanying `status.json` uses the `fastmcp-maintenance/1` schema; `idle` means there was nothing to do, while `degraded` means a run failed.
 
-Automation labels issues and PRs, points out duplicate issues, enforces the contribution gate, and checks new dependency releases nightly. Issues marked as duplicates close automatically after three days without further activity, and reports still missing a reproduction close after seven days without an author reply. A separate triage agent reproduces reported bugs and reviews pull requests into `main`, posting a comment-only review: a contributor's PR along with the issue it fixes, and a maintainer's PR each time it gets a new commit while it is ready for review (drafts are skipped). Each new review folds its earlier ones, so a PR shows one current review. Maintainers merge only after its most recent review covers the PR's latest commit. When its review finds a gate-closed PR to be a sound fix for the issue, the agent assigns the PR's author, which reopens the PR for review. It does not approve or merge.
+Much of the first response to an issue or PR is automated. [Every job is listed](https://github.com/PrefectHQ/fastmcp/blob/main/.github/agentic/docs/jobs.md) with what starts it, what it can change, and who acts next. This is what you are likely to meet:
 
-Maintainers decide assignments, merge readiness, changes to supported behavior or APIs, releases, and security-report classification. Release publishing and docs deployment run automatically after the corresponding maintainer actions; see [Releases](/development/releases#creating-releases).
+- **When you open an issue or PR**, labels are added from its text and files, and a comment lists anything the [format](#issue-and-pr-format) requires that is missing.
+- **Triage reads your issue** within minutes. It tries to reproduce a bug, runs the tests of a PR that fixes it with and without the change, and has a second agent try to refute the result. It pauses for someone who opens more than five items in a day.
+- **Every ready PR into `main` or a release branch gets a comment-only review** from the triage reviewer: a contributor's PR along with the issue it fixes, and a maintainer's after each new commit. A new review folds away the earlier ones. A PR isn't merged until the latest review covers its latest commit.
+- **A closed PR can be reopened by triage.** If it finds that the PR the gate closed is a sound fix, it assigns the author, which reopens the PR. It does this for accounts at least 30 days old, or with a good record here, that hold fewer than three open assignments.
+- **Older items are looked at again.** An hourly pass picks up issues and PRs nothing else is moving. When a second agent agrees, it can close one that is resolved, superseded, a duplicate, or not worth doing, or assign its author.
+- **Unanswered requests close the issue**: three days after it is marked a duplicate, or seven days after a maintainer asks for a reproduction. Reply on the issue and it stays open, or reopens.
+
+Automation never approves or merges a PR. Maintainers decide merge readiness, changes to supported behavior or APIs, releases, and security-report classification, and they can overrule anything triage did. If triage got yours wrong, say so on the issue or PR. Release publishing and docs deployment run automatically after the corresponding maintainer actions; see [Releases](/development/releases#creating-releases).
+
+For maintainers: merging a change to triage doesn't deploy it. Run the [Deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml) workflow afterward. Each kind of write triage makes can be turned off without a deploy; [the settings](https://github.com/PrefectHQ/fastmcp/blob/main/.github/agentic/docs/settings.md) say how.
+
+### How much stays open
+
+[`.github/goals.json`](https://github.com/PrefectHQ/fastmcp/blob/main/.github/goals.json) declares how many open issues and PRs are okay, as a shared number plus an allowance for each SDK, so the goal grows when an SDK is added. An hourly check compares it with what is open. When a goal has been missed for most of 12 hours, an agent sorts what is open by cause, such as a gap in the library or a flood from outside, sends undecided items to the front of the backlog pass, and puts what it found in the maintainers' next summary. It never closes or comments on anything itself.
 
 ### Triage and merge decisions
 
