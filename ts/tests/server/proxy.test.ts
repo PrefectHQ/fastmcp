@@ -347,8 +347,24 @@ describe('Proxy — buildProxyFromClient', () => {
       const consumer = trackClient(await connectConsumerToProxy(proxy))
       const changed = vi.fn()
       consumer.setNotificationHandler('notifications/prompts/list_changed', changed)
-      return { backend, proxyClient, consumer, changed }
+      return { backend, proxy, proxyClient, consumer, changed }
     }
+
+    it('restores the original prompt arguments after a mount collision', async () => {
+      const { backend, proxy, consumer, changed } = await setupPromptProxy()
+      const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+      parent.mount(proxy)
+      parent.prompt({ name: 'hello' }, () => 'local')
+
+      for (const argument of ['current', 'old']) {
+        registerHello(backend, argument)
+        vi.advanceTimersByTime(5_001)
+        expect((await consumer.listPrompts()).prompts[0].arguments?.[0].name).toBe(argument)
+        const result = await consumer.getPrompt({ name: 'hello', arguments: { [argument]: 'Ada' } })
+        expect(result.messages[0].content).toEqual({ type: 'text', text: 'hello Ada' })
+      }
+      expect(changed).toHaveBeenCalledTimes(2)
+    })
 
     it('refreshes prompt definitions on expiry and only notifies for changes', async () => {
       const { backend, proxyClient, consumer, changed } = await setupPromptProxy()

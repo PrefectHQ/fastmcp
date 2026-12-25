@@ -275,10 +275,11 @@ export async function buildProxyFromClient(
       })
       try {
         proxy.prompt(config, handler)
-        proxiedPrompts.set(name, { config, handler })
       } catch (error) {
-        logger.warn('Failed to register proxied prompt', { component: 'proxy', name, error })
+        logger.warn('Error registering proxied prompt', { component: 'proxy', name, error })
+        if (!proxy._hasPromptHandler(name, handler)) continue
       }
+      proxiedPrompts.set(name, { config, handler })
     }
 
     lastSync.prompts = Date.now()
