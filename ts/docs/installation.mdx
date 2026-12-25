@@ -51,4 +51,6 @@ The client's [sampling adapters](/clients/sampling) forward LLM sampling request
 | `OpenAISamplingAdapter` | `npm install openai` |
 | `GoogleSamplingAdapter` | `npm install @google/genai` |
 
+`OpenAISamplingAdapter` needs `openai` 5 or later, because it streams completions with `chat.completions.stream()`, which version 4 does not have. Passing a version 4 client is a type error.
+
 Nothing breaks if these are absent — the adapters import provider types with `import type`, so there is no runtime cost or error unless you actually instantiate one.

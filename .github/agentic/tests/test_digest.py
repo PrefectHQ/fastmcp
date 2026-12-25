@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 import flows.digest as digest
-from flows.plans import OUTPUTS, STANDALONE_ROLES, Digest
+from flows.plans import OUTPUTS, Digest
 
 
 @pytest.mark.parametrize(
@@ -119,9 +119,8 @@ def test_queue_entry_without_a_recorded_step(monkeypatch):
     assert entry["labels"] == []
 
 
-def test_digest_is_a_standalone_role():
+def test_digest_output_is_bounded():
     assert OUTPUTS["digest"] is Digest
-    assert "digest" in STANDALONE_ROLES
     with pytest.raises(ValidationError):
         Digest.model_validate({"post": True, "text": "x" * 3001, "why": "too long"})
     with pytest.raises(ValidationError):

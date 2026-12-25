@@ -14,8 +14,9 @@ name: Label PR type
 #
 # The format job checks a PR against CONTRIBUTING.md's "Issue and PR format"
 # when it is opened, reopened or marked ready, and adds `needs:format` plus one
-# comment when a part is missing. It never closes anything. It reads only the
-# PR payload, never PR-head code (.github/scripts/check-format.mjs).
+# comment when a part is missing. An edit that adds the part clears both, even
+# on a PR the issue-link gate has closed. It never closes anything. It reads
+# only the PR payload, never PR-head code (.github/scripts/check-format.mjs).
 
 on:
   pull_request_target:

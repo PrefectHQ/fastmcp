@@ -14,7 +14,7 @@ python = "tools/"
 [[feature]]
 id = "result-wrapping"
 area = "Core components"
-name = "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`"
+name = "Strings, numbers and lists returned as structured content"
 python = "tools/function_tool.py"
 
 [[feature]]

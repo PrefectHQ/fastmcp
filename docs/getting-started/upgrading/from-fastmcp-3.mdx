@@ -404,7 +404,9 @@ client = Client(Path("server.py"))
 
 The cost of the correction is the `iss` on tokens already in the wild, so it falls on the providers that mint their own tokens — `OAuthProxy` and everything built on it. Access *and* refresh tokens carry the claim, and the verifier compares it exactly, so clients cannot refresh their way across the upgrade; it is a one-time full re-authorization. Interactive clients re-prompt and recover on their own, while a headless deployment holding a long-lived refresh token needs someone to re-authorize it. Plan the upgrade for a window where that is acceptable. If an identity provider mints SEP-990 ID-JAG assertions for this server, repoint their `aud` at the new issuer too — unless you pin the expected value with `IdentityAssertion(audience=...)`, which overrides the issuer and keeps working untouched.
 
-Servers that leave `issuer_url` unset, or set it to the same value as `base_url`, are unaffected. It defaults to `base_url`, and the metadata and minted `iss` are byte-identical to what 3.x produced.
+Servers that leave `issuer_url` unset, or set it to the same value as `base_url`, are unaffected by this issuer change. It defaults to `base_url`, and the metadata and minted `iss` are byte-identical to what 3.x produced.
+
+**Disabling CIMD also blocks refresh for previously registered CIMD clients.** FastMCP 3.4.4 could still use a stored [Client ID Metadata Document (CIMD)](/servers/auth/oauth-proxy#cimd-support) registration with `enable_cimd=False`. FastMCP 4 does not use those stored registrations when CIMD is disabled. Affected clients may get `invalid_client` on refresh and need to reconnect using Dynamic Client Registration (DCR) and authorize again. Plan for this before upgrading if your server has legacy CIMD registrations.
 
 ## Deprecation Timeline
 

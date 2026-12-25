@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import { ProtocolError } from '@modelcontextprotocol/client'
 import { Client } from "@modelcontextprotocol/client";
@@ -102,7 +103,7 @@ export async function buildProxyFromClient(
   }
 
   // Track which component identifiers were registered by this proxy so we can diff on resync.
-  const proxiedTools = new Set<string>()
+  const proxiedTools = new Map<string, unknown>()
   const proxiedResources = new Set<string>()
   const proxiedPrompts = new Set<string>()
 
@@ -116,7 +117,7 @@ export async function buildProxyFromClient(
 
     const incoming = new Set(tools.map((t) => t.name))
 
-    for (const name of proxiedTools) {
+    for (const name of proxiedTools.keys()) {
       if (!incoming.has(name)) {
         proxy._removeTool(name)
         proxiedTools.delete(name)
@@ -124,18 +125,17 @@ export async function buildProxyFromClient(
     }
 
     for (const tool of tools) {
-      if (proxiedTools.has(tool.name)) {
-        // Update metadata if it changed
-        proxy._removeTool(tool.name)
-        proxiedTools.delete(tool.name)
+      const config = {
+        name: tool.name,
+        ...(tool.title !== undefined ? { title: tool.title } : {}),
+        description: tool.description ?? tool.name,
+        inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
       }
+      // Every registration sends list_changed to clients, so skip tools that did not change.
+      if (isDeepStrictEqual(proxiedTools.get(tool.name), config)) continue
+      // Registering a known name replaces it in place.
       proxy.tool(
-        {
-          name: tool.name,
-          ...(tool.title !== undefined ? { title: tool.title } : {}),
-          description: tool.description ?? tool.name,
-          inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
-        },
+        config,
         async (args: unknown) => {
           const result = await client.callTool(
             { name: tool.name, arguments: args as Record<string, unknown> }
@@ -145,7 +145,7 @@ export async function buildProxyFromClient(
           return new ToolResult(result as unknown as CallToolResult)
         },
       )
-      proxiedTools.add(tool.name)
+      proxiedTools.set(tool.name, config)
     }
 
     lastSync.tools = Date.now()

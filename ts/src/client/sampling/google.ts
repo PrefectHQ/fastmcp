@@ -1,9 +1,5 @@
-import type { GoogleGenAI } from '@google/genai'
-import type {
-  GenerateContentConfig,
-  GenerateContentResponse,
-} from '@google/genai'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { GoogleGenAI, GenerateContentConfig } from '@google/genai'
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -107,27 +103,22 @@ function toGeminiToolConfig(choice: ToolChoice | undefined): object | undefined 
 // Response mapping
 // ---------------------------------------------------------------------------
 
-function buildResult(response: GenerateContentResponse, model: string): AnySamplingResult {
-  const functionCalls = response.functionCalls
-
-  if (functionCalls?.length) {
-    const content: ToolUseContent[] = functionCalls.map((fc, i) => ({
-      type: 'tool_use' as const,
-      id: fc.id ?? `tool-${i}`,
-      name: fc.name ?? '',
-      input: (fc.args ?? {}) as Record<string, unknown>,
-    }))
-    return { role: 'assistant', model, stopReason: 'toolUse', content }
+function buildResult(
+  blocks: (TextContent | ToolUseContent)[],
+  finishReason: string | undefined,
+  model: string,
+): AnySamplingResult {
+  if (blocks.some((block) => block.type === 'tool_use')) {
+    return { role: 'assistant', model, stopReason: 'toolUse', content: blocks }
   }
 
-  const candidate = response.candidates?.[0]
-  const finishReason = candidate?.finishReason
   const stopReason =
     finishReason === 'MAX_TOKENS' ? 'maxTokens' :
     'endTurn'
 
-  const text = response.text ?? ''
-  return { role: 'assistant', model, stopReason, content: { type: 'text', text } }
+  // Adjacent text is merged as it streams, so without a tool call there is at most one block.
+  const [first] = blocks
+  return { role: 'assistant', model, stopReason, content: first?.type === 'text' ? first : { type: 'text', text: '' } }
 }
 
 // ---------------------------------------------------------------------------
@@ -190,16 +181,41 @@ export class GoogleSamplingAdapter implements SamplingAdapter {
         config,
       })
 
-      let lastChunk: GenerateContentResponse | undefined
+      const blocks: (TextContent | ToolUseContent)[] = []
+      let sawChunk = false
+      let toolIndex = 0
+      let finishReason: string | undefined
+
       for await (const chunk of stream) {
-        lastChunk = chunk
-        if (onToken) {
-          const text = chunk.text
-          if (text) onToken(text)
+        sawChunk = true
+        const candidate = chunk.candidates?.[0]
+        finishReason = candidate?.finishReason ?? finishReason
+
+        // Read the parts rather than `chunk.text`, which logs a warning on every chunk
+        // that holds a function call.
+        for (const { text, thought, functionCall } of candidate?.content?.parts ?? []) {
+          if (functionCall) {
+            blocks.push({
+              type: 'tool_use',
+              id: functionCall.id ?? `tool-${toolIndex}`,
+              name: functionCall.name ?? '',
+              input: functionCall.args ?? {},
+            })
+            toolIndex += 1
+          } else if (text && !thought) {
+            onToken?.(text)
+            const last = blocks.at(-1)
+            if (last?.type === 'text') last.text += text
+            else blocks.push({ type: 'text', text })
+          }
         }
       }
 
-      return buildResult(lastChunk!, model)
+      if (!sawChunk) {
+        throw new TypeError('generateContentStream yielded no response chunks')
+      }
+
+      return buildResult(blocks, finishReason, model)
     }
   }
 }

@@ -78,6 +78,11 @@ def _accepted(responses: mcp_types.InputResponses, key: str) -> dict[str, object
     return dict(answer.content)
 
 
+async def _never_called(message, response_type, params, ctx) -> ElicitResult:
+    """Declares elicitation support for tests that answer an ask by hand."""
+    raise AssertionError("the test answers this ask itself")
+
+
 def two_question_server(**server_kwargs) -> FastMCP:
     """A guard tool that asks two dependent questions across three rounds.
 
@@ -287,7 +292,9 @@ class TestTransformedGuard:
 
         # The asking (first) round must reach the wire as an InputRequiredResult
         # — without the guard it would arrive as an empty terminal result.
-        async with Client(mcp, mode="auto") as client:
+        async with Client(
+            mcp, mode="auto", elicitation_handler=_never_called
+        ) as client:
             first = await client.session.call_tool(
                 "book", {}, allow_input_required=True
             )
@@ -313,7 +320,9 @@ class TestTransformedGuard:
         )
         mcp.add_tool(transformed)
 
-        async with Client(mcp, mode="auto") as client:
+        async with Client(
+            mcp, mode="auto", elicitation_handler=_never_called
+        ) as client:
             first = await client.session.call_tool("raw", {}, allow_input_required=True)
         assert isinstance(first, InputRequiredResult)
         assert "q" in first.input_requests
@@ -740,7 +749,9 @@ class TestRequestStateSealing:
     async def test_wire_request_state_is_sealed(self):
         """The requestState the client receives is the sealed token, never the
         plaintext the tool minted."""
-        async with Client(self._one_shot_server(), mode="auto") as client:
+        async with Client(
+            self._one_shot_server(), mode="auto", elicitation_handler=_never_called
+        ) as client:
             first = await client.session.call_tool(
                 "guard", {}, allow_input_required=True
             )
@@ -753,7 +764,9 @@ class TestRequestStateSealing:
     async def test_tampered_request_state_rejected(self):
         """A modified requestState echo fails the boundary's integrity check with
         the frozen wire error, before the tool runs."""
-        async with Client(self._one_shot_server(), mode="auto") as client:
+        async with Client(
+            self._one_shot_server(), mode="auto", elicitation_handler=_never_called
+        ) as client:
             first = await client.session.call_tool(
                 "guard", {}, allow_input_required=True
             )
@@ -821,7 +834,9 @@ class TestRequestStateSealing:
 
     async def test_plaintext_round_trips_to_tool(self):
         """A valid echo delivers the original plaintext back to the tool."""
-        async with Client(self._one_shot_server(), mode="auto") as client:
+        async with Client(
+            self._one_shot_server(), mode="auto", elicitation_handler=_never_called
+        ) as client:
             first = await client.session.call_tool(
                 "guard", {}, allow_input_required=True
             )
@@ -985,10 +1000,11 @@ class TestCachingMiddlewareInteraction:
 
         mcp.add_middleware(ResponseCachingMiddleware())
 
-        # Two independent first legs (no elicitation handler ⇒ each raises on the
-        # client driver rather than completing), but both must have reached the
-        # tool body — proving the ask was not served from cache.
-        async with Client(mcp, mode="auto") as client:
+        # Two independent first legs, neither answered. Both must have reached
+        # the tool body — proving the ask was not served from cache.
+        async with Client(
+            mcp, mode="auto", elicitation_handler=_never_called
+        ) as client:
             for _ in range(2):
                 first = await client.session.call_tool(
                     "ask", {}, allow_input_required=True
@@ -1199,7 +1215,11 @@ class TestRequestStateSecurityConfig:
     async def test_state_from_a_different_key_is_rejected(self):
         """State minted under one key is rejected by a server holding a
         different key — the cross-instance isolation shared keys prevent."""
-        async with Client(self._sealing_server(b"a" * 32), mode="auto") as client:
+        async with Client(
+            self._sealing_server(b"a" * 32),
+            mode="auto",
+            elicitation_handler=_never_called,
+        ) as client:
             first = await client.session.call_tool(
                 "guard", {}, allow_input_required=True
             )
@@ -1207,7 +1227,11 @@ class TestRequestStateSecurityConfig:
             state_from_a = first.request_state
         assert state_from_a is not None
 
-        async with Client(self._sealing_server(b"b" * 32), mode="auto") as client:
+        async with Client(
+            self._sealing_server(b"b" * 32),
+            mode="auto",
+            elicitation_handler=_never_called,
+        ) as client:
             with pytest.raises(MCPError):
                 await client.session.call_tool(
                     "guard",

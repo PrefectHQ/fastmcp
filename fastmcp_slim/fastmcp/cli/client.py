@@ -718,10 +718,11 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = (
-                prop_schema.get("default") if isinstance(prop_schema, dict) else None
+            default_repr = (
+                repr(prop_schema["default"])
+                if isinstance(prop_schema, dict) and "default" in prop_schema
+                else "..."
             )
-            default_repr = repr(default) if default is not None else "..."
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
     sig = f"{tool.name}({', '.join(params)})"
@@ -969,10 +970,11 @@ async def _handle_prompt(
         console.print(f"[bold]{_sanitize_untrusted_text(msg.role)}:[/bold]")
         if isinstance(msg.content, mcp_types.TextContent):
             console.print(f"  {_sanitize_untrusted_text(msg.content.text)}")
-        elif isinstance(msg.content, mcp_types.ImageContent):
+        elif isinstance(msg.content, (mcp_types.ImageContent, mcp_types.AudioContent)):
             size = len(msg.content.data) * 3 // 4
+            label = msg.content.type.title()
             console.print(
-                f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]"
+                f"  [dim][{label}: {msg.content.mime_type}, ~{size} bytes][/dim]"
             )
         else:
             console.print(f"  {_sanitize_untrusted_text(str(msg.content))}")

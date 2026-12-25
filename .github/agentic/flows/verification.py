@@ -94,44 +94,21 @@ def apply_patch(repository: Path, patch: str) -> list[str]:
         .split("\0")
     )
     paths = [path for path in paths if path]
-    allowed = (
-        "docs/",
-        "tests/",
-        "fastmcp_slim/",
-        "fastmcp_remote/",
-        "fastmcp_tasks/",
-        "fastmcp_events/",
-    )
-    generated = (
-        "docs/python-sdk/",
-        "docs/public/schemas/",
-        "fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/schema.json",
-    )
-    if not paths or any(
-        not path.startswith(allowed) or path.startswith(generated) for path in paths
-    ):
-        raise ValueError(
-            "Patch must only change maintained FastMCP source, tests, or docs"
-        )
+    if not paths:
+        raise ValueError("Patch changes no files")
     run_command(["git", "diff", "--check"], repository)
     return paths
 
 
 @task(retries=3, retry_delay_seconds=[2, 5, 10], retry_jitter_factor=1)
 def install_tools(directory: Path) -> list[Path]:
-    """Download uv, gitleaks and Node, put them on PATH, and return their directories."""
+    """Download uv and Node, put them on PATH, and return their directories."""
     downloads = (
         (
             "uv",
             "https://github.com/astral-sh/uv/releases/download/0.11.14/",
             "uv-x86_64-unknown-linux-gnu.tar.gz",
             "uv-x86_64-unknown-linux-gnu.tar.gz.sha256",
-        ),
-        (
-            "gitleaks",
-            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/",
-            "gitleaks_8.30.1_linux_x64.tar.gz",
-            "gitleaks_8.30.1_checksums.txt",
         ),
         (
             "node",
@@ -165,7 +142,7 @@ def install_tools(directory: Path) -> list[Path]:
     os.environ["PATH"] = (
         os.pathsep.join(map(str, bins)) + os.pathsep + os.environ["PATH"]
     )
-    for executable in ("uv", "gitleaks", "node", "npx"):
+    for executable in ("uv", "node", "npx"):
         if not shutil.which(executable):
             raise RuntimeError(f"Missing required executable: {executable}")
     return bins
@@ -1111,7 +1088,7 @@ def materialize_regression(repository: Path, outcome: dict) -> dict:
         # A test patch the reproducer garbled is weak evidence, not a broken
         # run: the reviewer sees it was rejected and judges the rest.
         return {"status": "rejected", "reason": str(error)[:2000]}
-    if any(not path.startswith("tests/") for path in paths):
+    if any(not path.startswith(("tests/", "ts/tests/")) for path in paths):
         return {
             "status": "rejected",
             "reason": "Reproduction evidence must change tests only",

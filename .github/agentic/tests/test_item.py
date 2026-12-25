@@ -8,6 +8,7 @@ import pytest
 
 from flows import item
 from flows.github import EvidenceChanged
+from flows.settings import Settings
 
 BASE = "c" * 40
 HEAD = "a" * 40
@@ -118,7 +119,7 @@ def steps(monkeypatch):
     )
     monkeypatch.setattr(item, "keep_settled", lambda *a: seen["kept"].append(a))
     monkeypatch.setattr(item, "work_claims", lambda *_: seen["claims"])
-    monkeypatch.setattr(item.Variable, "get", lambda *_, **__: {})
+    monkeypatch.setattr(item, "load_settings", Settings)
     return seen
 
 

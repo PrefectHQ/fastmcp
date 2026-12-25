@@ -567,9 +567,17 @@ class OpenAPIResource(Resource):
                 ]
             )
         else:
+            # The other types an OpenAPI tool returns as text. Images stay binary,
+            # including SVG.
+            text = None
+            if _is_text_media_type(media_type) and not media_type.startswith("image/"):
+                text = _decode_text_body(response, media_type)
             return ResourceResult(
                 contents=[
-                    ResourceContent(content=response.content, mime_type=self.mime_type)
+                    ResourceContent(
+                        content=response.content if text is None else text,
+                        mime_type=self.mime_type,
+                    )
                 ]
             )
 

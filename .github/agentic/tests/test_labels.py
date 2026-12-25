@@ -4,7 +4,6 @@ from flows.github import (
     TRIAGE_LABEL,
     admission_labels,
     apply_writes,
-    mode,
     summary,
     triage_labels,
 )
@@ -41,18 +40,6 @@ def duplicate_item(number: int, canonical: int, comment: str = "") -> dict:
             ]
         },
     }
-
-
-def test_mode_defaults_to_dry_run() -> None:
-    assert mode(None) == "dry_run"
-    assert mode({}) == "dry_run"
-    assert mode({"github_writes": "sure"}) == "dry_run"
-    assert mode({"github_writes": "on"}) == "on"
-    assert mode({"github_writes": "off"}) == "off"
-    per_feature = {"github_writes": {"labels": "on", "assign": "off"}}
-    assert mode(per_feature) == "on"
-    assert mode(per_feature, "assign") == "off"
-    assert mode({"github_writes": {"labels": "on"}}, "assign") == "dry_run"
 
 
 def test_summary_names_mode() -> None:
