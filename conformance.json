@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-25T02:30:41+00:00",
-  "source_commit": "ae7a4b1df2b51bde45e18cea122eed1895bb432f",
+  "generated_at": "2026-12-25T08:25:55+00:00",
+  "source_commit": "5566c58b2256ce202d67c180e96ee10d0995e537",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -76,15 +76,15 @@
     {
       "server": "typescript",
       "client": "python",
-      "passed": 48,
-      "total": 48,
+      "passed": 49,
+      "total": 49,
       "problems": {}
     },
     {
       "server": "typescript",
       "client": "typescript",
-      "passed": 48,
-      "total": 48,
+      "passed": 49,
+      "total": 49,
       "problems": {}
     }
   ],
@@ -1166,7 +1166,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+ae7a4b1"
+                  "version": "0.0.1.dev1+5566c58"
                 }
               }
             }
@@ -1226,7 +1226,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+ae7a4b1"
+                  "version": "0.0.1.dev1+5566c58"
                 }
               }
             }
@@ -2815,8 +2815,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "excluded",
-          "reason": "The TypeScript library has no background tasks yet."
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2854,8 +2853,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "excluded",
-          "reason": "The TypeScript library has no background tasks yet."
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2888,8 +2886,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "excluded",
-          "reason": "The TypeScript library has no background tasks yet."
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -2922,8 +2919,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "excluded",
-          "reason": "The TypeScript library has no background tasks yet."
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -4356,6 +4352,434 @@
           "state": "unavailable"
         }
       }
+    },
+    {
+      "id": "group-eras",
+      "title": "Each client in a group agrees on a protocol version with its own server",
+      "name": "group mixes protocol versions",
+      "call": "connect",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "era": {
+            "current": "modern",
+            "older": "legacy"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-lists",
+      "title": "A group lists every server's tools as the server's name, an underscore and the tool's name",
+      "name": "group lists tools",
+      "call": "tools/list",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "tools": {
+            "$anyOrder": [
+              {
+                "name": "jira_search"
+              },
+              {
+                "name": "github_search"
+              }
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-collision",
+      "title": "Listing fails and names the tool when two servers' tools end up with the same name",
+      "name": "group refuses a repeated name",
+      "call": "tools/list",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "raised": {
+          "$includes": "team_docs_search"
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-routes",
+      "title": "A call goes to the server that listed the tool, even when another server's name also starts the tool's name",
+      "name": "group routes by listing",
+      "call": "tools/call team_docs_read {\"id\": 7}",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "from team"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-refreshes",
+      "title": "Listing a group's tools asks the servers again, even when a cache hint says the last list is still fresh",
+      "name": "group lists again",
+      "call": "tools/list",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "tools": [
+            {
+              "name": "github_new"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-unknown",
+      "title": "The first call lists the tools, and after that an unknown name fails without asking the servers again",
+      "name": "group rejects unknown names",
+      "call": "tools/call github_new",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "raised": {
+          "$includes": "github_new"
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-connect-fails",
+      "title": "Connecting fails when any server can't be reached, and the error names every server that failed",
+      "name": "group names failed servers",
+      "call": "connect",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "raised": {
+          "$includes": [
+            "jira",
+            "github"
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "fail",
+          "observed": {
+            "why": "ClientGroup raises the first server's own error, which doesn't say which server it came from, and drops the errors from the others.",
+            "problem": "raised is null, without 'jira'",
+            "lanes": [
+              "client"
+            ],
+            "error": {
+              "code": -32603,
+              "message": "down"
+            }
+          }
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-server-down",
+      "title": "Calls to the other servers still work after one server stops answering",
+      "name": "group survives a dead server",
+      "call": "tools/call github_search",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "found"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-closes",
+      "title": "Closing a group closes the clients that only the group had connected",
+      "name": "group closes its clients",
+      "call": "tools/call github_search",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "raised": {
+          "$present": true
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-keeps-held",
+      "title": "A client that its owner connected still works after the group closes, and so do the tools the group listed for it",
+      "name": "group leaves your clients open",
+      "call": "tools/call github_search",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "found"
+            }
+          ]
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "group-skills",
+      "title": "Skills are listed under each server's name, and a server without the Skills extension is left out",
+      "name": "group lists skills by server",
+      "call": "skills/list",
+      "kind": "fastmcp",
+      "role": "client",
+      "feature": "client-group",
+      "spec": "",
+      "group": "client",
+      "expect": {
+        "result": {
+          "skills": {
+            "docs": [
+              {
+                "uri": "skill://deploy/SKILL.md",
+                "frontmatter": {
+                  "description": "Ship docs"
+                }
+              }
+            ],
+            "ops": [
+              {
+                "uri": "skill://deploy/SKILL.md",
+                "frontmatter": {
+                  "description": "Ship ops"
+                }
+              }
+            ],
+            "plain": {
+              "$absent": true
+            }
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
     }
   ],
   "features": [
@@ -4849,7 +5273,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+ae7a4b1"
+                  "version": "0.0.1.dev1+5566c58"
                 }
               }
             }
@@ -5390,8 +5814,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "excluded",
-          "reason": "The TypeScript library has no background tasks yet."
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -5710,6 +6133,41 @@
         },
         "typescript": {
           "state": "unchecked"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "client-group",
+      "area": "Client",
+      "name": "Client groups (tools and skills from several servers, each on its own connection)",
+      "scenarios": [
+        "group-eras",
+        "group-lists",
+        "group-collision",
+        "group-routes",
+        "group-refreshes",
+        "group-unknown",
+        "group-connect-fails",
+        "group-server-down",
+        "group-closes",
+        "group-keeps-held",
+        "group-skills"
+      ],
+      "results": {
+        "python": {
+          "state": "partial"
+        },
+        "typescript": {
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
