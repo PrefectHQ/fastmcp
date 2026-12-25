@@ -91,6 +91,8 @@ export interface McpContext {
   auth: AccessToken | undefined
   /** The MCP request ID for the current call. */
   requestId: string | undefined
+  /** Aborts when the client cancels the request, or the task that is running it. Pass it to `fetch()` and other work that can stop early. */
+  signal: AbortSignal
 
   /**
    * The capabilities the client declared: per request on the modern era (2026-07-28),
@@ -411,6 +413,7 @@ export function createContext(
   return {
     auth,
     requestId,
+    signal: sdkCtx.mcpReq.signal,
     clientCapabilities,
 
     http: httpReq ? buildHttpRequestContext(httpReq, sensitive, logger) : undefined,
