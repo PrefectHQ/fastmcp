@@ -12,14 +12,16 @@ npm test                         # starts the local Mintlify server
 
 ## CI
 
-The **Docs visual tests** workflow runs on same-repository pull requests and
-pushes to `main` that change the docs or the screenshot suite.
+The **Docs visual tests** workflow captures screenshots on pull requests and pushes to `main`
+that change the docs, the screenshot suite, or the workflow.
 
-To enable visual comparisons, install the [Visualtests GitHub App](https://visualtests.dev)
-for the repository, set the Actions repository variable `VISUALTESTS_ENABLED` to
-`true`, and run **Docs visual tests** on `main` to create the baseline. Future
-runs on `main` update it, and same-repository pull requests get a comparison.
-The Visualtests action uploads the screenshots using GitHub OIDC.
+To enable comparisons, connect the repository with the [Visualtests GitHub App](https://github.com/apps/visualtests-dev)
+and set the Actions repository variable `VISUALTESTS_ENABLED` to `true`. Run **Docs visual tests**
+on `main` to create the baseline. The action sends screenshots directly to Visualtests.
+
+For fork pull requests, enable **Allow fork PR uploads** in the repository’s Visualtests settings.
+The GitHub App needs **Actions: Read-only**. Once the baseline exists, rerun the fork workflow
+to get an advisory comparison. The action uses a small GitHub artifact to authenticate the fork run.
 
 ## Which pages
 
@@ -44,8 +46,8 @@ is captured in parts: `docs/<page path>`, then `docs/<page path>/part-2`, and so
 - Every request off localhost is refused except Font Awesome's icon CDN: no analytics, no GitHub
   star count, no YouTube players, no CDN assets inside the Prefab demo frames.
 - Videos are paused at the first frame and masked; iframes are masked.
-- The visualtests fixture freezes `Date` and seeds `Math.random`, turns off animations and
-  transitions, and waits for fonts, images and the network.
+- The tests fix the page clock and seed `Math.random`. The capture SDK waits for fonts and images
+  and samples animations to get a stable frame.
 - The theme's fixed-height shell is unwrapped so the document grows with the page. Side-scrolling
   code blocks are set to clip, because Chromium leaves scroll containers far below the viewport
   unpainted. A scroll event is sent so the "On this page" highlight always matches the scroll

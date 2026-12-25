@@ -9,8 +9,8 @@ Public maintenance status for FastMCP.
 Writes `status.json` (schema `fastmcp-maintenance/1`), `STATUS.md`, and a
 shields.io `badge.json` into the output directory. Automation health comes
 from each workflow's own GitHub Actions runs, so every claim links to public
-evidence. Only facts are published: the contributor queue appears as how many
-PRs wait and for how long. Judgments about individual PRs, even as counts,
+evidence. Only facts are published: the contributor queue is the PRs the
+issue-link gate closed in the window that are still closed. Judgments about individual PRs, even as counts,
 stay private.
 
 Entries published by other systems are merged in from OPERATOR_STATUS_URL
@@ -27,6 +27,7 @@ import sys
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 UTC = UTC
 
@@ -40,8 +41,8 @@ AUTOMATIONS = [
     {
         "id": "issue-link-gate",
         "name": "issue-link gate",
-        "what": "holds an external PR until its author is assigned to an issue it links; assignment reopens a gate-closed PR. A failed run is usually a PR it blocked, so this row shows only that the gate is running",
-        "cadence": "on each external PR change and each issue assignment",
+        "what": "closes an external PR unless it links an issue its author is assigned to, or one labeled `prs welcome`; assignment reopens it. A failed run is usually a PR it blocked, so this row shows only that the gate is running",
+        "cadence": "on each external PR change and issue assignment, plus hourly",
         "workflows": ["require-issue-link.yml"],
         # A failed run is the gate blocking a PR, not the gate breaking.
         "outcomes": ("passed", "blocked"),
@@ -54,57 +55,32 @@ AUTOMATIONS = [
         "workflows": ["approve-contributor-ci.yml"],
     },
     {
-        "id": "label-triage",
-        "name": "labeling",
-        "what": "labels each new issue and PR, and flags submissions that don't follow CONTRIBUTING.md",
-        "cadence": "on each new issue or PR",
-        "workflows": ["marvin-label-triage.yml"],
-    },
-    {
         "id": "pr-type-label",
-        "name": "PR type labels",
-        "what": "gives each PR a bug/enhancement/documentation label for release notes: linked issue, template box, docs-only, title prefix, then one model call",
-        "cadence": "on each new or edited PR",
+        "name": "PR labels and format",
+        "what": "gives each PR a bug/enhancement/documentation label for release notes (linked issue, template box, docs-only, title prefix, then one model call) and a language label, and flags one that doesn't follow the PR format",
+        "cadence": "on each new, edited or updated PR",
         "workflows": ["label-pr-type.yml"],
     },
     {
         "id": "issue-type-label",
-        "name": "issue type labels",
-        "what": "labels an issue opened without a template bug, enhancement or documentation with one model call",
-        "cadence": "on each new issue",
+        "name": "issue labels and format",
+        "what": "labels an issue opened without a template bug, enhancement or documentation with one model call, adds the language label the form asks for, and flags one that doesn't follow the issue format",
+        "cadence": "on each new or edited issue",
         "workflows": ["label-issue-type.yml"],
     },
     {
-        "id": "dedupe",
-        "name": "duplicate detection",
-        "what": "points out when a new issue duplicates an existing one",
-        "cadence": "on each new issue",
-        "workflows": ["marvin-dedupe-issues.yml"],
-    },
-    {
         "id": "auto-close",
-        "name": "auto-close",
-        "what": "closes issues marked as duplicates, and issues still missing a reproducible example after 7 days of author inactivity",
-        "cadence": "daily",
-        "workflows": ["auto-close-duplicates.yml", "auto-close-needs-mre.yml"],
-    },
-    {
-        "id": "ci-failure-analysis",
-        "name": "CI failure analysis",
-        "what": "explains failed test and static-analysis runs on pull requests",
-        "cadence": "after each failed PR run",
-        "workflows": ["marvin-test-failure.yml"],
+        "name": "unanswered issues",
+        "what": "closes issues flagged as duplicates after 3 days without a reply, and issues still missing a reproducible example after 7 days without one from the author; a reply from the author reopens them",
+        "cadence": "daily, and on replies to issues it closed",
+        "workflows": ["close-unanswered-issues.yml"],
     },
     {
         "id": "maintainer-commands",
         "name": "maintainer commands",
-        "what": "`/marvin` on an issue or PR asks the bot to act; `/tidy` hides resolved review threads",
-        "cadence": "on a maintainer's comment",
-        "workflows": [
-            "marvin-comment-on-issue.yml",
-            "marvin-comment-on-pr.yml",
-            "minimize-resolved-reviews.yml",
-        ],
+        "what": "hides resolved review threads on a PR; `/tidy` does it on demand",
+        "cadence": "on each PR review, and on a maintainer's `/tidy` comment",
+        "workflows": ["minimize-resolved-reviews.yml"],
     },
     {
         "id": "upgrade-checks",
@@ -136,7 +112,7 @@ AUTOMATIONS = [
 ]
 
 JUDGMENT = [
-    "whether to assign an external contributor, which reopens their gated PR",
+    "whether to assign an external contributor, unless triage already did because its reviewer accepted their gate-closed fix",
     "merging, and marking agent-opened draft PRs ready",
     "changes to documented behavior or compatibility, and any API addition",
     "cutting a release, and its title and notes",
@@ -218,49 +194,53 @@ def main_health() -> dict:
     return {"sha": sha, "url": commit["html_url"], "checks": checks}
 
 
+# A skipped, cancelled or approval-pending run says nothing about the workflow.
+# GitHub's docs leave out startup_failure as a filter, but the API accepts it.
+FINISHED = ("success", "failure", "timed_out", "startup_failure")
+
+
+def finished_runs(file: str, *options: str) -> list[dict]:
+    """A workflow's finished runs, newest first.
+
+    Asks GitHub for each outcome by name: a workflow that skips most of its runs
+    can have none that finished among its latest, and GitHub returns at most
+    1,000 runs for one query.
+    """
+    runs = []
+    for conclusion in FINISHED:
+        out = subprocess.run(
+            [
+                "gh",
+                "api",
+                "-X",
+                "GET",
+                f"repos/{REPO}/actions/workflows/{file}/runs",
+                "-f",
+                f"status={conclusion}",
+                *options,
+                "--jq",
+                ".workflow_runs[] | {conclusion, created_at}",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        runs += [json.loads(line) for line in out.splitlines() if line.strip()]
+    return sorted(runs, key=lambda r: r["created_at"], reverse=True)
+
+
 def one_workflow(file: str, since: date) -> dict:
     """State, last success, and outcome counts for one workflow over the window."""
     enabled = (
         gh_json("api", f"repos/{REPO}/actions/workflows/{file}")["state"] == "active"
     )
-    out = subprocess.run(
-        [
-            "gh",
-            "api",
-            "--paginate",
-            "-X",
-            "GET",
-            f"repos/{REPO}/actions/workflows/{file}/runs",
-            "-f",
-            f"created=>={since.isoformat()}",
-            "-f",
-            "per_page=100",
-            "--jq",
-            ".workflow_runs[] | {conclusion, created_at}",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    runs = [json.loads(line) for line in out.splitlines() if line.strip()]
-    finished = ("success", "failure", "timed_out", "startup_failure", "action_required")
-    done = [r for r in runs if r["conclusion"] in finished]
+    done = finished_runs(
+        file, "--paginate", "-f", f"created=>={since.isoformat()}", "-f", "per_page=100"
+    )
     ok = [r for r in done if r["conclusion"] == "success"]
     # The current state comes from the latest finished run even when it is
     # older than the window, so a failure doesn't age into "idle".
-    latest = gh_json(
-        "api",
-        "-X",
-        "GET",
-        f"repos/{REPO}/actions/workflows/{file}/runs",
-        "-f",
-        "status=completed",
-        "-f",
-        "per_page=30",
-        "--jq",
-        "[.workflow_runs[] | {conclusion, created_at}]",
-    )
-    latest = [r for r in latest if r["conclusion"] in finished]
+    latest = finished_runs(file, "-f", "per_page=1")
     last_ok = next((r for r in latest if r["conclusion"] == "success"), None)
     if not enabled:
         state = "off"
@@ -341,53 +321,46 @@ def workflow_health(
     }
 
 
-def contributor_queue() -> dict:
-    """How many external PRs wait on the gate, and for how long. Facts only."""
-    prs = gh_json(
-        "pr",
-        "list",
-        "--repo",
-        REPO,
-        "--state",
-        "open",
-        "--label",
-        "missing-issue-link",
-        "--limit",
-        "500",
-        "--json",
-        "createdAt,number,title,url",
+def contributor_queue(since: date) -> dict:
+    """PRs the issue-link gate closed in the window and hasn't reopened. Facts only."""
+    query = (
+        f"repo:{REPO} is:pr is:closed is:unmerged "
+        f"label:missing-issue-link closed:>={since.isoformat()}"
+    )
+    found = gh_json(
+        "api",
+        "-X",
+        "GET",
+        "search/issues",
+        "-f",
+        f"q={query}",
+        "-f",
+        "sort=created",
+        "-f",
+        "per_page=10",
     )
     now = datetime.now(UTC)
-    ages = [
-        (now - datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))).days
-        for p in prs
-    ]
     return {
         "items": [
             {
                 "number": p["number"],
                 "title": p["title"],
-                "url": p["url"],
-                "age_days": (
-                    now - datetime.fromisoformat(p["createdAt"].replace("Z", "+00:00"))
-                ).days,
+                "url": p["html_url"],
+                "age_days": (now - datetime.fromisoformat(p["created_at"])).days,
             }
-            for p in sorted(prs, key=lambda p: p["createdAt"])[:10]
+            for p in found["items"]
         ],
         "id": "contributor-queue",
         "name": "contributor queue",
-        "what": "external PRs waiting for their author to be assigned to a linked issue",
+        "what": "external PRs the issue-link gate closed that are still closed; one reopens once its author links an issue and is assigned to it",
         "cadence": "twice daily",
         "runs_on": "github-actions",
         "state": "ok",
         "last_ok_day": date.today().isoformat(),
-        "evidence_url": f"https://github.com/{REPO}/pulls?q=is%3Apr+is%3Aopen+label%3Amissing-issue-link",
-        "window": "now",
-        "counts": {
-            "waiting": len(prs),
-            "oldest_days": max(ages, default=0),
-            "waiting_over_7_days": sum(age > 7 for age in ages),
-        },
+        "evidence_url": f"https://github.com/{REPO}/pulls?"
+        + urlencode({"q": query.removeprefix(f"repo:{REPO} ")}),
+        "window": f"{WINDOW_DAYS}d",
+        "counts": {"closed_by_gate": found["total_count"]},
     }
 
 
@@ -499,7 +472,7 @@ def build() -> dict:
             }
         )
     try:
-        automations.append(contributor_queue())
+        automations.append(contributor_queue(since))
     except (subprocess.CalledProcessError, ValueError, KeyError) as e:
         print(f"contributor-queue: {e}", file=sys.stderr)
     try:
@@ -560,9 +533,9 @@ def markdown(doc: dict) -> str:
     lines += [""]
     if queue:
         lines += [
-            f"**Contributor queue:** {queue['waiting']} PRs waiting on assignment; "
-            f"the oldest has waited {queue['oldest_days']} days, and "
-            f"{queue['waiting_over_7_days']} have waited more than a week.",
+            f"**Contributor queue:** the issue-link gate closed "
+            f"{queue['closed_by_gate']} PRs in the last {WINDOW_DAYS} days that are "
+            "still closed.",
             "",
         ]
     lines += [

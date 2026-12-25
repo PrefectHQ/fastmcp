@@ -269,6 +269,62 @@ describe('parseOpenAPIToHttpRoutes', () => {
     expect(parsed[0].requestBody).toBeUndefined()
   })
 
+  it.each([
+    '#/paths/~1pets~1{petId}/put/requestBody/content/application~1json/schema',
+    '#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema',
+    '#/paths/~1pets~1%7BpetId%7D/put/requestBody/content/application~1json/schema/',
+  ])('resolves an escaped or percent-encoded JSON Pointer ref (%s)', (ref) => {
+    const pet = { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] }
+    const petId = { name: 'petId', in: 'path', required: true, schema: { type: 'string' } }
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Pets', version: '1' },
+      paths: {
+        '/pets/{petId}': {
+          put: {
+            parameters: [petId],
+            requestBody: { content: { 'application/json': { schema: pet } } },
+            responses: { '204': { description: 'Replaced' } },
+          },
+          get: {
+            parameters: [petId],
+            responses: {
+              '200': { description: 'A pet', content: { 'application/json': { schema: { $ref: ref } } } },
+            },
+          },
+          patch: {
+            parameters: [petId],
+            requestBody: { content: { 'application/json': { schema: { $ref: ref } } } },
+            responses: { '204': { description: 'Updated' } },
+          },
+        },
+      },
+    }
+    const parsed = parseOpenAPIToHttpRoutes(spec)
+    expect(findRoute(parsed, 'PATCH', '/pets/{petId}').requestBody?.contentSchema['application/json']).toEqual(pet)
+    expect(findRoute(parsed, 'GET', '/pets/{petId}').responses['200'].contentSchema?.['application/json']).toEqual(pet)
+  })
+
+  it('resolves a ref whose pointer escapes a literal ~ as ~0', () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'X', version: '1' },
+      paths: {
+        '/a': {
+          get: {
+            parameters: [{ $ref: '#/components/parameters/a~0b' }],
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+      components: {
+        parameters: { 'a~b': { name: 'limit', in: 'query', schema: { type: 'integer' } } },
+      },
+    }
+    const parsed = parseOpenAPIToHttpRoutes(spec)
+    expect(parsed[0].parameters[0]).toMatchObject({ name: 'limit', location: 'query' })
+  })
+
   it('collects x- extension fields from the operation', () => {
     const spec = {
       openapi: '3.1.0',

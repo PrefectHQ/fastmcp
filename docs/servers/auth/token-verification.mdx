@@ -41,7 +41,7 @@ Token validation must address several security requirements: signature verificat
 
 The challenge in MCP environments is that clients need to obtain valid tokens before making requests, but the MCP protocol doesn't provide built-in discovery mechanisms for token endpoints. Clients must obtain tokens through separate channels or prior configuration.
 
-On the streamable-HTTP transport, each session is additionally bound to the credential that created it: a request that presents a different credential for an existing `Mcp-Session-Id` is rejected with a 404, exactly as if the session did not exist. A leaked session id is therefore useless without the original credential. Session identity is the `(client_id, issuer, subject)` triple your verifier populates.
+On the streamable-HTTP transport, each session is additionally bound to the credential that created it: a request that presents a different credential for an existing `Mcp-Session-Id` is rejected with a 404, exactly as if the session did not exist. A leaked session id is therefore useless without the original credential. Session identity is the `(client_id, issuer, subject)` triple your verifier populates. A token without a subject does not say which user it belongs to, so its session is bound to that access token: after the client gets a new token, it has to start a new session.
 
 
 ## TokenVerifier Class
@@ -96,6 +96,8 @@ verifier = JWTVerifier(
 ```
 
 The legacy `EdDSA` identifier is also accepted for compatibility with identity providers that have not yet adopted the fully specified identifiers from RFC 9864.
+
+If your issuer signs tokens with more than one algorithm during a migration, use `algorithms=["RS256", "ES256"]` instead of `algorithm`. The verifier checks each token's signing algorithm against the allowlist before looking for a key of the matching type in the JWKS. Use only algorithms you expect your issuer to use.
 
 ### Symmetric Key Verification (HMAC)
 

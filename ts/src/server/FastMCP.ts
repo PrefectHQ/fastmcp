@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus, ServerExtension, ServerExtensionContext } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -14,6 +14,7 @@ type CacheableResultMethod =
   | 'resources/read'
   | 'server/discover'
 import { GetSkillRequestParamsSchema, ListSkillsRequestParamsSchema, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/core/ext/skills'
+import { TASKS_EXTENSION_ID, declaresTasksExtension } from '@modelcontextprotocol/server/ext/tasks'
 import { SkillRegistry } from '../skills/registry'
 import type { SkillCatalog, SkillLoader, SkillSource } from '../skills/registry'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
@@ -41,7 +42,7 @@ import { runMiddlewareChain, LoggingMiddleware } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
-import { convertResult, toJsonSchema, validateInput, ToolResult } from './tool'
+import { AUTO_STRUCTURED_OUTPUT, convertResult, toJsonSchema, validateValue, ToolResult } from './tool'
 import { isInputRequiredResult } from './mrtr'
 import {
   attachResourceUiMeta,
@@ -61,6 +62,8 @@ import type { CorsOptions, ResolvedCors } from './cors'
 import { resolveLogger } from './logger'
 import type { Logger, FrameworkLogLevel, ResolvedLogger } from './logger'
 import { TracedServer, toolErrorResult } from './telemetry'
+import { TaskRunner } from './tasks'
+import type { TaskOptions } from './tasks'
 
 function prefixResourceUri(uri: string, prefix: string): string {
   const idx = uri.indexOf('://')
@@ -328,10 +331,12 @@ export interface ToolAnnotations {
 }
 
 export interface ToolConfig {
-  name: string
+  /** Defaults to the handler function's name. */
+  name?: string
   /** Human-readable display name shown in UIs. Takes precedence over `name` for display purposes. */
   title?: string
-  description: string
+  /** Defaults to the tool name split into words (`getWeather` becomes `get weather`). */
+  description?: string
   /** Behavioral hints for clients (MCP 2025-03-26). Forwarded verbatim in tools/list. */
   annotations?: ToolAnnotations
   /** Standard Schema validator for the tool's input arguments. Used for runtime validation. */
@@ -351,6 +356,13 @@ export interface ToolConfig {
   outputSchema?: Record<string, unknown>
   /** Execution timeout in milliseconds. No timeout by default. */
   timeout?: number
+  /**
+   * Run the tool in the background for a client that supports MCP tasks, which polls for the
+   * result. Every other client gets the result as usual.
+   *
+   * @experimental Tasks may change in a minor release while the MCP extension settles.
+   */
+  task?: boolean | TaskOptions
   /** When true the tool is hidden from listTools and cannot be invoked via tools/call. */
   disabled?: boolean
   /** Arbitrary tags for server-side filtering. */
@@ -360,8 +372,21 @@ export interface ToolConfig {
   ui?: UiToolMeta
 }
 
+/** A tool config after registration, with `name` and `description` filled in. */
+type ResolvedToolConfig = ToolConfig & Required<Pick<ToolConfig, 'name' | 'description'>>
+
+function hasOutputSchema(config: ToolConfig): boolean {
+  return config.output !== undefined || config.outputSchema !== undefined
+}
+
+function isResultEnvelope(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  return keys.length === 1 && keys[0] === 'result'
+}
+
 interface RegisteredTool {
-  config: ToolConfig
+  config: ResolvedToolConfig
   handler: (args: unknown) => unknown
   /**
    * Set on tools mirrored from a mounted child. The config keeps the child's
@@ -372,12 +397,15 @@ interface RegisteredTool {
    * child has already transformed.
    */
   delegatesValidation?: boolean
+  /** The mounted child this tool mirrors. Unset for a tool registered here directly. */
+  mountedFrom?: FastMCP
 }
 
 interface RegisteredResource {
   skillOwner?: object
   config: ResourceConfig
   handler: (params?: Record<string, string>) => unknown
+  mountedFrom?: FastMCP
 }
 
 interface ResolvedPromptConfig extends Required<Pick<PromptConfig, 'name' | 'description'>> {
@@ -392,6 +420,7 @@ interface ResolvedPromptConfig extends Required<Pick<PromptConfig, 'name' | 'des
 interface RegisteredPrompt {
   config: ResolvedPromptConfig
   handler: (args?: Record<string, string>) => unknown
+  mountedFrom?: FastMCP
 }
 
 interface Session {
@@ -512,6 +541,7 @@ export class FastMCP {
   private _toolsPageSize: number
   private _resourcesPageSize: number
   private _tools = new Map<string, RegisteredTool>()
+  private _outputSchemas = new WeakMap<ToolConfig, Promise<Record<string, unknown>>>()
   private _skillsErrorStrategy: 'warn' | 'raise' = 'warn'
   private readonly _mountedSkillChildren = new Set<FastMCP>()
   private readonly _skillRegistry = new SkillRegistry((error) => {
@@ -531,6 +561,8 @@ export class FastMCP {
   private _promptsPageSize: number
   private _middleware: Middleware[]
   private _transforms: Transform[]
+  private readonly _extensions: ServerExtension[] = []
+  private _tasks: TaskRunner | undefined
   private _cacheHints: Partial<Record<CacheableResultMethod, CacheHint>> | undefined
   private _requestStateCodec: RequestStateCodec | undefined
   private _inputRequiredOptions: FastMCPOptions['inputRequired']
@@ -548,6 +580,7 @@ export class FastMCP {
   private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
+  private _isClosing = false
   private _sessions = new Map<string, Session>()
   private _stateless = false
   // Primary server used by connect() (in-process transports — always 2025-era)
@@ -571,6 +604,9 @@ export class FastMCP {
   private _toolRegisteredCallbacks: Array<(tool: RegisteredTool) => void> = []
   private _resourceRegisteredCallbacks: Array<(resource: RegisteredResource) => void> = []
   private _promptRegisteredCallbacks: Array<(prompt: RegisteredPrompt) => void> = []
+  private _toolRemovedCallbacks: Array<(name: string) => void> = []
+  private _resourceRemovedCallbacks: Array<(uri: string) => void> = []
+  private _promptRemovedCallbacks: Array<(name: string) => void> = []
   private _proxyCloseCallbacks: Array<() => Promise<void>> = []
   private _mountedChildren = new Set<FastMCP>()
 
@@ -616,6 +652,19 @@ export class FastMCP {
       if (r.config.uri.startsWith('ui://')) return true
     }
     return false
+  }
+
+  // Discovery and wire projection must agree on the same schema, including
+  // when a call arrives before tools/list or while conversion is in flight.
+  private async _toolOutputSchema(config: ToolConfig) {
+    if (config.outputSchema) return config.outputSchema
+    if (!config.output) return undefined
+    let schema = this._outputSchemas.get(config)
+    if (!schema) {
+      schema = toJsonSchema(config.output, `tool "${config.name}" output`, this._logger)
+      this._outputSchemas.set(config, schema)
+    }
+    return schema
   }
 
   /**
@@ -677,13 +726,60 @@ export class FastMCP {
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)
+    // Tasks that already started stay reachable after their tool is replaced or removed.
+    if (this._tasks || [...this._tools.values()].some((tool) => tool.config.task)) this._setupTasks(server, state, opts)
+    for (const extension of this._extensions) this._setupExtension(extension, server, state, opts)
     return server
   }
 
+  private async _requestContext(server: Server, sdkCtx: ServerContext, state: Map<string, unknown>, opts?: { stateless?: boolean }): Promise<McpContext> {
+    return createContext(server, sdkCtx, await this._resolveToken(sdkCtx.http?.authInfo), state,
+      this._requestStateCodec, opts?.stateless, this._sensitiveHeaders, this._logger)
+  }
+
+  /**
+   * The SDK sets extensions up only through `McpServer`, so this gives an extension the
+   * same context for our `Server`. Its request methods run inside our middleware chain.
+   */
+  private _setupExtension(extension: ServerExtension, server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
+    const { id } = extension
+    const advertise: ServerExtensionContext['capability'] = (settings) => server.registerCapabilities({ extensions: { [id]: settings } })
+    advertise({})
+    const pending = extension.setup({
+      mcp: { server } as ServerExtensionContext['mcp'],
+      capability: advertise,
+      require: (required) => {
+        if (!this._extensions.some((other) => other.id === required)) throw new Error(`Extension "${id}" needs "${required}". Add that extension first.`)
+      },
+      use: (method, middleware) => { server.use(method, middleware) },
+      setRequestHandler: (method, schemas, handler) => {
+        server.assertCanSetRequestHandler(method)
+        server.setRequestHandler(method, schemas, async (params, sdkCtx) => {
+          const ctx = await this._requestContext(server, sdkCtx, state, opts)
+          return contextStore.run(ctx, () => runMiddlewareChain(this._middleware, method, params, ctx, async () => handler(params, sdkCtx)))
+        })
+      },
+    })
+    if (pending) throw new TypeError(`Extension "${id}" has an async setup, which FastMCP does not support.`)
+  }
+
+  /** Answer a call to a `task` tool with a task, and make the call itself in the background. */
+  private _setupTasks(server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
+    const tasks = (this._tasks ??= new TaskRunner())
+    this._setupExtension(tasks.extension, server, state, opts)
+    server.use('tools/call', async (request, sdkCtx, next) => {
+      const { name } = request.params as { name: string }
+      const tool = this._findTool(name)
+      if (!tool?.config.task || tool.config.disabled || !declaresTasksExtension(sdkCtx)) return next(request, sdkCtx)
+      // The call checks this again. A caller who may not use the tool gets the error now, not a failed task.
+      if (tool.config.auth) await runAuthCheck(tool.config.auth, await this._resolveToken(sdkCtx.http?.authInfo))
+      const options = tool.config.task === true ? {} : tool.config.task
+      return tasks.start(sdkCtx, options, (taskCtx) => next(request, taskCtx))
+    })
+  }
+
   private _setupSkills(server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
-    const context = async (sdkCtx: ServerContext) => createContext(server, sdkCtx,
-      await this._resolveToken(sdkCtx.http?.authInfo), state, this._requestStateCodec,
-      opts?.stateless, this._sensitiveHeaders, this._logger)
+    const context = (sdkCtx: ServerContext) => this._requestContext(server, sdkCtx, state, opts)
     server.setRequestHandler('skills/list', { params: ListSkillsRequestParamsSchema }, async (params, sdkCtx) => {
       if (server.getNegotiatedProtocolVersion() !== '2026-07-28') throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Skills require a modern connection')
       const ctx = await context(sdkCtx)
@@ -758,6 +854,21 @@ export class FastMCP {
     return toAccessToken(authInfo) ?? await resolveCliEnvToken(this._auth, this._logger)
   }
 
+  /** Find a tool by its transformed name, then fall back to the direct registry (for hidden/unaffected tools). */
+  private _findTool(requestedName: string): RegisteredTool | undefined {
+    if (this._transforms.length > 0) {
+      for (const t of this._tools.values()) {
+        const view = applyTransformChain<ToolView>(
+          { name: t.config.name, description: t.config.description, tags: t.config.tags ?? [] },
+          this._transforms,
+          (tr, v) => tr.transformTool?.(v),
+        )
+        if (view && view.name === requestedName) return t
+      }
+    }
+    return this._tools.get(requestedName)
+  }
+
   private _setupHandlers(
     server: Server,
     sessionState: Map<string, unknown>,
@@ -830,13 +941,9 @@ export class FastMCP {
               const inputSchema =
                 t.inputSchema ??
                 (t.input
-                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger)
+                  ? await toJsonSchema(t.input, `tool "${t.name}" input`, this._logger, 'input')
                   : { type: 'object' as const })
-              const outputSchema =
-                t.outputSchema ??
-                (t.output
-                  ? await toJsonSchema(t.output, `tool "${t.name}" output`, this._logger)
-                  : undefined)
+              const outputSchema = await this._toolOutputSchema(t)
               const uiMeta = clientIsUiCapable && t.ui
                 ? {
                     resourceUri: t.ui.resourceUri ?? `ui://${t.name}`,
@@ -903,20 +1010,7 @@ export class FastMCP {
         }
       }
 
-      // Find by transformed name, then fall back to direct registry (for hidden/unaffected tools)
-      let tool: RegisteredTool | undefined
-      if (this._transforms.length > 0) {
-        for (const t of this._tools.values()) {
-          const view = applyTransformChain<ToolView>(
-            { name: t.config.name, description: t.config.description, tags: t.config.tags ?? [] },
-            this._transforms,
-            (tr, v) => tr.transformTool?.(v),
-          )
-          if (view && view.name === requestedName) { tool = t; break }
-        }
-      }
-      if (!tool) tool = this._tools.get(requestedName)
-
+      const tool = this._findTool(requestedName)
       if (!tool || tool.config.disabled) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: "${requestedName}"`)
       }
@@ -928,10 +1022,12 @@ export class FastMCP {
       const ctx = createContext(server, sdkCtx, token, sessionState, this._requestStateCodec, opts?.stateless, this._sensitiveHeaders, this._logger)
 
       try {
-        return await contextStore.run(ctx, () =>
+        const declaredOutput = hasOutputSchema(resolvedTool.config)
+        let automaticOutput = false
+        const result = await contextStore.run(ctx, () =>
           runMiddlewareChain(this._middleware, 'tools/call', req.params, ctx, async () => {
             const args = resolvedTool.config.input && !resolvedTool.delegatesValidation
-              ? await validateInput(resolvedTool.config.input, rawArgs, true)
+              ? await validateValue(resolvedTool.config.input, rawArgs)
               : rawArgs
 
             let executePromise: Promise<unknown> = Promise.resolve(resolvedTool.handler(args))
@@ -951,16 +1047,22 @@ export class FastMCP {
             }
 
             let resultValue = await executePromise
-            if (resolvedTool.config.output && !resolvedTool.delegatesValidation) resultValue = await validateInput(resolvedTool.config.output, resultValue)
-            const callResult = convertResult(resultValue, opts?.stateless, this._logger)
+            if (
+              resolvedTool.config.output &&
+              !resolvedTool.delegatesValidation &&
+              !isInputRequiredResult(resultValue)
+            ) {
+              resultValue = await validateValue(resolvedTool.config.output, resultValue)
+            }
+            const callResult = convertResult(resultValue, opts?.stateless, this._logger, declaredOutput)
+            automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
             // Graceful degradation: a non-UI client gets the text fallback the Apps spec
             // requires, which content already holds, so only the render payload is dropped.
             // An output schema keeps structuredContent: the spec and the SDK client require it.
             const uiGateClosed =
               resolvedTool.config.ui !== undefined &&
               !shouldServeUi(ctx.clientCapabilities) &&
-              !resolvedTool.config.output &&
-              !resolvedTool.config.outputSchema
+              !declaredOutput
             if (uiGateClosed && callResult.structuredContent !== undefined) {
               const { structuredContent: _dropped, ...textResult } = callResult
               return textResult
@@ -968,6 +1070,25 @@ export class FastMCP {
             return callResult
           }),
         )
+        // Project once at the wire boundary. Mounted tools and middleware caches
+        // keep the natural value, independent of the requesting client's era.
+        if (!declaredOutput || isInputRequiredResult(result) || result.isError || result.structuredContent === undefined) {
+          return result
+        }
+        // Automatic results always have text. Leave explicit content blocks alone
+        // when the SDK would otherwise append a text fallback.
+        if (!result.content?.some((block) => block.type === 'text')) return result
+        // An object under a union schema also needs the legacy { result } wrapper.
+        // Leave it alone only when its author already wrapped it, which the shape
+        // decides when neither this call nor the result records where it came from.
+        const authorWrapped =
+          !automaticOutput &&
+          !(AUTO_STRUCTURED_OUTPUT in result) &&
+          isResultEnvelope(result.structuredContent)
+        const schema = authorWrapped
+          ? undefined
+          : await this._toolOutputSchema(resolvedTool.config)
+        return server.projectCallToolResult(result, schema)
       } catch (err) {
         if (err instanceof ProtocolError) throw err
         return toolErrorResult(err)
@@ -1576,8 +1697,11 @@ export class FastMCP {
   // Implementation (handler typed as any to satisfy both overload signatures)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tool(config: ToolConfig, handler: (args: any) => any): void {
-    const registered: RegisteredTool = { config, handler }
-    this._tools.set(config.name, registered)
+    const name = config.name ?? (handler as { name?: string }).name
+    if (!name) throw new Error('Tool name must be provided in config or inferrable from the handler function name')
+    const description = config.description ?? inferDescription(name)
+    const registered: RegisteredTool = { config: { ...config, name, description }, handler }
+    this._tools.set(name, registered)
     this._notifyToolListChanged()
     for (const cb of this._toolRegisteredCallbacks) cb(registered)
   }
@@ -1620,27 +1744,22 @@ export class FastMCP {
     if (!this._tools.has(name)) return false
     this._tools.delete(name)
     this._notifyToolListChanged()
+    for (const cb of this._toolRemovedCallbacks) cb(name)
     return true
   }
 
   _removeResource(uri: string): boolean {
-    if (this._staticResources.has(uri)) {
-      this._staticResources.delete(uri)
-      this._notifyResourceListChanged()
-      return true
-    }
-    if (this._templateResources.has(uri)) {
-      this._templateResources.delete(uri)
-      this._notifyResourceListChanged()
-      return true
-    }
-    return false
+    if (!this._staticResources.delete(uri) && !this._templateResources.delete(uri)) return false
+    this._notifyResourceListChanged()
+    for (const cb of this._resourceRemovedCallbacks) cb(uri)
+    return true
   }
 
   _removePrompt(name: string): boolean {
     if (!this._prompts.has(name)) return false
     this._prompts.delete(name)
     this._notifyPromptListChanged()
+    for (const cb of this._promptRemovedCallbacks) cb(name)
     return true
   }
 
@@ -1666,10 +1785,11 @@ export class FastMCP {
     if (tool.config.auth) await runAuthCheck(tool.config.auth, ctx.auth)
 
     try {
-      return await contextStore.run(ctx, () =>
+      let automaticOutput = false
+      const result = await contextStore.run(ctx, () =>
         runMiddlewareChain(this._middleware, 'tools/call', { name, arguments: rawArgs }, ctx, async () => {
           const args = tool.config.input && !tool.delegatesValidation
-            ? await validateInput(tool.config.input, rawArgs, true)
+            ? await validateValue(tool.config.input, rawArgs)
             : rawArgs
 
           let executePromise: Promise<unknown> = Promise.resolve(tool.handler(args))
@@ -1688,7 +1808,13 @@ export class FastMCP {
           }
 
           let resultValue = await executePromise
-          if (tool.config.output && !tool.delegatesValidation) resultValue = await validateInput(tool.config.output, resultValue)
+          if (
+            tool.config.output &&
+            !tool.delegatesValidation &&
+            !isInputRequiredResult(resultValue)
+          ) {
+            resultValue = await validateValue(tool.config.output, resultValue)
+          }
           // Deliberately no `stateless` argument here: this method has no per-server
           // `opts` in scope (it is only reached via `_mirrorTool`, for a mounted child),
           // and the stateless-ness that matters is the top-level server actually
@@ -1696,9 +1822,13 @@ export class FastMCP {
           // InputRequiredResult straight through unwrapped, so it re-enters the
           // mounting parent's own top-level `convertResult(resultValue, opts?.stateless)`
           // call, which applies the guard with the correct flag.
-          return convertResult(resultValue, undefined, this._logger)
+          const callResult = convertResult(resultValue, undefined, this._logger, hasOutputSchema(tool.config))
+          automaticOutput = AUTO_STRUCTURED_OUTPUT in callResult
+          return callResult
         }),
       )
+      // Child middleware may have cloned the marker away; the parent still needs it.
+      return automaticOutput ? { ...result, [AUTO_STRUCTURED_OUTPUT]: true } : result
     } catch (err) {
       if (err instanceof ProtocolError) throw err
       return toolErrorResult(err)
@@ -1800,11 +1930,13 @@ export class FastMCP {
   private _mirrorTool(child: FastMCP, tool: RegisteredTool, prefix?: string): void {
     const originalName = tool.config.name
     const key = prefix ? `${prefix}_${originalName}` : originalName
-    if (this._tools.has(key)) throw new Error(`Tool name collision on mount: "${key}" is already registered`)
+    // The child re-registering its own tool replaces the mirror; any other owner is a collision.
+    const existing = this._tools.get(key)
+    if (existing && existing.mountedFrom !== child) throw new Error(`Tool name collision on mount: "${key}" is already registered`)
     // Keep the child's validators so listTools generates the same JSON schemas
     // the child advertises. The child stays the only validator: the parent
     // forwards the raw arguments and marks the mirrored tool accordingly.
-    const forwardedConfig: ToolConfig = { ...tool.config, name: key }
+    const forwardedConfig: ResolvedToolConfig = { ...tool.config, name: key }
     this.tool(forwardedConfig, (args: unknown) => {
       const parentCtx = contextStore.getStore()!
       // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.
@@ -1828,7 +1960,9 @@ export class FastMCP {
         isInputRequiredResult(result) ? result : new ToolResult(result),
       )
     })
-    this._tools.get(key)!.delegatesValidation = true
+    const mirrored = this._tools.get(key)!
+    mirrored.delegatesValidation = true
+    mirrored.mountedFrom = child
   }
 
   private _mirrorResource(child: FastMCP, resource: RegisteredResource, prefix?: string): void {
@@ -1836,7 +1970,9 @@ export class FastMCP {
     const name = resource.config.name ?? resource.config.uri
     const originalUri = resource.config.uri
     const targetUri = prefix ? prefixResourceUri(originalUri, prefix) : originalUri
-    if (this._staticResources.has(targetUri) || this._templateResources.has(targetUri)) {
+    const getMirrored = () => this._staticResources.get(targetUri) ?? this._templateResources.get(targetUri)
+    const existing = getMirrored()
+    if (existing && existing.mountedFrom !== child) {
       throw new Error(`Resource URI collision on mount: "${targetUri}" is already registered`)
     }
     const forwardedConfig: ResourceConfig = {
@@ -1853,13 +1989,15 @@ export class FastMCP {
           ? new ResourceResult(result.contents.map((content) => ({ ...content, uri: prefixResourceUri(content.uri, prefix) })))
           : result)
     })
+    getMirrored()!.mountedFrom = child
     if (resource.skillOwner) this._markSkillResourceOwner(targetUri, resource.skillOwner)
   }
 
   private _mirrorPrompt(child: FastMCP, prompt: RegisteredPrompt, prefix?: string): void {
     const originalName = prompt.config.name
     const key = prefix ? `${prefix}_${originalName}` : originalName
-    if (this._prompts.has(key)) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
+    const existing = this._prompts.get(key)
+    if (existing && existing.mountedFrom !== child) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
     const forwardedConfig: PromptConfig = { ...(prompt.config as PromptConfig), name: key }
     this.prompt(forwardedConfig, (args?: Record<string, string>) => {
       const ctx = contextStore.getStore()!
@@ -1871,6 +2009,7 @@ export class FastMCP {
         isInputRequiredResult(result) ? result : new PromptResult(result.messages, result.description),
       )
     })
+    this._prompts.get(key)!.mountedFrom = child
   }
 
   private _mountSkills(child: FastMCP, prefix?: string): void {
@@ -1931,6 +2070,20 @@ export class FastMCP {
     child._toolRegisteredCallbacks.push((tool) => this._mirrorTool(child, tool, prefix))
     child._resourceRegisteredCallbacks.push((resource) => this._mirrorResource(child, resource, prefix))
     child._promptRegisteredCallbacks.push((prompt) => this._mirrorPrompt(child, prompt, prefix))
+
+    child._toolRemovedCallbacks.push((name) => {
+      const key = prefix ? `${prefix}_${name}` : name
+      if (this._tools.get(key)?.mountedFrom === child) this._removeTool(key)
+    })
+    child._resourceRemovedCallbacks.push((uri) => {
+      const key = prefix ? prefixResourceUri(uri, prefix) : uri
+      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
+      if (mirrored?.mountedFrom === child) this._removeResource(key)
+    })
+    child._promptRemovedCallbacks.push((name) => {
+      const key = prefix ? `${prefix}_${name}` : name
+      if (this._prompts.get(key)?.mountedFrom === child) this._removePrompt(key)
+    })
 
     // When this server closes, drain the child's owned proxy connections
     this._proxyCloseCallbacks.push(async () => {
@@ -2100,6 +2253,34 @@ export class FastMCP {
     this._middleware.push(mw)
     if (mw instanceof LoggingMiddleware) mw._bindLogger(this._logger)
     mw.setup?.(this._primaryServer)
+    return this
+  }
+
+  /**
+   * Serve an MCP protocol extension from this server, such as `EventsExtension`.
+   *
+   * Takes any `ServerExtension` built for the MCP TypeScript SDK. The extension's request
+   * methods run through this server's middleware, and `getContext()` works inside them.
+   * Its `setup()` runs once per connection or stateless request, and must be synchronous.
+   * It gets `ctx.mcp.server`; register tools, resources and prompts on this server instead
+   * of through `ctx.mcp`. Add extensions before starting the server. Mounting a server does
+   * not carry its extensions over to the parent.
+   *
+   * @experimental Extensions may change in a minor release while their specifications settle.
+   */
+  addExtension(extension: ServerExtension): this {
+    const { id } = extension
+    if (this._isRunning) throw new Error(`Add extension "${id}" before starting the server.`)
+    if (id === UI_EXTENSION_KEY || id === SKILLS_EXTENSION_ID || id === TASKS_EXTENSION_ID) throw new Error(`FastMCP already serves "${id}" itself.`)
+    if (this._extensions.some((other) => other.id === id)) throw new Error(`Extension "${id}" is already added.`)
+    this._extensions.push(extension)
+    try {
+      // Runs setup() now, so a broken extension fails here and not on the first request.
+      this._primaryServer = this._makeServer()
+    } catch (error) {
+      this._extensions.pop()
+      throw error
+    }
     return this
   }
 
@@ -2334,6 +2515,15 @@ export class FastMCP {
     const legacy = await isLegacyRequest(request)
 
     const parsedBody = req.method === 'POST' ? await request.json().catch(() => undefined) : undefined
+
+    // close() already ended the open streams. A client that reconnects at once, as an
+    // event subscriber does, would open one that nothing ends, and close() would never return.
+    if (this._isClosing) {
+      res
+        .writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' })
+        .end(JSON.stringify({ error: 'Server is shutting down' }))
+      return
+    }
 
     if (legacy) {
       // Stateless serves 2025-era traffic per request through the SDK's own
@@ -2620,7 +2810,7 @@ export class FastMCP {
               extra: accessToken.claims,
             }
           } catch (err) {
-            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp"')
+            writeVerifierError(res, err, challenge ? bearerChallenge(challenge, 'invalid_token') : 'Bearer realm="mcp", error="invalid_token"')
             return
           }
         }
@@ -2648,6 +2838,15 @@ export class FastMCP {
   }
 
   async close(): Promise<void> {
+    this._isClosing = true
+    try {
+      await this._closeAll()
+    } finally {
+      this._isClosing = false
+    }
+  }
+
+  private async _closeAll(): Promise<void> {
     await Promise.all(this._proxyCloseCallbacks.map((cb) => cb().catch(() => {})))
     this._proxyCloseCallbacks.length = 0
 
@@ -2705,6 +2904,8 @@ export class FastMCP {
       this._openSockets.clear()
     }
     this._address = null
+    this._tasks?.close()
+    this._tasks = undefined
     await this._primaryServer.close()
   }
 

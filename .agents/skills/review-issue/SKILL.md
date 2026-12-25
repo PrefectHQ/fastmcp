@@ -18,10 +18,11 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
 [require-issue-link.yml](../../../.github/workflows/require-issue-link.yml) checks every external PR:
 
 - It needs `Fixes/Closes/Resolves #N`. PRs without a valid link are closed.
-- A linked PR stays open with a failing check until its author is assigned to that issue. Issues labeled `prs welcome` waive assignment but still need the link.
+- A linked PR is closed too until its author is assigned to that issue. Issues labeled `prs welcome` waive assignment but still need the link.
 - Assigning the author (`gh issue edit N --add-assignee <login>`) re-runs the check and reopens a gate-closed PR. If that run fails, the gate misbehaved: investigate the run rather than re-assigning.
-- Maintainer PRs are exempt, and so are authors with the `trusted-contributor` label. Reopening a PR by hand or removing `missing-issue-link` applies a sticky `bypass-issue-check`, so prefer assignment.
-- `marvin-dedupe-issues`, `auto-close-duplicates`, and `auto-close-needs-mre` have usually commented already. Read them as leads.
+- Maintainer PRs are exempt, and so are PRs labeled `trusted-contributor` and authors the contributor graph vouches for. One clean merge earns 90 days of that.
+- Triage assigns the author itself when its review finds a gate-closed PR sound, so check for its assignment before making one. Reopening a PR by hand or removing `missing-issue-link` applies a sticky `bypass-issue-check`, so prefer assignment.
+- the backlog pass, `auto-close-duplicates`, and `auto-close-needs-mre` have usually commented already. Read them as leads.
 
 ## Procedure
 

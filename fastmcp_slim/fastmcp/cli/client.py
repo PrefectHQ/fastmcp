@@ -401,11 +401,15 @@ def _client_extensions(*, skills: bool, events: bool) -> list[Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
+def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any] | bool:
     """Reduce an optional schema (``X | None``) to the schema for ``X``."""
 
     if "anyOf" in schema:
-        non_null = [s for s in schema["anyOf"] if s.get("type") != "null"]
+        non_null = [
+            s
+            for s in schema["anyOf"]
+            if s is not False and (s is True or s.get("type") != "null")
+        ]
         if len(non_null) == 1:
             return non_null[0]
 
@@ -418,16 +422,18 @@ def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any]] | None:
+def _union_branches(schema: dict[str, Any]) -> list[dict[str, Any] | bool] | None:
     """Return the ``anyOf``/``oneOf`` branches of a union schema, if any."""
 
     branches = schema.get("anyOf", schema.get("oneOf"))
     return branches if isinstance(branches, list) else None
 
 
-def _schema_allows_null(schema: dict[str, Any]) -> bool:
+def _schema_allows_null(schema: dict[str, Any] | bool) -> bool:
     """Return True if the schema permits a null/None value."""
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_allows_null(s) for s in branches)
@@ -438,13 +444,15 @@ def _schema_allows_null(schema: dict[str, Any]) -> bool:
     return schema_type == "null"
 
 
-def _schema_may_be_string(schema: dict[str, Any]) -> bool:
+def _schema_may_be_string(schema: dict[str, Any] | bool) -> bool:
     """Return True if a non-null value matching ``schema`` could be a string.
 
     Branches without a ``type`` (a ``$ref``, an enum, an unconstrained schema)
     are treated as possibly strings so the raw CLI input is preserved.
     """
 
+    if isinstance(schema, bool):
+        return schema
     branches = _union_branches(schema)
     if branches is not None:
         return any(_schema_may_be_string(s) for s in branches)
@@ -500,13 +508,18 @@ def _resolve_local_refs(
 
 
 def coerce_value(
-    raw: str, schema: dict[str, Any], root_schema: dict[str, Any] | None = None
+    raw: str, schema: dict[str, Any] | bool, root_schema: dict[str, Any] | None = None
 ) -> Any:
     """Coerce a string CLI value according to a JSON-Schema type hint.
 
     *root_schema* is the tool's input schema, which local ``$ref``s in
     *schema* (such as ``#/$defs/Node``) are resolved against.
     """
+
+    if schema is True:
+        return raw
+    if schema is False:
+        raise ValueError("This schema does not accept any value")
 
     # A local ``$ref`` (a model parameter, kept as a reference for recursive
     # models) has no ``type`` of its own. Resolve it, and any union branches
@@ -524,6 +537,10 @@ def coerce_value(
         return None
 
     unwrapped = _unwrap_nullable(schema)
+    if unwrapped is True:
+        return raw
+    if unwrapped is False:
+        raise ValueError("This schema does not accept any value")
 
     # Unions with several non-null branches (``int | list[int]``, a
     # discriminated ``Cat | Dog``) have no top-level type, and a ``type`` list
@@ -535,7 +552,7 @@ def coerce_value(
     if (branches is not None and "type" not in unwrapped) or (
         branches is None and isinstance(unwrapped.get("type"), list)
     ):
-        if not _schema_may_be_string(unwrapped) and raw[:1] in ("[", "{"):
+        if not _schema_may_be_string(unwrapped) and raw.lstrip()[:1] in ("[", "{"):
             try:
                 return json.loads(raw)
             except json.JSONDecodeError:
@@ -603,7 +620,11 @@ def parse_tool_arguments(
     """
 
     # A single positional arg that looks like JSON → treat as input-json
-    if len(raw_args) == 1 and raw_args[0].startswith("{") and input_json is None:
+    if (
+        len(raw_args) == 1
+        and raw_args[0].lstrip().startswith("{")
+        and input_json is None
+    ):
         input_json = raw_args[0]
         raw_args = ()
 
@@ -671,8 +692,9 @@ def _json_schema_type_to_str(
     if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
         return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
 
-    if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s, defs) for s in schema["anyOf"]]
+    branches = _union_branches(schema)
+    if branches:
+        parts = [_json_schema_type_to_str(s, defs) for s in branches]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
@@ -696,8 +718,11 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = prop_schema.get("default")
-            default_repr = repr(default) if default is not None else "..."
+            default_repr = (
+                repr(prop_schema["default"])
+                if isinstance(prop_schema, dict) and "default" in prop_schema
+                else "..."
+            )
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
     sig = f"{tool.name}({', '.join(params)})"
@@ -945,10 +970,11 @@ async def _handle_prompt(
         console.print(f"[bold]{_sanitize_untrusted_text(msg.role)}:[/bold]")
         if isinstance(msg.content, mcp_types.TextContent):
             console.print(f"  {_sanitize_untrusted_text(msg.content.text)}")
-        elif isinstance(msg.content, mcp_types.ImageContent):
+        elif isinstance(msg.content, (mcp_types.ImageContent, mcp_types.AudioContent)):
             size = len(msg.content.data) * 3 // 4
+            label = msg.content.type.title()
             console.print(
-                f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]"
+                f"  [dim][{label}: {msg.content.mime_type}, ~{size} bytes][/dim]"
             )
         else:
             console.print(f"  {_sanitize_untrusted_text(str(msg.content))}")
@@ -1254,7 +1280,7 @@ async def call_command(
         # argument in `target`. A `target` that is not key=value (or a JSON
         # object) means a server spec was passed as well; leave that to
         # resolve_server_spec to reject.
-        if not target or "=" in target or target.startswith("{"):
+        if not target or "=" in target or target.lstrip().startswith("{"):
             arguments = (target, *arguments) if target else arguments
             server_spec, target = None, server_spec
 

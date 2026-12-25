@@ -1,5 +1,5 @@
-import type { Page } from "@playwright/test";
-import { test } from "@visualtests/playwright";
+import { type Page, test } from "@playwright/test";
+import { freeze, screenshot } from "@visualtests/playwright";
 import { docsPages } from "./pages.mjs";
 
 // Requests that may leave localhost: Font Awesome's icon CDN, which Mintlify draws every icon
@@ -106,19 +106,20 @@ async function showWindow(page: Page, offset: number, height: number): Promise<v
 }
 
 for (const path of docsPages()) {
-	test(path, async ({ page, visualtests }) => {
+	test(path, async ({ page }, testInfo) => {
+		await freeze(page);
 		await prepare(page);
 		await page.goto(`/${path}`);
 		await settle(page);
 		const name = `docs/${path}`;
-		const options = { fullPage: true, mask: MASK };
+		const options = { testInfo, fullPage: true, mask: MASK };
 
 		const { total, content } = await page.evaluate(() => ({
 			total: document.documentElement.scrollHeight,
 			content: document.getElementById("content-container")?.offsetHeight ?? 0,
 		}));
 		if (total <= MAX_HEIGHT) {
-			await visualtests.screenshot(name, options);
+			await screenshot(page, name, options);
 			return;
 		}
 		// Everything that isn't the content (header, banner, margins) appears in every part.
@@ -127,7 +128,7 @@ for (const path of docsPages()) {
 		for (let part = 0; part < parts; part++) {
 			const offset = part * window;
 			await showWindow(page, offset, Math.min(window, content - offset));
-			await visualtests.screenshot(part === 0 ? name : `${name}/part-${part + 1}`, options);
+			await screenshot(page, part === 0 ? name : `${name}/part-${part + 1}`, options);
 		}
 	});
 }

@@ -9,9 +9,71 @@ import { VersionBadge } from "/snippets/version-badge.mdx"
 
 <VersionBadge version="2.12.4" />
 
-This guide shows you how to secure your FastMCP server using **AWS Cognito user pools**. Since AWS Cognito doesn't support Dynamic Client Registration, this integration uses the [**OIDC Proxy**](/servers/auth/oidc-proxy) pattern to bridge AWS Cognito's traditional OAuth with MCP's authentication requirements, and validates Cognito's JWTs on every request.
+FastMCP supports two integration paths for **AWS Cognito user pools**:
 
-## Configuration
+- **[Client registration in Cognito](#client-registration-in-cognito-dcr-and-cimd)** — the user pool accepts MCP clients through Dynamic Client Registration (DCR) or client ID metadata documents (CIMD); FastMCP validates tokens (`AWSCognitoMCPProvider`). Use this when your user pool has either feature turned on.
+- **[OIDC Proxy](#oidc-proxy-fixed-app-client)** — FastMCP proxies OAuth with one fixed app client (`AWSCognitoProvider`). Use this when you manage the app client yourself and the user pool has neither feature turned on.
+
+## Client registration in Cognito (DCR and CIMD)
+
+This path uses the [**Remote OAuth**](/servers/auth/remote-oauth) pattern. The user pool acts as the authorization server; FastMCP is the resource server. The server holds no client ID, no client secret, and no OAuth state, so any number of replicas can run without shared storage.
+
+### Prerequisites
+
+1. A user pool on the **Essentials** or **Plus** feature plan
+2. A user pool domain, with **Managed login** as the branding version of every domain of the user pool
+3. Your FastMCP server's URL (can be localhost for development, e.g., `http://localhost:8000`)
+
+### Step 1: Create a resource server
+
+Create a resource server in the user pool whose **identifier** is your MCP endpoint URL, for example `http://localhost:8000/mcp`. Add custom scopes to it if your server requires any.
+
+MCP clients send this URL as the `resource` parameter when they sign a user in, and Cognito puts it in the `aud` claim of the access token. When the server starts, it logs the exact `aud` value it validates — the resource server identifier must match.
+
+### Step 2: Turn on client registration
+
+Turn on the registration method your clients use. A user pool can have both.
+
+- **Dynamic Client Registration**: under **Applications → MCP auth**, edit the dynamic client registration settings. Turn on **Enable open registration**, allow the authorization code grant for open registration, and add your resource server's scopes to the allowed scopes. MCP clients register without an initial access token, so they need open registration. See AWS's [dynamic client registration guide](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-dynamic-client-registration.html).
+- **Client ID metadata documents**: create a CIMD policy that maps the metadata URL patterns of the clients you accept to an app client, and allow your resource server's scopes on that app client. Cognito accepts only public clients through CIMD, so a client whose metadata document requires `private_key_jwt` cannot use it. See AWS's [CIMD guide](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-client-id-metadata.html).
+
+<Warning>
+Cognito shows no consent screen for registered clients: a user who already has a managed login session is signed in to a registered client without a prompt. With open registration on, follow AWS's guidance in the dynamic client registration guide: rate-limit the registration endpoint with AWS WAF and review the callback URLs of registered clients.
+</Warning>
+
+### Step 3: FastMCP configuration
+
+Create your FastMCP server using the `AWSCognitoMCPProvider`. It takes the user pool's OIDC discovery URL and your server's public URL.
+
+```python server_mcp.py
+from fastmcp import FastMCP
+from fastmcp.server.auth.providers.aws import AWSCognitoMCPProvider
+
+user_pool = "https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_XXXXXXXXX"
+
+auth_provider = AWSCognitoMCPProvider(
+    config_url=f"{user_pool}/.well-known/openid-configuration",
+    base_url="http://localhost:8000",
+)
+
+mcp = FastMCP(name="AWS Cognito MCP Server", auth=auth_provider)
+```
+
+The discovery document's `issuer` must equal the `iss` claim of the pool's tokens. A user pool that uses the [updated issuer](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html) serves its discovery document from `issuer-cognito-idp.<region>.amazonaws.com` in place of `cognito-idp.<region>.amazonaws.com`.
+
+The provider accepts an access token when Cognito signed it, its issuer is your user pool, and its `aud` claim is your server's resource URL. Cognito sets `aud` only when the client requested a resource, so tokens issued for other applications of the same user pool are rejected. To require scopes as well, pass `required_scopes` with the full scope names from your resource server, such as `http://localhost:8000/mcp/read`.
+
+Cognito [doesn't bind a resource](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-define-resource-servers.html) to tokens from the client credentials grant, so machine-to-machine tokens carry no `aud` claim and are rejected. To accept them as well, combine this provider with a separate verifier through [`MultiAuth`](/servers/auth/multi-auth).
+
+The token's claims, including `username`, `client_id`, and `cognito:groups`, are available on `token.claims`.
+
+### Testing
+
+See `examples/auth/aws_mcp/` for a runnable server and client. Set `COGNITO_CONFIG_URL` to your user pool's OIDC discovery URL before starting the server.
+
+## OIDC Proxy (fixed app client)
+
+This integration uses the [**OIDC Proxy**](/servers/auth/oidc-proxy) pattern to bridge one Cognito app client with MCP's authentication requirements, and validates Cognito's JWTs on every request.
 
 ### Prerequisites
 
@@ -149,6 +211,8 @@ async def get_access_token_claims() -> dict:
 
 ## Testing
 
+This section and the ones after it cover the OIDC proxy path.
+
 ### Running the Server
 
 Start your FastMCP server with HTTP transport to enable OAuth flows:
@@ -241,17 +305,17 @@ For complete details on these parameters, see the [OAuth Proxy documentation](/s
 
 ### JWT Token Validation
 
-The AWS Cognito provider validates every token it receives:
+`AWSCognitoProvider` validates every token it receives:
 
 - **Signature Verification**: Validates tokens against AWS Cognito's public keys (JWKS)
 - **Expiration Checking**: Automatically rejects expired tokens
-- **Issuer Validation**: Ensures tokens come from your specific AWS Cognito user pool
+- **Issuer Validation**: Ensures tokens come from your specific AWS Cognito user pool, on either its original or its [updated issuer](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html#user-pool-oidc-issuer)
 - **Client Validation**: Ensures the token's `client_id` claim matches your app client
 - **Scope Enforcement**: Verifies required OAuth scopes are present
 
 ### User Claims and Groups
 
-The provider exposes three claims from the Cognito access token on `token.claims`: `sub`, `username`, and `cognito:groups`. Other claims are dropped.
+`AWSCognitoProvider` exposes three claims from the Cognito access token on `token.claims`: `sub`, `username`, and `cognito:groups`. Other claims are dropped.
 
 To restrict a tool to members of a Cognito group, use [`require_roles`](/servers/authorization#require_roles) with an extractor that reads `cognito:groups`:
 

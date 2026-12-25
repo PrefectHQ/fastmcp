@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 let snapshot;
 let rankingLimit = 10;
 const snapshotUrl =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/status.json"
     : new URL("status.json", window.location.href);
 
@@ -293,7 +293,7 @@ function render() {
       "without maintainer reply",
       false,
     ],
-    [c?.waiting, "awaiting assignment", false],
+    [c?.closed_by_gate, "PRs closed by the gate this week", false],
     [problems.length, "automation issues", problems.length > 0],
   ]) {
     const metric = el("div", null, `metric ${warn ? "warn" : ""}`);
@@ -301,10 +301,10 @@ function render() {
     $("metrics").append(metric);
   }
   $("attention").replaceChildren();
-  if (c?.waiting)
+  if (c?.closed_by_gate)
     attention(
-      "Contributor assignments",
-      `${c.waiting} open requests; ${c.waiting_over_7_days} older than a week. Review their linked issues before assigning.`,
+      "Contributor PRs",
+      `The issue-link gate closed ${c.closed_by_gate} PRs in the last 7 days that are still closed. Review a PR's linked issue before assigning its author.`,
       "review",
       queue.evidence_url,
     );
@@ -369,7 +369,7 @@ function render() {
   $("queue").replaceChildren();
   if (queue) {
     const all = link(
-      `all ${number(c?.waiting)} requests ↗`,
+      `all ${number(c?.closed_by_gate)} PRs ↗`,
       queue.evidence_url,
     );
     all.id = "queue-link";
@@ -389,9 +389,9 @@ function render() {
     $("queue").append(
       el(
         "p",
-        c?.waiting === 0
-          ? "No requests waiting."
-          : "Request details unavailable. Follow all requests for the current list.",
+        c?.closed_by_gate === 0
+          ? "None in the last 7 days."
+          : "Details unavailable. Follow the link above for the current list.",
         "empty",
       ),
     );

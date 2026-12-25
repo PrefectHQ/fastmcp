@@ -22,6 +22,7 @@ import type { AccessToken, RequestVerifier } from 'fastmcp-ts/server'
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/server'
 import { InvalidTokenError } from '@modelcontextprotocol/server-legacy/auth'
 import type { Response as ExpressResponse } from 'express'
+import { Client, OAuth } from 'fastmcp-ts/client'
 import { connectHttpClient, connectHttpClientWithHeaders, rawPost } from '../helpers/http'
 import { connectEra, ERA_COMBOS } from '../helpers/eras'
 
@@ -249,7 +250,7 @@ describe('Server — Authentication', () => {
       expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
     })
 
-    it('invalid bearer token returns 401 with WWW-Authenticate: Bearer realm="mcp"', async () => {
+    it('invalid bearer token returns 401 with WWW-Authenticate: error="invalid_token"', async () => {
       const mcp = new FastMCP({
         name: 'test-server',
         auth: staticTokenVerifier({ tok: { scopes: [] } }),
@@ -259,7 +260,7 @@ describe('Server — Authentication', () => {
 
       const res = await rawPost(url, 'bad-token')
       expect(res.status).toBe(401)
-      expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp"')
+      expect(res.headers.get('www-authenticate')).toBe('Bearer realm="mcp", error="invalid_token"')
     })
   })
 
@@ -722,6 +723,48 @@ describe('Server — Authentication', () => {
       expect(regRes.status).toBe(201)
       const clientInfo = (await regRes.json()) as Record<string, string>
       expect(clientInfo.client_id).toBeTruthy()
+    })
+
+    it('a FastMCP client signs in through the proxy', async () => {
+      const upstreamServer = createServer((req, res) => {
+        const url = new URL(req.url!, 'http://upstream')
+        if (url.pathname === '/token') {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ access_token: 'upstream-token', token_type: 'bearer', expires_in: 3600 }))
+          return
+        }
+        // The upstream sends the browser straight to the client's callback.
+        const callback = new URL(url.searchParams.get('redirect_uri')!)
+        callback.searchParams.set('code', 'upstream-code')
+        callback.searchParams.set('state', url.searchParams.get('state')!)
+        res.writeHead(302, { Location: callback.toString() }).end()
+      })
+      await new Promise<void>((r) => upstreamServer.listen(0, '127.0.0.1', r))
+      const upstream = `http://127.0.0.1:${(upstreamServer.address() as AddressInfo).port}`
+      cleanup.push(() => new Promise<void>((r) => { upstreamServer.close(() => r()); upstreamServer.closeAllConnections() }))
+
+      const provider = oauthProxy({
+        upstreamCredentials: { clientId: 'proxy-client' },
+        endpoints: { authorizationUrl: `${upstream}/authorize`, tokenUrl: `${upstream}/token` },
+        verifyAccessToken: async (token) => ({
+          token,
+          clientId: 'proxy-client',
+          scopes: [],
+          expiresAt: Math.floor(Date.now() / 1000) + 3600,
+        }),
+      })
+      const mcp = new FastMCP({ name: 'test-server', oauth: { provider } })
+      mcp.tool({ name: 'ping' }, () => 'pong')
+      await mcp.run({ transport: 'http', port: 0, host: '127.0.0.1' })
+      cleanup.push(() => mcp.close())
+
+      const reserved = createServer().listen(0)
+      const callbackPort = (reserved.address() as AddressInfo).port
+      await new Promise((r) => reserved.close(r))
+      const auth = new OAuth({ callbackPort, onRedirect: async (url) => { await fetch(url) } })
+      const client = await Client.connect(`http://127.0.0.1:${mcp.address!.port}/mcp`, { auth })
+      cleanup.push(() => client.close())
+      expect((await client.listTools()).map((tool) => tool.name)).toEqual(['ping'])
     })
 
     it('the proxy uses pre-registered credentials when talking to the upstream provider', async () => {

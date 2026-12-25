@@ -11,7 +11,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
-    "@visualtests/playwright": "github:visualtests-dev/sdk#dafa3db0a7572737b654c0bcf5a7b5b4b49e1f7e",
+    "@visualtests/playwright": "git+https://github.com/visualtests-dev/sdk.git#7beac84207eb91c089677b501b38895a34044e39",
     "mint": "4.3.166"
   }
 }

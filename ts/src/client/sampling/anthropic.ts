@@ -3,7 +3,7 @@ import type {
   ContentBlockParam,
   ToolResultBlockParam,
 } from '@anthropic-ai/sdk/resources/messages'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -72,6 +72,9 @@ function toAnthropicToolChoice(
 ): Anthropic.MessageCreateParams['tool_choice'] {
   if (!choice) return undefined
   if (choice.mode === 'required') return { type: 'any' }
+  // Keep the tools and send `none`: Anthropic rejects a request whose
+  // messages hold tool_use/tool_result blocks when `tools` is missing.
+  if (choice.mode === 'none') return { type: 'none' }
   return { type: 'auto' }
 }
 
@@ -91,7 +94,10 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
   const stopReason = mapStopReason(message.stop_reason)
 
   if (stopReason === 'toolUse') {
-    const content = message.content.flatMap((block): ToolUseContent[] => {
+    const content = message.content.flatMap((block): (TextContent | ToolUseContent)[] => {
+      if (block.type === 'text') {
+        return [{ type: 'text', text: block.text }]
+      }
       if (block.type === 'tool_use') {
         return [{
           type: 'tool_use',
@@ -105,8 +111,9 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
     return { role: 'assistant', model: message.model, stopReason, content }
   }
 
-  const textBlock = message.content.find((b) => b.type === 'text')
-  const text = textBlock?.type === 'text' ? textBlock.text : ''
+  const text = message.content
+    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+    .join('')
   return { role: 'assistant', model: message.model, stopReason, content: { type: 'text', text } }
 }
 
@@ -114,15 +121,24 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
 // Adapter
 // ---------------------------------------------------------------------------
 
+/**
+ * The part of an `@anthropic-ai/sdk` client this adapter uses. Naming the SDK's own type here
+ * would put its import in the published types, and type checking would then
+ * fail for everyone who doesn't have that optional package installed.
+ */
+interface AnthropicClient {
+  messages: { stream(body: never): unknown }
+}
+
 export class AnthropicSamplingAdapter implements SamplingAdapter {
   private readonly _client: Anthropic
   private readonly _options: SamplingAdapterOptions & { defaultModel?: string }
 
   constructor(
-    client: Anthropic,
+    client: AnthropicClient,
     options?: SamplingAdapterOptions & { defaultModel?: string },
   ) {
-    this._client = client
+    this._client = client as Anthropic
     this._options = options ?? {}
   }
 
@@ -134,8 +150,7 @@ export class AnthropicSamplingAdapter implements SamplingAdapter {
         this._options.defaultModel ?? 'claude-opus-4-5',
       )
 
-      const omitTools = params.toolChoice?.mode === 'none'
-      const tools = !omitTools && params.tools?.length
+      const tools = params.tools?.length
         ? toAnthropicTools(params.tools)
         : undefined
       const toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined

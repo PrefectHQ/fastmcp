@@ -49,7 +49,7 @@ test("paths no language owns get no language", () => {
   assert.deepEqual(
     languagesOf([
       ".github/workflows/ci.yml",
-      ".github/agentic/flows/agentic_intake.py",
+      ".github/agentic/flows/github.py",
       ".agents/skills/triage/SKILL.md",
       "AGENTS.md",
     ]),

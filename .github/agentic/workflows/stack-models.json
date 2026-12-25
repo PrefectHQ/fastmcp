@@ -1,11 +1,7 @@
 {
   "connection_id": "7d556f44-6880-5d80-90c5-7b273a13afbd",
   "roles": {
-    "match": {
-      "id": "gpt-6-luna",
-      "effort": "low"
-    },
-    "triage": {
+    "assess": {
       "id": "gpt-6-luna",
       "effort": "low"
     },
@@ -13,39 +9,17 @@
       "id": "gpt-6-luna",
       "effort": "medium"
     },
-    "triage_review": {
+    "review": {
       "id": "gpt-6.1-sol",
       "effort": "medium"
     }
   },
-  "comparison": {
-    "id": "claude-haiku-5-5",
-    "effort": "medium"
-  },
-  "tiers": {
-    "haiku": {
-      "roles": {
-        "match": {
-          "id": "claude-haiku-5-5",
-          "effort": "low"
-        },
-        "triage": {
-          "id": "claude-haiku-5-5",
-          "effort": "low"
-        },
-        "reproduce": {
-          "id": "claude-haiku-5-5",
-          "effort": "medium"
-        }
-      }
-    }
-  },
   "memory_server": {
-    "url": "https://fastmcp-oss-triage-memory.fastmcp.app/mcp",
+    "url": "__MEMORY_SERVER_URL__",
     "header_block_id": "2bcc6295-de4c-4c67-9da0-8d76afd78d71"
   },
   "code_nodes": {
-    "prefect_api_url": "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab/workspaces/b2ae5e38-e3b3-420c-a774-60b1b582b581",
+    "prefect_api_url": "__PREFECT_API_URL__",
     "service_account_block_id": "5ba21768-79e0-456f-bd8c-f27598e148be"
   }
 }

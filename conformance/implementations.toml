@@ -1,0 +1,54 @@
+# Every FastMCP implementation the driver knows about. `agent` is the command
+# that starts the implementation's agent, run from the repository root. It
+# follows the contract in docs/agent.md. Name a built program or an interpreter, not
+# a tool that builds or resolves first, because each run starts it several times.
+#
+# An implementation with available = false is listed so the tables show where
+# it will go, and the driver skips it. Turn it on once its code and agent are
+# in this repository.
+#
+# excluded names features an implementation doesn't have, with the reason. The
+# driver skips their cases, and those cells show as excluded instead of failed.
+
+reference = "python"
+
+[implementations.python]
+name = "Python"
+package = "fastmcp (PyPI)"
+path = "fastmcp_slim/"
+available = true
+agent = ["python", "conformance/agents/python/agent.py"]
+
+[implementations.typescript]
+name = "TypeScript"
+package = "@prefecthq/fastmcp-ts (npm)"
+path = "ts/"
+available = true
+agent = ["node", "--import", "tsx", "conformance/agents/typescript/agent.ts"]
+
+[implementations.typescript.excluded]
+lax-coercion = "A tool's own Zod, Valibot or ArkType schema decides what it accepts, and an author who wants this asks for it, with z.coerce.number() in Zod."
+
+[implementations.rust]
+name = "Rust"
+package = "unreleased"
+path = "rust/"
+available = false
+note = "Not in this repository yet."
+agent = ["rust/target/debug/conformance-agent"]
+
+[implementations.go]
+name = "Go"
+package = "unreleased"
+path = "go/"
+available = false
+note = "Not in this repository yet."
+agent = ["go/bin/conformance-agent"]
+
+[implementations.zig]
+name = "Zig"
+package = "unreleased"
+path = "zig/"
+available = false
+note = "Not in this repository yet."
+agent = ["zig/zig-out/bin/conformance-agent"]

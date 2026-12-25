@@ -84,7 +84,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Build wheels
         id: build
@@ -174,7 +174,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -194,7 +194,7 @@ jobs:
           echo "UV_RUN=uv run --all-extras --no-extra mcp-tasks --all-packages \
             --exclude-newer-package authlib=false \
             --exclude-newer-package certifi=false \
-            --exclude-newer-package pydocket=2026-11-19T00:00:00Z \
+            --exclude-newer-package pydocket=2026-12-12T00:00:00Z \
             --exclude-newer-package uncalled-for=false \
             $otel_with --with opentelemetry-sdk<1.46 \
             --with fastmcp@file://$(ls $GITHUB_WORKSPACE/dist/fastmcp-4*.whl) \
@@ -247,7 +247,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
@@ -269,8 +269,10 @@ jobs:
           assert fastmcp.__version__ == '${{ needs.plan.outputs.fastmcp }}', fastmcp.__version__;
           print('fastmcp', fastmcp.__version__)"
 
-      # The deselected test asserts on the caller's Client while MCPAdapter
-      # connects a clone, so it fails against every fastmcp 4.0.x release.
+      # The deselected integration test asserts on the caller's Client while MCPAdapter
+      # connects a clone, so it fails against every fastmcp 4.0.x release. The
+      # deselected unit test expects a server to send a sampling request to a
+      # client that never declared sampling, which the MCP spec forbids.
       - name: Run langchain's MCP tests
         working-directory: langchain/libs/langchain_v1
         run: >-
@@ -278,6 +280,7 @@ jobs:
           --junitxml=$GITHUB_WORKSPACE/junit.xml
           tests/unit_tests/mcp tests/integration_tests/mcp
           --deselect tests/integration_tests/mcp/test_protocol_eras.py::test_separate_adapters_keep_their_own_protocol_era
+          --deselect tests/unit_tests/mcp/test_elicitation.py::test_sampling_requests_are_rejected_rather_than_mishandled
 
       - name: Summarize
         if: always() && hashFiles('junit.xml') != ''
@@ -307,7 +310,7 @@ jobs:
           path: dist
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
 
@@ -382,7 +385,7 @@ jobs:
 
       # Phoenix pins the uv version its lockfile needs.
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: phoenix/pyproject.toml
           python-version: "3.11"

@@ -24,6 +24,7 @@ import type {
   Tool,
 } from './results.js'
 import { normalizeCallToolResult } from './results.js'
+import { TaskCaller, takeTasksOptIn } from './tasks.js'
 import type { McpConfig, McpServerValue } from './transports.js'
 import { resolveEntryTransport } from './transports.js'
 import { DEFAULT_CLIENT_INFO, type ClientDefaultOptions } from './options.js'
@@ -67,11 +68,17 @@ export interface MultiServerOptions {
 
 export class MultiServerClient implements IClient {
   private _clients: Map<string, SdkClient> = new Map()
+  /** Calls tools on each connection, when the caller opted in to tasks. */
+  private readonly _tasks = new WeakMap<SdkClient, TaskCaller>()
   private _connectPromise: Promise<void> | null = null
   private _connected = false
 
   /** URI (or namespaced template URI) → server name, populated by list calls */
   private _uriMap: Map<string, string> = new Map()
+
+  /** Namespaced name → server name, populated by list calls and by `_routeName` */
+  private _toolRoutes: Map<string, string> = new Map()
+  private _promptRoutes: Map<string, string> = new Map()
 
   private readonly _config: McpConfig
   private readonly _clientInfo: Implementation
@@ -83,6 +90,7 @@ export class MultiServerClient implements IClient {
   }
   private readonly _roots: string[] | undefined
   private readonly _capabilities: ClientCapabilities
+  private readonly _tasksOptIn: boolean
   private readonly _defaultOptions: ClientDefaultOptions
   private readonly _versionNegotiation: VersionNegotiationOptions
   private _resourceSubscriptions: Map<string, ResourceUpdateHandler> = new Map()
@@ -108,11 +116,13 @@ export class MultiServerClient implements IClient {
     }
     this._versionNegotiation = options?.versionNegotiation ?? { mode: 'auto' }
     this._roots = options?.roots
-    this._capabilities = buildClientCapabilities(options?.capabilities, {
+    const { tasks, capabilities } = takeTasksOptIn(buildClientCapabilities(options?.capabilities, {
       sampling: this._handlers.sampling !== undefined,
       elicitation: this._handlers.elicitation !== undefined,
       rootsListChanged: this._roots === undefined ? undefined : false,
-    })
+    }))
+    this._capabilities = capabilities
+    this._tasksOptIn = tasks
     this._defaultOptions = options?.defaultOptions ?? {}
   }
 
@@ -139,6 +149,9 @@ export class MultiServerClient implements IClient {
     if (entries.length === 0) throw new Error('mcpServers config is empty')
 
     const connected: Array<[string, SdkClient]> = []
+    // Set once connect() has rejected. Connections still in flight at that point
+    // are closed as they complete, since the rollback below has already run.
+    let aborted = false
 
     try {
       await Promise.all(
@@ -152,10 +165,15 @@ export class MultiServerClient implements IClient {
           )
           if (beforeConnect) await beforeConnect()
           await sdk.connect(transport)
+          if (aborted) {
+            await sdk.close().catch(() => {})
+            return
+          }
           connected.push([name, sdk])
         }),
       )
     } catch (err) {
+      aborted = true
       // Roll back any connections that succeeded before the failure.
       await Promise.allSettled(connected.map(([, sdk]) => sdk.close()))
       throw err
@@ -172,12 +190,15 @@ export class MultiServerClient implements IClient {
     if (!this._connected) return
     this._connected = false
     this._uriMap.clear()
+    this._toolRoutes.clear()
+    this._promptRoutes.clear()
     // Close explicitly (and first) so each closure reason is 'local', not 'remote' —
     // see Client.close()'s equivalent ordering for the full rationale.
     await Promise.allSettled(
       [...this._resourceListenSubscriptions.values()].map((sub) => sub.close()),
     )
     this._resourceListenSubscriptions.clear()
+    await Promise.allSettled([...this._clients.values()].map((sdk) => this._tasks.get(sdk)?.close()))
     await Promise.allSettled([...this._clients.values()].map((sdk) => sdk.close()))
     this._clients.clear()
   }
@@ -236,16 +257,20 @@ export class MultiServerClient implements IClient {
 
   async listTools(options?: RequestOptions): Promise<Tool[]> {
     this._assertConnected()
-    const results = await Promise.all(
-      [...this._clients.entries()].map(async ([name, sdk]) => {
-        const r = await sdk.listTools(
-          this._metaParamsFor(name),
-          this._toSdkOptions(options, undefined, this._defaultOptions.tool?.timeout),
-        )
-        return (r.tools as Tool[]).map((t) => ({ ...t, name: `${name}_${t.name}` }))
-      }),
+    const listings = await Promise.all(
+      [...this._clients.keys()].map(
+        async (name) => [name, await this._listServerTools(name, options)] as const,
+      ),
     )
-    return results.flat()
+    return this._mergeListings(listings, this._toolRoutes)
+  }
+
+  private async _listServerTools(serverName: string, options?: RequestOptions): Promise<Tool[]> {
+    const r = await this._sdkForServer(serverName).listTools(
+      this._metaParamsFor(serverName),
+      this._toSdkOptions(options, undefined, this._defaultOptions.tool?.timeout),
+    )
+    return r.tools as Tool[]
   }
 
   async callTool<TData = unknown>(
@@ -270,17 +295,20 @@ export class MultiServerClient implements IClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
-    const { serverName, localName } = this._parseNamespacedName(name)
+    const { serverName, localName } = await this._routeName(name, this._toolRoutes, (server) =>
+      this._listServerTools(server, options),
+    )
     const sdk = this._sdkForServer(serverName)
     const sdkOptions = this._toSdkOptions(
       options,
       options?.onProgress,
       this._defaultOptions.tool?.timeout,
     )
-    const result = await sdk.callTool(
-      { name: localName, arguments: args ?? {}, ...this._metaParamsFor(serverName) },
-      sdkOptions,
-    )
+    const params = { name: localName, arguments: args ?? {}, ...this._metaParamsFor(serverName) }
+    const tasks = this._tasks.get(sdk)
+    const result = tasks
+      ? await tasks.callTool(params, sdkOptions)
+      : await sdk.callTool(params, sdkOptions)
     return normalizeCallToolResult<TData>(result)
   }
 
@@ -371,16 +399,23 @@ export class MultiServerClient implements IClient {
 
   async listPrompts(options?: RequestOptions): Promise<Prompt[]> {
     this._assertConnected()
-    const results = await Promise.all(
-      [...this._clients.entries()].map(async ([name, sdk]) => {
-        const r = await sdk.listPrompts(
-          this._metaParamsFor(name),
-          this._toSdkOptions(options, undefined, this._defaultOptions.prompt?.timeout),
-        )
-        return (r.prompts as Prompt[]).map((p) => ({ ...p, name: `${name}_${p.name}` }))
-      }),
+    const listings = await Promise.all(
+      [...this._clients.keys()].map(
+        async (name) => [name, await this._listServerPrompts(name, options)] as const,
+      ),
     )
-    return results.flat()
+    return this._mergeListings(listings, this._promptRoutes)
+  }
+
+  private async _listServerPrompts(
+    serverName: string,
+    options?: RequestOptions,
+  ): Promise<Prompt[]> {
+    const r = await this._sdkForServer(serverName).listPrompts(
+      this._metaParamsFor(serverName),
+      this._toSdkOptions(options, undefined, this._defaultOptions.prompt?.timeout),
+    )
+    return r.prompts as Prompt[]
   }
 
   async getPrompt(
@@ -388,7 +423,9 @@ export class MultiServerClient implements IClient {
     args?: Record<string, string>,
     options?: RequestOptions,
   ): Promise<GetPromptResult> {
-    const { serverName, localName } = this._parseNamespacedName(name)
+    const { serverName, localName } = await this._routeName(name, this._promptRoutes, (server) =>
+      this._listServerPrompts(server, options),
+    )
     const sdk = this._sdkForServer(serverName)
     const result = await sdk.getPrompt(
       { name: localName, arguments: args, ...this._metaParamsFor(serverName) },
@@ -512,7 +549,11 @@ export class MultiServerClient implements IClient {
     const sdkOptions = this._toSdkOptions(options)
 
     if (ref.type === 'ref/prompt') {
-      const { serverName, localName } = this._parseNamespacedName(ref.name)
+      const { serverName, localName } = await this._routeName(
+        ref.name,
+        this._promptRoutes,
+        (server) => this._listServerPrompts(server, options),
+      )
       const sdk = this._sdkForServer(serverName)
       const result = await sdk.complete(
         {
@@ -582,20 +623,69 @@ export class MultiServerClient implements IClient {
     }
   }
 
-  private _parseNamespacedName(name: string): { serverName: string; localName: string } {
-    // Sort longest-first so that server names like "my_server" are matched
-    // before the shorter prefix "my".
-    const serverNames = [...this._clients.keys()].sort((a, b) => b.length - a.length)
-    for (const serverName of serverNames) {
-      const prefix = `${serverName}_`
-      if (name.startsWith(prefix)) {
-        return { serverName, localName: name.slice(prefix.length) }
+  /**
+   * Namespaces each server's items and records which server owns each name.
+   * When servers "team" and "team_docs" both produce "team_docs_search", the
+   * longest server name owns it and the other item is left out, because no call
+   * could reach it.
+   */
+  private _mergeListings<T extends { name: string }>(
+    listings: Array<readonly [serverName: string, items: T[]]>,
+    routes: Map<string, string>,
+  ): T[] {
+    const named = listings.flatMap(([serverName, items]) =>
+      items.map((item) => ({ serverName, item: { ...item, name: `${serverName}_${item.name}` } })),
+    )
+    routes.clear()
+    for (const { serverName, item } of named) {
+      const owner = routes.get(item.name)
+      if (owner === undefined || serverName.length > owner.length) routes.set(item.name, serverName)
+    }
+    return named
+      .filter(({ serverName, item }) => {
+        const owner = routes.get(item.name)
+        if (owner === serverName) return true
+        console.warn(
+          `[fastmcp] Servers "${serverName}" and "${owner}" both provide "${item.name}". ` +
+            `Using the one from "${owner}". Rename a server in mcpServers to reach both.`,
+        )
+        return false
+      })
+      .map(({ item }) => item)
+  }
+
+  /**
+   * Finds the server that owns a namespaced name. The prefix settles it unless
+   * one server name starts with another ("team" and "team_docs"). Then the
+   * listings decide, and servers are asked for theirs if the name is not known.
+   */
+  private async _routeName(
+    name: string,
+    routes: Map<string, string>,
+    listItems: (serverName: string) => Promise<Array<{ name: string }>>,
+  ): Promise<{ serverName: string; localName: string }> {
+    const matches = [...this._clients.keys()]
+      .filter((serverName) => name.startsWith(`${serverName}_`))
+      .sort((a, b) => b.length - a.length)
+    const longest = matches[0]
+    if (longest === undefined) {
+      throw new Error(
+        `Tool/prompt name "${name}" has no server namespace prefix. ` +
+          `Expected format: "<serverName>_<name>".`,
+      )
+    }
+    const localName = (serverName: string) => name.slice(serverName.length + 1)
+    if (matches.length > 1 && !routes.has(name)) {
+      for (const serverName of matches) {
+        const items = await listItems(serverName)
+        if (items.some((item) => item.name === localName(serverName))) {
+          routes.set(name, serverName)
+          break
+        }
       }
     }
-    throw new Error(
-      `Tool/prompt name "${name}" has no server namespace prefix. ` +
-        `Expected format: "<serverName>_<name>".`,
-    )
+    const serverName = routes.get(name) ?? longest
+    return { serverName, localName: localName(serverName) }
   }
 
   private _sdkForServer(serverName: string): SdkClient {
@@ -610,13 +700,20 @@ export class MultiServerClient implements IClient {
   }
 
   private _buildSdkClient(): SdkClient {
-    return new SdkClient(
+    const roots = this._roots?.map((uri) => ({ uri }))
+    const tasks = this._tasksOptIn
+      ? new TaskCaller({ handlers: { ...this._handlers, ...(roots ? { roots: async () => roots } : {}) } })
+      : undefined
+    const sdk = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
+        extensions: tasks ? [tasks.extension] : [],
         versionNegotiation: this._versionNegotiation,
       },
     )
+    if (tasks) this._tasks.set(sdk, tasks)
+    return sdk
   }
 
   private _registerHandlers(sdk: SdkClient): void {

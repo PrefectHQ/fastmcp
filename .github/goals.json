@@ -1,0 +1,4 @@
+{
+  "issues": { "shared": 40, "each_sdk": 30, "slack": 0 },
+  "prs": { "shared": 4, "each_sdk": 3, "slack": 2 }
+}

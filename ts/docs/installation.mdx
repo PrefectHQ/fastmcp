@@ -25,6 +25,8 @@ import { FastMCP } from '@prefecthq/fastmcp-ts/server'
 import { Client } from '@prefecthq/fastmcp-ts/client'
 ```
 
+Both load in ES module and CommonJS projects. Most examples in these docs use a top-level `await`, which only works in an ES module project, so run `npm pkg set type=module` if your `package.json` has no `"type": "module"`.
+
 It also installs the [`fastmcp` CLI](/cli) as a self-contained binary:
 
 ```bash
@@ -48,5 +50,7 @@ The client's [sampling adapters](/clients/sampling) forward LLM sampling request
 | `AnthropicSamplingAdapter` | `npm install @anthropic-ai/sdk` |
 | `OpenAISamplingAdapter` | `npm install openai` |
 | `GoogleSamplingAdapter` | `npm install @google/genai` |
+
+`OpenAISamplingAdapter` needs `openai` 5 or later, because it streams completions with `chat.completions.stream()`, which version 4 does not have. Passing a version 4 client is a type error.
 
 Nothing breaks if these are absent — the adapters import provider types with `import type`, so there is no runtime cost or error unless you actually instantiate one.

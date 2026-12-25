@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { z } from 'zod'
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import { FastMCP, Image, File, ToolResult } from 'fastmcp-ts/server'
+import { FastMCP, Image, File, ToolResult, inputRequired, acceptedContent } from 'fastmcp-ts/server'
 import { connectEra, describeEachEra, type EraCombo } from '../helpers/eras'
 
 // ---------------------------------------------------------------------------
@@ -14,12 +14,67 @@ async function setup(combo: EraCombo, mcp?: FastMCP) {
   return { server, client, close }
 }
 
+function registerConfirmTool(mcp: FastMCP): () => number {
+  let rounds = 0
+  mcp.tool(
+    {
+      name: 'confirm',
+      description: 'Confirm before completing',
+      output: z.object({ confirmed: z.boolean() }),
+    },
+    async () => {
+      rounds++
+      const ctx = mcp.getContext()
+      const accepted = acceptedContent<{ confirm: boolean }>(ctx.inputResponses, 'confirm')
+      if (!accepted?.confirm) {
+        return inputRequired({
+          inputRequests: {
+            confirm: inputRequired.elicit({
+              message: 'Confirm?',
+              requestedSchema: {
+                type: 'object',
+                properties: { confirm: { type: 'boolean' } },
+                required: ['confirm'],
+              },
+            }),
+          },
+        })
+      }
+      return { confirmed: true }
+    },
+  )
+  return () => rounds
+}
+
 // ---------------------------------------------------------------------------
 // Tests — every case runs across all four transport/era combos.
 // ---------------------------------------------------------------------------
 
 describeEachEra('Server — Tools', (combo) => {
   describe('declaration', () => {
+    it('name and description are inferred from the handler function name when not provided in config', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      mcp.tool({ input: z.object({ city: z.string() }) }, function getWeather({ city }) { return `Sunny in ${city}` })
+      mcp.tool({ name: 'forecast' }, function getForecast() { return 'Rain' })
+      const { client, close } = await setup(combo, mcp)
+      try {
+        const { tools } = await client.listTools()
+        expect(tools.map((t) => [t.name, t.description])).toEqual([
+          ['getWeather', 'get weather'],
+          ['forecast', 'forecast'],
+        ])
+        const result = await client.callTool({ name: 'getWeather', arguments: { city: 'Paris' } })
+        expect(result.content).toEqual([{ type: 'text', text: 'Sunny in Paris' }])
+      } finally {
+        await close()
+      }
+    })
+
+    it('throws when no name is given and the handler is anonymous', () => {
+      const mcp = new FastMCP({ name: 'test' })
+      expect(() => mcp.tool({}, () => 'ok')).toThrow('Tool name must be provided')
+    })
+
     it('a function registered as a tool is discoverable by clients via listTools', async () => {
       const mcp = new FastMCP({ name: 'test' })
       mcp.tool({ name: 'greet', description: 'Say hello' }, () => 'hello')
@@ -344,9 +399,8 @@ describeEachEra('Server — Tools', (combo) => {
 
       const { client, close } = await setup(combo, mcp)
       try {
-        await expect(
-          client.callTool({ name: 'typed', arguments: { x: 'not-a-number' } }),
-        ).rejects.toThrow()
+        const result = await client.callTool({ name: 'typed', arguments: { x: 'not-a-number' } })
+        expect(result.isError).toBe(true)
         expect(handlerSpy).not.toHaveBeenCalled()
       } finally {
         await close()
@@ -360,27 +414,34 @@ describeEachEra('Server — Tools', (combo) => {
 
       const { client, close } = await setup(combo, mcp)
       try {
-        await expect(
-          client.callTool({ name: 'greet', arguments: {} }),
-        ).rejects.toThrow()
+        const result = await client.callTool({ name: 'greet', arguments: {} })
+        expect(result.isError).toBe(true)
         expect(handlerSpy).not.toHaveBeenCalled()
       } finally {
         await close()
       }
     })
 
-    it('invalid arguments produce an InvalidParams protocol error, not an isError tool result', async () => {
+    it('invalid arguments produce an isError result that names every bad field', async () => {
       const mcp = new FastMCP({ name: 'test' })
-      mcp.tool({ name: 'typed', description: 'test tool', input: z.object({ x: z.string() }) }, ({ x }) => x)
+      const filter = z.object({ field: z.string(), value: z.string() })
+      mcp.tool(
+        { name: 'search', description: 'test tool', input: z.object({ limit: z.number().max(5), filters: z.array(filter) }) },
+        () => 'ok',
+      )
+      const parent = new FastMCP({ name: 'parent' })
+      parent.mount(mcp, 'child')
 
-      const { client, close } = await setup(combo, mcp)
-      try {
-        const err = await client.callTool({ name: 'typed', arguments: { x: 42 } }).catch((e: unknown) => e)
-        expect(err).toBeInstanceOf(ProtocolError)
-        expect((err as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams)
-        expect((err as ProtocolError).message).toMatch(/Validation failed/)
-      } finally {
-        await close()
+      for (const [server, name] of [[mcp, 'search'], [parent, 'child_search']] as const) {
+        const { client, close } = await setup(combo, server)
+        try {
+          const result = await client.callTool({ name, arguments: { limit: 6, filters: [{ field: 'author' }] } })
+          expect(result.isError).toBe(true)
+          const [block] = result.content as { text: string }[]
+          expect(block.text).toMatch(/^Validation failed: limit: .*<=5; filters\[0\]\.value: .*string/)
+        } finally {
+          await close()
+        }
       }
     })
 
@@ -424,6 +485,148 @@ describeEachEra('Server — Tools', (combo) => {
   })
 
   describe('output schema', () => {
+    it('returns structured output before and after listTools on the same connection', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      mcp.tool({ name: 'count', description: 'Count', output: z.number() }, () => 7)
+      mcp.tool({ name: 'greet', description: 'Greet', output: z.string() }, () => 'hi')
+      mcp.tool({ name: 'numbers', description: 'Numbers', output: z.array(z.number()) }, () => [1, 2])
+      mcp.tool({ name: 'box', description: 'Box', output: z.object({ n: z.number() }) }, () => ({ n: 7 }))
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        const legacy = combo.era === 'legacy'
+        expect(client.getNegotiatedProtocolVersion()).toBe(legacy ? '2025-11-25' : '2026-07-28')
+        const direct = await client.callTool({ name: 'count' })
+        const { tools } = await client.listTools()
+        const cases = [
+          ['count', { type: 'number' }, 7, '7'],
+          ['greet', { type: 'string' }, 'hi', 'hi'],
+          ['numbers', { type: 'array', items: { type: 'number' } }, [1, 2], '[1,2]'],
+          ['box', { type: 'object', properties: { n: { type: 'number' } } }, { n: 7 }, '{"n":7}'],
+        ] as const
+        for (const [name, schema, value, text] of cases) {
+          const wrapped = legacy && name !== 'box'
+          expect(tools.find((tool) => tool.name === name)?.outputSchema).toMatchObject(
+            wrapped ? { type: 'object', properties: { result: schema }, required: ['result'] } : schema,
+          )
+          const result = await client.callTool({ name })
+          expect(result.isError).toBeFalsy()
+          expect(result.content).toEqual([{ type: 'text', text }])
+          expect(result.structuredContent).toEqual(wrapped ? { result: value } : value)
+        }
+        expect(direct.isError).toBeFalsy()
+        expect(direct.content).toEqual([{ type: 'text', text: '7' }])
+        expect(direct.structuredContent).toEqual(legacy ? { result: 7 } : 7)
+      } finally {
+        await close()
+      }
+    })
+
+    it('preserves zero, false, empty arrays and null in declared output, including mounted tools', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      // Middleware may copy the result before it reaches the wire.
+      mcp.use({
+        async onCallTool(_ctx, next) {
+          return structuredClone(await next())
+        },
+      })
+      mcp.tool({ name: 'zero', description: 'Zero', output: z.number() }, () => 0)
+      mcp.tool({ name: 'flag', description: 'Flag', outputSchema: { type: 'boolean' } }, () => false)
+      mcp.tool({ name: 'nothing', description: 'Nothing', output: z.null() }, () => null)
+      const child = new FastMCP({ name: 'child' })
+      child.tool({ name: 'empty', description: 'Empty', output: z.array(z.number()) }, () => [])
+      mcp.mount(child, 'child')
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        const { tools } = await client.listTools()
+        const cases = [
+          ['zero', 0, '0'],
+          ['flag', false, 'false'],
+          ['child_empty', [], '[]'],
+          ['nothing', null, 'null'],
+        ] as const
+        for (const [name, value, text] of cases) {
+          expect(tools.find((tool) => tool.name === name)?.outputSchema).toBeDefined()
+          const result = await client.callTool({ name })
+          expect(result.isError).toBeFalsy()
+          expect(result.content).toEqual([{ type: 'text', text }])
+          expect(result.structuredContent).toEqual(combo.era === 'legacy' ? { result: value } : value)
+        }
+      } finally {
+        await close()
+      }
+    })
+
+    it('projects nullable objects after parent or child middleware clones the result', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      const child = new FastMCP({ name: 'child' })
+      for (const server of [mcp, child]) {
+        server.use({
+          async onCallTool(_ctx, next) {
+            return structuredClone(await next())
+          },
+        })
+      }
+      const wire = (value: object) => (combo.era === 'legacy' ? { result: value } : value)
+      const point = { n: 7 }
+      const pointOutput = z.object({ n: z.number() }).nullable()
+      // A domain field named `result` looks like the legacy wrapper but is not one.
+      const named = { result: 7 }
+      const namedOutput = z.object({ result: z.number() }).nullable()
+      for (const server of [mcp, child]) {
+        server.tool({ name: 'point', description: 'Point', output: pointOutput }, () => point)
+        server.tool({ name: 'named', description: 'Named', output: namedOutput }, () => named)
+        server.tool(
+          { name: 'custom', description: 'Explicit', outputSchema: z.toJSONSchema(pointOutput) },
+          () =>
+            new ToolResult({
+              content: [{ type: 'text', text: 'custom' }],
+              structuredContent: wire(point),
+            }),
+        )
+      }
+      mcp.mount(child, 'child')
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        await client.listTools()
+        for (const prefix of ['', 'child_']) {
+          for (const [name, value] of [['point', point], ['named', named], ['custom', point]] as const) {
+            const result = await client.callTool({ name: `${prefix}${name}` })
+            expect(result.isError).toBeFalsy()
+            expect(result.structuredContent).toEqual(wire(value))
+          }
+        }
+      } finally {
+        await close()
+      }
+    })
+
+    it('projects an object from a nullable schema but leaves an explicit ToolResult intact', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      const value = { n: 7 }
+      const output = z.object({ n: z.number() }).nullable()
+      const structuredContent = combo.era === 'legacy' ? { result: value } : value
+      mcp.tool({ name: 'auto', description: 'Automatic', output }, () => value)
+      mcp.tool(
+        { name: 'custom', description: 'Explicit', outputSchema: z.toJSONSchema(output) },
+        () => new ToolResult({ content: [{ type: 'text', text: 'custom' }], structuredContent }),
+      )
+
+      const { client, close } = await setup(combo, mcp)
+      try {
+        await client.listTools()
+        const auto = await client.callTool({ name: 'auto' })
+        expect(auto.structuredContent).toEqual(structuredContent)
+        const custom = await client.callTool({ name: 'custom' })
+        expect(custom.content).toEqual([{ type: 'text', text: 'custom' }])
+        expect(custom.structuredContent).toEqual(structuredContent)
+      } finally {
+        await close()
+      }
+    })
+
     it('a handler whose return value matches the output schema succeeds', async () => {
       const mcp = new FastMCP({ name: 'test' })
       mcp.tool(
@@ -450,8 +653,10 @@ describeEachEra('Server — Tools', (combo) => {
 
       const { client, close } = await setup(combo, mcp)
       try {
+        await client.listTools()
         const result = await client.callTool({ name: 'typed', arguments: {} })
         expect(result.isError).toBe(true)
+        expect(result.structuredContent).toBeUndefined()
       } finally {
         await close()
       }
@@ -472,6 +677,51 @@ describeEachEra('Server — Tools', (combo) => {
         expect(result.content).toEqual([{ type: 'text', text: '7' }])
       } finally {
         await close()
+      }
+    })
+
+    it('an output schema does not reject an inputRequired round-trip', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      const rounds = registerConfirmTool(mcp)
+
+      const { client, close } = await connectEra(mcp, combo, {
+        capabilities: { elicitation: { form: {} } },
+      })
+      try {
+        client.setRequestHandler('elicitation/create', () => ({
+          action: 'accept',
+          content: { confirm: true },
+        }))
+        const result = await client.callTool({ name: 'confirm', arguments: {} })
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({ confirmed: true })
+        expect(rounds()).toBe(2)
+      } finally {
+        await close()
+      }
+    })
+
+    it('a mounted tool output schema does not reject an inputRequired round-trip', async () => {
+      const child = new FastMCP({ name: 'child' })
+      const rounds = registerConfirmTool(child)
+      const parent = new FastMCP({ name: 'parent' })
+      parent.mount(child)
+
+      const { client, close } = await connectEra(parent, combo, {
+        capabilities: { elicitation: { form: {} } },
+      })
+      try {
+        client.setRequestHandler('elicitation/create', () => ({
+          action: 'accept',
+          content: { confirm: true },
+        }))
+        const result = await client.callTool({ name: 'confirm', arguments: {} })
+        expect(result.isError).toBeFalsy()
+        expect(result.structuredContent).toEqual({ confirmed: true })
+        expect(rounds()).toBe(2)
+      } finally {
+        await close()
+        await child.close().catch(() => {})
       }
     })
   })
@@ -495,6 +745,7 @@ describeEachEra('Server — Tools', (combo) => {
 
     it('a number return is stringified into a text content block', async () => {
       const result = await callTool(() => 42)
+      expect(result.structuredContent).toBeUndefined()
       expect(result.content).toEqual([{ type: 'text', text: '42' }])
     })
 
@@ -521,6 +772,7 @@ describeEachEra('Server — Tools', (combo) => {
       const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
       try {
         const result = await callTool(() => [1, 2, 3])
+        expect(result.structuredContent).toBeUndefined()
         expect(result.content).toEqual([{ type: 'text', text: '[1,2,3]' }])
         expect(
           stderrSpy.mock.calls.some((c) => String(c[0]).includes('structuredContent will not be set')),

@@ -47,6 +47,9 @@ export function oauthProxy(options: OAuthProxyOptions): OAuthServerProvider {
     clientsStore,
     // Let the upstream server validate PKCE — we pass code_verifier through
     skipLocalPkceValidation: true as const,
+    // The upstream redirects to the client, and it does not send this server's issuer as `iss`.
+    // Clients that are promised one refuse the login without it.
+    authorizationResponseIssParameterSupported: false,
 
     async authorize(_client, params, res) {
       // Redirect to upstream using the proxy's registered client_id

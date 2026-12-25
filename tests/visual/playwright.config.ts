@@ -1,5 +1,4 @@
 import { defineConfig } from "@playwright/test";
-import type { VisualtestsOptions } from "@visualtests/playwright";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOCS_DIR } from "./pages.mjs";
@@ -11,7 +10,7 @@ const PORT = Number(process.env.VT_DOCS_PORT ?? 3333);
 // unless told otherwise; pinning it keeps a client release from changing every screenshot.
 const MINT_CLIENT_VERSION = "0.0.4540";
 
-export default defineConfig<VisualtestsOptions>({
+export default defineConfig({
 	testDir: ".",
 	testMatch: "docs.spec.ts",
 	fullyParallel: true,

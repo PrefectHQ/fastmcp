@@ -462,3 +462,28 @@ async def test_skill_and_list_tools_label_unions(
         "search(key: string | integer, when: string, "
         "limit: integer | null = ..., ids: array | null = ...)"
     ) in listed
+
+
+async def test_boolean_property_schema_generates_a_working_command() -> None:
+    """A property schema of `true` (any value) must not abort generation."""
+    tool = mcp_types.Tool(
+        name="echo",
+        input_schema={
+            "type": "object",
+            "properties": {"value": True, "extra": True},
+            "required": ["value"],
+        },
+    )
+    source = generate_cli_script(
+        "demo", "demo", repr("http://unused/mcp"), set(), [tool]
+    )
+    namespace: dict[str, Any] = {"__name__": "generated_cli"}
+    exec(compile(source, "<generated>", "exec"), namespace)
+    call = namespace["_call_tool"] = AsyncMock()
+
+    await namespace["app"].run_async(
+        ["call-tool", "echo", "--value", '{"a": 1}'], result_action="return_value"
+    )
+
+    call.assert_awaited_once_with("echo", {"value": {"a": 1}})
+    assert "--extra" in generate_skill_content("demo", "cli.py", [tool])

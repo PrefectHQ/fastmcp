@@ -57,6 +57,7 @@ def test_issue_lines_sort_into_groups():
         "review PR #6865": "has-pr",
         "review PR #1": "fix-pr-closed",
         "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
+        "review the linked contribution": "fix-pr-closed",
         "something new": "other",
     }
     for line, group in cases.items():
@@ -207,7 +208,7 @@ def test_items_waiting_on_another_item_sort_last():
 def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     reviewed = "2026-12-05T00:00:00Z"
     replies = {
-        "pulls/9": {"head": {"sha": HEAD}},
+        "pulls/9": {"head": {"sha": HEAD}, "mergeable": False},
         "pulls/9/reviews": [review("findings", at=reviewed)],
         "issues/9/comments": [],
         "pulls/9/comments": [
@@ -222,4 +223,53 @@ def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     monkeypatch.setattr(queue, "gh", fake_gh)
     detail = queue.pr_detail(9, "jane")
     assert detail["author_last"] == "2026-12-06T00:00:00Z"
+    assert detail["conflicts"] is True
     assert queue.pr_group(row(9, pr=True), detail)[0] == "pr-answered"
+
+
+def test_the_fix_batch_decides_the_group_of_the_commit_it_judged():
+    detail = {"head": HEAD, "review": "no_findings"}
+    fix = {"head_sha": HEAD, "status": "ready", "at": "2026-12-06T00:00:00Z"}
+
+    def group(as_="NONE", **changes):
+        return queue.pr_group(row(1, pr=True, as_=as_), detail, {**fix, **changes})[0]
+
+    assert group() == "batch-ready"
+    assert group(as_="MEMBER") == "batch-ready"
+    assert group(status="needs_decision") == "batch-question"
+    assert group(status="not_worth_it") == "batch-unwanted"
+    assert group(conflicts=True) == "batch-changes"
+    assert group(fails_together=True) == "batch-apart"
+    # Main moved after the batch ran, and the PR conflicts with it now.
+    moved = {**detail, "conflicts": True}
+    assert queue.pr_group(row(1, pr=True), moved, fix)[0] == "batch-changes"
+    # A new commit, or a run that broke, says nothing about the PR as it is.
+    assert group(head_sha="b" * 40) == "pr-clean"
+    assert group(status="unproven", broke=True) == "pr-clean"
+
+
+def test_an_accepted_takeover_stops_waiting_on_its_author():
+    verdict = {"verdict": "TAKEOVER", "upheld": True, "at": "2026-12-18T00:00:00Z"}
+    pr = row(1, pr=True)
+    assert queue.pr_group(pr, None, None, verdict)[0] == "takeover"
+    assert queue.pr_group(pr, None, None, {**verdict, "upheld": False})[0] != "takeover"
+
+
+def test_a_hold_and_a_settled_question_beat_the_next_step():
+    items = [row(1), row(2), row(3), row(4, pr=True), row(5)]
+    steps = {n: {"line": "reproduced: fix it", "at": None} for n in (1, 2, 3, 5)}
+    at = "2026-12-06T00:00:00Z"
+    verdicts = {
+        1: {"verdict": "DECIDE", "upheld": True, "at": at},
+        2: {"verdict": "CLOSE", "upheld": True, "at": at},
+        3: {"verdict": "CLOSE", "upheld": False, "at": at},
+        5: {"verdict": "WAIT", "upheld": True, "at": at},
+    }
+    groups = queue.classify(items, steps, {}, set(), {}, verdicts, {4})
+    assert groups == {
+        1: ("decision", at),
+        2: ("close", at),
+        3: ("reproduced", None),
+        4: ("on-hold", None),
+        5: ("reproduced", None),
+    }

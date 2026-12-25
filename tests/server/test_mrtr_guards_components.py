@@ -54,6 +54,11 @@ def _accepted(responses: mcp_types.InputResponses, key: str) -> dict[str, object
     return dict(answer.content)
 
 
+async def _never_called(message, response_type, params, ctx) -> ElicitResult:
+    """Declares elicitation support for tests that answer an ask by hand."""
+    raise AssertionError("the test answers this ask itself")
+
+
 def _modern_proxy(backend: FastMCP) -> FastMCP:
     """A proxy whose backend client negotiates the modern era, so the backend
     can emit an `InputRequiredResult` for the proxy to round-trip."""
@@ -85,7 +90,11 @@ class TestPromptGuard:
 
     async def test_prompt_emits_input_required(self):
         """The asking round reaches the wire as an InputRequiredResult."""
-        async with Client(self._context_prompt_server(), mode="auto") as client:
+        async with Client(
+            self._context_prompt_server(),
+            mode="auto",
+            elicitation_handler=_never_called,
+        ) as client:
             result = await client.session.get_prompt(
                 "summarize", allow_input_required=True
             )
@@ -96,7 +105,9 @@ class TestPromptGuard:
     async def test_prompt_completes_with_responses(self):
         """Answering the ask renders the prompt on the next round."""
         mcp = self._context_prompt_server()
-        async with Client(mcp, mode="auto") as client:
+        async with Client(
+            mcp, mode="auto", elicitation_handler=_never_called
+        ) as client:
             ask = await client.session.get_prompt(
                 "summarize", allow_input_required=True
             )
@@ -155,7 +166,9 @@ class TestResourceGuard:
         return mcp
 
     async def test_resource_emits_input_required(self):
-        async with Client(self._resource_server(), mode="auto") as client:
+        async with Client(
+            self._resource_server(), mode="auto", elicitation_handler=_never_called
+        ) as client:
             result = await client.session.read_resource(
                 "data://report", allow_input_required=True
             )
@@ -178,7 +191,9 @@ class TestResourceGuard:
 
     async def test_resource_template_emits_input_required(self):
         """Templates share the converter, so the ask survives there too."""
-        async with Client(self._resource_server(), mode="auto") as client:
+        async with Client(
+            self._resource_server(), mode="auto", elicitation_handler=_never_called
+        ) as client:
             result = await client.session.read_resource(
                 "data://report/revenue", allow_input_required=True
             )

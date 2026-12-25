@@ -1,5 +1,5 @@
 # Publishes triage activity as public atproto records for the live triage floor
-# (https://sites.wisp.place/prefect.io/triage-floor/). Viewers subscribe over
+# (https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/). Viewers subscribe over
 # Jetstream, so the floor updates within seconds without anyone polling GitHub.
 #
 # SECURITY: pull_request_target runs with secrets, so this workflow never checks
@@ -8,7 +8,9 @@
 #
 # Each event's record comes from the webhook receiver (scripts/floor_receiver).
 # This workflow writes the snapshot of open work and, on its schedule, the
-# queue: which group each open item is stuck in and who acts next.
+# queue (which group each open item is stuck in and who acts next) and how triage's
+# own jobs are doing. It also keeps the item plan's shape (floor.plan) current, so the
+# floor draws its map from the plan.
 name: Triage floor feed
 
 on:
@@ -40,6 +42,9 @@ jobs:
           sparse-checkout: |
             scripts/triage_floor_feed.py
             scripts/triage_floor_queue.py
+            scripts/triage_floor_jobs.py
+            .github/agentic/code-plans/item.json
+            .github/agentic/jobs.toml
           sparse-checkout-cone-mode: false
       - name: Restore session
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

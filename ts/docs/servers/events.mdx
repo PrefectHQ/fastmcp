@@ -1,0 +1,138 @@
+---
+title: Events
+description: Let clients subscribe to things that happen on your server.
+icon: bell
+---
+
+<Warning>
+Events are experimental. The protocol extension is still a proposal, and the MCP SDK may change its API in a minor release.
+</Warning>
+
+A tool runs when a client calls it. An event goes the other way: a deploy fails or an alert fires, and a client that is not in the middle of a call finds out. The MCP Events extension ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415)) lets a server publish event types that clients subscribe to.
+
+`EventsExtension` holds your event types, and `addExtension()` serves them. This server tells subscribers when a deploy fails:
+
+```typescript
+import { EventsExtension, FastMCP } from '@prefecthq/fastmcp-ts/server'
+import { z } from 'zod'
+
+const events = new EventsExtension()
+const deployFailed = events.registerEvent('deploy.failed', {
+  description: 'A deployment failed.',
+  payloadSchema: z.object({ deploymentId: z.string() }),
+  emitOnly: true,
+})
+
+const mcp = new FastMCP({ name: 'Deploys' })
+mcp.addExtension(events)
+await mcp.run({ transport: 'http' })
+
+deployFailed.emit({ data: { deploymentId: 'd-42' } })
+```
+
+A subscriber either polls for new events or holds a request open while the server pushes them. Each event type offers both without extra code. The [FastMCP client](/clients/client#events) subscribes with `subscribeEvents()`.
+
+Events need a [modern connection](/concepts/protocol-eras). A client on an older protocol version does not see the extension, and its `events/*` requests fail with "method not found".
+
+## Emitted events
+
+With `emitOnly: true`, your code calls `emit()` whenever something happens. The extension keeps recent events in the memory of the process, so a client that polls can still collect them. A restart loses them, and other replicas never see them.
+
+Subscribers often want only some events. Declare the arguments they can pass with `inputSchema`, and decide in `match` who receives each event:
+
+```typescript
+import { EventsExtension } from '@prefecthq/fastmcp-ts/server'
+import { z } from 'zod'
+
+const events = new EventsExtension()
+const deployFailed = events.registerEvent('deploy.failed', {
+  description: 'A deployment failed.',
+  inputSchema: z.object({ environment: z.string() }),
+  payloadSchema: z.object({ deploymentId: z.string(), environment: z.string() }),
+  emitOnly: true,
+  match: (_ctx, event, args) => event.data.environment === args.environment,
+})
+
+deployFailed.emit({ data: { deploymentId: 'd-42', environment: 'prd' } })
+```
+
+## Events from a history
+
+When the events already live somewhere you can read from a position, such as a database table, give the event type a `check` function instead. It returns the events after the subscriber's cursor and the cursor to continue from. The server then stores nothing, so any replica can answer and a restart loses nothing.
+
+```typescript
+import { EventsExtension } from '@prefecthq/fastmcp-ts/server'
+import { z } from 'zod'
+
+const alerts = [
+  { eventId: 'alert-1', data: { project: 'api' } },
+  { eventId: 'alert-2', data: { project: 'web' } },
+]
+
+const events = new EventsExtension()
+events.registerEvent('alert.fired', {
+  description: 'An alert fired.',
+  payloadSchema: z.object({ project: z.string() }),
+  check: (ctx, _args, cursor) => {
+    const start = cursor === null ? alerts.length : Number(cursor)
+    const end = Math.min(alerts.length, start + (ctx.maxEvents ?? 100))
+    return { events: alerts.slice(start, end), cursor: String(end), hasMore: end < alerts.length }
+  },
+})
+```
+
+A new subscription starts with a `null` cursor. Return the current position for it, because the subscriber asks for what happens from now on.
+
+## Access and middleware
+
+Event requests go through the same [authentication](/servers/auth/overview) and [middleware](/servers/middleware) as every other request, and `mcp.getContext()` works inside `check`. `CachingMiddleware` never caches them.
+
+Pass `getPrincipal` to tell the extension who is asking. Subscriptions then belong to that caller, and `ctx.principal` is available in `check` and `match`. Return a value that names one user, such as the token's `sub` claim, and `null` when the token has none:
+
+```typescript
+import { EventsExtension } from '@prefecthq/fastmcp-ts/server'
+
+const events = new EventsExtension({
+  getPrincipal: (ctx) => {
+    const subject = ctx.http?.authInfo?.extra?.sub
+    return typeof subject === 'string' ? subject : null
+  },
+})
+```
+
+Don't use `clientId` unless your verifier puts a user there. With token introspection it names the OAuth application, so all of its users would count as one caller. Callers whose principal is `null` are not told apart either.
+
+A token is checked when a request arrives. A push stream is one long request, so it goes on after its token expires or is revoked. To cut off a subscriber, call `terminate()` on the handle that `registerEvent()` returned, with an `EventsError` and the `subscriptionId` that `onSubscribe` received.
+
+In `match`, decide with `ctx.principal` and not with `mcp.getContext()`. For a pushed event, `match` runs where `emit()` was called, so the context there belongs to whoever caused the event and not to the subscriber.
+
+## Mounted servers
+
+[Mounting](/servers/composition) a server carries over its tools, resources and prompts, but not its extensions. Add the extension to the server that clients connect to.
+
+## Other extensions
+
+`addExtension()` accepts any `ServerExtension` written for the MCP TypeScript SDK. An extension has an `id` and a `setup` function, which can add request methods and wrap existing ones:
+
+```typescript
+import { FastMCP } from '@prefecthq/fastmcp-ts/server'
+import type { ServerExtension } from '@prefecthq/fastmcp-ts/server'
+import { z } from 'zod'
+
+let calls = 0
+const callCounter: ServerExtension = {
+  id: 'com.example/call-counter',
+  setup(ctx) {
+    ctx.use('tools/call', (request, requestCtx, next) => {
+      calls += 1
+      return next(request, requestCtx)
+    })
+    ctx.setRequestHandler('callCounter/get', { params: z.looseObject({}) }, () => ({ calls }))
+  },
+}
+
+const mcp = new FastMCP({ name: 'Counter' })
+mcp.addExtension(callCounter)
+```
+
+FastMCP runs `setup` once for each connection, and once for each request when HTTP is stateless. Keep state outside `setup`, as `calls` is here. `setup` must be synchronous. Register tools, resources and prompts on your `FastMCP` server: inside `setup`, `ctx.mcp` offers only `ctx.mcp.server`.

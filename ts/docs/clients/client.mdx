@@ -24,7 +24,7 @@ await client.close()
 
 A client mirrors a server. The server registers tools, resources, and prompts; the client consumes those same three primitives — it calls tools, reads resources, and fetches prompts. The argument to `Client.connect()` is wherever the server lives: a URL, a stdio subprocess, an in-process `FastMCP` instance, or an [`mcpServers` config](/clients/transports#transport-inputs). The client detects the right transport from what you pass, so the rest of the API is identical no matter where the server runs.
 
-The relationship runs both ways. Beyond consuming primitives, a client also *answers* requests the server initiates: when a tool calls `ctx.sample()` the client performs the inference, and when it calls `ctx.elicit()` the client collects input. You wire those responses with [handlers](/clients/handlers), and a [sampling adapter](/clients/sampling) connects the sampling request to a real LLM. Connecting to a protected server adds [authentication](/clients/auth); connecting to several at once gives you a [multi-server client](/clients/multi-server).
+The relationship runs both ways. Beyond consuming primitives, a client also *answers* requests the server initiates: when a tool calls `ctx.sample()` the client performs the inference, and when it calls `ctx.elicit()` the client collects input. You wire those responses with [handlers](/clients/handlers), and a [sampling adapter](/clients/sampling) connects the sampling request to a real LLM. Connecting to a protected server adds [authentication](/clients/auth); connecting to several at once gives you a [multi-server client](/clients/multi-server), or a [client group](/clients/client-groups) when each server needs its own handlers or protocol era.
 
 ## Lifecycle
 
@@ -140,6 +140,50 @@ await client.close()
 ```
 
 Downloading verifies the server's manifest and file contents. The host still owns approval, server identity, and execution policy.
+
+## Tasks
+
+A server can run a slow tool in the background and answer with a [task](/servers/tasks) instead of a result. Opt in through `capabilities.extensions`, and `callTool()` waits for the task and returns the tool's own result:
+
+```typescript
+import { Client, TASKS_EXTENSION_ID } from '@prefecthq/fastmcp-ts/client'
+
+const client = await Client.connect('http://localhost:3000/mcp', {
+  capabilities: { extensions: { [TASKS_EXTENSION_ID]: {} } },
+})
+
+const report = await client.callTool('render_report', { quarter: 'Q3' })
+```
+
+If the task asks for input, the client answers with its [handlers](/clients/handlers), as it does for any other call. A `timeout` limits the whole call, including the time that the task runs, so leave it out for work that takes long. When the timeout passes, you abort the call, or you close the client, the client cancels the task. Progress handlers do not run for a task, because the server reports a task's progress only as text.
+
+Without the opt-in, or on a legacy connection, the server runs the tool inside the request as usual. The extension is experimental, so its behavior can change in a minor release.
+
+## Events
+
+The [Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415) lets a server publish event types, such as `deploy.failed`, that a client subscribes to instead of calling a tool on a timer. Opt in through `capabilities.extensions`. Events need a modern-era connection, and `supportsEvents()` tells you whether this one can use them. The extension is experimental in the MCP SDK, so its API can change in a minor release.
+
+`listEvents()` returns every event type, with the arguments it accepts (`inputSchema`), the shape of its events (`payloadSchema`), and the delivery modes it offers. `subscribeEvents()` subscribes to one event type and resolves once the server accepts the subscription. The subscription is an async iterable: each event arrives once, and leaving the loop or calling `cancel()` ends it.
+
+```typescript
+import { Client, EVENTS_EXTENSION_ID } from '@prefecthq/fastmcp-ts/client'
+
+const client = await Client.connect('http://localhost:3000/mcp', {
+  capabilities: { extensions: { [EVENTS_EXTENSION_ID]: {} } },
+})
+
+const subscription = await client.subscribeEvents<{ deploymentId: string }>({
+  name: 'deploy.failed',
+  arguments: { environment: 'prd' },
+})
+for await (const event of subscription) {
+  console.log(event.eventId, event.data.deploymentId)
+}
+```
+
+The subscription picks the delivery mode for you. It holds an `events/stream` request open when the event type offers push, and otherwise polls on the interval the server recommends. Pass `delivery: 'poll'` or `delivery: 'push'` to force one. Either way it tracks the cursor and drops repeated events, so your loop sees each event once.
+
+A subscription retries network failures and transient server errors, and keeps delivering. It ends with an `EventsError` when the server refuses it for good, for example when the caller may not read the event type; `kind` says why. Pass `onGap` to learn when events may have been skipped, and save `subscription.cursor` to resume later from where you stopped. Closing the client ends its subscriptions.
 
 
 ## Error handling

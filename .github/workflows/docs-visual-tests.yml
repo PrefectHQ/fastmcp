@@ -1,10 +1,8 @@
 name: Docs visual tests
 
-# Capture the current Mintlify guides. Repositories that enable Visualtests can
-# compare same-repository pull requests against the baseline from main.
-
 on:
   pull_request:
+    branches: [main]
     paths:
       - "docs/**"
       - "tests/visual/**"
@@ -30,22 +28,18 @@ defaults:
 
 jobs:
   capture:
-    name: Capture docs (shard ${{ matrix.shard }})
+    name: Capture docs
     if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login != 'dependabot[bot]')
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # visualtests upload authenticates with the job's OIDC token
+      id-token: write
+      actions: read
     # Browser, fonts and OS fixed by the image, so screenshots don't change with the runner image.
     container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,18 +47,23 @@ jobs:
           # The upload finds its reference build among the last 200 commits.
           fetch-depth: 201
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.4
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
       - name: Capture screenshots
-        run: npm test -- --shard="${{ matrix.shard }}/${{ strategy.job-total }}"
+        run: npm test
 
-      - name: Upload to visualtests
+      - name: Upload to Visualtests
+        # Fork runs use the repository's Visualtests opt-in.
         if: >-
-          vars.VISUALTESTS_ENABLED == 'true' &&
-          (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
-        uses: visualtests-dev/action@25b374cbaeb284735ee27e5ebda9572ce36ea6ac
+          vars.VISUALTESTS_ENABLED == 'true' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+        uses: visualtests-dev/action/upload@a8e499207617691c5dab87b7f83ed6d8fab01ae8
         with:
           working-directory: tests/visual
           suite: docs
-          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
+          require-sidecars: true

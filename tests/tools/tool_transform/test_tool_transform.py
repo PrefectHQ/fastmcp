@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 import jsonschema
 import pytest
 from mcp_types import Icon, TextContent
-from pydantic import BaseModel, ConfigDict, Field, with_config
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, with_config
 
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
@@ -22,6 +22,7 @@ from fastmcp.tools.base import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from fastmcp.tools.tool_transform import (
     ArgTransform,
+    ArgTransformConfig,
     TransformedTool,
 )
 
@@ -157,6 +158,32 @@ async def test_tool_defaults_are_maintained_on_mapped_args(add_tool):
     result = await new_tool.run(arguments={"old_x": 1})
     # The parent tool returns int which gets wrapped as structured output
     assert result.structured_content == {"result": 11}
+
+
+async def test_copied_tool_keeps_default_that_json_cannot_hold():
+    mcp = FastMCP("demo")
+
+    @mcp.tool
+    def connect(token: SecretStr = SecretStr("s3cr3t")) -> str:
+        return token.get_secret_value()
+
+    mcp.add_tool(Tool.from_tool(connect, name="connect_renamed"))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("connect_renamed", {})
+    assert result.data == "s3cr3t"
+
+
+@pytest.mark.parametrize("new_name", [None, "y"])
+async def test_arg_transform_default_wins_over_parent_default(new_name: str | None):
+    @Tool.from_function
+    def parent(x: int = 1) -> int:
+        return x
+
+    config = ArgTransformConfig(name=new_name, default=5)
+    tool = Tool.from_tool(parent, transform_args={"x": config.to_arg_transform()})
+    result = await tool.run(arguments={})
+    assert result.structured_content == {"result": 5}
 
 
 def test_tool_change_arg_name(add_tool):

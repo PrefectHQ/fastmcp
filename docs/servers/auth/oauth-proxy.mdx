@@ -843,6 +843,112 @@ The subject asserted in the ID-JAG flows into the normal FastMCP auth context. T
 Replay protection is per-process. Each server process tracks seen `jti` values in memory, so a horizontally-scaled deployment running multiple workers or replicas could accept the same assertion once per process. The same applies to revocation of ID-JAG access tokens: they are self-contained, so revocation is tracked in-process until the token's (short, 5-minute default) natural expiry. For deployments that require strict single-use enforcement across replicas, configure sticky routing so a given client's requests reach the same process, or place a shared store in front of the token endpoint. This mirrors the posture of CIMD `private_key_jwt` replay protection, which is also per-process.
 </Warning>
 
+## Workload Authorization Grants
+
+<Warning>
+Workload authorization grants are experimental. They follow an early IETF draft ([draft-carleton-workload-authz-grant](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/)) and an experimental MCP extension, so `fastmcp.experimental.auth` and the `workload_grant` parameter may change without deprecation.
+</Warning>
+
+A workload authorization grant lets an unattended agent call your server as itself: no person signs in, no client secret is shared, and you register no OAuth client per agent. The platform that runs the agent signs a short-lived JWT naming the agent and your authorization server. The agent presents it at the token endpoint with the RFC 7523 `jwt-bearer` grant and no client authentication, and the proxy mints a short-lived access token for that agent. You trust each platform once, by its issuer, and decide with your own policy what each of its agents may do.
+
+To accept grants, pass a `WorkloadGrant` configuration listing the platforms you trust. The `policy` callable receives the grant's verified claims and returns whether the agent may get a token. This example lets one release agent call a deployment tool:
+
+```python
+from fastmcp import FastMCP
+from fastmcp.experimental.auth import WorkloadGrant
+from fastmcp.server.auth import OAuthProxy
+from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.server.dependencies import get_access_token
+
+PLATFORM = "https://agents.example.com"
+RELEASE_AGENT = "wimse://agents.example.com/agent/release-bot"
+
+
+def allow_release_agent(claims: dict) -> bool:
+    return claims["iss"] == PLATFORM and claims["sub"] == RELEASE_AGENT
+
+
+auth = OAuthProxy(
+    upstream_authorization_endpoint="https://accounts.example.com/authorize",
+    upstream_token_endpoint="https://accounts.example.com/token",
+    upstream_client_id="your-client-id",
+    upstream_client_secret="your-client-secret",
+    token_verifier=JWTVerifier(
+        jwks_uri="https://accounts.example.com/.well-known/jwks.json",
+        issuer="https://accounts.example.com",
+    ),
+    base_url="https://your-server.com",
+    workload_grant=WorkloadGrant(
+        trusted_issuers=[PLATFORM],
+        algorithm="ES256",
+        policy=allow_release_agent,
+    ),
+)
+
+mcp = FastMCP("Deployments", auth=auth)
+
+
+@mcp.tool
+def deploy(version: str) -> str:
+    token = get_access_token()
+    return f"{token.subject} deployed {version}"
+```
+
+People keep signing in through the upstream provider as before. Workload grants and [identity assertion](#identity-assertion-sep-990) can be enabled together: the grant's `typ` header decides which one applies. When workload grants are configured, the proxy advertises the `urn:ietf:params:oauth:grant-type:jwt-bearer` grant type and the `urn:ietf:params:oauth:grant-profile:wag` grant profile in its authorization server metadata.
+
+<Warning>
+Without a `policy`, every agent of a trusted platform can get a token. Identify an agent by `iss` and `sub` together, because a `sub` is only unique within the platform that issued it, and do not authorize on display names.
+</Warning>
+
+### Validating Grants
+
+For each grant presented at the token endpoint, the proxy checks that:
+
+- the JOSE header `typ` is `oauth-wag+jwt`;
+- the `iss` claim is one of the configured `trusted_issuers`;
+- the signature verifies against that issuer's keys, never keys named in the grant;
+- the `aud` claim is this authorization server's issuer, the `issuer` value published at `/.well-known/oauth-authorization-server`;
+- `exp`, `iat`, and `nbf` place the grant within a short lifetime;
+- the `jti` has not been seen before from the same issuer; and
+- the `resource` parameter, when sent, names this server.
+
+Signing keys are discovered from `{issuer}/.well-known/openid-configuration`, and that document must name the same issuer. Set `jwks_uris` for platforms that publish keys elsewhere. Verification assumes `RS256` unless you set `algorithm`, or `algorithms` per issuer.
+
+### Scopes
+
+The scopes a token carries are decided in three steps. The limit is `scopes` on `WorkloadGrant`, or the server's own scopes (`valid_scopes`, or the token verifier's required scopes) when you leave it out. The grant's `scope` claim, set by the platform, can narrow that limit. The token request's `scope` parameter picks from what remains, and a request for anything else is refused with `invalid_scope`.
+
+```python
+from fastmcp.experimental.auth import WorkloadGrant
+
+workload_grant = WorkloadGrant(
+    trusted_issuers=["https://agents.example.com"],
+    algorithm="ES256",
+    scopes=["deploy:read", "deploy:write"],
+)
+```
+
+### The Agent's Identity
+
+The grant's `sub` becomes the token's subject, and its `iss` is reported as the token's issuer, so `UserSession`, session ownership, and background tasks keep agents of different platforms apart. Every other claim the platform signed, such as an agent or workspace ID, is available to tools under the `workload` claim:
+
+```python
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
+
+mcp = FastMCP("Deployments")
+
+
+@mcp.tool
+def calling_agent() -> str:
+    token = get_access_token()
+    return token.claims["workload"].get("agent_id", token.subject)
+```
+
+No refresh token is issued. The agent presents a fresh grant when its access token expires, after 5 minutes by default (`access_token_expiry_seconds`). Replay protection and revocation are per-process, with the same caveat as identity assertion above.
+
+To call a server that accepts workload grants from a FastMCP client, use [`JWTBearerOAuthProvider`](/clients/auth/client-credentials#jwt-bearer-grant).
+
 ## Security
 
 ### Key and Storage Management
@@ -878,7 +984,7 @@ FastMCP's OAuth proxy defends against confused deputy attacks with two layers of
 
 ![Consent page listing the client name, redirect URI, and requested scopes with approve and deny buttons](/assets/images/oauth-proxy-consent-screen.png)
 
-The consent page automatically displays your server's name, icon, and website URL, if available. These visual identifiers help users confirm they're authorizing the correct server.
+The consent page automatically displays your server's name, icon, and website URL, if available. These visual identifiers help users confirm they're authorizing the correct server. When you set a custom icon, the page also leaves out the link to FastMCP's security documentation, so it carries only your branding.
 
 **Browser-session binding.** When you approve consent (or when a previously-approved client auto-approves), the proxy sets a cryptographically signed cookie that binds your browser session to the authorization flow. When the identity provider redirects back to the proxy's callback, the proxy verifies that this cookie is present and matches the expected transaction. A different browser — such as a victim who was sent the authorization URL by an attacker — won't have this cookie, and the callback will be rejected with a 403 error. This prevents the attack even when the identity provider skips the consent page for previously-authorized applications.
 

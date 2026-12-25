@@ -1,10 +1,12 @@
-"""AWS Cognito OAuth provider for FastMCP.
+"""AWS Cognito OAuth providers for FastMCP.
 
-This module provides a complete AWS Cognito OAuth integration that's ready to use
-with a user pool ID, domain prefix, client ID and client secret. It handles all
-the complexity of AWS Cognito's OAuth flow, token validation, and user management.
+This module provides two AWS Cognito integrations:
 
-Example:
+- `AWSCognitoProvider` — OAuth proxy for a fixed Cognito app client
+- `AWSCognitoMCPProvider` — resource server for user pools that accept
+  MCP clients themselves (DCR/CIMD)
+
+Example (OAuth proxy):
     ```python
     from fastmcp import FastMCP
     from fastmcp.server.auth.providers.aws import AWSCognitoProvider
@@ -20,19 +22,37 @@ Example:
 
     mcp = FastMCP("My Protected Server", auth=auth)
     ```
+
+Example (DCR/CIMD):
+    ```python
+    from fastmcp import FastMCP
+    from fastmcp.server.auth.providers.aws import AWSCognitoMCPProvider
+
+    auth = AWSCognitoMCPProvider(
+        config_url="https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_XXXXXXXXX/.well-known/openid-configuration",
+        base_url="https://my-server.com",
+    )
+
+    mcp = FastMCP("My MCP Server", auth=auth)
+    ```
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from key_value.aio.protocols import AsyncKeyValue
 from pydantic import AnyHttpUrl
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
 
+from fastmcp.server.auth import RemoteAuthProvider, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.identity_assertion import IdentityAssertion
 from fastmcp.server.auth.oidc_proxy import (
     DEFAULT_OIDC_DISCOVERY_TIMEOUT_SECONDS,
+    OIDCConfiguration,
     OIDCProxy,
 )
 from fastmcp.server.auth.providers.jwt import JWTVerifier
@@ -54,6 +74,24 @@ class AWSCognitoTokenVerifier(JWTVerifier):
     def __init__(self, *, audience: str | list[str] | None = None, **kwargs):
         self._expected_client_id = audience
         super().__init__(audience=None, **kwargs)
+
+    def _validate_issuer(self, issuer: Any) -> bool:
+        """Accept either issuer AWS can sign the configured pool's tokens with.
+
+        A pool uses its original issuer (`cognito-idp`) or its updated issuer
+        (`issuer-cognito-idp`), and both publish the same signing keys.
+        `self.issuer` stays the original one, because `MultiAuth` derives a
+        source's identity from it.
+        """
+        if super()._validate_issuer(issuer):
+            return True
+        original = "https://cognito-idp."
+        return (
+            isinstance(self.issuer, str)
+            and self.issuer.startswith(original)
+            and issuer
+            == self.issuer.replace(original, "https://issuer-cognito-idp.", 1)
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token and filter claims to Cognito-specific subset."""
@@ -270,3 +308,131 @@ class AWSCognitoProvider(OIDCProxy):
             jwks_uri=str(self.oidc_config.jwks_uri),
             required_scopes=required_scopes,
         )
+
+
+class AWSCognitoMCPProvider(RemoteAuthProvider):
+    """AWS Cognito resource server provider for user pools with DCR or CIMD.
+
+    FastMCP validates access tokens issued by the user pool while Cognito
+    handles sign-in, dynamic client registration, and client ID metadata
+    documents. The server holds no client credentials and no OAuth state.
+
+    Create a resource server in the user pool whose identifier matches this
+    server's resource URL (logged at startup). MCP clients send that URL as
+    the `resource` parameter and Cognito puts it in the token's `aud` claim.
+
+    Example:
+        ```python
+        from fastmcp.server.auth.providers.aws import AWSCognitoMCPProvider
+
+        auth = AWSCognitoMCPProvider(
+            config_url="https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_XXXXXXXXX/.well-known/openid-configuration",
+            base_url="https://my-server.com",
+        )
+        ```
+    """
+
+    def __init__(
+        self,
+        *,
+        config_url: AnyHttpUrl | str,
+        base_url: AnyHttpUrl | str,
+        resource_base_url: AnyHttpUrl | str | None = None,
+        required_scopes: list[str] | None = None,
+        scopes_supported: list[str] | None = None,
+        resource_name: str | None = None,
+        resource_documentation: AnyHttpUrl | None = None,
+        token_verifier: TokenVerifier | None = None,
+        timeout_seconds: int | None = DEFAULT_OIDC_DISCOVERY_TIMEOUT_SECONDS,
+    ) -> None:
+        """Initialize AWS Cognito resource server provider.
+
+        Args:
+            config_url: OIDC discovery URL of the user pool. Its `issuer` must
+                match the `iss` claim of the pool's tokens, so use the host the
+                pool's issuer setting names (`cognito-idp` or
+                `issuer-cognito-idp`).
+            base_url: Public URL of this FastMCP server
+            resource_base_url: Optional public base URL for protected resource metadata
+            required_scopes: Scopes required on every token
+            scopes_supported: Scopes advertised in OAuth metadata
+            resource_name: Optional protected resource name
+            resource_documentation: Optional protected resource documentation URL
+            token_verifier: Optional custom verifier (skips audience auto-binding)
+            timeout_seconds: OIDC discovery timeout during construction
+        """
+        self.config_url = str(config_url)
+        oidc_config = OIDCConfiguration.get_oidc_configuration(
+            AnyHttpUrl(self.config_url),
+            strict=None,
+            timeout_seconds=timeout_seconds,
+        )
+        self.issuer = str(oidc_config.issuer).rstrip("/")
+        self.base_url = AnyHttpUrl(str(base_url).rstrip("/"))
+
+        parsed_scopes = (
+            parse_scopes(required_scopes) if required_scopes is not None else None
+        )
+
+        self._auto_bind_audience = token_verifier is None
+        if token_verifier is None:
+            token_verifier = JWTVerifier(
+                jwks_uri=str(oidc_config.jwks_uri),
+                issuer=str(oidc_config.issuer),
+                algorithm="RS256",
+                required_scopes=parsed_scopes,
+            )
+
+        super().__init__(
+            token_verifier=token_verifier,
+            authorization_servers=[AnyHttpUrl(self.issuer)],
+            base_url=self.base_url,
+            resource_base_url=resource_base_url,
+            scopes_supported=scopes_supported,
+            resource_name=resource_name,
+            resource_documentation=resource_documentation,
+            required_scopes=parsed_scopes,
+        )
+
+    def set_mcp_path(self, mcp_path: str | None) -> None:
+        """Bind the default verifier's audience to this server's resource URL.
+
+        A Cognito access token carries `aud` only when the client requested
+        a resource, so this also rejects tokens issued for other uses of the
+        user pool.
+        """
+        super().set_mcp_path(mcp_path)
+        if (
+            self._auto_bind_audience
+            and self._resource_url is not None
+            and isinstance(self.token_verifier, JWTVerifier)
+        ):
+            resource_url = str(self._resource_url)
+            self.token_verifier.audience = resource_url
+            logger.info(
+                "Cognito tokens will be validated against aud=%s. "
+                "Create a resource server with this identifier in the user pool.",
+                resource_url,
+            )
+
+    def get_routes(
+        self,
+        mcp_path: str | None = None,
+    ) -> list[Route]:
+        """Protected resource routes plus the user pool's authorization server metadata."""
+        routes = super().get_routes(mcp_path)
+
+        async def oauth_authorization_server_metadata(request: Request) -> Response:
+            # Cognito publishes OIDC discovery only, not RFC 8414 metadata.
+            return await self._forward_authorization_server_metadata(
+                [self.config_url], "Cognito"
+            )
+
+        routes.append(
+            Route(
+                "/.well-known/oauth-authorization-server",
+                endpoint=oauth_authorization_server_metadata,
+                methods=["GET"],
+            )
+        )
+        return routes
