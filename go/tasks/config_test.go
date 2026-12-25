@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/PrefectHQ/fastmcp/go/tasks"
 )
 
@@ -39,14 +37,5 @@ func TestStoppingAnExtensionThatNeverStartedDoesNothing(t *testing.T) {
 	err := tasks.New().Stop(t.Context())
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestAdvertiseToolOutsideARequestAddsNothing(t *testing.T) {
-	t.Parallel()
-	ext := tasks.New(tasks.Tool("sum", tasks.Required))
-
-	if got := ext.AdvertiseTool(t.Context(), &mcp.Tool{Name: "sum"}); got != nil {
-		t.Fatalf("got %v", got)
 	}
 }

@@ -14,8 +14,7 @@ import (
 )
 
 // A ToolAdvertiser is an [Extension] that adds fields of its own to the
-// tools a client lists, such as the tasks extension's
-// execution.taskSupport, which go-sdk's [mcp.Tool] has no field for.
+// tools a client lists, which go-sdk's [mcp.Tool] has no field for.
 //
 // The server calls AdvertiseTool for each tool in the tools/list answer
 // it sends the client, after every middleware layer, with the context of

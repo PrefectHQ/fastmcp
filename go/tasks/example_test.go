@@ -2,13 +2,9 @@ package tasks_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"time"
 
@@ -418,66 +414,4 @@ func ExampleForbidder() {
 	fmt.Println(errors.Is(err, client.ErrNotATask))
 	stop()
 	// Output: true
-}
-
-// listedExecution posts tools/list to the server at url and returns the
-// execution field of each tool, as JSON.
-func listedExecution(url string) []string {
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{` +
-		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
-		`"io.modelcontextprotocol/clientInfo":{"name":"example","version":"0"},` +
-		`"io.modelcontextprotocol/clientCapabilities":{}}}}`
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(body))
-	if err != nil {
-		log.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
-	req.Header.Set("Mcp-Method", "tools/list")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Fatal(err)
-	}
-	raw, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	_, data, _ := strings.Cut(string(raw), "data: ")
-	var answer struct {
-		Result struct {
-			Tools []struct {
-				Name      string
-				Execution json.RawMessage
-			}
-		}
-	}
-	if err := json.Unmarshal([]byte(data), &answer); err != nil {
-		log.Fatal(err)
-	}
-	var out []string
-	for _, tool := range answer.Result.Tools {
-		out = append(out, strings.TrimSpace(tool.Name+" "+string(tool.Execution)))
-	}
-	return out
-}
-
-func ExampleExtension_AdvertiseTool() {
-	s := fastmcp.New("reports", fastmcp.WithExtension(tasks.New(tasks.Tool("report", tasks.Required))))
-	addReport(s)
-	fastmcp.AddTool(s, "ping", func(context.Context, struct{}) (string, error) { return "pong", nil })
-	ctx := context.Background()
-	if err := s.Start(ctx); err != nil {
-		log.Fatal(err)
-	}
-	web := httptest.NewServer(s.Handler())
-
-	for _, line := range listedExecution(web.URL) {
-		fmt.Println(line)
-	}
-	web.Close()
-	if err := s.Shutdown(ctx); err != nil {
-		log.Fatal(err)
-	}
-	// Output:
-	// ping
-	// report {"taskSupport":"required"}
 }

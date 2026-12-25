@@ -21,6 +21,13 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
 
 ### Fixed
 
+- A polled event subscription closed while its last event waits for the
+  reader keeps its cursor before that event, so resuming delivers it.
+
+- A slice in a tool's arguments, or in an event type's, is listed as an
+  `array`, not as `["null", "array"]`, and null is refused for it, as in
+  Python. A pointer to a slice still takes null.
+
 - Skill discovery and file reads now walk deeply nested folders without
   growing the call stack at each level.
 
@@ -427,8 +434,7 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   server's tools run as tasks of the parent's extension, by the mounted
   server's modes. A provider that implements `tasks.Forbidder` forbids
   tasks for its tools, which then run at once; `ProxyProvider` forbids
-  them for every proxied tool, as Python's proxy does. tools/list marks each tool
-  that runs as a task with `execution.taskSupport`, as Python does. `Server.Shutdown` cancels
+  them for every proxied tool, as Python's proxy does. `Server.Shutdown` cancels
   running tasks and waits for them.
 - `Mounted(ctx)` reports whether a request is one a parent server passed
   on to a mounted one, `RequestSink.StateTTL` sets how long the request

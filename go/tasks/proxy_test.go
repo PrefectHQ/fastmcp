@@ -44,12 +44,3 @@ func TestAProxiedToolRunsAtOnceWhateverItsMode(t *testing.T) {
 		})
 	}
 }
-
-func TestAProxiedToolIsNotListedAsATask(t *testing.T) {
-	t.Parallel()
-	found := executions(listedTools(t, proxyOfSum(t, tasks.Required)))
-
-	if len(found) != 0 {
-		t.Fatalf("listed %v", found)
-	}
-}

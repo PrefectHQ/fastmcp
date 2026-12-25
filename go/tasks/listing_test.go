@@ -105,39 +105,15 @@ func listedTools(t *testing.T, s *fastmcp.Server) []map[string]any {
 	}
 }
 
-// executions removes each tool's execution from pages, and returns them
-// by tool name.
-func executions(pages []map[string]any) map[string]any {
-	found := map[string]any{}
-	for _, page := range pages {
-		tools, _ := page["tools"].([]any)
-		for _, item := range tools {
-			tool, _ := item.(map[string]any)
-			if execution, ok := tool["execution"]; ok {
-				name, _ := tool["name"].(string)
-				found[name] = execution
-				delete(tool, "execution")
-			}
-		}
-	}
-	return found
-}
-
-func TestTheToolsListAddsTaskSupportAndNothingElse(t *testing.T) {
+func TestTheTasksExtensionLeavesTheToolsListAsItIs(t *testing.T) {
 	t.Parallel()
 	ext := tasks.New(tasks.Tool("deploy", tasks.Optional), tasks.Tool("far", tasks.Optional),
 		tasks.Tool("near", tasks.Required), tasks.Tool("tagged", tasks.Forbidden))
+
 	without := listedTools(t, listingServer(t, nil))
 	with := listedTools(t, listingServer(t, ext))
 
-	found := executions(with)
-
-	want := map[string]any{
-		"deploy": map[string]any{"taskSupport": "optional"},
-		"near":   map[string]any{"taskSupport": "required"},
-		"c_sum":  map[string]any{"taskSupport": "required"},
-	}
-	if !reflect.DeepEqual(found, want) || !reflect.DeepEqual(with, without) || len(with) < 3 {
-		t.Fatalf("got %v\nwith %v\nwithout %v", found, with, without)
+	if !reflect.DeepEqual(with, without) || len(with) < 3 {
+		t.Fatalf("with %v\nwithout %v", with, without)
 	}
 }
