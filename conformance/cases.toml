@@ -815,6 +815,21 @@ expect.result.content = [{ type = "text", text = "thanks" }]
 sent.body.params = { requestState = "opaque==", inputResponses = { who = { action = "accept", content = { name = "Ada" } } } }
 
 [[case]]
+id = "client-task"
+name = "client waits for a task"
+feature = "client-tasks-events"
+kind = "spec"
+title = "Answered with a task, the client polls it and returns the tool's result"
+method = "tools/call"
+params = { name = "build" }
+server."tools/call".result = { resultType = "task", taskId = "t-1", status = "working", createdAt = "2026-12-24T00:00:00Z", lastUpdatedAt = "2026-12-24T00:00:00Z", ttlMs = 60000, pollIntervalMs = 10 }
+server."tasks/get" = [
+  { result = { taskId = "t-1", status = "working", createdAt = "2026-12-24T00:00:00Z", lastUpdatedAt = "2026-12-24T00:00:00Z", ttlMs = 60000, pollIntervalMs = 10 } },
+  { result = { taskId = "t-1", status = "completed", createdAt = "2026-12-24T00:00:00Z", lastUpdatedAt = "2026-12-24T00:00:00Z", ttlMs = 60000, result = { content = [{ type = "text", text = "built" }] } } },
+]
+expect.result.content = [{ type = "text", text = "built" }]
+
+[[case]]
 id = "client-error"
 name = "client surfaces errors"
 feature = "client"
