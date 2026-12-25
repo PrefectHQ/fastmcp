@@ -279,6 +279,12 @@ describe('access to a task', () => {
   it.each([
     ['another client', { clientId: 'ada', scopes: [] }, { clientId: 'bob', scopes: [] }],
     ['another token without an identity', { scopes: [] }, { scopes: [] }],
+    ['another token of the same application', { clientId: 'app', scopes: [] }, { clientId: 'app', scopes: [] }],
+    [
+      'another user of the same application',
+      { clientId: 'app', scopes: [], claims: { sub: 'ada' } },
+      { clientId: 'app', scopes: [], claims: { sub: 'bob' } },
+    ],
   ])('hides a task from %s', async (_name, a, b) => {
     const mcp = server({ auth: staticTokenVerifier({ a, b }) })
     mcp.tool({ name: 'build', task: FAST }, () => 'built')

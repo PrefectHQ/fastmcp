@@ -79,4 +79,4 @@ The tool call inside a task runs through your [middleware](/servers/middleware) 
 
 Tasks run in the server's process, and their results stay in its memory. A restart loses them. If you run several replicas, a client must reach the replica that started its task, or it gets "Task not found". Serverless platforms that stop a process between requests cannot run tasks.
 
-With [authentication](/servers/auth/overview), only the caller who started a task can read, answer, or cancel it. The caller is identified by the token's client ID and subject, or by the token itself if it has neither. Without authentication, anyone who knows a task's random ID can use it.
+With [authentication](/servers/auth/overview), only the caller who started a task can read, answer, or cancel it. The caller is identified by the token's `sub` claim together with its issuer and client ID, or by the token itself if it has no `sub`. A new token without `sub` can't reach the tasks of the old one. Without authentication, anyone who knows a task's random ID can use it.

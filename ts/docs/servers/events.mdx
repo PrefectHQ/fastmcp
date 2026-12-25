@@ -87,15 +87,22 @@ A new subscription starts with a `null` cursor. Return the current position for 
 
 Event requests go through the same [authentication](/servers/auth/overview) and [middleware](/servers/middleware) as every other request, and `mcp.getContext()` works inside `check`. `CachingMiddleware` never caches them.
 
-Pass `getPrincipal` to tell the extension who is asking. Subscriptions then belong to that caller, and `ctx.principal` is available in `check` and `match`:
+Pass `getPrincipal` to tell the extension who is asking. Subscriptions then belong to that caller, and `ctx.principal` is available in `check` and `match`. Return a value that names one user, such as the token's `sub` claim, and `null` when the token has none:
 
 ```typescript
 import { EventsExtension } from '@prefecthq/fastmcp-ts/server'
 
 const events = new EventsExtension({
-  getPrincipal: (ctx) => ctx.http?.authInfo?.clientId ?? null,
+  getPrincipal: (ctx) => {
+    const subject = ctx.http?.authInfo?.extra?.sub
+    return typeof subject === 'string' ? subject : null
+  },
 })
 ```
+
+Don't use `clientId` unless your verifier puts a user there. With token introspection it names the OAuth application, so all of its users would count as one caller. Callers whose principal is `null` are not told apart either.
+
+In `match`, decide with `ctx.principal` and not with `mcp.getContext()`. For a pushed event, `match` runs where `emit()` was called, so the context there belongs to whoever caused the event and not to the subscriber.
 
 ## Mounted servers
 
