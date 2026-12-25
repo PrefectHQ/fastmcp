@@ -717,9 +717,11 @@ def generate_cli_script(
                     console.print(f"[bold]{_safe(msg.role)}:[/bold]")
                     if isinstance(msg.content, mcp_types.TextContent):
                         console.print(f"  {_safe(msg.content.text)}")
-                    elif isinstance(msg.content, mcp_types.ImageContent):
+                    elif isinstance(msg.content, (mcp_types.ImageContent, mcp_types.AudioContent)):
                         size = len(msg.content.data) * 3 // 4
-                        console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
+                        label = msg.content.type.title()
+                        mime_type = _safe(msg.content.mime_type)
+                        console.print(f"  [dim][{label}: {mime_type}, ~{size} bytes][/dim]")
                     else:
                         console.print(f"  {_safe(msg.content)}")
                     console.print()""")
