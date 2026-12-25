@@ -7,6 +7,7 @@ export type {
   ToolAnnotations,
   OAuthConfig,
 } from './FastMCP'
+export type { TaskOptions } from './tasks'
 export type { CustomRouteConfig, CustomRouteHandler, HealthOptions } from './customRoutes'
 export type { CorsOptions } from './cors'
 export type { Logger, FrameworkLogLevel } from './logger'
