@@ -5,9 +5,9 @@
  * `OpenAPIProvider`. Components are generated eagerly: parse the spec into
  * routes, map each route to a component type, name it, derive its schemas,
  * and register it on a plain FastMCP with a forwarding handler that calls the
- * described HTTP API. Generated names and schemas match the Python
- * implementation byte for byte; the snapshots under `tests/fixtures/openapi/`
- * pin that contract.
+ * described HTTP API. The tests compare the generated component names
+ * and schemas for sample specs against snapshots from Python FastMCP in
+ * `tests/fixtures/openapi/`.
  */
 
 import { FastMCP } from '../FastMCP'
@@ -57,9 +57,9 @@ export interface OpenAPIServerOptions {
   /** Tags added to every generated component. */
   tags?: string[]
   /**
-   * When false, replace derived output schemas with permissive schemas,
-   * preserving the wrap-result marker. Plain text tools have no derived
-   * output schema in either mode. Defaults to true.
+   * Set to `false` to let generated output schemas accept any object while
+   * preserving `x-fastmcp-wrap-result`. Defaults to `true`. If the success
+   * response declares only a `text/plain` string, neither mode generates a schema.
    */
   validateOutput?: boolean
   /**

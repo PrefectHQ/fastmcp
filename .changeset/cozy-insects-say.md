@@ -3,4 +3,4 @@
 
 ---
 
-OpenAPI tools that declare only a `text/plain` string response now preserve values like `1.10` before and after `listTools()`. These tools no longer advertise a generated `outputSchema`. Read plain text from the text block in `content`. JSON objects and arrays still appear in `structuredContent.result`, including with `validateOutput: false`.
+When an OpenAPI operation declares only a `text/plain` string response, FastMCP now omits the generated `outputSchema`. The tool returns plain text like `1.10` unchanged in `content`, even after `listTools()`. JSON objects and arrays still appear in `structuredContent.result`, including with `validateOutput: false`.

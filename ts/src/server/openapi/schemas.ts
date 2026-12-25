@@ -417,9 +417,9 @@ export function declaresPlainText(response: ResponseInfo | undefined): boolean {
 }
 
 /**
- * Extract the MCP tool output schema from OpenAPI responses: first success
- * response, JSON-compatible content type preferred, non-object schemas
- * wrapped in `{result}` with the `x-fastmcp-wrap-result` marker.
+ * Derive the tool's output schema from the first success response, preferring
+ * JSON. Return `null` if it declares only a `text/plain` string. Wrap other
+ * non-object schemas in `{result}` and set `x-fastmcp-wrap-result`.
  */
 export function extractOutputSchemaFromResponses(
   responses: Record<string, ResponseInfo>,
