@@ -10,6 +10,8 @@ Runs the fixture server, over Streamable HTTP at `http://127.0.0.1:PORT/mcp`, or
 
 Write the fixture the way a user of the language would write it, with no workarounds. If something can only be done with a workaround, that is a finding. Its components have to match the other languages, and the Python agent is the one to copy. A server with a feature missing should still list the same tools: `build` is an ordinary tool where background tasks don't exist.
 
+`echo`, `add` and `numbers` declare what they return, however the language does that, and the server paginates with 50 items to a page.
+
 ## `drive`
 
 Runs FastMCP's client. It reads one JSON command per line and prints one JSON answer per line.
