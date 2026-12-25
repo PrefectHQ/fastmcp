@@ -13,6 +13,7 @@ from mcp_types import (
     SamplingMessage,
     TextContent,
     TextResourceContents,
+    Tool,
     ToolChoice,
     ToolResultContent,
     ToolUseContent,
@@ -355,8 +356,8 @@ def test_select_model_from_preferences(prefs: Any, expected: str) -> None:
     assert handler._select_model_from_preferences(prefs) == expected
 
 
-async def test_handler_passes_max_completion_tokens():
-    """Verify the handler uses max_completion_tokens (not max_tokens)."""
+@pytest.fixture
+def openai_client() -> MagicMock:
     mock_client = MagicMock(spec=AsyncOpenAI)
     mock_client.chat = MagicMock()
     mock_client.chat.completions = MagicMock()
@@ -375,17 +376,50 @@ async def test_handler_passes_max_completion_tokens():
             ],
         )
     )
-    handler = OpenAISamplingHandler(default_model="gpt-4o-mini", client=mock_client)
+    return mock_client
+
+
+async def test_handler_passes_max_completion_tokens(openai_client: MagicMock) -> None:
+    """Verify the handler uses max_completion_tokens (not max_tokens)."""
+    handler = OpenAISamplingHandler(default_model="gpt-4o-mini", client=openai_client)
     messages = [
         SamplingMessage(role="user", content=TextContent(type="text", text="hello"))
     ]
     params = CreateMessageRequestParams(messages=messages, max_tokens=300)
     await handler(messages, params, context=None)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
 
-    call_kwargs = mock_client.chat.completions.create.call_args
+    call_kwargs = openai_client.chat.completions.create.call_args
     assert "max_completion_tokens" in call_kwargs.kwargs
     assert call_kwargs.kwargs["max_completion_tokens"] == 300
     assert "max_tokens" not in call_kwargs.kwargs
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [None, [], [Tool(name="get_weather", input_schema={"type": "object"})]],
+    ids=["omitted", "empty", "with-tool"],
+)
+async def test_handler_sends_tool_choice_only_with_tools(
+    openai_client: MagicMock, tools: list[Tool] | None
+) -> None:
+    handler = OpenAISamplingHandler(default_model="gpt-4o-mini", client=openai_client)
+    params = CreateMessageRequestParams(
+        messages=[
+            SamplingMessage(role="user", content=TextContent(type="text", text="hi"))
+        ],
+        max_tokens=100,
+        tools=tools,
+        tool_choice=ToolChoice(mode="none"),
+    )
+    await handler(params.messages, params, context=MagicMock())
+
+    kwargs = openai_client.chat.completions.create.call_args.kwargs
+    if tools:
+        assert kwargs["tools"][0]["function"]["name"] == "get_weather"
+        assert kwargs["tool_choice"] == "none"
+    else:
+        assert "tools" not in kwargs
+        assert "tool_choice" not in kwargs
 
 
 async def test_chat_completion_to_create_message_result():

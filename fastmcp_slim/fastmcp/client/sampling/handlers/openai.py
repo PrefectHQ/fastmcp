@@ -154,9 +154,9 @@ class OpenAISamplingHandler:
         if params.tools:
             openai_tools = self._convert_tools_to_openai(params.tools)
 
-        # Convert tool_choice to OpenAI format
+        # OpenAI accepts tool_choice only alongside tool definitions.
         openai_tool_choice: ChatCompletionToolChoiceOptionParam | None = None
-        if params.tool_choice:
+        if params.tool_choice and openai_tools is not None:
             openai_tool_choice = self._convert_tool_choice_to_openai(params.tool_choice)
 
         # Build kwargs to avoid sentinel type compatibility issues across
