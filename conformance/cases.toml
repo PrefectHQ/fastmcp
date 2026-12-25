@@ -302,26 +302,65 @@ expect.result.messages = [{ role = "user", content = { type = "text", text = "He
 id = "result-wrapping-string"
 name = "wrap bare string"
 feature = "result-wrapping"
-title = "A tool that returns a bare string also returns it as structured content under `result`"
+title = "A tool that declares a string output returns it as structured content, bare or under `result`"
 method = "tools/call"
+lanes = ["http", "stdio"]
 params = { name = "echo", arguments = { text = "hi" } }
-expect.result.structuredContent = { result = "hi" }
+expect.result.structuredContent."$anyOf" = [{ result = "hi" }, "hi"]
 
 [[case]]
 id = "result-wrapping-number"
 name = "wrap bare number"
 feature = "result-wrapping"
-title = "A tool that returns a bare number also returns it as structured content under `result`"
+title = "A tool that declares a number output returns it as structured content, bare or under `result`"
 method = "tools/call"
+lanes = ["http", "stdio"]
 params = { name = "add", arguments = { a = 2, b = 3 } }
-expect.result.structuredContent = { result = 5 }
+expect.result.structuredContent."$anyOf" = [{ result = 5 }, 5]
 
 [[case]]
 id = "result-wrapping-list"
 name = "wrap list"
 feature = "result-wrapping"
-title = "A tool that returns a list also returns it as structured content under `result`"
+title = "A tool that declares a list output returns it as structured content, bare or under `result`"
 method = "tools/call"
+lanes = ["http", "stdio"]
+params = { name = "numbers" }
+expect.result.structuredContent."$anyOf" = [{ result = [1, 2, 3] }, [1, 2, 3]]
+
+[[case]]
+id = "result-wrapping-string-legacy"
+name = "wrap string, older clients"
+feature = "result-wrapping"
+kind = "spec"
+title = "A client older than 2026-07-28 gets a string under `result`, because its structured content has to be an object"
+spec = "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content"
+method = "tools/call"
+lanes = ["http-legacy", "stdio-legacy"]
+params = { name = "echo", arguments = { text = "hi" } }
+expect.result.structuredContent = { result = "hi" }
+
+[[case]]
+id = "result-wrapping-number-legacy"
+name = "wrap number, older clients"
+feature = "result-wrapping"
+kind = "spec"
+title = "A client older than 2026-07-28 gets a number under `result`, because its structured content has to be an object"
+spec = "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content"
+method = "tools/call"
+lanes = ["http-legacy", "stdio-legacy"]
+params = { name = "add", arguments = { a = 2, b = 3 } }
+expect.result.structuredContent = { result = 5 }
+
+[[case]]
+id = "result-wrapping-list-legacy"
+name = "wrap list, older clients"
+feature = "result-wrapping"
+kind = "spec"
+title = "A client older than 2026-07-28 gets a list under `result`, because its structured content has to be an object"
+spec = "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content"
+method = "tools/call"
+lanes = ["http-legacy", "stdio-legacy"]
 params = { name = "numbers" }
 expect.result.structuredContent = { result = [1, 2, 3] }
 
@@ -542,7 +581,7 @@ pairs = false
 name = "bad cursor"
 feature = "tools"
 kind = "spec"
-title = "A made-up pagination cursor is an invalid-params error"
+title = "A server that paginates answers a made-up cursor with an invalid-params error"
 spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling"
 method = "tools/list"
 params = { cursor = "made-up" }
@@ -916,7 +955,7 @@ expect.result = { isError = true, content = [{ type = "text", text."$includes" =
 [[case]]
 id = "json-string-arguments"
 name = "list sent as JSON text"
-feature = "lax-coercion"
+feature = "tools"
 title = "JSON text is not parsed into a list, so a string never changes meaning by what it contains"
 method = "tools/call"
 params = { name = "search", arguments = { query = "x", labels = '["bug"]' } }

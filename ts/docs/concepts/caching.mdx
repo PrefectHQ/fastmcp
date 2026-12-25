@@ -28,6 +28,12 @@ An operation you omit keeps the conservative defaults: `ttlMs: 0` and `cacheScop
 
 Cache hints apply per operation, not per item. Every `resources/read` result gets the same hint; a hint per individual resource is not supported, because that override lives only on the SDK's high-level server registration, which FastMCP does not use. When one TTL cannot fit every resource, choose the shortest safe value for the operation.
 
+The client can override a hint for one request. Pass `cacheMode: 'refresh'` to `listTools()`, `listResources()`, `listResourceTemplates()`, `listPrompts()`, or `readResource()` to ask the server and store the new answer, or `'bypass'` to ask without reading or changing the cache. Without it, a `Client` uses a cached result that is still fresh.
+
+```typescript
+const tools = await client.listTools({ cacheMode: 'refresh' })
+```
+
 ## The caching middleware
 
 `CachingMiddleware` is a server-side response cache. It holds each result in a TTL cache and serves a matching later call from the cache, skipping the handler. Register it with `server.use()`, passing the TTL in milliseconds.

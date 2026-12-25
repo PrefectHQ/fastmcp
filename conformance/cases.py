@@ -135,6 +135,9 @@ def mismatch(expected: Any, actual: Any, path: str = "") -> str | None:
                 if problem := mismatch(item, closest, f"{where}[{name}]"):
                     return problem
             return None
+        if rule == "$anyOf":
+            problems = [mismatch(option, actual, where) for option in value]
+            return None if None in problems else problems[0]
         if rule == "$anyOrder":
             if not isinstance(actual, list) or len(actual) != len(value):
                 return f"{where} is {brief(actual)}, not {len(value)} items"

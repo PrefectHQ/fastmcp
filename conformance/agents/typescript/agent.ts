@@ -39,11 +39,21 @@ async function buildServer(auth = false): Promise<FastMCP> {
   })
 
   server.tool(
-    { name: 'echo', description: 'Return the text unchanged.', input: z.object({ text: z.string() }) },
+    {
+      name: 'echo',
+      description: 'Return the text unchanged.',
+      input: z.object({ text: z.string() }),
+      output: z.string(),
+    },
     ({ text }) => text,
   )
   server.tool(
-    { name: 'add', description: 'Add two numbers.', input: z.object({ a: z.number(), b: z.number() }) },
+    {
+      name: 'add',
+      description: 'Add two numbers.',
+      input: z.object({ a: z.number(), b: z.number() }),
+      output: z.number(),
+    },
     ({ a, b }) => a + b,
   )
   server.tool({ name: 'fail', description: 'Fail with a message meant for the caller.' }, () => {
@@ -131,7 +141,7 @@ async function buildServer(auth = false): Promise<FastMCP> {
     },
     ({ city }) => ({ city, celsius: 21.5, conditions: ['clear', 'dry'] }),
   )
-  server.tool({ name: 'numbers', description: 'Return a list.' }, () => [1, 2, 3])
+  server.tool({ name: 'numbers', description: 'Return a list.', output: z.array(z.int()) }, () => [1, 2, 3])
   server.tool({ name: 'nothing', description: 'Return nothing.' }, () => undefined)
   server.tool({ name: 'picture', description: 'Return an image.' }, () => new Image(PIXEL, 'image/png'))
   server.tool(

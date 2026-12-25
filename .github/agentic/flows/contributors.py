@@ -10,10 +10,10 @@ from prefect import flow, get_run_logger
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
-from prefect.variables import Variable
 
+from flows import settings
 from flows.assessment import settled_key
-from flows.github import CONFIG_VARIABLE, GitHub, can_write
+from flows.github import GitHub, can_write
 from flows.memory import (
     REPOSITORY,
     SECRET_BLOCK,
@@ -21,7 +21,6 @@ from flows.memory import (
     PdsError,
     changed_since,
     lookback,
-    memory_config,
     sync,
 )
 from flows.runtime import secret_sync
@@ -29,7 +28,6 @@ from flows.vouch import (
     PASSWORD_BLOCK,
     SpaceStore,
     sync_graph,
-    vouch_config,
 )
 
 # Maintainers vouch, mark skeptical, denounce or retract on the contributor graph page
@@ -45,7 +43,7 @@ def contributor_reassess() -> dict:
     from flows.memory import changed_since
     from flows.vouch import sync_graph
 
-    config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().vouch
     if config.mode == "off":
         return {"skipped": "the contributor graph is off"}
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
@@ -92,9 +90,9 @@ def all_pages(github: GitHub, path: str) -> list[dict]:
 @flow(name="triage-memory-sync", log_prints=False)
 def triage_memory_sync(lookback_hours: int = 2, backfill: bool = False) -> int:
     logger = get_run_logger()
-    config = memory_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().memory
     if config.mode == "off":
-        logger.info("Triage memory is off in %s", CONFIG_VARIABLE)
+        logger.info("Triage memory is off ")
         return 0
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     index = Index(config, secret_sync(SECRET_BLOCK))
@@ -153,7 +151,7 @@ def update_contributors(
     The graph is a side job of this sync: if its space is unreachable, the
     memory index is still current and the next run catches up.
     """
-    config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().vouch
     if config.mode == "off":
         return
     try:

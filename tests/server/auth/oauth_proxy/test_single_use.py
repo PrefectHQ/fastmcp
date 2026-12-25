@@ -28,6 +28,7 @@ def make_proxy(jwt_verifier) -> OAuthProxy:
         base_url="https://proxy.example.com",
         jwt_signing_key="test-secret-key",
         client_storage=MemoryStore(),
+        client_registration_ttl_seconds=3600,
     )
     proxy.set_mcp_path("/mcp")
     return proxy
@@ -77,6 +78,21 @@ async def store_code(proxy: OAuthProxy) -> AuthorizationCode:
 
 def as_refresh_token(token: str) -> RefreshToken:
     return RefreshToken(token=token, client_id="test-client", scopes=["read"])
+
+
+def fail_nth_put(store, n: int):
+    """Make the nth write to `store` fail, as a networked store can."""
+    real_put = store.put
+    calls = 0
+
+    async def put(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == n:
+            raise ConnectionError("store unavailable")
+        await real_put(*args, **kwargs)
+
+    return patch.object(store, "put", side_effect=put)
 
 
 def non_rotating_upstream(barrier: asyncio.Barrier | None = None) -> AsyncMock:
@@ -135,6 +151,30 @@ class TestAuthorizationCodeSingleUse:
         with pytest.raises(TokenError) as exc_info:
             await proxy.exchange_authorization_code(client, code)
         assert exc_info.value.error == "invalid_grant"
+
+    @pytest.mark.parametrize(
+        ("store", "write"),
+        [
+            ("_upstream_token_store", 1),
+            ("_jti_mapping_store", 1),
+            ("_jti_mapping_store", 2),
+            ("_refresh_token_store", 1),
+            ("_client_store", 1),
+        ],
+    )
+    async def test_failed_store_write_keeps_code(self, jwt_verifier, store, write):
+        proxy = make_proxy(jwt_verifier)
+        client = await register_client(proxy)
+        code = await store_code(proxy)
+
+        with (
+            fail_nth_put(getattr(proxy, store), write),
+            pytest.raises(ConnectionError),
+        ):
+            await proxy.exchange_authorization_code(client, code)
+
+        retried = await proxy.exchange_authorization_code(client, code)
+        assert retried.refresh_token is not None
 
 
 class TestRefreshTokenSingleUse:
@@ -244,3 +284,37 @@ class TestRefreshTokenSingleUse:
             )
 
         assert await proxy.load_refresh_token(client, refresh_token)
+
+    @pytest.mark.parametrize(
+        ("store", "write"),
+        [
+            ("_jti_mapping_store", 1),
+            ("_jti_mapping_store", 2),
+            ("_refresh_token_store", 1),
+            ("_client_store", 1),
+        ],
+    )
+    async def test_failed_store_write_keeps_refresh_token(
+        self, jwt_verifier, store, write
+    ):
+        proxy = make_proxy(jwt_verifier)
+        client, refresh_token = await self._issue(proxy)
+
+        with patch.object(
+            proxy,
+            "_create_upstream_oauth_client",
+            return_value=non_rotating_upstream(),
+        ):
+            with (
+                fail_nth_put(getattr(proxy, store), write),
+                pytest.raises(ConnectionError),
+            ):
+                await proxy.exchange_refresh_token(
+                    client, as_refresh_token(refresh_token), ["read"]
+                )
+
+            assert await proxy.load_refresh_token(client, refresh_token)
+            retried = await proxy.exchange_refresh_token(
+                client, as_refresh_token(refresh_token), ["read"]
+            )
+        assert retried.refresh_token is not None

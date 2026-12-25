@@ -87,7 +87,8 @@
               "clients/auth",
               "clients/sampling",
               "clients/handlers",
-              "clients/multi-server"
+              "clients/multi-server",
+              "clients/client-groups"
             ]
           },
           {
@@ -283,6 +284,7 @@
                   "api/client/classes/BrowserOAuth",
                   "api/client/classes/Client",
                   "api/client/classes/ClientCredentials",
+                  "api/client/classes/ClientGroup",
                   "api/client/classes/EnterpriseManagedAuth",
                   "api/client/classes/FileTokenStorage",
                   "api/client/classes/GenericSamplingAdapter",
@@ -303,6 +305,7 @@
                 "pages": [
                   "api/client/interfaces/AsyncHeaderAuth",
                   "api/client/interfaces/BrowserOAuthOptions",
+                  "api/client/interfaces/CacheableRequestOptions",
                   "api/client/interfaces/CallToolOptions",
                   "api/client/interfaces/ClientDefaultOptions",
                   "api/client/interfaces/ClientHandlers",
@@ -322,7 +325,8 @@
                   "api/client/interfaces/RequestOptions",
                   "api/client/interfaces/SamplingAdapter",
                   "api/client/interfaces/SamplingAdapterOptions",
-                  "api/client/interfaces/SkillContents"
+                  "api/client/interfaces/SkillContents",
+                  "api/client/interfaces/ToolRoute"
                 ]
               },
               {

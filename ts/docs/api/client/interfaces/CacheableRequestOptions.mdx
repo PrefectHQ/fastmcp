@@ -1,0 +1,55 @@
+---
+title: "CacheableRequestOptions"
+---
+
+Defined in: [client/interfaces.ts:23](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L23)
+
+## Extends
+
+- [`RequestOptions`](/api/client/interfaces/RequestOptions)
+
+## Properties
+
+### cacheMode?
+
+```ts
+cacheMode?: CacheMode;
+```
+
+Defined in: [client/interfaces.ts:29](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L29)
+
+How the request uses the client's response cache. `'use'` (the default for
+`Client`) returns a result the server marked as still fresh, `'refresh'` asks
+the server and stores the answer, and `'bypass'` asks without touching the cache.
+
+***
+
+### signal?
+
+```ts
+signal?: AbortSignal;
+```
+
+Defined in: [client/interfaces.ts:20](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L20)
+
+AbortSignal for caller-controlled cancellation.
+
+#### Inherited from
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions).[`signal`](/api/client/interfaces/RequestOptions#signal)
+
+***
+
+### timeout?
+
+```ts
+timeout?: number;
+```
+
+Defined in: [client/interfaces.ts:18](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L18)
+
+Per-request timeout in seconds. Overrides client-level defaultOptions.
+
+#### Inherited from
+
+[`RequestOptions`](/api/client/interfaces/RequestOptions).[`timeout`](/api/client/interfaces/RequestOptions#timeout)

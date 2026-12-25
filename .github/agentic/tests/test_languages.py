@@ -7,7 +7,6 @@ from flows.plans import (
     label,
     language_of_test_file,
     languages,
-    skills,
 )
 
 REPO = Path(__file__).resolve().parents[3]
@@ -33,7 +32,7 @@ def test_every_language_testing_skill_reaches_the_roles_that_run_tests():
     manifest = json.loads(
         (REPO / ".github/agentic/workflows/stack-skills.json").read_text()
     )
-    for path in skills():
+    for path in [language["skill"] for language in languages().values()]:
         assert (REPO / path).is_file(), path
         for role in ("reproduce", "pr_review", "triage_review"):
             assert path in manifest["roles"][role], (role, path)

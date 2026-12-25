@@ -33,7 +33,6 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
-from prefect.variables import Variable
 
 from flows import evidence as gather
 from flows import instructions
@@ -53,10 +52,8 @@ from flows.assessment import (
     verification_specs,
 )
 from flows.github import (
-    CONFIG_VARIABLE,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
     before_delivery,
     held,
     policy_outcome,
@@ -76,6 +73,8 @@ from flows.plans import (
     requires_review,
 )
 from flows.runtime import assessment_context, secret_sync
+from flows.settings import ReviewApp
+from flows.settings import load as load_settings
 
 POLICY_ROUTES = {
     "closed": "unchanged",
@@ -253,9 +252,7 @@ def prepare(item: dict, settings: dict) -> dict:
         verification_probes=item.get("probes") or {},
     )
     branch = item.get("branch") or "main"
-    claims = work_claims(
-        Variable.get(CONFIG_VARIABLE, default={}), f"item-{number}-{item['key']}"
-    )
+    claims = work_claims(load_settings(), f"item-{number}-{item['key']}")
     if (held_by := claims.claim(number)) is not None:
         route = {
             "route": "claimed",
@@ -729,7 +726,7 @@ def deliver(pending: dict, review: dict | None = None) -> dict:
     keep_settled(
         number, pending["revision"], destination, result, evidence["base_sha"], run
     )
-    claims = work_claims(Variable.get(CONFIG_VARIABLE, default={}), pending["worker"])
+    claims = work_claims(load_settings(), pending["worker"])
     if pending.get("fence"):
         claims.fences[number] = pending["fence"]
     claims.release(number, destination)

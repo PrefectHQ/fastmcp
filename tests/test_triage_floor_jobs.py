@@ -45,6 +45,21 @@ def record(runs: dict | None = None, items=(), shown=frozenset()) -> dict:
     return jobs.jobs_record(every, list(items), EDGES, set(shown), NOW)
 
 
+def test_the_floor_shows_the_listed_jobs_with_their_gaps():
+    # The floor's site looks jobs up by these names, so renaming one hides it.
+    assert {job: every for job, (_, every) in jobs.JOBS.items()} == {
+        "pr-review": None,
+        "follow-through": 60,
+        "backlog": 60,
+        "fix-batch": None,
+        "digest": None,
+        "goals": 60,
+        "health": 60,
+        "memory-sync": 30,
+        "stats": 1440,
+    }
+
+
 def test_failures_in_a_row_stop_at_the_latest_good_run():
     entry = jobs.job_entry(
         "backlog",

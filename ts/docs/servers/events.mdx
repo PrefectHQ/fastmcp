@@ -102,6 +102,8 @@ const events = new EventsExtension({
 
 Don't use `clientId` unless your verifier puts a user there. With token introspection it names the OAuth application, so all of its users would count as one caller. Callers whose principal is `null` are not told apart either.
 
+A token is checked when a request arrives. A push stream is one long request, so it goes on after its token expires or is revoked. To cut off a subscriber, call `terminate()` on the handle that `registerEvent()` returned, with an `EventsError` and the `subscriptionId` that `onSubscribe` received.
+
 In `match`, decide with `ctx.principal` and not with `mcp.getContext()`. For a pushed event, `match` runs where `emit()` was called, so the context there belongs to whoever caused the event and not to the subscriber.
 
 ## Mounted servers
