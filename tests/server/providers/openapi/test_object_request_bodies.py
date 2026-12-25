@@ -648,3 +648,36 @@ async def test_required_json_object_with_omitted_properties_sends_empty_object(
     assert json.loads(requests[0].content) == expected
     if expected == {}:
         assert requests[0].content == b"{}"
+
+
+async def test_optional_body_lists_its_required_fields() -> None:
+    """The fields a body needs are required arguments even if the body is optional.
+
+    Many specs never mark the body itself as required. A name the schema requires
+    but never defines is skipped.
+    """
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "note": {"type": "string"}},
+        "required": ["name", "undefined"],
+    }
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Items", "version": "1.0"},
+        "servers": [{"url": "https://offline.example.test"}],
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "create_item",
+                    "requestBody": {
+                        "content": {"application/json": {"schema": schema}}
+                    },
+                    "responses": {"200": {"description": "OK"}},
+                }
+            }
+        },
+    }
+    async with Client(FastMCP.from_openapi(openapi_spec=spec)) as client:
+        tools = await client.list_tools()
+
+    assert tools[0].input_schema["required"] == ["name"]
