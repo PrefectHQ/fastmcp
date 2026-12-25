@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-25T02:00:54+00:00",
- "source_commit": "c72c4d8b976f8dc142d09fb75275ddf0c567c4f0",
+ "generated_at": "2026-12-25T02:21:57+00:00",
+ "source_commit": "175ef361fdfcc899c24117a4db97161a060c9764",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -3326,9 +3326,9 @@
    "module": "fastmcp.server.mixins.mcp_operations",
    "path": "fastmcp_slim/fastmcp/server/mixins/mcp_operations.py",
    "public": false,
-   "statements": 140,
+   "statements": 172,
    "hit": 92,
-   "functions": 14,
+   "functions": 15,
    "functions_hit": 10,
    "symbols": [],
    "tests": 11,
@@ -3736,8 +3736,8 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 704,
-   "hit": 287,
+   "statements": 706,
+   "hit": 288,
    "functions": 109,
    "functions_hit": 51,
    "symbols": [
@@ -3750,8 +3750,8 @@
     {
      "name": "ProxyClient",
      "kind": "class",
-     "statements": 68,
-     "hit": 59
+     "statements": 70,
+     "hit": 60
     },
     {
      "name": "ProxyMetadataMiddleware",
