@@ -54,12 +54,12 @@ def _is_simple_type(schema: Any) -> bool:
 
 
 def _is_optional_string(schema: dict[str, Any]) -> bool:
-    """Check if a schema is Pydantic's `anyOf` form of `str | None`.
+    """Check if a schema is an `anyOf` or `oneOf` form of `str | None`.
 
     Such a parameter takes plain text, like a required string. Other unions,
     such as `int | None`, `bool | None` or an optional enum, take JSON.
     """
-    branches = schema.get("anyOf")
+    branches = schema.get("anyOf", schema.get("oneOf"))
     if "type" in schema or not isinstance(branches, list) or len(branches) != 2:
         return False
     if branches[0] == {"type": "null"}:

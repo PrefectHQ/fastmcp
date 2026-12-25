@@ -347,6 +347,8 @@ async def test_other_unions_take_json_values(
     [
         {"anyOf": [{"type": "string"}, {"type": "null"}]},
         {"anyOf": [{"type": "null"}, {"type": "string", "maxLength": 10}]},
+        {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        {"oneOf": [{"type": "null"}, {"type": "string", "maxLength": 10}]},
     ],
 )
 def test_optional_string_any_of_parameter_is_a_plain_flag(
