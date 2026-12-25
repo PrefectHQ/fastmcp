@@ -495,6 +495,20 @@ class TestFile:
         file = File(data=b"a,b", format=fmt)
         assert file._mime_type == mime_type
 
+    @pytest.mark.parametrize("fmt", ["docx", "XLSX", "pptx", "css", "js", "svg"])
+    def test_format_and_path_have_the_same_mime_type(self, fmt, tmp_path):
+        """Data with a format gets the same MIME type as a file with that extension."""
+        path = tmp_path / f"report.{fmt}"
+        path.write_bytes(b"content")
+        assert (
+            File(data=b"content", format=fmt)._mime_type == File(path=path)._mime_type
+        )
+
+    def test_unknown_format_falls_back_to_application(self):
+        """A format without a registered MIME type keeps the application/* fallback."""
+        file = File(data=b"content", format="custom-format")
+        assert file._mime_type == "application/custom-format"
+
     def test_text_format_is_sent_as_text(self):
         """A text/* format is embedded as text, not a base64 blob."""
         file = File(data=b"a,b\n1,2\n", format="csv")
