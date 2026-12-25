@@ -387,7 +387,7 @@ async def enable_recent_tools(ctx: Context) -> str:
     return "Recent tools enabled"
 ```
 
-An explicit empty `names` or `keys` set matches no components, even when combined with other filters, unless `match_all=True`. Omit the parameter or pass `None` to leave that criterion unrestricted.
+An explicit empty `names`, `keys`, `tags`, or `components` set matches no components, even when combined with other filters, unless `match_all=True`. Omit the parameter or pass `None` to leave that criterion unrestricted.
 
 ### Sessions on MCP 2026-07-28
 
