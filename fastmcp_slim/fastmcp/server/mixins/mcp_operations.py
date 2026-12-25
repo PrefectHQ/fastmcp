@@ -10,6 +10,7 @@ from mcp.server.context import ServerRequestContext
 from mcp.shared.exceptions import MCPError
 from mcp_types import (
     INVALID_PARAMS,
+    MISSING_REQUIRED_CLIENT_CAPABILITY,
     CallToolRequestParams,
     CompleteRequestParams,
     EmptyResult,
@@ -55,6 +56,63 @@ if TYPE_CHECKING:
     from fastmcp.server.server import FastMCP
 
 logger = get_logger(__name__)
+
+
+def _require_input_capabilities(
+    ctx: ServerRequestContext, result: mcp_types.InputRequiredResult
+) -> None:
+    """Refuse to send input requests that the client didn't say it can answer.
+
+    The spec forbids sending them (SEP-2322) and says to answer with the
+    missing capabilities instead. All of them are listed at once, so a client
+    doesn't discover them one call at a time.
+    """
+    declared = ctx.session.client_capabilities or mcp_types.ClientCapabilities()
+    missing = mcp_types.ClientCapabilities()
+    for request in (result.input_requests or {}).values():
+        if isinstance(request, mcp_types.ElicitRequest):
+            have = declared.elicitation
+            need = missing.elicitation or mcp_types.ElicitationCapability()
+            if isinstance(request.params, mcp_types.ElicitRequestURLParams):
+                if have is not None and have.url is not None:
+                    continue
+                need.url = mcp_types.UrlElicitationCapability()
+            else:
+                # An empty `elicitation` capability means form support.
+                if have is not None and (have.form is not None or have.url is None):
+                    continue
+                need.form = mcp_types.FormElicitationCapability()
+            missing.elicitation = need
+        elif isinstance(request, mcp_types.CreateMessageRequest):
+            have_sampling = declared.sampling
+            uses_tools = (
+                request.params.tools is not None
+                or request.params.tool_choice is not None
+            )
+            if have_sampling is not None and (
+                not uses_tools or have_sampling.tools is not None
+            ):
+                continue
+            missing.sampling = missing.sampling or mcp_types.SamplingCapability()
+            if uses_tools:
+                missing.sampling.tools = mcp_types.SamplingToolsCapability()
+        elif declared.roots is None:
+            missing.roots = mcp_types.RootsCapability()
+
+    names = sorted(missing.model_dump(exclude_none=True))
+    if not names:
+        return
+    data = mcp_types.MissingRequiredClientCapabilityErrorData(
+        required_capabilities=missing
+    )
+    raise MCPError(
+        code=MISSING_REQUIRED_CLIENT_CAPABILITY,
+        message=(
+            "This request needs input the client did not declare support for: "
+            f"{', '.join(names)}"
+        ),
+        data=data.model_dump(mode="json", by_alias=True, exclude_none=True),
+    )
 
 
 def _normalize_call_tool_result(
@@ -337,6 +395,7 @@ class MCPOperationsMixin:
                             "server-initiated input on handshake-era connections."
                         ),
                     )
+                _require_input_capabilities(ctx, result.input_required)
                 return result.input_required
             # Tool._run marks results declared by a non-object output schema
             # as raw; legacy clients receive them under the advertised
@@ -415,6 +474,7 @@ class MCPOperationsMixin:
                             f"this connection negotiated {ctx.protocol_version!r}."
                         ),
                     )
+                _require_input_capabilities(ctx, result.input_required)
                 return result.input_required
 
             return result.to_mcp_result(uri)
@@ -463,6 +523,7 @@ class MCPOperationsMixin:
                             f"connection negotiated {ctx.protocol_version!r}."
                         ),
                     )
+                _require_input_capabilities(ctx, result.input_required)
                 return result.input_required
 
             return result.to_mcp_prompt_result()
