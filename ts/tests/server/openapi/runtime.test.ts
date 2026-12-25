@@ -371,18 +371,22 @@ describe.each(['legacy', 'modern'] as const)('OpenAPI text responses (%s)', (era
 })
 
 describe('OpenAPI response media types', () => {
+  const wrapMarker = { wrap_result: true }
   it.each([
-    ['text/plain', '{"version":1}', { version: 1 }],
-    ['text/plain', '[1,2]', { result: [1, 2] }],
-    ['application/json', '"1.10"', { result: '1.10' }],
-    ['text/json', 'true', { result: true }],
-    ['text/vendor+json; charset=utf-8', '42', { result: 42 }],
-  ] as const)('keeps %s body %s structured on a text route', async (type, body, expected) => {
+    ['text/plain', '{"version":1}', { version: 1 }, undefined],
+    ['text/plain', '{"result":"1.10"}', { result: '1.10' }, undefined],
+    ['text/plain', '[1,2]', { result: [1, 2] }, wrapMarker],
+    ['application/json', '"1.10"', { result: '1.10' }, wrapMarker],
+    ['text/json', 'true', { result: true }, wrapMarker],
+    ['text/vendor+json; charset=utf-8', '42', { result: 42 }, wrapMarker],
+  ] as const)('keeps %s body %s structured on a text route', async (type, body, expected, marker) => {
     const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(body, type) })
     await using client = new Client(server)
     await client.connect()
     await client.listTools()
-    expect((await client.callTool('getText')).structuredContent).toEqual(expected)
+    const result = await client.callTool('getText')
+    expect(result.structuredContent).toEqual(expected)
+    expect(result._meta?.fastmcp).toEqual(marker)
   })
 
   it('keeps JSON scalars structured when the response has no schema', async () => {
@@ -397,7 +401,9 @@ describe('OpenAPI response media types', () => {
     await using client = new Client(server)
     await client.connect()
     await client.listTools()
-    expect((await client.callTool('getText')).structuredContent).toEqual({ result: true })
+    const result = await client.callTool('getText')
+    expect(result.structuredContent).toEqual({ result: true })
+    expect(result).not.toHaveProperty('_meta.fastmcp.wrap_result')
   })
 
   it('omits structured content even with output validation disabled', async ({ onTestFinished }) => {

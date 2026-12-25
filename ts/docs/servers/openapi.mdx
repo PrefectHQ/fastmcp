@@ -33,9 +33,11 @@ property marked `writeOnly: true` belongs to requests only, so it stays in
 the input schema but is omitted from the tool's output schema, and its name is removed from the output `required` list. The filter
 applies at every nesting level, including `$defs`.
 
-FastMCP derives the output schema from the operation's success response (the first of 200, 201, 202, 204, or any other 2xx). JSON responses become `structuredContent`. For JSON arrays and scalars, FastMCP wraps the value in `{ result: ... }` and marks the schema with `x-fastmcp-wrap-result`. A non-2xx status becomes a tool error with the status code, reason, and response body.
+FastMCP derives the output schema from the operation's success response (the first of 200, 201, 202, 204, or any other 2xx). JSON responses become `structuredContent`. For a JSON array or scalar schema, FastMCP wraps the value in `{ result: ... }` and marks the schema with `x-fastmcp-wrap-result`. A non-2xx status becomes a tool error with the status code, reason, and response body.
 
-When the response declares only `text/plain` with `type: string`, the tool has no generated `outputSchema`. Read the original value from the text block in `content`. A version like `1.10` keeps its trailing zero, and `true` stays text. JSON objects and arrays sent as `text/plain` still produce `structuredContent`.
+When the response declares only `text/plain` with `type: string`, the tool has no generated `outputSchema`. Read the original value from the text block in `content`. A version like `1.10` keeps its trailing zero, and `true` stays text.
+
+If that endpoint returns a JSON object, read it directly from `structuredContent`. Arrays still appear in `structuredContent.result`, as do scalars served with a JSON media type. FastMCP sets `_meta.fastmcp.wrap_result` on these wrapped results so the Python client can unwrap them without an output schema.
 
 Tool names come from the spec, in this order: the `operationId` (trimmed at the first `__`), an override from the `names` option, the operation's summary, or `{METHOD}_{path}` as a last resort. Names are slugified, capped at 56 characters, and deduplicated with numeric suffixes (`search`, `search_2`). To rename specific operations, map their operationIds:
 

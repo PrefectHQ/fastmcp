@@ -196,17 +196,16 @@ export async function runToolRequest(
   }
 
   let structured: unknown
+  let wrappedTextResult = false
   if (outputSchema !== null && outputSchema !== undefined) {
     structured = truthy(outputSchema['x-fastmcp-wrap-result']) ? { result } : result
   } else if (!isPlainObject(result)) {
-    if (
-      !Array.isArray(result) &&
-      isPlainText(response.headers.get('content-type')) &&
-      declaresPlainText(Object.values(route.responses)[0])
-    ) {
+    const textRoute = declaresPlainText(Object.values(route.responses)[0])
+    if (textRoute && !Array.isArray(result) && isPlainText(response.headers.get('content-type'))) {
       return new ToolResult({ content: [{ type: 'text', text }] })
     }
     structured = { result }
+    wrappedTextResult = textRoute
   } else {
     structured = result
   }
@@ -219,6 +218,7 @@ export async function runToolRequest(
   return new ToolResult({
     content: [{ type: 'text', text: JSON.stringify(structured) }],
     structuredContent: structured as Record<string, unknown>,
+    ...(wrappedTextResult ? { _meta: { fastmcp: { wrap_result: true } } } : {}),
   })
 }
 
