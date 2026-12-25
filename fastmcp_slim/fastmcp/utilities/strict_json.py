@@ -22,6 +22,7 @@ def reject_nonfinite(text: str, *, source: str, error: type[FastMCPError]) -> st
         raise error(f"{source} contains {constant}, which JSON cannot represent")
 
     # Parse only when a constant may be present, so other text stays cheap.
+    # Integers stay strings because Python refuses to convert very long ones.
     if "NaN" in text or "Infinity" in text:
-        json.loads(text, parse_constant=reject)
+        json.loads(text, parse_int=str, parse_constant=reject)
     return text

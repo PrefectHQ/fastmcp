@@ -566,6 +566,11 @@ class TestNonFiniteFloats:
         ("value", "expected"),
         [
             pytest.param({"note": "NaN"}, '{"note":"NaN"}', id="string value"),
+            pytest.param(
+                {"n": 10**4500, "note": "NaN"},
+                f'{{"n":1{"0" * 4500},"note":"NaN"}}',
+                id="integer over the int-to-str digit limit",
+            ),
             pytest.param(Stats(mean=float("nan")), '{"mean":null}', id="model policy"),
             pytest.param('{"mean": NaN}', '{"mean": NaN}', id="text"),
         ],
