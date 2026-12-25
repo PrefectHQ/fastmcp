@@ -1,6 +1,6 @@
 # FastMCP maintenance status
 
-As of 2026-12-25T13:03:02Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
+As of 2026-12-25T21:01:57Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
 
 | automation | state | last ok | runs on | cadence |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@ As of 2026-12-25T13:03:02Z. Generated twice a day by [maintenance-status](https:
 | [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-22 | github-actions | on each docs publication |
 | [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aclosed+is%3Aunmerged+label%3Amissing-issue-link+closed%3A%3E%3D2026-12-19) | ok | 2026-12-25 | github-actions | twice daily |
 
-**Contributor queue:** the issue-link gate closed 60 PRs in the last 7 days that are still closed.
+**Contributor queue:** the issue-link gate closed 61 PRs in the last 7 days that are still closed.
 
 **Needs a maintainer's judgment:**
 
