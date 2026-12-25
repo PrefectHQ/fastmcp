@@ -7,6 +7,7 @@
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
 import {
+  EventsExtension,
   FastMCP,
   Image,
   PromptResult,
@@ -21,6 +22,11 @@ const PIXEL = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8BQDwAEgAF/pooBPQAAAABJRU5ErkJggg==',
   'base64',
 )
+const ALERTS = ['api', 'web', 'api'].map((project, index) => ({
+  eventId: `alert-${index + 1}`,
+  timestamp: `2026-01-0${index + 1}T00:00:00Z`,
+  data: { project },
+}))
 const LANGUAGES = ['python', 'pytorch', 'typescript']
 
 async function buildServer(auth = false): Promise<FastMCP> {
@@ -215,6 +221,18 @@ async function buildServer(auth = false): Promise<FastMCP> {
   kit.tool({ name: 'ping', description: 'Answer from the mounted server.' }, () => 'pong')
   kit.prompt({ name: 'hello', description: 'Prompt from the mounted server.' }, () => 'Hello from the kit.')
   server.mount(kit, 'kit')
+
+  const events = new EventsExtension()
+  events.registerEvent('alert.fired', {
+    description: 'An alert fired.',
+    payloadSchema: z.object({ project: z.string() }),
+    check: (ctx, _args, cursor) => {
+      const start = cursor === null ? ALERTS.length : Number(cursor)
+      const end = Math.min(ALERTS.length, start + (ctx.maxEvents ?? ALERTS.length))
+      return { events: ALERTS.slice(start, end), cursor: String(end), hasMore: end < ALERTS.length }
+    },
+  })
+  server.addExtension(events)
   return server
 }
 

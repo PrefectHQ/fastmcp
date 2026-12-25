@@ -1,8 +1,8 @@
 name: TypeScript skills interoperability
 
-# Serves and reads skills across the two SDKs in this repository: the
-# TypeScript client and server against the Python ones built from the same
-# commit, in both directions.
+# Runs the two SDKs in this repository against each other, both built from the
+# same commit: skills in both directions, and a Python client reading events
+# from a TypeScript server.
 
 on:
   pull_request:
@@ -13,6 +13,7 @@ on:
       - "ts/tests/interop/**"
       - "fastmcp_slim/fastmcp/skills/**"
       - "fastmcp_slim/fastmcp/client/**"
+      - "fastmcp_events/fastmcp_events/**"
       - "package.json"
       - "package-lock.json"
       - "pyproject.toml"
@@ -45,8 +46,8 @@ jobs:
         uses: ./.github/actions/setup-uv
         with:
           resolution: locked
-      - name: Verify discovery, manifests, downloads, and gateways in both directions
+      - name: Verify skills in both directions and events from TypeScript to Python
         working-directory: ts
         env:
           FASTMCP_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: npm run test:skills-interop
+        run: npm run test:python-interop

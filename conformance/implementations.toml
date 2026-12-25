@@ -28,7 +28,6 @@ agent = ["node", "--import", "tsx", "conformance/agents/typescript/agent.ts"]
 
 [implementations.typescript.excluded]
 tasks = "The TypeScript library has no background tasks yet."
-events = "The TypeScript library has no events yet."
 lax-coercion = "A tool's own Zod, Valibot or ArkType schema decides what it accepts, and an author who wants this asks for it, with z.coerce.number() in Zod."
 
 [implementations.rust]

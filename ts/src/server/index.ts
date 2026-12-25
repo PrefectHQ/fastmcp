@@ -16,7 +16,9 @@ export type {
   Icon,
   McpHandlerRequestOptions,
   ServerEventBus,
+  ServerExtension,
 } from '@modelcontextprotocol/server'
+export { EventsExtension, EventsError, EVENTS_EXTENSION_ID } from '@modelcontextprotocol/server/ext/events'
 export { Image, File, ToolResult } from './tool'
 export { ResourceResult } from './resource'
 export type { ResourceConfig, ResourceAnnotations } from './resource'

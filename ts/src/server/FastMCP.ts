@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus, ServerExtension, ServerExtensionContext } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -551,6 +551,7 @@ export class FastMCP {
   private _promptsPageSize: number
   private _middleware: Middleware[]
   private _transforms: Transform[]
+  private readonly _extensions: ServerExtension[] = []
   private _cacheHints: Partial<Record<CacheableResultMethod, CacheHint>> | undefined
   private _requestStateCodec: RequestStateCodec | undefined
   private _inputRequiredOptions: FastMCPOptions['inputRequired']
@@ -568,6 +569,7 @@ export class FastMCP {
   private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
+  private _isClosing = false
   private _sessions = new Map<string, Session>()
   private _stateless = false
   // Primary server used by connect() (in-process transports — always 2025-era)
@@ -713,13 +715,43 @@ export class FastMCP {
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)
+    for (const extension of this._extensions) this._setupExtension(extension, server, state, opts)
     return server
   }
 
+  private async _requestContext(server: Server, sdkCtx: ServerContext, state: Map<string, unknown>, opts?: { stateless?: boolean }): Promise<McpContext> {
+    return createContext(server, sdkCtx, await this._resolveToken(sdkCtx.http?.authInfo), state,
+      this._requestStateCodec, opts?.stateless, this._sensitiveHeaders, this._logger)
+  }
+
+  /**
+   * The SDK sets extensions up only through `McpServer`, so this gives an extension the
+   * same context for our `Server`. Its request methods run inside our middleware chain.
+   */
+  private _setupExtension(extension: ServerExtension, server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
+    const { id } = extension
+    const advertise: ServerExtensionContext['capability'] = (settings) => server.registerCapabilities({ extensions: { [id]: settings } })
+    advertise({})
+    const pending = extension.setup({
+      mcp: { server } as ServerExtensionContext['mcp'],
+      capability: advertise,
+      require: (required) => {
+        if (!this._extensions.some((other) => other.id === required)) throw new Error(`Extension "${id}" needs "${required}". Add that extension first.`)
+      },
+      use: (method, middleware) => { server.use(method, middleware) },
+      setRequestHandler: (method, schemas, handler) => {
+        server.assertCanSetRequestHandler(method)
+        server.setRequestHandler(method, schemas, async (params, sdkCtx) => {
+          const ctx = await this._requestContext(server, sdkCtx, state, opts)
+          return contextStore.run(ctx, () => runMiddlewareChain(this._middleware, method, params, ctx, async () => handler(params, sdkCtx)))
+        })
+      },
+    })
+    if (pending) throw new TypeError(`Extension "${id}" has an async setup, which FastMCP does not support.`)
+  }
+
   private _setupSkills(server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
-    const context = async (sdkCtx: ServerContext) => createContext(server, sdkCtx,
-      await this._resolveToken(sdkCtx.http?.authInfo), state, this._requestStateCodec,
-      opts?.stateless, this._sensitiveHeaders, this._logger)
+    const context = (sdkCtx: ServerContext) => this._requestContext(server, sdkCtx, state, opts)
     server.setRequestHandler('skills/list', { params: ListSkillsRequestParamsSchema }, async (params, sdkCtx) => {
       if (server.getNegotiatedProtocolVersion() !== '2026-07-28') throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'Skills require a modern connection')
       const ctx = await context(sdkCtx)
@@ -2194,6 +2226,34 @@ export class FastMCP {
     return this
   }
 
+  /**
+   * Serve an MCP protocol extension from this server, such as `EventsExtension`.
+   *
+   * Takes any `ServerExtension` built for the MCP TypeScript SDK. The extension's request
+   * methods run through this server's middleware, and `getContext()` works inside them.
+   * Its `setup()` runs once per connection or stateless request, and must be synchronous.
+   * It gets `ctx.mcp.server`; register tools, resources and prompts on this server instead
+   * of through `ctx.mcp`. Add extensions before starting the server. Mounting a server does
+   * not carry its extensions over to the parent.
+   *
+   * @experimental Extensions may change in a minor release while their specifications settle.
+   */
+  addExtension(extension: ServerExtension): this {
+    const { id } = extension
+    if (this._isRunning) throw new Error(`Add extension "${id}" before starting the server.`)
+    if (id === UI_EXTENSION_KEY || id === SKILLS_EXTENSION_ID) throw new Error(`FastMCP already serves "${id}" itself.`)
+    if (this._extensions.some((other) => other.id === id)) throw new Error(`Extension "${id}" is already added.`)
+    this._extensions.push(extension)
+    try {
+      // Runs setup() now, so a broken extension fails here and not on the first request.
+      this._primaryServer = this._makeServer()
+    } catch (error) {
+      this._extensions.pop()
+      throw error
+    }
+    return this
+  }
+
   getContext(): McpContext {
     const ctx = contextStore.getStore()
     if (!ctx) throw new Error('getContext() called outside of a request handler')
@@ -2425,6 +2485,15 @@ export class FastMCP {
     const legacy = await isLegacyRequest(request)
 
     const parsedBody = req.method === 'POST' ? await request.json().catch(() => undefined) : undefined
+
+    // close() already ended the open streams. A client that reconnects at once, as an
+    // event subscriber does, would open one that nothing ends, and close() would never return.
+    if (this._isClosing) {
+      res
+        .writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' })
+        .end(JSON.stringify({ error: 'Server is shutting down' }))
+      return
+    }
 
     if (legacy) {
       // Stateless serves 2025-era traffic per request through the SDK's own
@@ -2739,6 +2808,15 @@ export class FastMCP {
   }
 
   async close(): Promise<void> {
+    this._isClosing = true
+    try {
+      await this._closeAll()
+    } finally {
+      this._isClosing = false
+    }
+  }
+
+  private async _closeAll(): Promise<void> {
     await Promise.all(this._proxyCloseCallbacks.map((cb) => cb().catch(() => {})))
     this._proxyCloseCallbacks.length = 0
 
