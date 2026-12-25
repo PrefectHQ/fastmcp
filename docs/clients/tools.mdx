@@ -149,6 +149,8 @@ async with client:
 </ResponseField>
 </Card>
 
+To check a result against the tool's output schema, the client lists the server's tools after the call if it hasn't seen that tool yet. If the server fails to list them, the client logs a warning and returns the result unchecked, because the tool has already run.
+
 Structured content without an output schema is returned as a dictionary in `.data`, including an empty object (`{}`). When structured content is absent or deserialization fails, `.data` is `None`. Fall back to content blocks in that case:
 
 ```python
