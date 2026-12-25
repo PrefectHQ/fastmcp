@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-25T02:01:23+00:00",
-  "source_commit": "10fadc11c23d3138736ff7110b02ad12ef1bf534",
+  "generated_at": "2026-12-25T02:11:49+00:00",
+  "source_commit": "bb90e26ebb9cebedb2bd46414f2a59e64ad59c40",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -76,15 +76,15 @@
     {
       "server": "typescript",
       "client": "python",
-      "passed": 49,
-      "total": 49,
+      "passed": 48,
+      "total": 48,
       "problems": {}
     },
     {
       "server": "typescript",
       "client": "typescript",
-      "passed": 49,
-      "total": 49,
+      "passed": 48,
+      "total": 48,
       "problems": {}
     }
   ],
@@ -696,7 +696,7 @@
     },
     {
       "id": "result-wrapping-string",
-      "title": "A tool that returns a bare string also returns it as structured content under `result`",
+      "title": "A tool that declares a string output returns it as structured content, bare or under `result`",
       "name": "wrap bare string",
       "call": "tools/call echo {\"text\": \"hi\"}",
       "kind": "fastmcp",
@@ -707,7 +707,12 @@
       "expect": {
         "result": {
           "structuredContent": {
-            "result": "hi"
+            "$anyOf": [
+              {
+                "result": "hi"
+              },
+              "hi"
+            ]
           }
         }
       },
@@ -716,33 +721,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Doesn't wrap bare values as structured content.",
-            "problem": "result.structuredContent is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "result": {
-              "content": [
-                {
-                  "type": "text",
-                  "text": "hi"
-                }
-              ],
-              "resultType": "complete",
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "1.0.0"
-                }
-              }
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -757,7 +736,7 @@
     },
     {
       "id": "result-wrapping-number",
-      "title": "A tool that returns a bare number also returns it as structured content under `result`",
+      "title": "A tool that declares a number output returns it as structured content, bare or under `result`",
       "name": "wrap bare number",
       "call": "tools/call add {\"a\": 2, \"b\": 3}",
       "kind": "fastmcp",
@@ -768,7 +747,12 @@
       "expect": {
         "result": {
           "structuredContent": {
-            "result": 5
+            "$anyOf": [
+              {
+                "result": 5
+              },
+              5
+            ]
           }
         }
       },
@@ -777,33 +761,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Doesn't wrap bare values as structured content.",
-            "problem": "result.structuredContent is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "result": {
-              "content": [
-                {
-                  "type": "text",
-                  "text": "5"
-                }
-              ],
-              "resultType": "complete",
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "1.0.0"
-                }
-              }
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -818,13 +776,131 @@
     },
     {
       "id": "result-wrapping-list",
-      "title": "A tool that returns a list also returns it as structured content under `result`",
+      "title": "A tool that declares a list output returns it as structured content, bare or under `result`",
       "name": "wrap list",
       "call": "tools/call numbers",
       "kind": "fastmcp",
       "role": "server",
       "feature": "result-wrapping",
       "spec": "",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "$anyOf": [
+              {
+                "result": [
+                  1,
+                  2,
+                  3
+                ]
+              },
+              [
+                1,
+                2,
+                3
+              ]
+            ]
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-string-legacy",
+      "title": "A client older than 2026-07-28 gets a string under `result`, because its structured content has to be an object",
+      "name": "wrap string, older clients",
+      "call": "tools/call echo {\"text\": \"hi\"}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "result": "hi"
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-number-legacy",
+      "title": "A client older than 2026-07-28 gets a number under `result`, because its structured content has to be an object",
+      "name": "wrap number, older clients",
+      "call": "tools/call add {\"a\": 2, \"b\": 3}",
+      "kind": "spec",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content",
+      "group": "tools",
+      "expect": {
+        "result": {
+          "structuredContent": {
+            "result": 5
+          }
+        }
+      },
+      "results": {
+        "python": {
+          "state": "pass"
+        },
+        "typescript": {
+          "state": "pass"
+        },
+        "rust": {
+          "state": "unavailable"
+        },
+        "go": {
+          "state": "unavailable"
+        },
+        "zig": {
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "result-wrapping-list-legacy",
+      "title": "A client older than 2026-07-28 gets a list under `result`, because its structured content has to be an object",
+      "name": "wrap list, older clients",
+      "call": "tools/call numbers",
+      "kind": "spec",
+      "role": "server",
+      "feature": "result-wrapping",
+      "spec": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools#structured-content",
       "group": "tools",
       "expect": {
         "result": {
@@ -842,33 +918,7 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Doesn't wrap lists as structured content.",
-            "problem": "result.structuredContent is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "result": {
-              "content": [
-                {
-                  "type": "text",
-                  "text": "[1,2,3]"
-                }
-              ],
-              "resultType": "complete",
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "1.0.0"
-                }
-              }
-            }
-          }
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -1116,7 +1166,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+10fadc1"
+                  "version": "0.0.1.dev1+bb90e26"
                 }
               }
             }
@@ -1176,7 +1226,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+10fadc1"
+                  "version": "0.0.1.dev1+bb90e26"
                 }
               }
             }
@@ -1251,34 +1301,8 @@
           "state": "pass"
         },
         "typescript": {
-          "state": "fail",
-          "observed": {
-            "why": "Validates with the author's schema as written, and Zod doesn't convert strings.",
-            "problem": "result.structuredContent is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "result": {
-              "content": [
-                {
-                  "type": "text",
-                  "text": "Validation failed: count: Invalid input: expected number, received string"
-                }
-              ],
-              "isError": true,
-              "resultType": "complete",
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "1.0.0"
-                }
-              }
-            }
-          }
+          "state": "excluded",
+          "reason": "A tool's own Zod, Valibot or ArkType schema decides what it accepts, and an author who wants this asks for it, with z.coerce.number() in Zod."
         },
         "rust": {
           "state": "unavailable"
@@ -1293,7 +1317,7 @@
     },
     {
       "id": "bad-cursor",
-      "title": "A made-up pagination cursor is an invalid-params error",
+      "title": "A server that paginates answers a made-up cursor with an invalid-params error",
       "name": "bad cursor",
       "call": "tools/list",
       "kind": "spec",
@@ -1308,605 +1332,7 @@
       },
       "results": {
         "python": {
-          "state": "fail",
-          "observed": {
-            "why": "With pagination off, which is the default, the cursor is ignored and the first page comes back.",
-            "problem": "error is null, not an object",
-            "lanes": [
-              "http",
-              "http-legacy",
-              "stdio",
-              "stdio-legacy"
-            ],
-            "status": 200,
-            "result": {
-              "cacheScope": "private",
-              "resultType": "complete",
-              "tools": [
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return the text unchanged.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "text": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "text"
-                    ]
-                  },
-                  "name": "echo",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Echo"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Add two numbers.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "a": {
-                        "type": "number"
-                      },
-                      "b": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "a",
-                      "b"
-                    ]
-                  },
-                  "name": "add",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Add"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Fail with a message meant for the caller.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "fail",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Fail"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Fail with an exception nobody planned for.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "crash",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Crash"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return the arguments as the tool received them.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "count": {
-                        "type": "integer"
-                      },
-                      "flag": {
-                        "type": "boolean"
-                      },
-                      "tags": {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "ratio": {
-                        "default": 0.5,
-                        "type": "number"
-                      },
-                      "note": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ],
-                        "default": null
-                      }
-                    },
-                    "required": [
-                      "count",
-                      "flag",
-                      "tags"
-                    ]
-                  },
-                  "name": "typed",
-                  "outputSchema": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Typed"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Take the kinds of arguments that published servers take.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "query": {
-                        "description": "Text to look for.",
-                        "type": "string"
-                      },
-                      "state": {
-                        "default": "open",
-                        "enum": [
-                          "open",
-                          "closed",
-                          "all"
-                        ],
-                        "type": "string"
-                      },
-                      "labels": {
-                        "default": [],
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      },
-                      "filters": {
-                        "default": [],
-                        "items": {
-                          "properties": {
-                            "field": {
-                              "type": "string"
-                            },
-                            "value": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "field",
-                            "value"
-                          ],
-                          "type": "object"
-                        },
-                        "type": "array"
-                      },
-                      "limit": {
-                        "default": 20,
-                        "maximum": 100,
-                        "minimum": 1,
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "query"
-                    ]
-                  },
-                  "name": "search",
-                  "outputSchema": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Search"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return text, a link to a resource, and a resource.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "links",
-                  "title": "Links"
-                },
-                {
-                  "_meta": {
-                    "ui": {
-                      "resourceUri": "ui://fixture/chart.html"
-                    },
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Show a chart to a host that renders apps.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "chart",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Chart"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Run as a background task for a client that supports them.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "target": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "target"
-                    ]
-                  },
-                  "name": "build",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Build"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "annotations": {
-                    "readOnlyHint": true
-                  },
-                  "description": "Return an object with a declared output schema.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "city": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "city"
-                    ]
-                  },
-                  "name": "report",
-                  "outputSchema": {
-                    "properties": {
-                      "city": {
-                        "type": "string"
-                      },
-                      "celsius": {
-                        "type": "number"
-                      },
-                      "conditions": {
-                        "items": {
-                          "type": "string"
-                        },
-                        "type": "array"
-                      }
-                    },
-                    "required": [
-                      "city",
-                      "celsius",
-                      "conditions"
-                    ],
-                    "type": "object"
-                  },
-                  "title": "City report"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return a list.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "numbers",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "items": {
-                          "type": "integer"
-                        },
-                        "type": "array"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Numbers"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return nothing.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "nothing",
-                  "title": "Nothing"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Return an image.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "picture",
-                  "title": "Picture"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Report progress once per step.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "steps": {
-                        "type": "integer"
-                      }
-                    },
-                    "required": [
-                      "steps"
-                    ]
-                  },
-                  "name": "progress",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Progress"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Send one info and one warning message.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "logs",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Logs"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Ask the client for a name, then greet it.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "ask",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Ask"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Run past its own timeout.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "slow",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Slow"
-                },
-                {
-                  "_meta": {
-                    "fastmcp": {
-                      "tags": []
-                    }
-                  },
-                  "description": "Answer from the mounted server.",
-                  "inputSchema": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {}
-                  },
-                  "name": "kit_ping",
-                  "outputSchema": {
-                    "properties": {
-                      "result": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object",
-                    "x-fastmcp-wrap-result": true
-                  },
-                  "title": "Kit Ping"
-                }
-              ],
-              "ttlMs": 0,
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+10fadc1"
-                }
-              }
-            }
-          }
+          "state": "pass"
         },
         "typescript": {
           "state": "pass"
@@ -2187,7 +1613,7 @@
       "call": "tools/call search {\"query\": \"x\", \"labels\": \"[\\\"bug\\\"]\"}",
       "kind": "fastmcp",
       "role": "server",
-      "feature": "lax-coercion",
+      "feature": "tools",
       "spec": "",
       "group": "tools",
       "expect": {
@@ -2525,7 +1951,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+10fadc1"
+                  "version": "0.0.1.dev1+bb90e26"
                 }
               }
             }
@@ -3816,7 +3242,7 @@
         "typescript": {
           "state": "partial",
           "observed": {
-            "why": "Checks the version on the first message of a connection and not on later ones.",
+            "why": "The MCP SDK checks the version on the first message of a connection and not on later ones: https://github.com/modelcontextprotocol/typescript-sdk/issues/3179",
             "problem": "error is null, not an object",
             "lanes": [
               "stdio"
@@ -3837,6 +3263,10 @@
                     "required": [
                       "text"
                     ]
+                  },
+                  "outputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "string"
                   }
                 },
                 {
@@ -3857,6 +3287,10 @@
                       "a",
                       "b"
                     ]
+                  },
+                  "outputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "number"
                   }
                 },
                 {
@@ -4050,6 +3484,15 @@
                   "description": "Return a list.",
                   "inputSchema": {
                     "type": "object"
+                  },
+                  "outputSchema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
                   }
                 },
                 {
@@ -4983,7 +4426,8 @@
         "nested-arguments",
         "tool-links",
         "bad-choice",
-        "bad-nested"
+        "bad-nested",
+        "json-string-arguments"
       ],
       "results": {
         "python": {
@@ -5006,18 +4450,21 @@
     {
       "id": "result-wrapping",
       "area": "Core components",
-      "name": "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`",
+      "name": "Strings, numbers and lists returned as structured content",
       "scenarios": [
         "result-wrapping-string",
         "result-wrapping-number",
-        "result-wrapping-list"
+        "result-wrapping-list",
+        "result-wrapping-string-legacy",
+        "result-wrapping-number-legacy",
+        "result-wrapping-list-legacy"
       ],
       "results": {
         "python": {
           "state": "pass"
         },
         "typescript": {
-          "state": "fail"
+          "state": "pass"
         },
         "rust": {
           "state": "unavailable"
@@ -5147,15 +4594,15 @@
       "area": "Core components",
       "name": "Lenient input coercion by default (`strict_input_validation=False`)",
       "scenarios": [
-        "tool-coercion",
-        "json-string-arguments"
+        "tool-coercion"
       ],
       "results": {
         "python": {
           "state": "pass"
         },
         "typescript": {
-          "state": "partial"
+          "state": "excluded",
+          "reason": "A tool's own Zod, Valibot or ArkType schema decides what it accepts, and an author who wants this asks for it, with z.coerce.number() in Zod."
         },
         "rust": {
           "state": "unavailable"
@@ -5444,7 +4891,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+10fadc1"
+                  "version": "0.0.1.dev1+bb90e26"
                 }
               }
             }
