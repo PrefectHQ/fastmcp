@@ -214,6 +214,25 @@ export async function runToolRequest(
   })
 }
 
+const TEXT_MEDIA_TYPES = new Set([
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/javascript',
+  'application/x-ndjson',
+])
+
+/** Whether a media type names text content. SVG stays binary, like other images. */
+function isTextMediaType(mediaType: string): boolean {
+  if (mediaType.startsWith('image/')) return false
+  return (
+    mediaType.startsWith('text/') ||
+    TEXT_MEDIA_TYPES.has(mediaType) ||
+    mediaType.endsWith('+xml') ||
+    mediaType.endsWith('+yaml')
+  )
+}
+
 /** Execute a resource read: send the HTTP request and convert the response. */
 export async function readResourceRequest(
   client: ResolvedClient,
@@ -235,7 +254,7 @@ export async function readResourceRequest(
     const text = response.status === 204 && body === '' ? '' : JSON.stringify(JSON.parse(body))
     return new ResourceResult([{ uri, mimeType: mediaType, text }])
   }
-  if (contentType.includes('text/') || contentType.includes('application/xml')) {
+  if (isTextMediaType(mediaType)) {
     return new ResourceResult([{ uri, mimeType, text: await response.text() }])
   }
   const bytes = Buffer.from(await response.arrayBuffer())

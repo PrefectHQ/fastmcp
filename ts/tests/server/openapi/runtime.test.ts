@@ -79,6 +79,22 @@ function makeStub() {
         res.writeHead(200, { 'content-type': 'text/csv' })
         res.end('a,b\n1,2\n')
         return
+      case '/res-yaml':
+        res.writeHead(200, { 'content-type': 'application/yaml' })
+        res.end('name: demo\n')
+        return
+      case '/res-atom':
+        res.writeHead(200, { 'content-type': 'application/atom+xml; charset=utf-8' })
+        res.end('<feed><title>demo</title></feed>')
+        return
+      case '/res-ndjson':
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+        res.end('{"id":1}\n{"id":2}\n')
+        return
+      case '/res-svg':
+        res.writeHead(200, { 'content-type': 'image/svg+xml' })
+        res.end('<svg/>')
+        return
       case '/res-bin':
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
         res.end(Buffer.from([1, 2, 3]))
@@ -297,6 +313,38 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/res-yaml': {
+      get: {
+        operationId: 'resYaml',
+        responses: {
+          '200': { description: 'ok', content: { 'application/yaml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-atom': {
+      get: {
+        operationId: 'resAtom',
+        responses: {
+          '200': { description: 'ok', content: { 'application/atom+xml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-ndjson': {
+      get: {
+        operationId: 'resNdjson',
+        responses: {
+          '200': { description: 'ok', content: { 'application/x-ndjson': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-svg': {
+      get: {
+        operationId: 'resSvg',
+        responses: {
+          '200': { description: 'ok', content: { 'image/svg+xml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
     '/res-bin': {
       get: {
         operationId: 'resBin',
@@ -494,6 +542,29 @@ describe('OpenAPI runtime over the MCP wire', () => {
     const result = await tc.client.readResource({ uri: 'resource://resCsv' })
     expect(result.contents).toEqual([
       { uri: 'resource://resCsv', mimeType: 'text/csv', text: 'a,b\n1,2\n' },
+    ])
+  })
+
+  it('reads YAML, +xml and NDJSON resources as text', async () => {
+    const cases = [
+      ['resource://resYaml', 'application/yaml', 'name: demo\n'],
+      ['resource://resAtom', 'application/atom+xml', '<feed><title>demo</title></feed>'],
+      ['resource://resNdjson', 'application/x-ndjson', '{"id":1}\n{"id":2}\n'],
+    ] as const
+    for (const [uri, mimeType, text] of cases) {
+      const result = await tc.client.readResource({ uri })
+      expect(result.contents).toEqual([{ uri, mimeType, text }])
+    }
+  })
+
+  it('keeps SVG resources as base64 blobs', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resSvg' })
+    expect(result.contents).toEqual([
+      {
+        uri: 'resource://resSvg',
+        mimeType: 'image/svg+xml',
+        blob: Buffer.from('<svg/>').toString('base64'),
+      },
     ])
   })
 
