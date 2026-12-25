@@ -53,3 +53,24 @@ async def test_session_selection_matches_global_selection(
     assert result.data == expected
     should_match = selection in {"matching", "omitted"}
     assert ("report" in result.data) is (enabled if should_match else not enabled)
+
+
+async def test_empty_tags_session_enable_matches_nothing() -> None:
+    server = FastMCP("Selection")
+
+    @server.tool(tags={"admin"})
+    def delete_all() -> str:
+        return "deleted"
+
+    @server.tool
+    async def configure(ctx: Context) -> str:
+        await ctx.enable_components(tags=set(), components={"tool"})
+        return "configured"
+
+    server.disable(tags={"admin"}, components={"tool"})
+
+    async with Client(server) as client:
+        await client.call_tool("configure", {})
+        tool_names = sorted(tool.name for tool in await client.list_tools())
+
+    assert "delete_all" not in tool_names

@@ -401,7 +401,7 @@ def create_visibility_transforms(rules: list[dict[str, Any]]) -> list[Visibility
                 ),
                 keys=(set(params["keys"]) if params.get("keys") is not None else None),
                 version=version,
-                tags=set(params["tags"]) if params.get("tags") else None,
+                tags=(set(params["tags"]) if params.get("tags") is not None else None),
                 components=(
                     set(params["components"]) if params.get("components") else None
                 ),
@@ -461,7 +461,7 @@ async def enable_components(
             if version
             else None
         ),
-        "tags": list(tags) if tags else None,
+        "tags": list(tags) if tags is not None else None,
         "components": list(components) if components else None,
         "match_all": match_all,
     }
@@ -515,7 +515,7 @@ async def disable_components(
             if version
             else None
         ),
-        "tags": list(tags) if tags else None,
+        "tags": list(tags) if tags is not None else None,
         "components": list(components) if components else None,
         "match_all": match_all,
     }
