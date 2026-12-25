@@ -33,7 +33,9 @@ property marked `writeOnly: true` belongs to requests only, so it stays in
 the input schema but is omitted from the tool's output schema, and its name is removed from the output `required` list. The filter
 applies at every nesting level, including `$defs`.
 
-The output schema comes from the operation's success response (the first of 200, 201, 202, 204, or any other 2xx). MCP requires tool output schemas to be objects, so a response typed as an array or scalar is wrapped in `{ result: ... }` and the schema carries an `x-fastmcp-wrap-result` marker; at call time the response is wrapped to match. JSON responses become `structuredContent`, everything else is returned as text, and a non-2xx status becomes a tool error carrying the status code, reason, and response body.
+FastMCP derives the output schema from the operation's success response (the first of 200, 201, 202, 204, or any other 2xx). JSON responses become `structuredContent`. For JSON arrays and scalars, FastMCP wraps the value in `{ result: ... }` and marks the schema with `x-fastmcp-wrap-result`. A non-2xx status becomes a tool error with the status code, reason, and response body.
+
+When the response declares only `text/plain` with `type: string`, the tool has no generated `outputSchema`. Read the original value from the text block in `content`. A version like `1.10` keeps its trailing zero, and `true` stays text. JSON objects and arrays sent as `text/plain` still produce `structuredContent`.
 
 Tool names come from the spec, in this order: the `operationId` (trimmed at the first `__`), an override from the `names` option, the operation's summary, or `{METHOD}_{path}` as a last resort. Names are slugified, capped at 56 characters, and deduplicated with numeric suffixes (`search`, `search_2`). To rename specific operations, map their operationIds:
 
@@ -102,7 +104,7 @@ const server = createOpenAPIServer({
 })
 ```
 
-By default tools advertise the exact output schema derived from the spec. If the upstream API's responses drift from its spec (a common ailment), set `validateOutput: false` and tools advertise a permissive object schema instead, so structurally surprising responses still flow through as structured JSON.
+If the upstream API's responses drift from its spec, set `validateOutput: false` to replace generated output schemas with permissive object schemas. Tools without a generated output schema still omit it. You can set `component.outputSchema` explicitly in `componentFn` in either mode.
 
 Output schemas also omit `format` keywords: MCP validators treat `format` as a hard assertion on tool results, and real APIs routinely return values (an empty string for an unset URL, say) that a spec's `format: uri` would reject. Input schemas keep their formats.
 

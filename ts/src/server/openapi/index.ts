@@ -57,9 +57,9 @@ export interface OpenAPIServerOptions {
   /** Tags added to every generated component. */
   tags?: string[]
   /**
-   * When true (default), tools advertise the output schema extracted from
-   * the spec. When false, a permissive schema is advertised instead (the
-   * wrap-result marker is preserved).
+   * When false, replace derived output schemas with permissive schemas,
+   * preserving the wrap-result marker. Plain text tools have no derived
+   * output schema in either mode. Defaults to true.
    */
   validateOutput?: boolean
   /**

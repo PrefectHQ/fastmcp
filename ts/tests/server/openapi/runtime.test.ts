@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Client } from 'fastmcp-ts/client'
 import { createOpenAPIServer } from 'fastmcp-ts/server'
 import type { FastMCP, RouteMap } from 'fastmcp-ts/server'
 import { createTestClient } from '../../helpers/createTestClient'
@@ -339,6 +340,103 @@ const RESOURCE_MAPS: RouteMap[] = [
   { methods: ['GET'], pattern: '^/res-', mcpType: 'resource' },
   { methods: ['GET'], pattern: '^/items/', mcpType: 'resourceTemplate' },
 ]
+
+function respondWith(text: string, contentType = 'text/plain; charset=utf-8') {
+  return {
+    baseUrl: 'https://example.com',
+    fetch: async () => new Response(text, { headers: { 'content-type': contentType } }),
+  }
+}
+
+describe.each(['legacy', 'modern'] as const)('OpenAPI text responses (%s)', (era) => {
+  it.each(['1.10', 'true', 'v1'])('preserves %s before and after discovery', async (text) => {
+    const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(text) })
+    await using client = new Client(server, {
+      versionNegotiation: { mode: era === 'legacy' ? 'legacy' : { pin: '2026-07-28' } },
+    })
+    await client.connect()
+    expect(client.getProtocolEra()).toBe(era)
+    const before = await client.callTool('getText')
+    const tools = await client.listTools()
+    const after = await client.callTool('getText')
+
+    const tool = tools.find((tool) => tool.name === 'getText')
+    expect(tool).toBeDefined()
+    expect(tool).not.toHaveProperty('outputSchema')
+    for (const result of [before, after]) {
+      expect(result.content).toEqual([{ type: 'text', text }])
+      expect(result.structuredContent).toBeNull()
+    }
+  })
+})
+
+describe('OpenAPI response media types', () => {
+  it.each([
+    ['text/plain', '{"version":1}', { version: 1 }],
+    ['text/plain', '[1,2]', { result: [1, 2] }],
+    ['application/json', '"1.10"', { result: '1.10' }],
+    ['text/json', 'true', { result: true }],
+    ['text/vendor+json; charset=utf-8', '42', { result: 42 }],
+  ] as const)('keeps %s body %s structured on a text route', async (type, body, expected) => {
+    const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(body, type) })
+    await using client = new Client(server)
+    await client.connect()
+    await client.listTools()
+    expect((await client.callTool('getText')).structuredContent).toEqual(expected)
+  })
+
+  it('keeps JSON scalars structured when the response has no schema', async () => {
+    const responses = { '200': { description: 'ok', content: { 'text/plain': {} } } }
+    const server = createOpenAPIServer({
+      spec: {
+        ...RUNTIME_SPEC,
+        paths: { '/text': { get: { operationId: 'getText', responses } } },
+      },
+      client: respondWith('true'),
+    })
+    await using client = new Client(server)
+    await client.connect()
+    await client.listTools()
+    expect((await client.callTool('getText')).structuredContent).toEqual({ result: true })
+  })
+
+  it('omits structured content even with output validation disabled', async ({ onTestFinished }) => {
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('1.10'),
+      validateOutput: false,
+    })
+    const { client, close } = await createTestClient(server)
+    onTestFinished(close)
+    await client.listTools()
+    const result = await client.callTool({ name: 'getText' })
+    expect(result.content).toEqual([{ type: 'text', text: '1.10' }])
+    expect(result).not.toHaveProperty('structuredContent')
+  })
+
+  it('honors an explicit output schema on a text route', async () => {
+    const outputSchema = {
+      type: 'object',
+      properties: { result: { type: 'boolean' } },
+      required: ['result'],
+      'x-fastmcp-wrap-result': true,
+    }
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('true'),
+      componentFn: (_route, component) => {
+        if (component.kind === 'tool' && component.name === 'getText') {
+          component.outputSchema = outputSchema
+        }
+      },
+    })
+    await using client = new Client(server)
+    await client.connect()
+    const tools = await client.listTools()
+    expect(tools.find((tool) => tool.name === 'getText')?.outputSchema).toEqual(outputSchema)
+    expect((await client.callTool('getText')).structuredContent).toEqual({ result: true })
+  })
+})
 
 describe('OpenAPI runtime over the MCP wire', () => {
   const stub = makeStub()

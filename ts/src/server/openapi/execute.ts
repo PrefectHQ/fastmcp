@@ -12,6 +12,7 @@ import { ToolResult } from '../tool'
 import { ResourceResult } from '../resource'
 import type { HTTPRoute, JsonSchema } from './types'
 import { buildRequest, missingPathArguments } from './director'
+import { declaresPlainText, isPlainText } from './schemas'
 import { isPlainObject, truthy } from './internal'
 import type { ResolvedLogger } from '../logger'
 
@@ -198,6 +199,13 @@ export async function runToolRequest(
   if (outputSchema !== null && outputSchema !== undefined) {
     structured = truthy(outputSchema['x-fastmcp-wrap-result']) ? { result } : result
   } else if (!isPlainObject(result)) {
+    if (
+      !Array.isArray(result) &&
+      isPlainText(response.headers.get('content-type')) &&
+      declaresPlainText(Object.values(route.responses)[0])
+    ) {
+      return new ToolResult({ content: [{ type: 'text', text }] })
+    }
     structured = { result }
   } else {
     structured = result
