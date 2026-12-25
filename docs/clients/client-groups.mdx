@@ -142,6 +142,10 @@ async with group:
 
 The group adds no session handling of its own. Each client owns its transport and session exactly as it does standalone, so a legacy stateful session (for example over SSE or stdio) is held open by its client for as long as that client's context is active, whether the group or the caller entered it.
 
+### When a server can't be reached
+
+Connecting a group is all or nothing. If any client fails to connect, the group disconnects the others and raises the first error unchanged, so you can catch it the way you would for a single `Client`. A [note](https://docs.python.org/3/library/exceptions.html#BaseException.add_note) on the error names every server that failed and why. Python prints notes at the end of the traceback, and code can read them from the error's `__notes__`.
+
 ## Related: SDK session groups
 
 The MCP Python SDK has its own aggregation primitive, [`ClientSessionGroup`](https://py.sdk.modelcontextprotocol.io/client/session-groups/), which pools raw `ClientSession` connections. `ClientGroup` exists because FastMCP clients carry more than a session: authentication, handlers, caching, result parsing, and protocol negotiation all live on the `Client`, and routing calls through the client that advertised each tool keeps every one of those intact. Reach for the SDK's group when working with raw sessions directly; reach for `ClientGroup` when the servers are already configured as FastMCP clients.

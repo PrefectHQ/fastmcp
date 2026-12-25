@@ -18,6 +18,17 @@ class LegacyFastMCPTransport(FastMCPTransport):
     legacy_only = True
 
 
+class FailingTransport(FastMCPTransport):
+    def __init__(self, server: FastMCP, error: Exception) -> None:
+        super().__init__(server)
+        self.error = error
+
+    @asynccontextmanager
+    async def connect_session(self, **kwargs: Any) -> AsyncGenerator[Any]:
+        raise self.error
+        yield
+
+
 class InMemoryServer(StdioMCPServer):
     model_config = ConfigDict(extra="allow", arbitrary_types_allowed=True)
 
@@ -512,6 +523,31 @@ async def test_stale_group_context_does_not_disconnect_reconnected_session(
     finally:
         release.set()
         await old_task
+
+
+async def test_failed_entry_names_every_failed_server():
+    first_error = MCPError(code=-32603, message="down")
+    group = ClientGroup(
+        {
+            "docs": Client(make_server("docs")),
+            "jira": Client(FailingTransport(make_server("jira"), first_error)),
+            "github": Client(
+                FailingTransport(make_server("github"), OSError("refused"))
+            ),
+        }
+    )
+
+    with pytest.raises(MCPError) as raised:
+        await group.__aenter__()
+
+    # Callers branch on the error's own type, code and message, so those stay.
+    assert raised.value.code == -32603
+    assert str(raised.value) == "down"
+    assert raised.value.__notes__ == [
+        "ClientGroup could not connect:\n"
+        "  'jira': MCPError: down\n"
+        "  'github': RuntimeError: Client failed to connect: refused"
+    ]
 
 
 async def test_failed_entry_leaves_group_reenterable():

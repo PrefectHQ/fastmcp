@@ -384,6 +384,11 @@ def era(version: str | None) -> str:
     return "modern" if version == "2026-07-28" else "legacy"
 
 
+def shown(exc: Exception) -> str:
+    """The error's message and notes, which is what Python prints for it."""
+    return "\n".join([str(exc), *getattr(exc, "__notes__", [])])
+
+
 async def drive() -> None:
     client: Client | ClientGroup | None = None
     opened: list[Client | ClientGroup] = []
@@ -424,9 +429,9 @@ async def drive() -> None:
                     "result": await send(client, command["method"], command["params"])
                 }
         except MCPError as exc:
-            reply = {"error": {"code": exc.code, "message": str(exc)}}
+            reply = {"error": {"code": exc.code, "message": shown(exc)}}
         except Exception as exc:
-            reply = {"raised": f"{type(exc).__name__}: {exc}"}
+            reply = {"raised": f"{type(exc).__name__}: {shown(exc)}"}
         print(json.dumps(reply), flush=True)
 
 

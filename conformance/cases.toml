@@ -982,7 +982,12 @@ method = "connect"
 servers.docs = { "tools/list" = { result = { tools = [] } } }
 servers.jira = { "server/discover" = { status = 503, error = { code = -32603, message = "down" } }, initialize = { status = 503, error = { code = -32603, message = "down" } } }
 servers.github = { "server/discover" = { status = 503, error = { code = -32603, message = "down" } }, initialize = { status = 503, error = { code = -32603, message = "down" } } }
-expect.raised = { "$includes" = ["jira", "github"] }
+# An SDK may raise its own error or one of the servers' errors, as long as the
+# message a user sees has every name.
+expect."$anyOf" = [
+  { raised = { "$includes" = ["jira", "github"] } },
+  { error.message = { "$includes" = ["jira", "github"] } },
+]
 
 [[case]]
 id = "group-server-down"
