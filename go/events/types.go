@@ -127,7 +127,7 @@ func Define[T any](x *Extension, name string, opts ...TypeOption) *Type[T] {
 // It panics as [Define] does, and when A has no object schema.
 func DefineFiltered[T, A any](x *Extension, name string, filter func(ctx context.Context, event T, args A) (T, bool, error), opts ...TypeOption) *Type[T] {
 	reg := newRegistration[T](x, name, opts)
-	input, err := schema.For[A]()
+	input, err := schema.ForInput[A]()
 	if err != nil || !input.IsObject() {
 		panic(fmt.Sprintf("events: event %q: the arguments must have an object schema: %v", name, err))
 	}

@@ -51,6 +51,43 @@ func For[T any]() (*Schema, error) {
 	return resolve(s)
 }
 
+// ForInput builds the schema for T as arguments a caller sends. It differs
+// from [For] in one way: a slice is {"type": "array"} and not
+// {"type": ["null", "array"]}, at any depth. jsonschema-go allows null
+// because a nil slice encodes as null, which matters only for what a tool
+// returns. A pointer to a slice still allows null.
+func ForInput[T any]() (*Schema, error) {
+	s, err := build[T]()
+	if err != nil {
+		return nil, err
+	}
+	requireArrays(reflect.TypeFor[T](), s)
+	return resolve(s)
+}
+
+// requireArrays walks t next to its schema s, as [applyTags] does, and
+// drops null from the type of every slice.
+func requireArrays(t reflect.Type, s *jsonschema.Schema) {
+	if t.Kind() == reflect.Slice && isType(s, "array") {
+		s.Type, s.Types = "array", nil
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch {
+	case t.Kind() == reflect.Struct:
+		for _, f := range reflect.VisibleFields(t) {
+			if name, ok := jsonName(f); ok {
+				requireArrays(f.Type, s.Properties[name])
+			}
+		}
+	case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
+		requireArrays(t.Elem(), s.Items)
+	case t.Kind() == reflect.Map:
+		requireArrays(t.Elem(), s.AdditionalProperties)
+	}
+}
+
 // ForForm builds the schema for T as an elicitation form. It differs from
 // [For] in one way: a slice is {"type": "array"} and not
 // {"type": ["null", "array"]}, because a form field has no null value, so a
