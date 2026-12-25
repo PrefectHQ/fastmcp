@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-25T01:35:37+00:00",
- "source_commit": "e2e1c49329fbc218d5848c826a13d00c7338e05c",
+ "generated_at": "2026-12-25T02:00:54+00:00",
+ "source_commit": "c72c4d8b976f8dc142d09fb75275ddf0c567c4f0",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1166,8 +1166,8 @@
    "module": "fastmcp.client.transports.base",
    "path": "fastmcp_slim/fastmcp/client/transports/base.py",
    "public": false,
-   "statements": 28,
-   "hit": 18,
+   "statements": 31,
+   "hit": 19,
    "functions": 11,
    "functions_hit": 4,
    "symbols": [],
