@@ -984,7 +984,7 @@ FastMCP's OAuth proxy defends against confused deputy attacks with two layers of
 
 ![Consent page listing the client name, redirect URI, and requested scopes with approve and deny buttons](/assets/images/oauth-proxy-consent-screen.png)
 
-The consent page automatically displays your server's name, icon, and website URL, if available. These visual identifiers help users confirm they're authorizing the correct server.
+The consent page automatically displays your server's name, icon, and website URL, if available. These visual identifiers help users confirm they're authorizing the correct server. When you set a custom icon, the page also leaves out the link to FastMCP's security documentation, so it carries only your branding.
 
 **Browser-session binding.** When you approve consent (or when a previously-approved client auto-approves), the proxy sets a cryptographically signed cookie that binds your browser session to the authorization flow. When the identity provider redirects back to the proxy's callback, the proxy verifies that this cookie is present and matches the expected transaction. A different browser — such as a victim who was sent the authorization URL by an attacker — won't have this cookie, and the callback will be rejected with a 403 error. This prevents the attack even when the identity provider skips the consent page for previously-authorized applications.
 
