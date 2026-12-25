@@ -2909,6 +2909,11 @@ export class FastMCP {
     await this._primaryServer.close()
   }
 
+  /** @internal */
+  _hasPromptHandler(name: string, handler: RegisteredPrompt['handler']): boolean {
+    return this._prompts.get(name)?.handler === handler
+  }
+
   private _trackResponses(httpServer: HttpServer): void {
     httpServer.on('request', (_req: IncomingMessage, res: ServerResponse) => {
       this._openResponses.add(res)
