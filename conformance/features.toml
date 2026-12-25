@@ -58,7 +58,13 @@ python = "tools/tool.py"
 [[feature]]
 id = "context"
 area = "Context and input"
-name = "Request context (logging, progress, request info, in-process calls)"
+name = "Request context (progress, request info, in-process calls)"
+python = "server/context.py"
+
+[[feature]]
+id = "logging"
+area = "Context and input"
+name = "Log messages sent to the client"
 python = "server/context.py"
 
 [[feature]]

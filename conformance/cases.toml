@@ -150,13 +150,24 @@ kind = "spec"
 title = "resources/list returns the static resources and leaves out templates"
 method = "resources/list"
 [case.expect.result]
-resources."$anyOrder" = [
+# Python also lists a skill's _manifest, for clients from before the skills
+# extension. The extension doesn't have one, so a server may leave it out.
+[[case.expect.result.resources."$anyOf"]]
+"$anyOrder" = [
   { uri = "fixture://greeting", mimeType = "text/plain" },
   { uri = "fixture://pixel", mimeType = "image/png" },
   { uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app" },
   { uri = "skill://release-notes/SKILL.md", mimeType = "text/markdown" },
   { uri = "skill://release-notes/template.md" },
   { uri = "skill://release-notes/_manifest" },
+]
+[[case.expect.result.resources."$anyOf"]]
+"$anyOrder" = [
+  { uri = "fixture://greeting", mimeType = "text/plain" },
+  { uri = "fixture://pixel", mimeType = "image/png" },
+  { uri = "ui://fixture/chart.html", mimeType = "text/html;profile=mcp-app" },
+  { uri = "skill://release-notes/SKILL.md", mimeType = "text/markdown" },
+  { uri = "skill://release-notes/template.md" },
 ]
 
 [[case]]
@@ -169,7 +180,7 @@ method = "resources/templates/list"
 [case.expect.result]
 resourceTemplates."$anyOrder" = [
   { uriTemplate = "fixture://users/{user_id}/profile", mimeType = "application/json" },
-  { uriTemplate = "fixture://files/{path*}", mimeType = "text/plain" },
+  { uriTemplate = { "$anyOf" = ["fixture://files/{path*}", "fixture://files/{+path}"] }, mimeType = "text/plain" },
 ]
 
 [[case]]
@@ -427,7 +438,7 @@ expect.result.content = [{ type = "text", text = "done" }]
 [[case]]
 id = "logs-not-asked"
 name = "logs not asked for"
-feature = "context"
+feature = "logging"
 kind = "spec"
 title = "Without a log level in the request the server sends no log messages"
 spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging"
@@ -439,7 +450,7 @@ expect.notifications = []
 [[case]]
 id = "logs-level"
 name = "log level"
-feature = "context"
+feature = "logging"
 kind = "spec"
 title = "The server sends only log messages at or above the level the request asked for"
 spec = "https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/logging"
@@ -901,7 +912,7 @@ expect.result = { isError = true, content = [{ type = "text", text."$includes" =
 [[case]]
 id = "json-string-arguments"
 name = "list sent as JSON text"
-feature = "lax-coercion"
+feature = "tools"
 title = "JSON text is not parsed into a list, so a string never changes meaning by what it contains"
 method = "tools/call"
 params = { name = "search", arguments = { query = "x", labels = '["bug"]' } }

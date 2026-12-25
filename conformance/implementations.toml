@@ -43,6 +43,9 @@ modern_only = "Speaks only the 2026-07-28 revision, so older clients can't conne
 agent = ["rust/target/debug/conformance-agent"]
 build = "cd rust && cargo build --package fastmcp-rs-conformance --bin conformance-agent"
 
+[implementations.rust.excluded]
+lax-coercion = "Arguments are checked against the listed schema as they are sent, on purpose, so a number sent as a string is refused."
+
 [implementations.go]
 name = "Go"
 package = "unreleased"
@@ -52,6 +55,9 @@ modern_only = "Speaks only the 2026-07-28 revision, so older clients can't conne
 agent = ["go/.bin/conformance-agent"]
 build = "cd go && go build -o .bin/conformance-agent ./conformance/agent"
 
+[implementations.go.excluded]
+lax-coercion = "Arguments are checked against the listed schema as they are sent, on purpose, so a number sent as a string is refused."
+
 [implementations.zig]
 name = "Zig"
 package = "unreleased"
@@ -60,3 +66,6 @@ available = true
 modern_only = "Speaks only the 2026-07-28 revision, so older clients can't connect."
 agent = ["zig/zig-out/bin/conformance-agent"]
 build = "cd zig && zig build install"
+
+[implementations.zig.excluded]
+logging = "The 2026-07-28 revision deprecates log messages and asks new implementations not to add them."

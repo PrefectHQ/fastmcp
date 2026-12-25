@@ -107,5 +107,6 @@ python server (`parity/run.sh`).
 then, towards issue 1: auth providers, proxies, OpenAPI, telemetry, a CLI.
 
 not planned: the filesystem provider (python import discovery), FastAPI
-conversion, sampling adapters, older protocol versions, dependency injection
+conversion, sampling adapters, log messages to the client (the revision
+deprecates them), older protocol versions, dependency injection
 (methods already receive what they ask for by type).

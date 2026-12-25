@@ -1,8 +1,6 @@
 # Failures we know about. The run passes with these and fails on any other, and
 # it also fails when one of these starts passing, so this list can only shrink.
 # `lanes` narrows an entry to the lanes that fail; without it, all of them do.
-# A [[known_pair]] is a client that reports something other than what the server
-# sent. It covers every pair with that `client`, that `server`, or both.
 
 [[known]]
 in = "python"
@@ -59,48 +57,3 @@ in = "typescript"
 case = "unknown-version"
 lanes = ["stdio"]
 why = "Checks the version on the first message of a connection and not on later ones."
-
-[[known]]
-in = "rust"
-case = "tool-coercion"
-why = "Checks arguments against the schema as sent, on purpose, so a number sent as a string is refused."
-
-[[known]]
-in = "go"
-case = "tool-coercion"
-why = "Checks arguments against the schema as sent, on purpose, so a number sent as a string is refused."
-
-[[known]]
-in = "go"
-case = "input-schema"
-why = "Lists a slice as [\"null\", \"array\"] instead of an array."
-
-[[known]]
-in = "go"
-case = "schema-shapes"
-why = "Lists a slice as [\"null\", \"array\"] instead of an array."
-
-[[known]]
-in = "zig"
-case = "bad-cursor"
-why = "With pagination off, which is the default, the cursor is ignored and the first page comes back."
-
-[[known]]
-in = "zig"
-case = "logs-level"
-why = "Has no way for a tool to send log messages to the client."
-
-[[known]]
-in = "zig"
-case = "resources-list"
-why = "Serves a skill's files but not its _manifest."
-
-[[known]]
-in = "zig"
-case = "templates-list"
-why = "A variable that spans slashes is written {+path}. {path*} doesn't compile."
-
-[[known_pair]]
-server = "go"
-cases = ["tools-list", "tool-metadata", "tool-schemas", "input-schema", "output-schema", "schema-shapes"]
-why = "Lists execution.taskSupport on a tool with a background task. The 2026-07-28 revision has no such field, so clients drop it."

@@ -45,7 +45,7 @@ GROUPS = {
         "Tools",
         "tools result-wrapping tool-timeouts lax-coercion metadata visibility mount",
     ),
-    "context": ("Context", "context input-requests"),
+    "context": ("Context", "context logging input-requests"),
     "resources": ("Resources and prompts", "resources prompts completion"),
     "extensions": ("Extensions", "apps skills tasks events"),
     "transport": ("HTTP, stdio and auth", "http stdio token-verification"),
@@ -615,9 +615,9 @@ def main() -> int:
     # ------------------------------------------------------------ verdict
 
     every_lane = {case.id: set(case.lanes) for case in cases if case.role == "server"}
-    listed = load("known.toml")
-    known = {(entry["in"], entry["case"]): entry for entry in listed["known"]}
-    known_pairs = listed.get("known_pair", [])
+    known = {
+        (entry["in"], entry["case"]): entry for entry in load("known.toml")["known"]
+    }
     unexpected: list[str] = []
     expected: set[tuple[str, str]] = set()
     stale: list[str] = []
@@ -638,39 +638,11 @@ def main() -> int:
                     f"{key} [{lane}] {case_id}: {titles[case_id]}\n"
                     f"      {lanes[lane].problem}"
                 )
-    # Whether each known pair case failed anywhere, so that a fixed one is stale.
-    pair_failed = {
-        (index, case_id): False
-        for index, entry in enumerate(known_pairs)
-        for case_id in entry["cases"]
-    }
     for (server, client), problems in pairs.items():
         checks += pair_totals[server, client]
-        for case_id, problem in problems.items():
-            covering = [
-                (index, case_id)
-                for index, entry in enumerate(known_pairs)
-                if entry.get("client", client) == client
-                and entry.get("server", server) == server
-                and case_id in entry["cases"]
-            ]
-            pair_failed.update(dict.fromkeys(covering, True))
-            if not covering:
-                unexpected.append(
-                    f"{client} client with {server} server, {case_id}: {problem}"
-                )
-    if not (args.only or args.case or remote or unbuilt):
-        stale += [
-            f"{who} {case_id}"
-            for (index, case_id), failed_somewhere in pair_failed.items()
-            if not failed_somewhere
-            for who in [
-                " with ".join(
-                    f"{known_pairs[index][role]} {role}"
-                    for role in ("client", "server")
-                    if role in known_pairs[index]
-                )
-            ]
+        unexpected += [
+            f"{client} client with {server} server, {case_id}: {problem}"
+            for case_id, problem in problems.items()
         ]
     checks += args.generate * len(urls)
     unexpected += broken
