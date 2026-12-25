@@ -14,6 +14,7 @@ type CacheableResultMethod =
   | 'resources/read'
   | 'server/discover'
 import { GetSkillRequestParamsSchema, ListSkillsRequestParamsSchema, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/core/ext/skills'
+import { TASKS_EXTENSION_ID, declaresTasksExtension } from '@modelcontextprotocol/server/ext/tasks'
 import { SkillRegistry } from '../skills/registry'
 import type { SkillCatalog, SkillLoader, SkillSource } from '../skills/registry'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
@@ -61,6 +62,8 @@ import type { CorsOptions, ResolvedCors } from './cors'
 import { resolveLogger } from './logger'
 import type { Logger, FrameworkLogLevel, ResolvedLogger } from './logger'
 import { TracedServer, toolErrorResult } from './telemetry'
+import { TaskRunner } from './tasks'
+import type { TaskOptions } from './tasks'
 
 function prefixResourceUri(uri: string, prefix: string): string {
   const idx = uri.indexOf('://')
@@ -353,6 +356,13 @@ export interface ToolConfig {
   outputSchema?: Record<string, unknown>
   /** Execution timeout in milliseconds. No timeout by default. */
   timeout?: number
+  /**
+   * Run the tool in the background for a client that supports MCP tasks, which polls for the
+   * result. Every other client gets the result as usual.
+   *
+   * @experimental Tasks may change in a minor release while the MCP extension settles.
+   */
+  task?: boolean | TaskOptions
   /** When true the tool is hidden from listTools and cannot be invoked via tools/call. */
   disabled?: boolean
   /** Arbitrary tags for server-side filtering. */
@@ -552,6 +562,7 @@ export class FastMCP {
   private _middleware: Middleware[]
   private _transforms: Transform[]
   private readonly _extensions: ServerExtension[] = []
+  private _tasks: TaskRunner | undefined
   private _cacheHints: Partial<Record<CacheableResultMethod, CacheHint>> | undefined
   private _requestStateCodec: RequestStateCodec | undefined
   private _inputRequiredOptions: FastMCPOptions['inputRequired']
@@ -715,6 +726,8 @@ export class FastMCP {
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)
+    // Tasks that already started stay reachable after their tool is replaced or removed.
+    if (this._tasks || [...this._tools.values()].some((tool) => tool.config.task)) this._setupTasks(server, state, opts)
     for (const extension of this._extensions) this._setupExtension(extension, server, state, opts)
     return server
   }
@@ -748,6 +761,21 @@ export class FastMCP {
       },
     })
     if (pending) throw new TypeError(`Extension "${id}" has an async setup, which FastMCP does not support.`)
+  }
+
+  /** Answer a call to a `task` tool with a task, and make the call itself in the background. */
+  private _setupTasks(server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
+    const tasks = (this._tasks ??= new TaskRunner())
+    this._setupExtension(tasks.extension, server, state, opts)
+    server.use('tools/call', async (request, sdkCtx, next) => {
+      const { name } = request.params as { name: string }
+      const tool = this._findTool(name)
+      if (!tool?.config.task || tool.config.disabled || !declaresTasksExtension(sdkCtx)) return next(request, sdkCtx)
+      // The call checks this again. A caller who may not use the tool gets the error now, not a failed task.
+      if (tool.config.auth) await runAuthCheck(tool.config.auth, await this._resolveToken(sdkCtx.http?.authInfo))
+      const options = tool.config.task === true ? {} : tool.config.task
+      return tasks.start(sdkCtx, options, (taskCtx) => next(request, taskCtx))
+    })
   }
 
   private _setupSkills(server: Server, state: Map<string, unknown>, opts?: { stateless?: boolean }): void {
@@ -824,6 +852,21 @@ export class FastMCP {
 
   private async _resolveToken(authInfo: AuthInfo | undefined): Promise<AccessToken | undefined> {
     return toAccessToken(authInfo) ?? await resolveCliEnvToken(this._auth, this._logger)
+  }
+
+  /** Find a tool by its transformed name, then fall back to the direct registry (for hidden/unaffected tools). */
+  private _findTool(requestedName: string): RegisteredTool | undefined {
+    if (this._transforms.length > 0) {
+      for (const t of this._tools.values()) {
+        const view = applyTransformChain<ToolView>(
+          { name: t.config.name, description: t.config.description, tags: t.config.tags ?? [] },
+          this._transforms,
+          (tr, v) => tr.transformTool?.(v),
+        )
+        if (view && view.name === requestedName) return t
+      }
+    }
+    return this._tools.get(requestedName)
   }
 
   private _setupHandlers(
@@ -967,20 +1010,7 @@ export class FastMCP {
         }
       }
 
-      // Find by transformed name, then fall back to direct registry (for hidden/unaffected tools)
-      let tool: RegisteredTool | undefined
-      if (this._transforms.length > 0) {
-        for (const t of this._tools.values()) {
-          const view = applyTransformChain<ToolView>(
-            { name: t.config.name, description: t.config.description, tags: t.config.tags ?? [] },
-            this._transforms,
-            (tr, v) => tr.transformTool?.(v),
-          )
-          if (view && view.name === requestedName) { tool = t; break }
-        }
-      }
-      if (!tool) tool = this._tools.get(requestedName)
-
+      const tool = this._findTool(requestedName)
       if (!tool || tool.config.disabled) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: "${requestedName}"`)
       }
@@ -2241,7 +2271,7 @@ export class FastMCP {
   addExtension(extension: ServerExtension): this {
     const { id } = extension
     if (this._isRunning) throw new Error(`Add extension "${id}" before starting the server.`)
-    if (id === UI_EXTENSION_KEY || id === SKILLS_EXTENSION_ID) throw new Error(`FastMCP already serves "${id}" itself.`)
+    if (id === UI_EXTENSION_KEY || id === SKILLS_EXTENSION_ID || id === TASKS_EXTENSION_ID) throw new Error(`FastMCP already serves "${id}" itself.`)
     if (this._extensions.some((other) => other.id === id)) throw new Error(`Extension "${id}" is already added.`)
     this._extensions.push(extension)
     try {
@@ -2874,6 +2904,8 @@ export class FastMCP {
       this._openSockets.clear()
     }
     this._address = null
+    this._tasks?.close()
+    this._tasks = undefined
     await this._primaryServer.close()
   }
 

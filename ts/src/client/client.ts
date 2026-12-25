@@ -46,6 +46,7 @@ import type {
   EventSubscription,
   SubscribeOptions,
 } from '@modelcontextprotocol/client/ext/events'
+import { TaskCaller, takeTasksOptIn } from './tasks.js'
 import type { ClientTransportInput, McpConfig } from './transports.js'
 import { resolveTransport } from './transports.js'
 import type { MultiServerOptions } from './multi-server.js'
@@ -79,6 +80,7 @@ type OptionalHandlerKeys =
 export class Client implements IClient {
   private _sdkClient: SdkClient | null = null
   private _events: EventsClientExtension | undefined
+  private _tasks: TaskCaller | undefined
   private _refCount = 0
   private _connectPromise: Promise<void> | null = null
   private readonly _resourceSubscriptions = new Map<string, ResourceUpdateHandler>()
@@ -109,6 +111,7 @@ export class Client implements IClient {
   private readonly _roots: (() => Promise<Root[]>) | undefined
   private readonly _capabilities: ClientCapabilities
   private readonly _eventsOptIn: boolean
+  private readonly _tasksOptIn: boolean
   private readonly _autoInitialize: boolean
   private readonly _versionNegotiation: VersionNegotiationOptions
   private readonly _prior: PriorDiscovery | undefined
@@ -138,11 +141,12 @@ export class Client implements IClient {
       onPromptsListChanged: options?.handlers?.onPromptsListChanged,
     }
     this._roots = options?.roots ? normalizeRootsOption(options.roots) : undefined
-    const capabilities = buildClientCapabilities(options?.capabilities, {
+    const { tasks, capabilities } = takeTasksOptIn(buildClientCapabilities(options?.capabilities, {
       sampling: this._handlers.sampling !== undefined,
       elicitation: this._handlers.elicitation !== undefined,
       rootsListChanged: this._roots === undefined ? undefined : true,
-    })
+    }))
+    this._tasksOptIn = tasks
     // The SDK refuses an installed extension's id in capabilities.extensions:
     // the EventsClientExtension advertises itself.
     const { [EVENTS_EXTENSION_ID]: eventsOptIn, ...extensions } = capabilities.extensions ?? {}
@@ -185,11 +189,18 @@ export class Client implements IClient {
 
   private async _doConnect(): Promise<void> {
     const events = this._eventsOptIn ? new EventsClientExtension() : undefined
+    const tasks = this._tasksOptIn
+      ? new TaskCaller({
+          handlers: { ...this._handlers, roots: this._roots },
+          inputRequired: this._inputRequired,
+          send: (request) => this._reauthRetry(request),
+        })
+      : undefined
     const sdkClient = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
-        ...(events ? { extensions: [events] } : {}),
+        extensions: [events, tasks?.extension].filter((extension) => extension !== undefined),
         listChanged: this._buildListChangedConfig(),
         versionNegotiation: this._versionNegotiation,
         ...(this._inputRequired ? { inputRequired: this._inputRequired } : {}),
@@ -256,6 +267,7 @@ export class Client implements IClient {
 
     this._sdkClient = sdkClient
     this._events = events
+    this._tasks = tasks
   }
 
   private _extractServerUrl(): string | undefined {
@@ -292,8 +304,11 @@ export class Client implements IClient {
     }
 
     const sdk = this._sdkClient
+    const tasks = this._tasks
     this._sdkClient = null
     this._events = undefined
+    this._tasks = undefined
+    await tasks?.close()
     if (sdk) await sdk.close()
   }
 
@@ -432,9 +447,11 @@ export class Client implements IClient {
       options?.onProgress,
       this._defaultOptions.tool?.timeout,
     )
-    const result = await this._reauthRetry(() =>
-      this._sdk().callTool({ name, arguments: args ?? {}, ...this._metaParams() }, sdkOptions),
-    )
+    const params = { name, arguments: args ?? {}, ...this._metaParams() }
+    const sdk = this._sdk()
+    const result = this._tasks
+      ? await this._tasks.callTool(params, sdkOptions)
+      : await this._reauthRetry(() => sdk.callTool(params, sdkOptions))
     return normalizeCallToolResult<TData>(result)
   }
 

@@ -17,12 +17,13 @@ import mcp_types
 from mcp.shared.exceptions import MCPError
 from pydantic import BaseModel, Field
 
-from fastmcp import Client, Context, FastMCP, Skill
+from fastmcp import Client, ClientGroup, Context, FastMCP, Skill
 from fastmcp.apps import AppConfig
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from fastmcp.prompts import Message
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from fastmcp.skills import SkillsClientExtension
 from fastmcp.skills.provider import SkillCatalogProvider
 from fastmcp.tools import ToolResult
 from fastmcp.utilities.types import Image
@@ -325,7 +326,9 @@ def wire(model: Any) -> Any:
     return model.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
-async def send(client: Client, method: str, params: dict[str, Any]) -> Any:
+async def send(
+    client: Client | ClientGroup, method: str, params: dict[str, Any]
+) -> Any:
     """Make the client call that a user would write for this MCP method."""
     match method:
         case "tools/list":
@@ -346,6 +349,11 @@ async def send(client: Client, method: str, params: dict[str, Any]) -> Any:
                 progress_handler=on_progress,
             )
             return {**wire(result), **({"progress": updates} if updates else {})}
+        case "skills/list":
+            listed = await client.list_skills()
+            return {
+                "skills": {name: [wire(s) for s in own] for name, own in listed.items()}
+            }
         case "resources/list":
             return {"resources": [wire(r) for r in await client.list_resources()]}
         case "resources/templates/list":
@@ -372,34 +380,58 @@ async def send(client: Client, method: str, params: dict[str, Any]) -> Any:
     raise ValueError(f"no client call for {method}")
 
 
+def era(version: str | None) -> str:
+    return "modern" if version == "2026-07-28" else "legacy"
+
+
+def shown(exc: Exception) -> str:
+    """The error's message and notes, which is what Python prints for it."""
+    return "\n".join([str(exc), *getattr(exc, "__notes__", [])])
+
+
 async def drive() -> None:
-    client: Client | None = None
+    client: Client | ClientGroup | None = None
+    opened: list[Client | ClientGroup] = []
     while line := await asyncio.to_thread(sys.stdin.readline):
         command = json.loads(line)
         try:
             if command["do"] == "connect":
-                if client is not None:
-                    await client.__aexit__(None, None, None)
-                    client = None
-                candidate = Client(command["url"], elicitation_handler=elicit)
-                await candidate.__aenter__()
-                client = candidate
-                reply: dict[str, Any] = {
-                    "result": {
-                        "era": "modern"
-                        if client.protocol_version == "2026-07-28"
-                        else "legacy"
+                client = None
+                while opened:
+                    await opened.pop().__aexit__(None, None, None)
+                if "servers" in command:
+                    members = {
+                        name: Client(
+                            url,
+                            elicitation_handler=elicit,
+                            cache=True,
+                            extensions=[SkillsClientExtension()],
+                        )
+                        for name, url in command["servers"].items()
                     }
-                }
+                    for name in command["hold"]:
+                        opened.append(await members[name].__aenter__())
+                    client = await ClientGroup(members).__aenter__()
+                    versions = client.protocol_versions
+                    eras: Any = {name: era(v) for name, v in versions.items()}
+                else:
+                    single = Client(command["url"], elicitation_handler=elicit)
+                    client = await single.__aenter__()
+                    eras = era(client.protocol_version)
+                opened.append(client)
+                reply: dict[str, Any] = {"result": {"era": eras}}
+            elif command["do"] == "close":
+                await opened.pop().__aexit__(None, None, None)
+                reply = {"result": {}}
             else:
                 assert client is not None, "connect first"
                 reply = {
                     "result": await send(client, command["method"], command["params"])
                 }
         except MCPError as exc:
-            reply = {"error": {"code": exc.code, "message": str(exc)}}
+            reply = {"error": {"code": exc.code, "message": shown(exc)}}
         except Exception as exc:
-            reply = {"raised": f"{type(exc).__name__}: {exc}"}
+            reply = {"raised": f"{type(exc).__name__}: {shown(exc)}"}
         print(json.dumps(reply), flush=True)
 
 

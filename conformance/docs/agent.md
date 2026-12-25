@@ -19,7 +19,9 @@ Runs FastMCP's client. It reads one JSON command per line and prints one JSON an
 | Command | What to do |
 | --- | --- |
 | `{"do": "connect", "url": ...}` | Close any open client and connect a new one with default options, and an elicitation handler that accepts with `{"name": "Ada"}`. The result is `{"era": "modern"}` when they agreed on the 2026-07-28 revision, and `{"era": "legacy"}` otherwise. |
-| `{"do": "send", "method": ..., "params": ...}` | Make the client call a user would write for that MCP method. |
+| `{"do": "connect", "servers": {NAME: URL, ...}, "hold": [NAME, ...]}` | The same for a client group, with one client for each server. Each client also has a response cache and the Skills extension. Connect the clients in `hold` directly first, and then the group. The result's `era` has one entry for each name. |
+| `{"do": "send", "method": ..., "params": ...}` | Make the client call a user would write for that MCP method. A group gets `tools/list`, `tools/call` and `skills/list`, whose result is `{"skills": {NAME: [...]}}`. |
+| `{"do": "close"}` | Close what the last `connect` opened. For a group, that's the group and not the clients in `hold`. The result is `{}`. The next `send` still goes to the closed client or group. |
 
 | Answer | When |
 | --- | --- |
