@@ -216,6 +216,49 @@ describe('Proxy — buildProxyFromClient', () => {
 
   // ─── TTL-based resync ────────────────────────────────────────────────────
 
+  it('keeps a parent in sync when the backend of a mounted proxy adds, edits, and removes components', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    const register = (name: string, description: string) => {
+      backend.tool({ name, description }, () => description)
+      backend.resource({ uri: `mem://${name}`, name }, () => description)
+      backend.resource({ uri: `mem://${name}/{id}`, name }, () => description)
+      backend.prompt({ name, description }, () => description)
+    }
+    register('seed', 'v1')
+    register('gone', 'v1')
+
+    const proxyClient = trackClient(await connectBackendToClient(backend))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(proxy, 'srv')
+    const consumer = trackClient(await connectConsumerToProxy(parent))
+    const toolListChanged = vi.fn()
+    consumer.setNotificationHandler('notifications/tools/list_changed', toolListChanged)
+
+    backend.tool({ name: 'seed', description: 'v2' }, () => 'v2')
+    register('newer', 'v1')
+    backend._removeTool('gone')
+    backend._removeResource('mem://gone')
+    backend._removeResource('mem://gone/{id}')
+    backend._removePrompt('gone')
+
+    await vi.waitFor(async () => {
+      expect((await consumer.listTools()).tools.map((t) => [t.name, t.description])).toEqual([
+        ['srv_seed', 'v2'],
+        ['srv_newer', 'v1'],
+      ])
+      expect((await consumer.listResources()).resources.map((r) => r.uri)).toEqual(['mem://srv/seed', 'mem://srv/newer'])
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((r) => r.uriTemplate)).toEqual([
+        'mem://srv/seed/{id}',
+        'mem://srv/newer/{id}',
+      ])
+      expect((await consumer.listPrompts()).prompts.map((p) => p.name)).toEqual(['srv_seed', 'srv_newer'])
+    })
+    // One each for the edit, the addition, and the removal; unchanged tools stay quiet.
+    expect(toolListChanged).toHaveBeenCalledTimes(3)
+    expect((await consumer.callTool({ name: 'srv_newer', arguments: {} })).content).toEqual([{ type: 'text', text: 'v1' }])
+  })
+
   describe('TTL-based resync', () => {
     beforeEach(() => {
       vi.useFakeTimers()

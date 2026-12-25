@@ -387,12 +387,15 @@ interface RegisteredTool {
    * child has already transformed.
    */
   delegatesValidation?: boolean
+  /** The mounted child this tool mirrors. Unset for a tool registered here directly. */
+  mountedFrom?: FastMCP
 }
 
 interface RegisteredResource {
   skillOwner?: object
   config: ResourceConfig
   handler: (params?: Record<string, string>) => unknown
+  mountedFrom?: FastMCP
 }
 
 interface ResolvedPromptConfig extends Required<Pick<PromptConfig, 'name' | 'description'>> {
@@ -407,6 +410,7 @@ interface ResolvedPromptConfig extends Required<Pick<PromptConfig, 'name' | 'des
 interface RegisteredPrompt {
   config: ResolvedPromptConfig
   handler: (args?: Record<string, string>) => unknown
+  mountedFrom?: FastMCP
 }
 
 interface Session {
@@ -589,6 +593,9 @@ export class FastMCP {
   private _toolRegisteredCallbacks: Array<(tool: RegisteredTool) => void> = []
   private _resourceRegisteredCallbacks: Array<(resource: RegisteredResource) => void> = []
   private _promptRegisteredCallbacks: Array<(prompt: RegisteredPrompt) => void> = []
+  private _toolRemovedCallbacks: Array<(name: string) => void> = []
+  private _resourceRemovedCallbacks: Array<(uri: string) => void> = []
+  private _promptRemovedCallbacks: Array<(name: string) => void> = []
   private _proxyCloseCallbacks: Array<() => Promise<void>> = []
   private _mountedChildren = new Set<FastMCP>()
 
@@ -1707,27 +1714,22 @@ export class FastMCP {
     if (!this._tools.has(name)) return false
     this._tools.delete(name)
     this._notifyToolListChanged()
+    for (const cb of this._toolRemovedCallbacks) cb(name)
     return true
   }
 
   _removeResource(uri: string): boolean {
-    if (this._staticResources.has(uri)) {
-      this._staticResources.delete(uri)
-      this._notifyResourceListChanged()
-      return true
-    }
-    if (this._templateResources.has(uri)) {
-      this._templateResources.delete(uri)
-      this._notifyResourceListChanged()
-      return true
-    }
-    return false
+    if (!this._staticResources.delete(uri) && !this._templateResources.delete(uri)) return false
+    this._notifyResourceListChanged()
+    for (const cb of this._resourceRemovedCallbacks) cb(uri)
+    return true
   }
 
   _removePrompt(name: string): boolean {
     if (!this._prompts.has(name)) return false
     this._prompts.delete(name)
     this._notifyPromptListChanged()
+    for (const cb of this._promptRemovedCallbacks) cb(name)
     return true
   }
 
@@ -1898,7 +1900,9 @@ export class FastMCP {
   private _mirrorTool(child: FastMCP, tool: RegisteredTool, prefix?: string): void {
     const originalName = tool.config.name
     const key = prefix ? `${prefix}_${originalName}` : originalName
-    if (this._tools.has(key)) throw new Error(`Tool name collision on mount: "${key}" is already registered`)
+    // The child re-registering its own tool replaces the mirror; any other owner is a collision.
+    const existing = this._tools.get(key)
+    if (existing && existing.mountedFrom !== child) throw new Error(`Tool name collision on mount: "${key}" is already registered`)
     // Keep the child's validators so listTools generates the same JSON schemas
     // the child advertises. The child stays the only validator: the parent
     // forwards the raw arguments and marks the mirrored tool accordingly.
@@ -1926,7 +1930,9 @@ export class FastMCP {
         isInputRequiredResult(result) ? result : new ToolResult(result),
       )
     })
-    this._tools.get(key)!.delegatesValidation = true
+    const mirrored = this._tools.get(key)!
+    mirrored.delegatesValidation = true
+    mirrored.mountedFrom = child
   }
 
   private _mirrorResource(child: FastMCP, resource: RegisteredResource, prefix?: string): void {
@@ -1934,7 +1940,9 @@ export class FastMCP {
     const name = resource.config.name ?? resource.config.uri
     const originalUri = resource.config.uri
     const targetUri = prefix ? prefixResourceUri(originalUri, prefix) : originalUri
-    if (this._staticResources.has(targetUri) || this._templateResources.has(targetUri)) {
+    const getMirrored = () => this._staticResources.get(targetUri) ?? this._templateResources.get(targetUri)
+    const existing = getMirrored()
+    if (existing && existing.mountedFrom !== child) {
       throw new Error(`Resource URI collision on mount: "${targetUri}" is already registered`)
     }
     const forwardedConfig: ResourceConfig = {
@@ -1951,13 +1959,15 @@ export class FastMCP {
           ? new ResourceResult(result.contents.map((content) => ({ ...content, uri: prefixResourceUri(content.uri, prefix) })))
           : result)
     })
+    getMirrored()!.mountedFrom = child
     if (resource.skillOwner) this._markSkillResourceOwner(targetUri, resource.skillOwner)
   }
 
   private _mirrorPrompt(child: FastMCP, prompt: RegisteredPrompt, prefix?: string): void {
     const originalName = prompt.config.name
     const key = prefix ? `${prefix}_${originalName}` : originalName
-    if (this._prompts.has(key)) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
+    const existing = this._prompts.get(key)
+    if (existing && existing.mountedFrom !== child) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
     const forwardedConfig: PromptConfig = { ...(prompt.config as PromptConfig), name: key }
     this.prompt(forwardedConfig, (args?: Record<string, string>) => {
       const ctx = contextStore.getStore()!
@@ -1969,6 +1979,7 @@ export class FastMCP {
         isInputRequiredResult(result) ? result : new PromptResult(result.messages, result.description),
       )
     })
+    this._prompts.get(key)!.mountedFrom = child
   }
 
   private _mountSkills(child: FastMCP, prefix?: string): void {
@@ -2029,6 +2040,20 @@ export class FastMCP {
     child._toolRegisteredCallbacks.push((tool) => this._mirrorTool(child, tool, prefix))
     child._resourceRegisteredCallbacks.push((resource) => this._mirrorResource(child, resource, prefix))
     child._promptRegisteredCallbacks.push((prompt) => this._mirrorPrompt(child, prompt, prefix))
+
+    child._toolRemovedCallbacks.push((name) => {
+      const key = prefix ? `${prefix}_${name}` : name
+      if (this._tools.get(key)?.mountedFrom === child) this._removeTool(key)
+    })
+    child._resourceRemovedCallbacks.push((uri) => {
+      const key = prefix ? prefixResourceUri(uri, prefix) : uri
+      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
+      if (mirrored?.mountedFrom === child) this._removeResource(key)
+    })
+    child._promptRemovedCallbacks.push((name) => {
+      const key = prefix ? `${prefix}_${name}` : name
+      if (this._prompts.get(key)?.mountedFrom === child) this._removePrompt(key)
+    })
 
     // When this server closes, drain the child's owned proxy connections
     this._proxyCloseCallbacks.push(async () => {

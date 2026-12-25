@@ -487,6 +487,34 @@ class TestTransformToolOutputSchema:
 class TestInputSchema:
     """Test schema definition handling and reference finding."""
 
+    async def test_arg_transform_type_reuses_parent_definition(self):
+        """The parent's copy of a model lacks titles and rejected null defaults."""
+
+        class Foo(BaseModel):
+            a: int
+            b: str = None  # ty: ignore[invalid-assignment]
+
+        @Tool.from_function
+        def tool_fn(foo: Foo, other: list[dict[str, int]] | None = None) -> int:
+            return foo.a + sum(item["a"] for item in other or [])
+
+        new_tool = Tool.from_tool(
+            tool_fn, transform_args={"other": ArgTransform(type=list[Foo])}
+        )
+
+        schema = new_tool.parameters
+        assert schema["properties"]["foo"]["$ref"] == "#/$defs/Foo"
+        assert schema["properties"]["other"]["items"]["$ref"] == "#/$defs/Foo"
+        assert schema["$defs"] == tool_fn.parameters["$defs"]
+
+        server = FastMCP()
+        server.add_tool(new_tool)
+        async with Client(server) as client:
+            result = await client.call_tool(
+                new_tool.name, {"foo": {"a": 1}, "other": [{"a": 2}]}
+            )
+        assert result.data == 3
+
     def test_arg_transform_examples_in_schema(self, add_tool: Tool):
         # Simple example
         new_tool = Tool.from_tool(

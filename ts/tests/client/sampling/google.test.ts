@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import type { GoogleGenAI, GenerateContentResponse } from '@google/genai'
+import { GenerateContentResponse, type GoogleGenAI, type Part } from '@google/genai'
 import { GoogleSamplingAdapter } from 'fastmcp-ts/client'
 import type { CreateMessageRequestParams } from 'fastmcp-ts/client'
 
@@ -15,13 +15,10 @@ function makeParams(overrides: Partial<CreateMessageRequestParams> = {}): Create
   }
 }
 
-function makeChunk(overrides: Partial<GenerateContentResponse> = {}): GenerateContentResponse {
-  return {
-    text: 'hello back',
-    functionCalls: undefined,
-    candidates: [{ finishReason: 'STOP', content: { role: 'model', parts: [{ text: 'hello back' }] }, index: 0 }],
-    ...overrides,
-  } as unknown as GenerateContentResponse
+function makeChunk(parts: Part[] = [{ text: 'hello back' }], finishReason?: string): GenerateContentResponse {
+  return Object.assign(new GenerateContentResponse(), {
+    candidates: [{ finishReason, content: { role: 'model', parts }, index: 0 }],
+  })
 }
 
 async function* makeStream(chunks: GenerateContentResponse[]) {
@@ -209,7 +206,7 @@ describe('GoogleSamplingAdapter', () => {
 
   describe('response mapping', () => {
     it('maps text response to CreateMessageResult', async () => {
-      const mock = makeMockClient([makeChunk({ text: 'hi back', functionCalls: undefined })])
+      const mock = makeMockClient([makeChunk([{ text: 'hi back' }], 'STOP')])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
       const result = await adapter.asHandler()(makeParams())
 
@@ -221,10 +218,7 @@ describe('GoogleSamplingAdapter', () => {
     })
 
     it('maps functionCalls response to CreateMessageResultWithTools', async () => {
-      const mock = makeMockClient([makeChunk({
-        text: undefined,
-        functionCalls: [{ name: 'search', args: { q: 'test' }, id: 'fc1' }],
-      })])
+      const mock = makeMockClient([makeChunk([{ functionCall: { name: 'search', args: { q: 'test' }, id: 'fc1' } }], 'STOP')])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
       const result = await adapter.asHandler()(makeParams())
 
@@ -235,9 +229,7 @@ describe('GoogleSamplingAdapter', () => {
     })
 
     it('maps MAX_TOKENS finish reason → maxTokens stop reason', async () => {
-      const mock = makeMockClient([makeChunk({
-        candidates: [{ finishReason: 'MAX_TOKENS', content: { role: 'model', parts: [{ text: 'partial' }] }, index: 0 }] as GenerateContentResponse['candidates'],
-      })])
+      const mock = makeMockClient([makeChunk([{ text: 'partial' }], 'MAX_TOKENS')])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
       const result = await adapter.asHandler()(makeParams())
 
@@ -246,25 +238,69 @@ describe('GoogleSamplingAdapter', () => {
   })
 
   describe('streaming', () => {
-    it('fires onToken for text chunks', async () => {
+    it('fires onToken for text chunks and returns the accumulated text', async () => {
       const tokens: string[] = []
       const mock = makeMockClient([
-        makeChunk({ text: 'hel' }),
-        makeChunk({ text: 'lo' }),
+        makeChunk([{ text: 'hel' }]),
+        makeChunk([{ text: 'lo' }], 'STOP'),
       ])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI, {
         onToken: (t) => tokens.push(t),
       })
-      await adapter.asHandler()(makeParams())
+      const result = await adapter.asHandler()(makeParams())
 
       expect(tokens).toEqual(['hel', 'lo'])
+      expect(result).toMatchObject({ stopReason: 'endTurn', content: { type: 'text', text: 'hello' } })
+    })
+
+    it('keeps text and function calls from every chunk, in arrival order', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const mock = makeMockClient([
+        makeChunk([{ text: 'Checking ' }]),
+        makeChunk([{ text: 'both.' }, { functionCall: { id: 'fc1', name: 'search', args: { q: 'a' } } }]),
+        makeChunk([{ text: 'Next query.' }]),
+        makeChunk([{ functionCall: { name: 'search', args: { q: 'b' } } }]),
+        makeChunk([], 'STOP'),
+      ])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toMatchObject({
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'fc1', name: 'search', input: { q: 'a' } },
+          { type: 'text', text: 'Next query.' },
+          { type: 'tool_use', id: 'tool-1', name: 'search', input: { q: 'b' } },
+        ],
+      })
+      expect(warn).not.toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    it('reports toolUse when the stream reaches the token limit after a complete function call', async () => {
+      const mock = makeMockClient([
+        makeChunk([{ functionCall: { id: 'fc1', name: 'search', args: {} } }]),
+        makeChunk([], 'MAX_TOKENS'),
+      ])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toMatchObject({ stopReason: 'toolUse', content: [{ type: 'tool_use', id: 'fc1' }] })
+    })
+
+    it('throws when the stream yields no chunks', async () => {
+      const mock = makeMockClient([])
+      const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI)
+
+      await expect(adapter.asHandler()(makeParams())).rejects.toThrow('no response chunks')
     })
 
     it('does not fire onToken for empty/undefined text chunks', async () => {
       const tokens: string[] = []
       const mock = makeMockClient([
-        makeChunk({ text: '' }),
-        makeChunk({ text: 'ok' }),
+        makeChunk([{ text: '' }]),
+        makeChunk([{ text: 'ok' }], 'STOP'),
       ])
       const adapter = new GoogleSamplingAdapter(mock as unknown as GoogleGenAI, {
         onToken: (t) => tokens.push(t),

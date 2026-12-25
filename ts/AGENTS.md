@@ -228,7 +228,7 @@ The `stdio` transport accepts optional `stdin`/`stdout` stream overrides in `Run
 **`parent.mount(child, prefix?): this`** — mirrors all tools, resources, and prompts from `child` into `parent`. The mirror is live: components registered on the child after `mount()` appear in the parent immediately. Mounting the same child twice is a no-op (guarded by `_mountedChildren: Set<FastMCP>`).
 
 - **Prefix**: tool and prompt names become `${prefix}_${originalName}`; resource display names are prefixed the same way; **resource URIs are never altered** — prefixing a scheme (`v1_data://`) violates RFC 3986 §3.1, and routing already works by original URI.
-- **Live updates**: `tool()`, `resource()`, and `prompt()` each fire `_toolRegisteredCallbacks` / `_resourceRegisteredCallbacks` / `_promptRegisteredCallbacks` after the map write. `mount()` pushes callbacks onto the child's arrays. Adding to the child triggers the parent's mirror, which in turn writes into the parent's maps and fires `_notify*ListChanged()` — so connected clients see the change immediately.
+- **Live updates**: `tool()`, `resource()`, and `prompt()` each fire `_toolRegisteredCallbacks` / `_resourceRegisteredCallbacks` / `_promptRegisteredCallbacks` after the map write. `mount()` pushes callbacks onto the child's arrays. Adding to the child triggers the parent's mirror, which in turn writes into the parent's maps and fires `_notify*ListChanged()` — so connected clients see the change immediately. Registering a name the child already has replaces the mirror, and `_removeTool()` / `_removeResource()` / `_removePrompt()` remove it through the matching `_*RemovedCallbacks`. Each mirror records its child in `mountedFrom`, so a name owned by anything else is still a collision.
 - **Cascading**: the parent's mirror calls `this.tool(...)` / `this.resource(...)` / `this.prompt(...)`, which fire the parent's own callbacks. Grandparent chains propagate naturally.
 - **Close**: `mount()` pushes a callback onto `parent._proxyCloseCallbacks` that drains `child._proxyCloseCallbacks`. When the parent closes, it drains its own proxy callbacks, which drain the child's — closing any underlying proxy SDK `Client` connections.
 
@@ -531,6 +531,16 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 **Connect failure semantics:** If any server fails `connect()`, all connections that succeeded are closed and the error is re-thrown. No partial-connected state is observable.
 
 **`resolveEntryTransport(entry, auth?)`:** Exported from `transports.ts`. Handles all three entry types — `McpServerLike` (in-process via `InMemoryTransport` pair), `{ url }` (HTTP/SSE), and `{ command }` (stdio subprocess). Both `resolveTransport` (single-server McpConfig path) and `MultiServerClient._doConnect()` call it.
+
+---
+
+## ClientGroup
+
+**Design:** `ClientGroup` (`src/client/client-group.ts`) is the TypeScript port of Python's `ClientGroup`. It takes `Client`s the caller built, so each keeps its own handlers, auth, and protocol era, and it implements `IToolsClient` over them. It covers tools and skills only, as in Python.
+
+**Routing:** `listTools()` names tools `{server}_{tool}`, throws on a duplicate name, and replaces the route map. Calls route from that map, never by splitting the name. An unknown name triggers discovery only while no catalog is loaded. That discovery uses the call's own timeout and signal, so concurrent first calls each list rather than share one. `resolveTool(name, options?)` returns `{ serverName, client, upstreamName }`. An explicit `listTools()` defaults to `cacheMode: 'refresh'`, because it is how a caller picks up changed tools; the automatic discovery passes `'use'`. This matches Python. `cacheMode` is a `Client` option on every cacheable call.
+
+**Lifecycle:** Each group `connect()` takes one hold on every client and each `close()` releases one, so `Client`'s ref-counting keeps a client open while its caller holds it. The group counts its own connects so that an unmatched `close()` releases nothing. A `close()` while `connect()` is running makes that `connect()` release its clients and reject, as `Client` does. If any client fails to connect, the others are released and an `AggregateError` names every server that failed and holds the original errors. Routes survive the last `close()`, because calling a known tool needs only that tool's client.
 
 ---
 

@@ -158,6 +158,12 @@ def test_a_rerun_replaces_the_failure_before_it():
     assert ci_problem([*runs, check("static_analysis", "success", 2)], set()) is None
 
 
+def test_a_failed_labeler_does_not_drop_a_fix():
+    tests = check("TypeScript / TS tests: Node 24", "success")
+    assert ci_problem([tests, check("label", "failure")], set()) is None
+    assert ci_problem([tests, check("static_analysis", "failure")], set())
+
+
 def test_a_later_approval_clears_requested_changes():
     person = {"login": "nate", "type": "User"}
     asked = {"id": 1, "user": person, "state": "CHANGES_REQUESTED"}

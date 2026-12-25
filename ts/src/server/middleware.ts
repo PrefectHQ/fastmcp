@@ -272,7 +272,16 @@ export class CachingMiddleware implements Middleware {
     if (entry && entry.expiresAt > Date.now()) return entry.value
     const result = await next()
     if (!isInputRequiredResultValue(result)) {
-      this._cache.set(key, { value: result, expiresAt: Date.now() + this.ttl })
+      const now = Date.now()
+      // Every entry has the same TTL, so insertion order is expiry order. Drop the
+      // expired ones here, or a server with ever-changing arguments keeps them all.
+      for (const [oldKey, { expiresAt }] of this._cache) {
+        if (expiresAt > now) break
+        this._cache.delete(oldKey)
+      }
+      // Delete first: an overwrite would keep the entry's old place in the order.
+      this._cache.delete(key)
+      this._cache.set(key, { value: result, expiresAt: now + this.ttl })
     }
     return result
   }

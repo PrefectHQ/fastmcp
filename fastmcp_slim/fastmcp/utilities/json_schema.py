@@ -324,8 +324,7 @@ def _needs_ref_merge(schema: dict[str, Any]) -> bool:
         if isinstance(node, dict):
             if "$ref" in node:
                 ref = node["$ref"]
-                # The merge only traverses referenced definitions under $defs.
-                # Other pointers retain their previous shared literal values.
+                # Pointers outside $defs retain their previous shared literal values.
                 # jsonref also normalizes these characters before URI lookup.
                 if (
                     not isinstance(ref, str)
@@ -528,6 +527,16 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
         return resolve_root_ref(schema)
 
 
+def _refers_to_defs(node: Any) -> bool:
+    """Check whether *node* contains a local `$ref` into the root `$defs`."""
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref_target_name(ref) is not None:
+            return True
+        return any(_refers_to_defs(value) for value in node.values())
+    return isinstance(node, list) and any(_refers_to_defs(item) for item in node)
+
+
 def _merge_ref_siblings(
     original: Any,
     dereferenced: Any,
@@ -558,11 +567,19 @@ def _merge_ref_siblings(
             ref = original["$ref"]
             siblings = {k: v for k, v in original.items() if k not in ("$ref", "$defs")}
 
+            # `$defs` is removed after the merge, so a restored sibling must not
+            # refer to it.
+            if _refers_to_defs(siblings):
+                raise _CannotInline(f"Reference to $defs next to: {ref}")
+
             # Process the definition jsonref inlined here for its nested siblings.
-            # Prevent infinite recursion on circular references.
+            # Prevent infinite recursion on circular references. jsonref drops
+            # tabs and newlines from a pointer, so it may have picked a different
+            # target than _resolve_local_ref would.
             if (
                 isinstance(ref, str)
-                and ref.startswith("#/$defs/")
+                and ref.startswith("#/")
+                and not any(character in ref for character in "\t\r\n")
                 and ref not in visited
             ):
                 dereferenced = _merge_ref_siblings(

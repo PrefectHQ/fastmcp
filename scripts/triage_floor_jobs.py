@@ -1,8 +1,8 @@
 """Publish how triage's own jobs are doing, for the live triage floor.
 
 The floor marks a job that keeps failing or stopped running, and an item that
-keeps failing at the same step. Both come from recent Prefect runs: each
-scheduled job's, the PR reviewer's, and the item plan's.
+keeps failing at the same step. Both come from recent Prefect runs of the jobs in
+`.github/agentic/jobs.toml`.
 
 Only job names, plan step names, run states, times, counts and issue or PR
 numbers are published: never an error message, a run name or a run id. Numbers
@@ -10,21 +10,42 @@ come only from the open items the floor already shows, so a security item's
 never goes out.
 """
 
+import tomllib
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 from triage_floor_feed import NSID, REPO, parse_time
 
-# id on the floor: (flow, minutes between runs, or None when the gaps vary)
-JOBS = {
-    "follow-through": ("fastmcp-triage-follow-through", 60),
-    "health": ("fastmcp-triage-health", 60),
-    "memory-sync": ("triage-memory-sync", 30),
-    "backlog": ("fastmcp-stack-backlog", 60),
-    "fix-batch": ("fastmcp-fix-batch", None),
-    "digest": ("fastmcp-stack-digest", None),
-    "pr-review": ("fastmcp-pr-review", None),
-}
+AGENTIC = Path(__file__).resolve().parents[1] / ".github/agentic"
+# Intake's and the item plan's runs are published on their own, step by step, and
+# contributor-reassess only runs by hand.
+LEFT_OUT = {"intake", "item", "contributor-reassess"}
+
+
+def minutes_between(crons: list[str]) -> int | None:
+    """The minutes between a job's runs, or None when its gaps vary."""
+    if len(crons) != 1:
+        return None
+    minute, hour, *days = crons[0].split()[:5]
+    if days != ["*"] * 3:
+        return None
+    if hour != "*":
+        return 24 * 60
+    return int(minute[2:]) if minute.startswith("*/") else 60
+
+
+def floor_jobs() -> dict[str, tuple[str, int | None]]:
+    """Each Prefect job the floor shows: its flow, and the minutes between runs."""
+    entries = tomllib.loads((AGENTIC / "jobs.toml").read_text())
+    return {
+        name: (job["flow"], minutes_between(job.get("cron", [])))
+        for name, job in entries.items()
+        if "flow" in job and name not in LEFT_OUT
+    }
+
+
+JOBS = floor_jobs()
 FINISHED = ("COMPLETED", "FAILED", "CRASHED", "CANCELLED")
 BROKEN = {"FAILED", "CRASHED"}
 RAN = {"completed", "failed"}

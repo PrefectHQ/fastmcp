@@ -25,10 +25,8 @@ from uuid import UUID
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
-from prefect.client.schemas.filters import ArtifactFilter, FlowFilter, FlowRunFilter
-from prefect.client.schemas.sorting import FlowRunSort
-from prefect.exceptions import ObjectNotFound
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError
+from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from flows.plans import (
     MARKER,
@@ -43,6 +41,7 @@ from flows.plans import (
 from flows.plans import keys as language_keys
 from flows.plans import label as language_label
 from flows.plans import labels as language_labels
+from flows.settings import BurstConfig, ReviewApp
 
 REPOSITORY = "PrefectHQ/fastmcp"
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
@@ -145,13 +144,6 @@ class GitHub:
             if len(batch) < 100:
                 return result
         raise ValueError("GitHub collection exceeded the publication bound")
-
-
-class ReviewApp(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    app_id: int = Field(gt=0)
-    slug: str = Field(pattern=r"^[a-z0-9-]{1,100}$")
-    private_key_block: str = Field(pattern=r"^[a-z0-9-]{1,100}$")
 
 
 REVIEW_PERMISSIONS = {
@@ -452,10 +444,11 @@ def retain_artifact(
 #   outcome, so a run that fails still leaves the issue where follow-through and
 #   maintainers look (#6814).
 #
-# Triage never starts a closing clock on its own. Asking the reporter for a
-# reproducer (`needs MRE`, closed after 7 days) and flagging a duplicate
-# (`potential-duplicate`, closed after 3) are proposals: they become the issue's next
-# step for the digest, and a maintainer decides. When triage isn't sure, it holds.
+# Two labels start a closing clock (scripts/close_unanswered_issues.py): `needs MRE`
+# after 7 days and `potential-duplicate` after 3. These writes never add either. Asking
+# for a reproducer or flagging a duplicate becomes the issue's next step, and a
+# maintainer decides, or the hourly backlog pass flags the duplicate itself once a
+# second reviewer agrees.
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
@@ -467,18 +460,8 @@ DUPLICATE_LABEL = "potential-duplicate"
 TRIAGE_LABEL = "needs:triage"
 AREA_LABELS = frozenset(get_args(Area))
 LANGUAGE_LABELS = language_labels()
-CONFIG_VARIABLE = "fastmcp_triage_config"
-MODES = ("off", "dry_run", "on")
 
 Live = Callable[[int], dict | None]
-
-
-def mode(config: object, feature: str = "labels") -> str:
-    """`github_writes` is one mode for everything, or a mode per feature."""
-    value = config.get("github_writes") if isinstance(config, dict) else None
-    if isinstance(value, dict):
-        value = value.get(feature)
-    return value if value in MODES else "dry_run"
 
 
 def labels_of(current: dict | None) -> set[str]:
@@ -631,21 +614,6 @@ def summary(writes: list[dict], current_mode: str) -> str:
 # read on every run, so changing it needs no deploy.
 
 
-class BurstConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    # The search lookup returns one page of 100, so the limit must stay below it.
-    max_items: int = Field(default=5, ge=1, le=99)
-    window_hours: int = Field(default=24, ge=1, le=168)
-
-
-def burst_config(raw: object) -> BurstConfig:
-    value = raw.get("burst") if isinstance(raw, dict) else None
-    try:
-        return BurstConfig.model_validate(value or {})
-    except ValidationError:
-        return BurstConfig()
-
-
 def opened_by(read: Callable[[str], object], login: str, since: datetime) -> list[int]:
     """Issue and PR numbers `login` opened in the repository since `since`.
 
@@ -698,31 +666,11 @@ def burst_line(found: dict) -> str:
     )
 
 
-# The Slack summary of a finished intake: one line per issue that needs a maintainer.
-
-ISSUE_URL = "https://github.com/PrefectHQ/fastmcp/issues/"
+# The next step for each issue a finished intake leaves to a maintainer.
+#
 # Bins whose items wait on a maintainer, in the order they are listed. Unchanged
 # items need nothing, and operational ones go through the failure alert.
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
-MAX_LINES = 6
-
-
-def subjects(originals: dict[int, dict], pending: list[dict]) -> list[dict]:
-    """Title and author of each admitted issue, from its collected evidence."""
-    titles = {item["issue_number"]: item.get("title") for item in pending}
-    found = {
-        number: {
-            "issue_number": number,
-            "title": evidence["issue"].get("title") or titles.get(number),
-            "author": (evidence["issue"].get("user") or {}).get("login"),
-        }
-        for number, evidence in originals.items()
-    }
-    for number, title in titles.items():
-        found.setdefault(
-            number, {"issue_number": number, "title": title, "author": None}
-        )
-    return [found[number] for number in sorted(found)]
 
 
 def clip(text: object, limit: int) -> str:
@@ -844,9 +792,7 @@ def still_open(live: Live | None, number: int) -> bool:
     return not current or current.get("state") != "closed"
 
 
-def next_steps(
-    review: dict, issues: list[dict], live: Live | None = None
-) -> dict[int, str]:
+def next_steps(review: dict, live: Live | None = None) -> dict[int, str]:
     """The next step for each open issue still waiting on a maintainer.
 
     An issue triage left unchanged can still carry `needs:triage` from intake (a
@@ -872,37 +818,6 @@ def next_steps(
         ):
             steps[number] = action("unchanged", item, live)
     return steps
-
-
-def outcome_lines(
-    review: dict, issues: list[dict], live: Live | None = None
-) -> list[str]:
-    """One line per issue still waiting on a maintainer.
-
-    With `live`, each line is checked against current GitHub state first: closed
-    issues are dropped, and linked PRs are described as they are now (merged,
-    open, or closed by the issue-link gate), not as they were at intake.
-    """
-    known = {issue["issue_number"]: issue for issue in issues}
-    lines = []
-    for name in ATTENTION_BINS:
-        for item in review["bins"].get(name, []):
-            number = item.get("issue_number")
-            if not isinstance(number, int) or not still_open(live, number):
-                continue
-            step = action(name, item, live)
-            subject = known.get(number, {})
-            text = ""
-            if subject.get("title"):
-                text += " " + clip(subject["title"], 50)
-            if subject.get("author"):
-                text += f" · @{subject['author']}"
-            text += " → " + step
-            lines.append(f"<{ISSUE_URL}{number}|#{number}>" + mrkdwn(text))
-    if len(lines) > MAX_LINES:
-        hidden = len(lines) - (MAX_LINES - 1)
-        lines = lines[: MAX_LINES - 1] + [f"…and {hidden} more in the review bins"]
-    return lines
 
 
 POLICY_VERSION = "fastmcp-stacks-2"
@@ -1183,23 +1098,6 @@ def route_intake(evidence: dict) -> dict:
 
 def policy_outcome(issue_number: int | None, route: dict) -> dict:
     return {"issue_number": issue_number, "reason": route["reason"], "route": route}
-
-
-def upgrade_policy_outcomes(result: dict) -> dict:
-    # Controllers before policy_outcome binned the bare decision, whose
-    # "route" is the route name rather than the decision.
-    return {
-        **result,
-        "bins": {
-            name: [
-                policy_outcome(item.get("issue_number"), item)
-                if isinstance(item.get("route"), str)
-                else item
-                for item in items
-            ]
-            for name, items in result["bins"].items()
-        },
-    }
 
 
 TRIAGE_AREAS = AREA_LABELS
@@ -1547,69 +1445,6 @@ def settle(
     return remaining, completed
 
 
-def assessment_fingerprint(parameters: dict) -> str | None:
-    context = parameters.get("context", {})
-    revision = context.get("route", {}).get("revision", "")
-    if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):
-        return None
-    value = deepcopy(parameters)
-    value["context"].pop("retained_intake_sha256", None)
-    # Follower and PR counts drift between events; an unchanged issue keeps its assessment.
-    value["context"].pop("people", None)
-    return digest(value)
-
-
-def assessment_key(flow_id: UUID, version_id: UUID, parameters: dict) -> str | None:
-    fingerprint = assessment_fingerprint(parameters)
-    if fingerprint is None:
-        return None
-    return "fastmcp-assessment-" + digest([str(flow_id), str(version_id), fingerprint])
-
-
-def assessment_candidates(
-    flow_id: UUID, version_id: UUID, parameters: dict
-) -> list[UUID]:
-    fingerprint = assessment_fingerprint(parameters)
-    key = assessment_key(flow_id, version_id, parameters)
-    if key is None:
-        return []
-    with get_client(sync_client=True) as client:
-        records = client.read_artifacts(
-            artifact_filter=ArtifactFilter(
-                key={"any_": [key]}, type={"any_": ["fastmcp-stack-controller"]}
-            ),
-            limit=2,
-        )
-        indexed = []
-        for record in records:
-            if not isinstance(record.data, dict):
-                continue
-            try:
-                run_id = UUID(str(record.data.get("run_id")))
-                run = client.read_flow_run(run_id)
-            except (ValueError, ObjectNotFound):
-                continue
-            if (
-                run.flow_id == flow_id
-                and run.state is not None
-                and run.state.is_completed()
-                and assessment_fingerprint(run.parameters) == fingerprint
-                and run.id not in indexed
-            ):
-                indexed.append(run.id)
-        if indexed:
-            return indexed
-        runs = client.read_flow_runs(
-            flow_filter=FlowFilter(id={"any_": [flow_id]}),
-            flow_run_filter=FlowRunFilter(state={"type": {"any_": ["COMPLETED"]}}),
-            sort=FlowRunSort.END_TIME_DESC,
-            limit=12,
-        )
-    return [
-        run.id for run in runs if assessment_fingerprint(run.parameters) == fingerprint
-    ]
-
-
 class EvidenceChanged(ValueError):
     """The issue or PR moved after review; the new revision is triaged on its own."""
 
@@ -1737,7 +1572,6 @@ def post_review(
         return pr
 
     current()
-    # The caller holds the existing per-PR claim across this read and decision.
     reviews = [
         value
         for value in github.pages(prefix + "/reviews")

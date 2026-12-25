@@ -3,6 +3,8 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location(
     "triage_floor_feed", Path(__file__).parents[1] / "scripts" / "triage_floor_feed.py"
 )
@@ -168,6 +170,63 @@ def test_weekly_counts_cover_exactly_seven_days(monkeypatch):
     searches = [p for p in paths if p.startswith("search/")]
     assert searches
     assert all(">=2026-11-15T06:00:00Z" in p for p in searches)
+
+
+def test_a_refused_search_publishes_the_open_list_with_the_last_counts(monkeypatch):
+    def fake(path, paginate=False):
+        if path.startswith("search/"):
+            raise feed.RateLimited(1, "gh")
+        return []
+
+    week = {"opened": 9, "closed": 8, "merged": 7}
+    stored = {"cid": "c", "value": {"updatedAt": "2026-11-22T05:00:00Z", "week": week}}
+    bodies = []
+    monkeypatch.setattr(feed, "gh", fake)
+    monkeypatch.setattr(feed, "xrpc_get", lambda *a, **k: stored)
+    monkeypatch.setattr(
+        feed, "xrpc", lambda pds, method, body, token=None: bodies.append(body) or {}
+    )
+    snap = feed.snapshot(NOW)
+    assert feed.put_snapshot("https://pds", "did:plc:x", "t", snap)[0]
+    assert bodies[0]["record"]["week"] == week
+
+    stored["value"] = {"updatedAt": "2026-11-22T05:00:00Z", **week, "flow": {}}
+    feed.put_day("https://pds", "did:plc:x", "t", feed.day_record(snap, NOW), None)
+    assert week.items() <= bodies[1]["record"].items()
+
+
+def test_a_lost_swap_reads_the_last_counts_again(monkeypatch):
+    first = {"opened": 1, "closed": 1, "merged": 1}
+    second = {"opened": 2, "closed": 2, "merged": 2}
+    reads = [
+        {"cid": "c1", "value": {"updatedAt": "2026-11-22T05:00:00Z", "week": first}},
+        {"cid": "c2", "value": {"updatedAt": "2026-11-22T05:30:00Z", "week": second}},
+    ]
+    bodies = []
+
+    def write(pds, method, body, token=None):
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise RuntimeError("putRecord failed with HTTP 400")
+        return {}
+
+    monkeypatch.setattr(feed, "xrpc_get", lambda *a, **k: reads.pop(0))
+    monkeypatch.setattr(feed, "xrpc", write)
+    snap = {"updatedAt": "2026-11-22T06:00:00.000Z"}
+    assert feed.put_snapshot("https://pds", "did:plc:x", "t", snap)[0]
+    assert [body["record"]["week"] for body in bodies] == [first, second]
+
+
+def test_only_a_rate_limit_is_let_through(monkeypatch):
+    def failing(stderr):
+        done = feed.subprocess.CompletedProcess([], 1, stdout="", stderr=stderr)
+        monkeypatch.setattr(feed.subprocess, "run", lambda *a, **k: done)
+
+    failing("gh: API rate limit exceeded for installation (HTTP 403)")
+    assert feed.counts("2026-11-22") is None
+    failing("gh: Bad credentials (HTTP 401)")
+    with pytest.raises(feed.subprocess.CalledProcessError):
+        feed.counts("2026-11-22")
 
 
 def test_snapshot_gives_way_to_a_newer_one(monkeypatch):
