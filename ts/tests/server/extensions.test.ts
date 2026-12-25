@@ -87,6 +87,28 @@ describe('addExtension with events', () => {
   })
 })
 
+it('closes while subscribers reconnect', async () => {
+  const events = new EventsExtension()
+  const deployed = events.registerEvent('deploy.finished', { description: 'A deploy.', payloadSchema: z.object({}), emitOnly: true })
+  const mcp = new FastMCP({ name: 'events' }).addExtension(events)
+  await mcp.run({ transport: 'http', port: 0 })
+  const client = await FastMCPClient.connect(`http://127.0.0.1:${mcp.address!.port}/mcp`, {
+    capabilities: { extensions: { [EVENTS_EXTENSION_ID]: {} } },
+    versionNegotiation: { mode: { pin: '2026-07-28' } },
+  })
+  cleanups.push(() => client.close())
+  // The client opens a new stream as soon as close() ends this one. Ending another
+  // subscription first leaves it a free connection that is already accepted.
+  const first = await client.subscribeEvents({ name: 'deploy.finished', delivery: 'push' })
+  void deployed.emit({ data: {} })
+  for await (const _event of first) break
+  await client.subscribeEvents({ name: 'deploy.finished', delivery: 'push' })
+
+  const closed = mcp.close().then(() => 'closed')
+  const timeout = new Promise((resolve) => setTimeout(() => resolve('still open'), 4000))
+  expect(await Promise.race([closed, timeout])).toBe('closed')
+})
+
 describe('extension methods and the rest of the server', () => {
   it('runs middleware around them and provides the request context', async () => {
     const methods: string[] = []

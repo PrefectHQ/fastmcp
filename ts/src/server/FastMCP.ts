@@ -565,6 +565,7 @@ export class FastMCP {
   private readonly _openSockets = new Set<Socket>()
   private _address: ServerAddress | null = null
   private _isRunning = false
+  private _isClosing = false
   private _sessions = new Map<string, Session>()
   private _stateless = false
   // Primary server used by connect() (in-process transports — always 2025-era)
@@ -2460,6 +2461,15 @@ export class FastMCP {
 
     const parsedBody = req.method === 'POST' ? await request.json().catch(() => undefined) : undefined
 
+    // close() already ended the open streams. A client that reconnects at once, as an
+    // event subscriber does, would open one that nothing ends, and close() would never return.
+    if (this._isClosing) {
+      res
+        .writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' })
+        .end(JSON.stringify({ error: 'Server is shutting down' }))
+      return
+    }
+
     if (legacy) {
       // Stateless serves 2025-era traffic per request through the SDK's own
       // stateless leg, so consecutive requests may land on different instances.
@@ -2773,6 +2783,15 @@ export class FastMCP {
   }
 
   async close(): Promise<void> {
+    this._isClosing = true
+    try {
+      await this._closeAll()
+    } finally {
+      this._isClosing = false
+    }
+  }
+
+  private async _closeAll(): Promise<void> {
     await Promise.all(this._proxyCloseCallbacks.map((cb) => cb().catch(() => {})))
     this._proxyCloseCallbacks.length = 0
 
