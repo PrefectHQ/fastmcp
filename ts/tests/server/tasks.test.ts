@@ -264,7 +264,8 @@ describe('access to a task', () => {
     const { tasks } = await connect(mcp, 'http-modern', { token: 'good' })
     await expect(tasks.callTool({ name: 'build', arguments: {} }, { timeout: 50 })).rejects.toThrow()
     await expect.poll(() => checked).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The call itself would run the check once more before the handler.
+    await new Promise((resolve) => setTimeout(resolve, 250))
     expect(ran).toBe(false)
   })
 
