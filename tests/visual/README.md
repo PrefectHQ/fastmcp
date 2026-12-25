@@ -15,9 +15,9 @@ npm test                         # starts the local Mintlify server
 The **Docs visual tests** workflow captures screenshots on pull requests and pushes to `main`
 that change the docs, the screenshot suite, or the workflow.
 
-To enable comparisons, connect the repository with the [Visualtests GitHub App](https://github.com/apps/visualtests-dev)
-and set the Actions repository variable `VISUALTESTS_ENABLED` to `true`. Run **Docs visual tests**
-on `main` to create the baseline. The action sends screenshots directly to Visualtests.
+Connect the repository with the [Visualtests GitHub App](https://github.com/apps/visualtests-dev)
+so the action can send screenshots directly to Visualtests. Run **Docs visual tests** on `main`
+to create the baseline.
 
 For fork pull requests, enable **Allow fork PR uploads** in the repository’s Visualtests settings.
 The GitHub App needs **Actions: Read-only**. Once the baseline exists, rerun the fork workflow

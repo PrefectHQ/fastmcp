@@ -58,10 +58,6 @@ jobs:
         run: npm test
 
       - name: Upload to Visualtests
-        # Fork runs use the repository's Visualtests opt-in.
-        if: >-
-          vars.VISUALTESTS_ENABLED == 'true' ||
-          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
         uses: visualtests-dev/action/upload@a8e499207617691c5dab87b7f83ed6d8fab01ae8
         with:
           working-directory: tests/visual
