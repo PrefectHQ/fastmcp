@@ -60,9 +60,11 @@ replaying the example database first on every pass:
 HYPOTHESIS_PROFILE=campaign PBT_BUDGET_SECONDS=60 uv run pytest tests/pbt -m pbt -n auto
 ```
 
-That is what the `PBT campaign` workflow runs: nightly at 120 seconds per
-property, with `.hypothesis/examples` kept in the Actions cache between runs,
-and at 20 seconds on pull requests that change this directory. A failing run
+`PBT_CAMPAIGN_SECONDS` sets the whole run's hunting time instead and shares it
+across the properties and workers, so adding a property doesn't make the run
+longer. That is what the `PBT campaign` workflow runs: nightly with 20 minutes
+of hunting, with `.hypothesis/examples` kept in the Actions cache between runs,
+and with 2 minutes on pull requests that change this directory. A failing run
 uploads the database and the JUnit report; the failure output carries the
 `@reproduce_failure` blob. Tests marked `pbt_smoke` check the harness itself
 and run once.
