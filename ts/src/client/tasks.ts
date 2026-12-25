@@ -17,8 +17,8 @@ import type { Root } from './results.js'
 const FIRST_POLL_DELAY_MS = 20
 /** The longest wait between polls when the server does not suggest one. */
 const DEFAULT_POLL_INTERVAL_MS = 5000
-/** How many polls in a row may fail in transit before the call fails. */
-const MAX_FAILED_POLLS = 5
+/** How many polls in a row may fail in transit before the call fails. The waits between them add up to about 15 seconds. */
+const MAX_FAILED_POLLS = 4
 /** The SDK's default for `inputRequired.maxRounds`. */
 const DEFAULT_MAX_ROUNDS = 10
 /** How long `close()` waits for the server to confirm that tasks are cancelled. */
