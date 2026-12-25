@@ -448,40 +448,22 @@ class TransformedTool(Tool):
         """
 
         # Fill in missing arguments with schema defaults to ensure
-        # ArgTransform defaults take precedence over function defaults
+        # ArgTransform defaults take precedence over function defaults.
+        # Without a transform_fn, the parent applies its own defaults: their
+        # schema form can lose the value (a SecretStr shows as "**********").
         arguments = arguments.copy()
-        properties = self.parameters.get("properties", {})
-
-        for param_name, param_schema in properties.items():
-            if param_name not in arguments and "default" in param_schema:
-                # Check if this parameter has a default_factory from transform_args
-                # We need to call the factory for each run, not use the cached schema value
-                has_factory_default = False
-                if self.transform_args:
-                    # Find the original parameter name that maps to this param_name
-                    for orig_name, transform in self.transform_args.items():
-                        if transform.hide:
-                            # Hidden parameters are not part of the schema and
-                            # their factory defaults are applied when forwarding
-                            # to the parent, so they must not fill visible ones.
-                            continue
-                        transform_name = (
-                            transform.name
-                            if transform.name is not NotSet
-                            else orig_name
-                        )
-                        if (
-                            transform_name == param_name
-                            and transform.default_factory is not NotSet
-                        ):
-                            # Type check to ensure default_factory is callable
-                            if callable(transform.default_factory):
-                                arguments[param_name] = transform.default_factory()
-                                has_factory_default = True
-                                break
-
-                if not has_factory_default:
-                    arguments[param_name] = deepcopy(param_schema["default"])
+        forwards_directly = self.fn is self.forwarding_fn
+        transform_defaults = {
+            transform.name if isinstance(transform.name, str) else old_name
+            for old_name, transform in self.transform_args.items()
+            if not transform.hide and transform.default is not NotSet
+        }
+        for param_name, param_schema in self.parameters.get("properties", {}).items():
+            if param_name in arguments or "default" not in param_schema:
+                continue
+            if forwards_directly and param_name not in transform_defaults:
+                continue
+            arguments[param_name] = deepcopy(param_schema["default"])
 
         token = _current_tool.set(self)
         try:
