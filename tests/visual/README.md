@@ -38,6 +38,10 @@ dropdown, in navigation order, each once. Left out:
 named `docs/<page path>`. A page taller than 30,000 px (visualtests takes at most 40 megapixels)
 is captured in parts: `docs/<page path>`, then `docs/<page path>/part-2`, and so on.
 
+The shared sidebar stays visible in each page screenshot, but its pixels are ignored during
+comparison. Review sidebar changes in `site/navigation`, which captures the sidebar on the
+welcome page. Article content and previous/next links still count in each page comparison.
+
 ## What keeps screenshots stable
 
 - Mintlify's site client is pinned (`--client-version` in `playwright.config.ts`); the CLI would

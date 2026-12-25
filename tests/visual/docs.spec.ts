@@ -1,4 +1,4 @@
-import { type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import { freeze, screenshot } from "@visualtests/playwright";
 import { docsPages } from "./pages.mjs";
 
@@ -34,6 +34,10 @@ async function prepare(page: Page): Promise<void> {
 		}
 		return route.abort("blockedbyclient");
 	});
+}
+
+function sidebar(page: Page) {
+	return page.getByRole("navigation", { name: "Pages", exact: true });
 }
 
 /**
@@ -105,14 +109,24 @@ async function showWindow(page: Page, offset: number, height: number): Promise<v
 	await syncTableOfContents(page);
 }
 
+test.beforeEach(async ({ page }) => {
+	await freeze(page);
+	await prepare(page);
+});
+
+test("docs navigation", async ({ page }, testInfo) => {
+	await page.goto("/getting-started/welcome");
+	const navigation = sidebar(page);
+	await expect(navigation.locator('a[aria-current="page"]')).toBeVisible();
+	await screenshot(page, "site/navigation", { testInfo, target: navigation });
+});
+
 for (const path of docsPages()) {
 	test(path, async ({ page }, testInfo) => {
-		await freeze(page);
-		await prepare(page);
 		await page.goto(`/${path}`);
 		await settle(page);
 		const name = `docs/${path}`;
-		const options = { testInfo, fullPage: true, mask: MASK };
+		const options = { testInfo, fullPage: true, mask: MASK, ignore: [sidebar(page)] };
 
 		const { total, content } = await page.evaluate(() => ({
 			total: document.documentElement.scrollHeight,
