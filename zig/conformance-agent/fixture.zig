@@ -122,7 +122,7 @@ pub const Fixture = struct {
         return "done";
     }
 
-    /// Sends no messages: the library has no way to log to the client.
+    /// Sends no messages: the protocol deprecates them, and the library has none.
     pub fn logs() []const u8 {
         return "logged";
     }
@@ -195,6 +195,7 @@ pub const Server = fastmcp.Server(Fixture, .{
     .name = "conformance-fixture",
     .version = "0.0.0",
     .instructions = "Call echo first.",
+    .list_page_size = 50,
     .tools = .{
         .echo = .{ .description = "Return the text unchanged." },
         .add = .{ .description = "Add two numbers." },
