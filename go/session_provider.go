@@ -41,7 +41,7 @@ type sessionTool struct {
 // newSessionTool builds a session tool from fn, as AddTool builds a tool
 // whose handler returns a string.
 func newSessionTool[In any](name, description string, fn func(context.Context, In) (string, error)) sessionTool {
-	input := must.Value(schema.For[In]())
+	input := must.Value(schema.ForInput[In]())
 	// A string and its wrapper have fixed schemas, so resultShape cannot fail.
 	convert, output, _ := resultShape[string](nil)
 	return sessionTool{

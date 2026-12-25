@@ -59,7 +59,7 @@ func AddTool[In, Out any](s *Server, name string, fn func(context.Context, In) (
 	if err := cmp.Or(cfg.validateApp(), cfg.checkTimeout()); err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: %v", name, err))
 	}
-	input, err := buildSchema(cfg.inputSchema, schema.For[In])
+	input, err := buildSchema(cfg.inputSchema, schema.ForInput[In])
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: input schema: %v", name, err))
 	}

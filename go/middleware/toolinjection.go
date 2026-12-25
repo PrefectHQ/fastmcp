@@ -37,7 +37,7 @@ type InjectedTool struct {
 // [fastmcp.WithMaskErrorDetails] hides. NewInjectedTool panics when no
 // schema can be built from In.
 func NewInjectedTool[In any](name, description string, fn func(context.Context, In) (*fastmcp.ToolResult, error)) InjectedTool {
-	input, err := schema.For[In]()
+	input, err := schema.ForInput[In]()
 	if err != nil {
 		panic(fmt.Sprintf("middleware: injected tool %q: input schema: %v", name, err))
 	}

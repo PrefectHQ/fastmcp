@@ -189,3 +189,43 @@ func TestApplyDescribesAMismatchAtTheRoot(t *testing.T) {
 		})
 	}
 }
+
+type inputLists struct {
+	Tags   []string              `json:"tags,omitempty"`
+	Groups map[string][]int      `json:"groups,omitempty"`
+	Grid   [][]int               `json:"grid,omitempty"`
+	Pages  []struct{ IDs []int } `json:"pages,omitempty"`
+	Maybe  *[]string             `json:"maybe,omitempty"`
+}
+
+func TestAListInAnInputIsNeverNull(t *testing.T) {
+	t.Parallel()
+	s, err := schema.ForInput[inputLists]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := map[string]string{
+		`{"tags":null}`:            `"tags" must be an array, not null`,
+		`{"groups":{"a":null}}`:    `"groups" must be an array, not null`,
+		`{"grid":[null]}`:          `"grid[]" must be an array, not null`,
+		`{"pages":[{"IDs":null}]}`: `"pages[].IDs" must be an array, not null`,
+	}
+	for in, want := range refused {
+		if _, err := s.Apply(json.RawMessage(in)); err == nil || err.Error() != want {
+			t.Errorf("%s: got error %v, want %q", in, err, want)
+		}
+	}
+	if _, err := s.Apply(json.RawMessage(`{"maybe":null}`)); err != nil {
+		t.Errorf("a pointer to a list: %v", err)
+	}
+	if got := s.JSON().Properties["tags"].Type; got != "array" {
+		t.Errorf("tags has the type %q", got)
+	}
+}
+
+func TestForInputRejectsWhatForDoes(t *testing.T) {
+	t.Parallel()
+	if _, err := schema.ForInput[func()](); err == nil {
+		t.Fatal("a function has a schema")
+	}
+}

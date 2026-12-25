@@ -29,7 +29,7 @@ func NewTool[In, Out any](name string, fn func(context.Context, In) (Out, error)
 	if err := cfg.checkTimeout(); err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: %v", name, err))
 	}
-	input, err := buildSchema(cfg.inputSchema, schema.For[In])
+	input, err := buildSchema(cfg.inputSchema, schema.ForInput[In])
 	if err != nil {
 		panic(fmt.Sprintf("fastmcp: tool %q: input schema: %v", name, err))
 	}
