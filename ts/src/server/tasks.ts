@@ -80,14 +80,14 @@ export class TaskRunner {
 }
 
 /**
- * Who may read, answer and cancel a task: the token's client ID and subject. A verifier may
- * leave out both, and then only the same token will do.
+ * Who may read, answer and cancel a task: the user the token names. A client ID alone can
+ * stand for an application with many users, so without a subject only the same token will do.
  */
 function taskOwner(sdkCtx: ServerContext): string | undefined {
   const auth = sdkCtx.http?.authInfo
   if (!auth) return undefined
-  const subject = auth.extra?.['sub']
-  if (auth.clientId || subject) return JSON.stringify([auth.clientId, subject])
+  const { iss, sub } = auth.extra ?? {}
+  if (sub) return JSON.stringify([auth.clientId, iss, sub])
   return createHash('sha256').update(auth.token).digest('hex')
 }
 
