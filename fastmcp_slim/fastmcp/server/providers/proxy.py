@@ -2313,9 +2313,13 @@ class ProxyClient(Client[ClientTransportT]):
         keys = self._proxy_restoring_handler_keys
         if "roots" in keys and capabilities.roots is None:
             self._session_kwargs["list_roots_callback"] = None
-        if "sampling_handler" in keys and capabilities.sampling is None:
-            self._session_kwargs["sampling_callback"] = None
-            self._session_kwargs.pop("sampling_capabilities", None)
+        if "sampling_handler" in keys:
+            if capabilities.sampling is None:
+                self._session_kwargs["sampling_callback"] = None
+                self._session_kwargs.pop("sampling_capabilities", None)
+            else:
+                # Includes whether the front client can sample with tools.
+                self._session_kwargs["sampling_capabilities"] = capabilities.sampling
         if "elicitation_handler" in keys and capabilities.elicitation is None:
             self._session_kwargs.pop("elicitation_callback", None)
 

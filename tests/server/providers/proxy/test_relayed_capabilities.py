@@ -16,6 +16,8 @@ from mcp.types import (
     ElicitRequest,
     ElicitRequestFormParams,
     InputRequiredResult,
+    SamplingCapability,
+    SamplingToolsCapability,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
@@ -158,6 +160,34 @@ async def test_backend_sees_only_front_capabilities(backend: FastMCP, front_mode
     async with Client(proxy, mode=front_mode, roots=roots) as client:
         result = await client.call_tool("declared_capabilities", {})
     assert result.data == ["roots"]
+
+
+@pytest.mark.parametrize("front_mode", ["legacy", "auto"])
+@pytest.mark.parametrize("tools", [True, False])
+async def test_backend_sees_whether_front_samples_with_tools(
+    front_mode: str, tools: bool
+):
+    backend = FastMCP("Backend")
+
+    @backend.tool
+    def samples_with_tools(ctx: Context) -> bool:
+        capabilities = ctx.session.client_capabilities
+        assert capabilities is not None and capabilities.sampling is not None
+        return capabilities.sampling.tools is not None
+
+    async def sample(messages: Any, params: Any, context: Any) -> str:
+        return "sampled"
+
+    declared = SamplingCapability(tools=SamplingToolsCapability() if tools else None)
+    proxy = create_proxy(backend)
+    async with Client(
+        proxy,
+        mode=front_mode,
+        sampling_handler=sample,
+        sampling_capabilities=declared,
+    ) as client:
+        result = await client.call_tool("samples_with_tools", {})
+    assert result.data is tools
 
 
 async def test_explicit_backend_handler_stays_declared(backend: FastMCP):

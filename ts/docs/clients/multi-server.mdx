@@ -34,7 +34,9 @@ Resource URIs are the exception: they are never altered. A URI already identifie
 
 ## Routing
 
-List operations aggregate; routed operations dispatch. Calling `listTools()` fans out to every server, prefixes each result, and returns the merged set — likewise for resources and prompts. Calling a tool goes the other way: the client splits the namespaced name on the first underscore to recover the server name and the local name, then dispatches the call to that one server. The same split routes `getPrompt()`.
+List operations aggregate; routed operations dispatch. Calling `listTools()` fans out to every server, prefixes each result, and returns the merged set — likewise for resources and prompts. Calling a tool goes the other way: the client uses the prefix to recover the server name and the local name, then dispatches the call to that one server. `getPrompt()` routes the same way.
+
+The prefix alone is not enough when one server name starts with another. With servers named `team` and `team_docs`, the name `team_docs_search` could be `docs_search` on `team` or `search` on `team_docs`. The client sends the call to the server that listed the tool, and lists tools itself if you haven't called `listTools()`. If both servers have the tool, the longer server name wins: `listTools()` returns only the one from `team_docs`, and logs a warning. Rename one of the servers in the config to reach both.
 
 Resources route by URI rather than by prefix, since the URI was never namespaced. When you list resources, the client records which server each URI came from, so a later `readResource(uri)` is a direct dispatch to the right server. If you read a URI before ever listing — so the map is empty — the client falls back to trying each server in turn and returning the first that answers, and reports a clear error if no server has it.
 
