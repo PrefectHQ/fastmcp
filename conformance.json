@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-25T02:11:49+00:00",
-  "source_commit": "bb90e26ebb9cebedb2bd46414f2a59e64ad59c40",
+  "generated_at": "2026-12-25T02:21:27+00:00",
+  "source_commit": "175ef361fdfcc899c24117a4db97161a060c9764",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -75,14 +75,14 @@
     },
     {
       "server": "typescript",
-      "client": "python",
+      "client": "typescript",
       "passed": 48,
       "total": 48,
       "problems": {}
     },
     {
       "server": "typescript",
-      "client": "typescript",
+      "client": "python",
       "passed": 48,
       "total": 48,
       "problems": {}
@@ -1166,7 +1166,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+bb90e26"
+                  "version": "0.0.1.dev1+175ef36"
                 }
               }
             }
@@ -1226,7 +1226,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+bb90e26"
+                  "version": "0.0.1.dev1+175ef36"
                 }
               }
             }
@@ -1917,45 +1917,7 @@
       },
       "results": {
         "python": {
-          "state": "fail",
-          "observed": {
-            "why": "Sends the question to a client that never said it could answer one.",
-            "problem": "status is 200, not 400",
-            "lanes": [
-              "http",
-              "stdio"
-            ],
-            "status": 200,
-            "result": {
-              "inputRequests": {
-                "name": {
-                  "method": "elicitation/create",
-                  "params": {
-                    "message": "What is your name?",
-                    "mode": "form",
-                    "requestedSchema": {
-                      "properties": {
-                        "name": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "name"
-                      ],
-                      "type": "object"
-                    }
-                  }
-                }
-              },
-              "resultType": "input_required",
-              "_meta": {
-                "io.modelcontextprotocol/serverInfo": {
-                  "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+bb90e26"
-                }
-              }
-            }
-          }
+          "state": "pass"
         },
         "typescript": {
           "state": "pass"
@@ -4891,7 +4853,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+bb90e26"
+                  "version": "0.0.1.dev1+175ef36"
                 }
               }
             }
