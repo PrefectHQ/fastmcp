@@ -263,7 +263,8 @@ server.tool(
 // =========================================================================
 
 // json-schema-2020-12 — advertises a tool whose `inputSchema` uses 2020-12
-// keywords ($schema, $defs, additionalProperties). An explicit `inputSchema`
+// keywords ($schema, $defs, additionalProperties) plus the broader vocabulary
+// SEP-2106 permits ($anchor in $defs, allOf/anyOf, if/then/else). An explicit `inputSchema`
 // (ToolConfig.inputSchema) is forwarded to clients verbatim, so the keywords
 // survive into tools/list unmodified. The handler is never invoked by the test.
 server.tool(
@@ -275,6 +276,7 @@ server.tool(
       type: 'object',
       $defs: {
         address: {
+          $anchor: 'addressDef',
           type: 'object',
           properties: {
             street: { type: 'string' },
@@ -285,7 +287,14 @@ server.tool(
       properties: {
         name: { type: 'string' },
         address: { $ref: '#/$defs/address' },
+        contactMethod: { type: 'string', enum: ['phone', 'email'] },
+        phone: { type: 'string' },
+        email: { type: 'string' },
       },
+      allOf: [{ anyOf: [{ required: ['phone'] }, { required: ['email'] }] }],
+      if: { properties: { contactMethod: { const: 'phone' } }, required: ['contactMethod'] },
+      then: { required: ['phone'] },
+      else: { required: ['email'] },
       additionalProperties: false,
     },
   },
