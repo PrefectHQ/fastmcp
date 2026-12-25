@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -10,7 +9,7 @@ from flows.plans import (
     build_plans,
     requires_review,
 )
-from flows.runtime import AgentPlan, Runtime
+from flows.runtime import Runtime
 
 
 @pytest.mark.parametrize(
@@ -176,34 +175,16 @@ def test_operational_failures_are_not_triage_decisions():
     assert not requires_review("operational")
 
 
-def test_only_private_sweeps_may_skip_adversarial_review():
-    plans = {}
-    native = {"source_sha": "b" * 40}
-    Runtime(plans=plans, **native)
-    publishing = {
-        **native,
-        "publish_reviews": True,
-        "reviewer_app": {
-            "slug": "reviewer",
-            "app_id": 1,
-            "private_key_block": "reviewer-key",
-        },
-    }
-    with pytest.raises(ValueError, match="independent triage review"):
-        Runtime(plans=plans, **publishing)
-    plans["triage_review"] = AgentPlan(flow_id=uuid4(), version_id=uuid4())
-    Runtime(plans=plans, **publishing)
+def test_publishing_reviews_needs_an_app():
+    with pytest.raises(ValueError):
+        Runtime(source_sha="b" * 40, publish_reviews=True)
 
 
-def test_public_facing_reviewers_run_on_sol():
-    directory = Path(__file__).resolve().parents[1] / "workflows"
-    plans = build_plans(directory)
-    for role in ("triage_review",):
+def test_reviewers_run_on_sol():
+    plans = build_plans(Path(__file__).resolve().parents[1] / "workflows")
+    for role in ("triage_review", "pr_review", "backlog_challenge"):
         assert plans[role]["nodes"][role]["model"]["id"] == "gpt-6.1-sol"
-        assert (
-            json.loads((directory / f"fastmcp-stack-{role}.plan.json").read_text())
-            == plans[role]
-        )
+    assert plans["assess"]["nodes"]["assess"]["model"]["id"] == "gpt-6-luna"
 
 
 def test_adversarial_standards_live_in_an_editable_repository_skill():
@@ -220,19 +201,6 @@ def test_adversarial_standards_live_in_an_editable_repository_skill():
         "triage_review"
     ]["objective"]
     assert "adversarial-review skill in instructions.files" in objective
-
-
-def test_model_tier_swaps_named_roles_and_keeps_the_reviewer():
-    directory = Path(__file__).resolve().parents[1] / "workflows"
-    default = build_plans(directory)
-    haiku = build_plans(directory, "haiku")
-    assert haiku["assess"]["nodes"]["assess"]["model"]["id"] == "claude-haiku-5-5"
-    assert haiku["reproduce"]["nodes"]["reproduce"]["model"]["id"] == "claude-haiku-5-5"
-    assert haiku["triage_review"] == default["triage_review"]
-    assert (
-        haiku["assess"]["nodes"]["assess"]["model"]["connection_id"]
-        == default["assess"]["nodes"]["assess"]["model"]["connection_id"]
-    )
 
 
 def test_repeated_norm_check_keeps_the_first_evidence():

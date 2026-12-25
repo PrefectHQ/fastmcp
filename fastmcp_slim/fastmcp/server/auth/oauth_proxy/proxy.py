@@ -1505,12 +1505,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         # identifier_uri prefix Azure echoes back on custom API scopes.
         granted_scopes = self._translate_scopes_from_idp(granted_scopes)
 
-        # Consume the code before issuing anything. delete() reports whether
-        # this call removed the key, so of two concurrent redemptions only one
-        # wins, including across replicas sharing a store.
-        if not await self._code_store.delete(key=authorization_code.code):
-            raise TokenError("invalid_grant", "Authorization code already used")
-
         # Generate IDs for token storage
         upstream_token_id = secrets.token_urlsafe(32)
         access_jti = secrets.token_urlsafe(32)
@@ -1668,14 +1662,21 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 ttl=refresh_expires_in,
             )
 
+        await self._renew_client_registration(client)
+
+        # Consume the code after every other write, so a failed write leaves it
+        # usable for a retry. delete() reports whether this call removed the key,
+        # so of two concurrent redemptions only one returns tokens, including
+        # across replicas sharing a store.
+        if not await self._code_store.delete(key=authorization_code.code):
+            raise TokenError("invalid_grant", "Authorization code already used")
+
         logger.debug(
             "Issued FastMCP tokens for client=%s (access_jti=%s, refresh_jti=%s)",
             client.client_id,
             access_jti[:8],
             refresh_jti[:8] if refresh_jti else "none",
         )
-
-        await self._renew_client_registration(client)
 
         # Return FastMCP-issued tokens (NOT upstream tokens!)
         return OAuthToken(
@@ -2329,16 +2330,6 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         if not grant_alive:
             raise TokenError("invalid_grant", "Grant was revoked")
 
-        # Consume the FastMCP refresh token before issuing successors.
-        # delete() reports whether this call removed the key, so of two
-        # concurrent refreshes only one wins, including across replicas sharing
-        # a store. Claiming this late means a failed upstream refresh or claims
-        # extraction leaves the token usable for a retry.
-        if not await self._refresh_token_store.delete(
-            key=_hash_token(refresh_token.token)
-        ):
-            raise TokenError("invalid_grant", "Refresh token already used")
-
         # Issue new minimal FastMCP access token (just a reference via JTI)
         if client.client_id is None:
             raise TokenError("invalid_client", "Client ID is required")
@@ -2389,6 +2380,30 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             ttl=refresh_ttl,  # Align with upstream refresh token expiry
         )
 
+        # Store new refresh token metadata (keyed by hash)
+        await self._refresh_token_store.put(
+            key=_hash_token(new_fastmcp_refresh),
+            value=RefreshTokenMetadata(
+                client_id=client.client_id,
+                scopes=refreshed_scopes,
+                expires_at=int(time.time()) + refresh_ttl,
+                created_at=time.time(),
+            ),
+            ttl=refresh_ttl,
+        )
+
+        await self._renew_client_registration(client)
+
+        # Consume the FastMCP refresh token once its successors are stored, so a
+        # failed upstream refresh, claims extraction or write leaves it usable
+        # for a retry. delete() reports whether this call removed the key, so of
+        # two concurrent refreshes only one returns tokens, including across
+        # replicas sharing a store.
+        if not await self._refresh_token_store.delete(
+            key=_hash_token(refresh_token.token)
+        ):
+            raise TokenError("invalid_grant", "Refresh token already used")
+
         # Invalidate old refresh token (refresh token rotation - enforces one-time use)
         await self._jti_mapping_store.delete(key=refresh_jti)
         # Remember it was rotated so a later replay ends the grant.
@@ -2405,26 +2420,12 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             "Rotated refresh token (old JTI invalidated - one-time use enforced)"
         )
 
-        # Store new refresh token metadata (keyed by hash)
-        await self._refresh_token_store.put(
-            key=_hash_token(new_fastmcp_refresh),
-            value=RefreshTokenMetadata(
-                client_id=client.client_id,
-                scopes=refreshed_scopes,
-                expires_at=int(time.time()) + refresh_ttl,
-                created_at=time.time(),
-            ),
-            ttl=refresh_ttl,
-        )
-
         logger.info(
             "Issued new FastMCP tokens (rotated refresh) for client=%s (access_jti=%s, refresh_jti=%s)",
             client.client_id,
             new_access_jti[:8],
             new_refresh_jti[:8],
         )
-
-        await self._renew_client_registration(client)
 
         # Return new FastMCP tokens (both access AND refresh are new)
         return OAuthToken(

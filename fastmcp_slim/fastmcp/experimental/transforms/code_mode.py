@@ -15,7 +15,15 @@ from mcp_types import TextContent
 from pydantic import Field
 from pydantic import ValidationError as PydanticValidationError
 
-from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
+from fastmcp.exceptions import (
+    NotFoundError,
+    PromptError,
+    ResourceError,
+    ToolError,
+    ValidationError,
+)
+from fastmcp.prompts.base import InputRequiredPromptResult, PromptResult
+from fastmcp.resources.base import InputRequiredResourceResult, ResourceResult
 from fastmcp.server.context import Context
 from fastmcp.server.transforms import GetToolNext
 from fastmcp.server.transforms.catalog import CatalogTransform
@@ -130,6 +138,33 @@ def _unwrap_tool_result(result: ToolResult) -> dict[str, Any] | str:
         else:
             parts.append(str(content))
     return "\n".join(parts)
+
+
+def _resource_text(uri: str, result: ResourceResult) -> str:
+    """Join a resource's text contents; binary contents can't become a string."""
+    parts: list[str] = []
+    for item in result.contents:
+        if isinstance(item.content, bytes):
+            raise ToolError(
+                f"read_resource({uri!r}) returned binary content "
+                f"({item.mime_type or 'unknown type'}), which execute() can't "
+                "return as a string."
+            )
+        parts.append(item.content)
+    return "\n".join(parts)
+
+
+def _prompt_text(name: str, result: PromptResult) -> str:
+    """Render a prompt's messages as `role: text` blocks, one per message."""
+    parts: list[str] = []
+    for message in result.messages:
+        if not isinstance(message.content, TextContent):
+            raise ToolError(
+                f"get_prompt({name!r}) returned {message.content.type} content, "
+                "which execute() can't return as a string."
+            )
+        parts.append(f"{message.role}: {message.content.text}")
+    return "\n\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -619,8 +654,17 @@ _DEFAULT_EXECUTE_DESCRIPTION = (
     "Only `call_tool(tool_name: str, params: dict) -> Any` is available in scope."
 )
 
+_SERVER_EXECUTE_DESCRIPTION = (
+    "Chain `await call_tool(...)` calls in one Python block; prefer returning the final answer from a single block.\n"
+    "Use `return` to produce output.\n"
+    "Only these functions are available in scope:\n"
+    "- `call_tool(tool_name: str, params: dict) -> Any`\n"
+    "- `read_resource(uri: str) -> str` returns the resource's text\n"
+    "- `get_prompt(name: str, arguments: dict | None = None) -> str` returns the rendered messages as `role: text` blocks"
+)
+
 _EXECUTE_CODE_DESCRIPTION = (
-    "Python async code to execute tool calls via call_tool(name, arguments)"
+    "Python code to execute tool calls via call_tool(name, arguments)"
 )
 
 
@@ -652,7 +696,9 @@ class CodeMode(CatalogTransform):
     parameter details, and execute runs code.
 
     The ``execute`` tool is always present and provides a sandboxed Python
-    environment with ``call_tool(name, params)`` in scope.
+    environment with ``call_tool(name, params)``, ``read_resource(uri)`` and
+    ``get_prompt(name, arguments)`` in scope. ``max_tool_calls`` counts all
+    three.
     """
 
     def __init__(
@@ -740,7 +786,7 @@ class CodeMode(CatalogTransform):
     def _build_execute_description(self) -> str:
         if self.execute_description is not None:
             return self.execute_description
-        return _DEFAULT_EXECUTE_DESCRIPTION
+        return _SERVER_EXECUTE_DESCRIPTION
 
     @staticmethod
     def _find_tool(name: str, tools: Sequence[Tool]) -> Tool | None:
@@ -767,15 +813,19 @@ class CodeMode(CatalogTransform):
 
             call_count = 0
 
-            async def call_tool(tool_name: str, params: dict[str, Any]) -> Any:
+            def count_call() -> None:
                 nonlocal call_count
                 if max_tool_calls is not None:
                     call_count += 1
                     if call_count > max_tool_calls:
                         raise ToolError(
                             f"Tool call limit exceeded: at most {max_tool_calls} "
-                            "call_tool() invocations are allowed per execute()."
+                            "call_tool(), read_resource() and get_prompt() "
+                            "invocations are allowed per execute()."
                         )
+
+            async def call_tool(tool_name: str, params: dict[str, Any]) -> Any:
+                count_call()
 
                 backend_tools = await transform.get_tool_catalog(ctx)
                 tool = transform._find_tool(tool_name, backend_tools)
@@ -816,12 +866,48 @@ class CodeMode(CatalogTransform):
                     )
                 return _unwrap_tool_result(result)
 
+            async def read_resource(uri: str) -> str:
+                count_call()
+                try:
+                    result = await ctx.fastmcp.read_resource(str(uri))
+                except (NotFoundError, ResourceError, ValidationError) as exc:
+                    raise ToolError(f"read_resource({uri!r}) failed: {exc}") from exc
+                if isinstance(result, InputRequiredResourceResult):
+                    raise ToolError(
+                        f"read_resource({uri!r}) asked the client for input, "
+                        "which isn't supported inside execute()."
+                    )
+                if not isinstance(result, ResourceResult):
+                    raise ToolError(f"read_resource({uri!r}) returned no contents.")
+                return _resource_text(uri, result)
+
+            async def get_prompt(
+                name: str, arguments: dict[str, Any] | None = None
+            ) -> str:
+                count_call()
+                try:
+                    result = await ctx.fastmcp.render_prompt(name, arguments)
+                except (NotFoundError, PromptError, ValidationError) as exc:
+                    raise ToolError(f"get_prompt({name!r}) failed: {exc}") from exc
+                if isinstance(result, InputRequiredPromptResult):
+                    raise ToolError(
+                        f"get_prompt({name!r}) asked the client for input, "
+                        "which isn't supported inside execute()."
+                    )
+                if not isinstance(result, PromptResult):
+                    raise ToolError(f"get_prompt({name!r}) returned no messages.")
+                return _prompt_text(name, result)
+
             # Sandbox duration limits exclude time spent awaiting host
             # callbacks, so bound the whole execution on the wall clock.
             timeout = transform.wall_clock_timeout_secs
             run = transform.sandbox_provider.run(
                 code,
-                external_functions={"call_tool": call_tool},
+                external_functions={
+                    "call_tool": call_tool,
+                    "read_resource": read_resource,
+                    "get_prompt": get_prompt,
+                },
             )
             if timeout is None:
                 return await run

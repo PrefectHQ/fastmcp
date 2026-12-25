@@ -14,7 +14,7 @@ Remote OAuth integration allows your FastMCP server to leverage external identit
 <Tip>
 **When to use RemoteAuthProvider vs OAuth Proxy:**
 - **RemoteAuthProvider**: For providers that support DCR or CIMD (Descope, WorkOS AuthKit, Keycloak, modern OIDC providers)
-- **OAuth Proxy**: For providers that support neither (GitHub, Google, Azure, AWS, Discord, etc.). The proxy accepts DCR and CIMD clients itself.
+- **OAuth Proxy**: For providers that support neither (GitHub, Google, Azure, Discord, etc.). The proxy accepts DCR and CIMD clients itself.
 
 RemoteAuthProvider leaves client registration to the identity provider, so the registration methods clients can use are the ones the provider supports. FastMCP serves the provider's authorization server metadata unchanged, including whether it accepts CIMD.
 </Tip>

@@ -12,6 +12,7 @@ from flows.backlog import (
     BacklogConfig,
     asks,
     assign_checker,
+    bundle,
     deliver_plans,
     gather,
     plan_writes,
@@ -21,9 +22,7 @@ from flows.backlog import (
 from flows.github import BurstConfig
 from flows.plans import (
     AGENTIC_DIR,
-    CODE_PLAN_ROLES,
     OUTPUTS,
-    STANDALONE_ROLES,
     Challenges,
     Disposition,
     Dispositions,
@@ -103,7 +102,6 @@ def never_assign(disposition, evidence, pending):
 def test_backlog_roles_run_only_inside_their_code_plan():
     assert OUTPUTS["backlog"] is Dispositions
     assert OUTPUTS["backlog_challenge"] is Challenges
-    assert {"backlog", "backlog_challenge"} <= STANDALONE_ROLES & CODE_PLAN_ROLES
     plan = build_code_plans(AGENTIC_DIR / "workflows")["backlog"]["plan"]
     assert list(plan["nodes"]) == ["gather", "backlog", "backlog_challenge", "deliver"]
     assert set(plan["nodes"]["backlog_challenge"]["inputs"]) == {
@@ -184,7 +182,6 @@ def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
         ({"moved": True}, "changed since the evidence"),
         ({"held": True}, "someone else claimed it"),
         ({"canonical_closed": True}, "closed without landing"),
-        ({"reason": "not_planned"}, "maintainer's call"),
         ({"security": True}, "security"),
     ],
 )
@@ -219,6 +216,93 @@ def test_closes_are_held_unless_every_check_passes(change, held):
     )
     assert plans[0]["act"] is None
     assert held in plans[0]["held"]
+
+
+@pytest.mark.parametrize("reason", ["not_planned", "low_value"])
+@pytest.mark.parametrize(
+    "proposed, item, gathered, held",
+    [
+        ({}, {}, {}, None),
+        ({}, {}, {"maintainer_commented": False}, None),
+        ({}, {}, {"linked": [{"kind": "pr", "state": "closed"}]}, None),
+        ({"confidence": "medium"}, {}, {}, "high confidence"),
+        ({}, {"pull_request": {"merged_at": None}}, {}, "maintainer's call"),
+        ({}, {"assignees": [{"login": "someone"}]}, {}, "assigned"),
+        ({}, {"author_association": "MEMBER"}, {}, "a maintainer opened it"),
+        ({}, {}, {"maintainer_commented": True}, "has commented"),
+        ({}, {}, {"linked": [{"kind": "pr", "state": "open"}]}, "open pull request"),
+    ],
+)
+def test_judgment_closes_are_only_for_issues_nobody_took_up(
+    reason, proposed, item, gathered, held
+):
+    target = issue(10, **item)
+    evidence = context(target)
+    evidence["items"][0].update(gathered)
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/pulls/10": {"draft": False, "labels": [], "title": "x"},
+    }
+    proposal = disposition(
+        close_reason=reason,
+        canonical=None,
+        public_note="FastMCP already rejects this input.",
+        **proposed,
+    )
+    [plan] = plan_writes(
+        evidence,
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    if held is None:
+        assert plan["act"] == "close" and plan["held"] is None
+    else:
+        assert plan["act"] is None and held in plan["held"]
+
+
+def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
+    target = issue(10)
+    talk = [{"author_association": "MEMBER", "body": "Confirmed."}] + [
+        {"author_association": "NONE", "body": f"me too {n}"} for n in range(30)
+    ]
+    rows = {f"{ROOT}/issues/10/comments": talk}
+    evidence = bundle(reader({}), lambda path: rows.get(path, []), target, None, [])
+    assert all(c["association"] == "NONE" for c in evidence["comments"])
+    assert evidence["maintainer_commented"]
+
+
+def test_low_value_close_tells_github_it_is_not_planned():
+    target = issue(10)
+    state = {f"{ROOT}/issues/10": target}
+    sent = []
+
+    def request(path, body, method="POST"):
+        sent.append((path, body))
+        if method == "PATCH":
+            state[path] = {**target, **body}
+
+    proposal = disposition(
+        close_reason="low_value", canonical=None, public_note="Nothing to change here."
+    )
+    plans = plan_writes(
+        context(target),
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    records, _ = deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
+    assert records[0]["done"]
+    assert sent == [
+        (f"{ROOT}/issues/10/comments", {"body": "Nothing to change here."}),
+        (f"{ROOT}/issues/10", {"state": "closed", "state_reason": "not_planned"}),
+    ]
 
 
 def test_already_fixed_needs_a_merged_fix():
@@ -402,7 +486,7 @@ def test_on_hands_a_duplicate_to_the_duplicate_lifecycle():
     )
     path, body, method = calls[0]
     assert path == f"{ROOT}/issues/10/comments" and method is None
-    # the phrase scripts/auto_close_duplicates.py looks for, then the note
+    # the phrase scripts/close_unanswered_issues.py looks for, then the note
     assert body["body"].lower().startswith("possible duplicate issue: #5")
     assert "Closing as a duplicate of #5." in body["body"]
     assert calls[1] == (

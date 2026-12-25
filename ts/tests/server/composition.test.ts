@@ -178,6 +178,45 @@ describe('Server — Composition', () => {
       expect(prompts.map((p) => p.name)).toContain('late_prompt')
     })
 
+    it('replacing a component on a child replaces it in every server above, in place', async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      const middle = track(new FastMCP({ name: 'middle' }))
+      const top = track(new FastMCP({ name: 'top' }))
+      const register = (version: string) => {
+        child.tool({ name: 't', description: version }, () => version)
+        child.resource({ uri: 'memo://r', name: 'r', description: version }, () => version)
+        child.resource({ uri: 'memo://r/{id}', name: 'rt', description: version }, () => version)
+        child.prompt({ name: 'p', description: version }, () => version)
+      }
+      register('v1')
+      middle.mount(child, 'a')
+      top.mount(middle, 'b')
+      top.tool({ name: 'own', description: 'own' }, () => 'own')
+      register('v2')
+
+      const client = await trackedClient(top)
+      const tools = (await client.listTools()).tools
+      expect(tools.map((t) => [t.name, t.description])).toEqual([['b_a_t', 'v2'], ['own', 'own']])
+      expect((await client.callTool({ name: 'b_a_t', arguments: {} })).content).toEqual([{ type: 'text', text: 'v2' }])
+      expect((await client.listResources()).resources).toMatchObject([{ uri: 'memo://b/a/r', description: 'v2' }])
+      expect((await client.listResourceTemplates()).resourceTemplates).toMatchObject([{ uriTemplate: 'memo://b/a/r/{id}', description: 'v2' }])
+      expect((await client.listPrompts()).prompts).toMatchObject([{ name: 'b_a_p', description: 'v2' }])
+    })
+
+    it('a child cannot replace or remove a component the parent registered itself', async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      const parent = track(new FastMCP({ name: 'parent' }))
+      child.tool({ name: 't', description: 'child' }, () => 'child')
+      parent.mount(child)
+      parent.tool({ name: 't', description: 'parent' }, () => 'parent')
+
+      expect(() => child.tool({ name: 't', description: 'again' }, () => 'again')).toThrow(/collision/)
+      child._removeTool('t')
+
+      const client = await trackedClient(parent)
+      expect((await client.listTools()).tools).toMatchObject([{ name: 't', description: 'parent' }])
+    })
+
     it('list_changed notifications from a child server are forwarded to the parent clients', async () => {
       const child = track(new FastMCP({ name: 'child' }))
       const parent = track(new FastMCP({ name: 'parent' }))

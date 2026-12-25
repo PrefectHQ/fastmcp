@@ -312,6 +312,39 @@ describe('Server — Middleware', () => {
       }
     })
 
+    it('drops expired responses when a later request stores a new one', async () => {
+      const cache = new CachingMiddleware(10)
+      const calls: number[] = []
+      const lookup = (id: number, next?: Next) => cache.onRequest({
+        method: 'tools/call',
+        request: { name: 'lookup', arguments: { id } },
+        mcpContext: { requestState: () => undefined } as McpContext,
+      }, next ?? (async () => { calls.push(id); return id }))
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+      try {
+        // Two overlapping misses for 1: the later write must move it behind 2.
+        let finish!: () => void
+        const slow = lookup(1, () => new Promise((resolve) => { finish = () => resolve(1) }))
+        await lookup(1)
+        await lookup(2)
+        clock.mockReturnValue(5)
+        finish()
+        await slow
+
+        clock.mockReturnValue(10)
+        await lookup(3)
+        expect(cache['_cache'].size).toBe(2)
+        await lookup(1)
+        expect(calls).toEqual([1, 2, 3])
+
+        clock.mockReturnValue(100)
+        await lookup(4)
+        expect(cache['_cache'].size).toBe(1)
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
     it('caching middleware ignores the per-request progress token in its default key', async () => {
       // A client with a progress handler (the FastMCP Client always has one) stamps a
       // fresh `_meta.progressToken` on every request, so keying on the raw params

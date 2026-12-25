@@ -36,6 +36,7 @@ from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.mcp_config import RemoteMCPServer
+from fastmcp.prompts import Message
 from fastmcp.settings import Settings
 from fastmcp.utilities.tests import temporary_settings
 
@@ -563,7 +564,7 @@ class TestFormatToolSignature:
             name="my_tool",
             input_schema=Params.model_json_schema(),
         )
-        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = ...)"
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = None)"
 
     def test_empty_oneof_falls_back_to_any(self):
         tool = self._make_tool(
@@ -1072,6 +1073,11 @@ def _build_test_server() -> FastMCP:
         """Ask about a topic."""
         return f"Tell me about {topic}"
 
+    @server.prompt
+    def listen() -> list[Message]:
+        audio = mcp_types.AudioContent(type="audio", data="YWJj", mime_type="audio/wav")
+        return [Message(audio)]
+
     return server
 
 
@@ -1110,6 +1116,14 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet(name: str) -> str" in captured.out
         assert "add(a: int, b: int) -> int" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_explicit_none_default(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await list_command("fake://server")
+
+        assert "total(values: list | None = None) -> int" in capsys.readouterr().out
 
     async def test_list_wrapped_results_with_refs_and_boolean_schemas(
         self, capsys: pytest.CaptureFixture[str]
@@ -1253,6 +1267,13 @@ class TestCallCommandCLI:
         await call_command("fake://server", "ask", "topic=Python", prompt=True)
         captured = capsys.readouterr()
         assert "Python" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_call_audio_prompt(self, capsys: pytest.CaptureFixture[str]):
+        await call_command("fake://server", "listen", prompt=True)
+        assert (
+            capsys.readouterr().out.strip() == "user:\n  [Audio: audio/wav, ~3 bytes]"
+        )
 
     @pytest.mark.usefixtures("_patch_client")
     async def test_call_prompt_json(self, capsys: pytest.CaptureFixture[str]):

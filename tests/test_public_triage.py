@@ -126,6 +126,9 @@ def test_bot_and_author_are_not_maintainer_response(triage, monkeypatch):
         {"title": "[DNM] Fix"},
         {"body": "DO NOT MERGE"},
         {"labels": [{"name": "dont-merge"}]},
+        {"labels": [{"name": "on hold"}]},
+        {"title": "WIP: Fix"},
+        {"body": "[draft] still testing"},
         {"author_association": "MEMBER"},
         {"user": {"login": "bot", "type": "Bot"}},
     ],
@@ -137,6 +140,18 @@ def test_holds_drafts_bots_and_maintainers_are_not_leads(triage, monkeypatch, ch
     report = triage.build([item(**change)], NOW)
     assert not report["review_leads"]
     assert sum(report["open_age_buckets"]["prs"].values()) == 1
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        {"title": "Support JSON Schema draft-07"},
+        {"body": "Set the default at draft time."},
+        {"labels": [{"name": "draft-07"}]},
+    ],
+)
+def test_draft_in_ordinary_prose_is_not_a_hold(triage, words):
+    assert not triage.held(item(**words))
 
 
 def test_hold_after_inventory_prevents_nomination(triage, monkeypatch):

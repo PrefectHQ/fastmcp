@@ -107,6 +107,11 @@ GROUPS = {
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
     ),
+    "takeover": (
+        "maintainer",
+        "outside PRs worth landing that their author won't finish",
+        "finish the PR here, with credit to its author",
+    ),
     "gate-assign": (
         "maintainer",
         "contributor fixes closed by the issue-link gate",
@@ -191,7 +196,7 @@ GROUPS = {
     "drafts": (
         "contributor",
         "outside draft PRs",
-        "the author marks them ready",
+        "the author marks them ready; triage closes a draft after 14 quiet days",
     ),
     "gated": (
         "contributor",
@@ -265,7 +270,12 @@ BATCH_GROUPS = {
     "unproven": "batch-unproven",
 }
 # The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
-VERDICT_GROUPS = {"DECIDE": "decision", "CLOSE": "close", "DEFER": "on-hold"}
+VERDICT_GROUPS = {
+    "DECIDE": "decision",
+    "CLOSE": "close",
+    "DEFER": "on-hold",
+    "TAKEOVER": "takeover",
+}
 
 
 def verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
@@ -294,7 +304,8 @@ def pr_group(
         # A run that broke says nothing about the PR; the next batch judges it again.
         if not fix.get("broke") and fix.get("status") in BATCH_GROUPS:
             group = BATCH_GROUPS[fix["status"]]
-            if fix.get("conflicts"):
+            # Main can have moved under the PR since the batch judged it.
+            if fix.get("conflicts") or detail.get("conflicts"):
                 group = "batch-changes"
             elif fix.get("fails_together"):
                 group = "batch-apart"
@@ -354,6 +365,8 @@ def pr_detail(number: int, author: str) -> dict:
     )
     return {
         "head": head,
+        # null while GitHub works it out, which isn't a conflict
+        "conflicts": pull.get("mergeable") is False,
         "review": triage_review(reviews, head),
         "reviewed": reviewed,
         "pushed": pushed,

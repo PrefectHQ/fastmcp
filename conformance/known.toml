@@ -23,11 +23,6 @@ case = "input-legacy"
 why = "A tool that returns InputRequiredResult refuses older clients, so authors need a second path with ctx.elicit()."
 
 [[known]]
-in = "python"
-case = "client-list-fails"
-why = "The MCP SDK lists tools after the first call to check the result, and a failure there discards a result the tool already produced."
-
-[[known]]
 in = "typescript"
 case = "result-wrapping-string"
 why = "Doesn't wrap bare values as structured content."
