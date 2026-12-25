@@ -3,10 +3,10 @@
 from typing import Literal
 
 import pytest
+from mcp import MCPError
 from mcp_types import TextContent, TextResourceContents
 
 from fastmcp import Client, FastMCP, FastMCPApp
-from fastmcp.exceptions import ToolError
 from fastmcp.server.context import Context
 from fastmcp.server.providers.addressing import hashed_backend_name
 
@@ -156,15 +156,15 @@ async def test_child_rules_stay_isolated_and_reset(
         if mode == "legacy":
             denied.append((second, "child_premium_tool"))
         for client, name in denied:
-            with pytest.raises(ToolError, match="Unknown tool"):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool(name, {})
         await first.call_tool("child_reset", {})
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await first.call_tool("child_premium_tool", {})
         await first.call_tool("child_unlock", {})
         await first.call_tool("parent_rule", {})
         assert "child_premium_tool" not in {
             tool.name for tool in await first.list_tools()
         }
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await first.call_tool("child_premium_tool", {})

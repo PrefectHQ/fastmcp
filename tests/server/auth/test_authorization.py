@@ -13,7 +13,7 @@ from mcp.types import TextContent
 from fastmcp import FastMCP, FastMCPApp
 from fastmcp.apps.config import PrefabAppConfig
 from fastmcp.client import Client
-from fastmcp.exceptions import AuthorizationError, InsufficientScopeError, ToolError
+from fastmcp.exceptions import AuthorizationError, InsufficientScopeError
 from fastmcp.prompts import Prompt
 from fastmcp.resources.base import Resource
 from fastmcp.resources.template import ResourceTemplate
@@ -1979,7 +1979,7 @@ class TestAuthSeesTransformedComponent:
             assert await mcp.list_tools() == []
             assert await mcp.get_tool("secret") is None
             async with Client(mcp) as client:
-                with pytest.raises(ToolError):
+                with pytest.raises(MCPError, match="Unknown tool"):
                     await client.call_tool("secret")
         finally:
             auth_context_var.reset(tok)

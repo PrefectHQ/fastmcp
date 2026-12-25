@@ -9,9 +9,9 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from mcp import MCPError
 
 from fastmcp import Client, FastMCP
-from fastmcp.exceptions import ToolError
 from fastmcp.server.providers import FileSystemProvider
 
 
@@ -68,7 +68,7 @@ async def test_current_source_generation(
         write_tools(source, 3, removed=False, added=True)
         assert (await client.call_tool("keep")).data == "generation 3"
         # Check invocation separately so stale callability is tested on the base.
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("removed")
         assert {t.name for t in await client.list_tools()} == {"keep", "added"}
         assert (await client.call_tool("keep")).data == "generation 3"
@@ -199,7 +199,7 @@ async def test_failed_generation_does_not_restore_old_components(
         )
         assert await client.list_tools() == []
         assert source.resolve() in provider.failed_files
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("keep")
         write_tools(source, 2, removed=False, added=True)
         assert (await client.call_tool("keep")).data == "generation 2"
@@ -220,7 +220,7 @@ async def test_scanned_symlink_target_is_refreshed(tmp_path: Path) -> None:
         write_tools(target, 2, removed=False, added=True)
         assert (await client.call_tool("keep")).data == "generation 2"
         assert {t.name for t in await client.list_tools()} == {"keep", "added"}
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool("removed")
 
 

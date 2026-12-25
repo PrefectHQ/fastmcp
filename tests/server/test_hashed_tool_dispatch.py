@@ -12,6 +12,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 
 import pytest
+from mcp import MCPError
 
 from fastmcp import Client, Context, FastMCP, FastMCPApp
 from fastmcp.exceptions import ToolError
@@ -176,7 +177,7 @@ async def test_hashed_name_is_unknown_when_listed_name_is_unknown(
     server = build(calls)
 
     async with Client(server) as client:
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(SAVE, {"name": "alice"})
 
     assert calls == []
@@ -194,7 +195,7 @@ async def test_session_disable_applies_to_hashed_name():
     async with Client(server, mode="legacy") as client:
         await client.call_tool(SAVE, {"name": "before"})
         await client.call_tool("lock", {})
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(SAVE, {"name": "after"})
 
     assert calls == ["before"]
@@ -275,7 +276,7 @@ async def test_provider_get_tool_override_applies_to_hashed_name():
         return f"saved {name}"
 
     async with Client(server_with(app)) as client:
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(SAVE, {"name": "alice"})
 
     assert calls == []
@@ -297,7 +298,7 @@ async def test_transform_sees_other_tools_during_hashed_lookup(
 
     async with Client(server) as client:
         if under_maintenance:
-            with pytest.raises(ToolError, match="Unknown tool"):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool(SAVE, {"name": "alice"})
         else:
             await client.call_tool(SAVE, {"name": "alice"})
@@ -357,7 +358,7 @@ async def test_hashed_name_honors_a_version_pin(auth_middleware: bool):
     async with Client(server) as client:
         by_name = await client.call_tool("save", {"name": "alice"}, version="1.0")
         by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
-        with pytest.raises(ToolError):
+        with pytest.raises(ToolError if auth_middleware else MCPError):
             await client.call_tool(SAVE, {"name": "alice"}, version="3.0")
 
     assert by_name.data == "v1.0 saved alice"
@@ -378,7 +379,7 @@ async def test_hashed_name_pin_does_not_reach_a_model_only_version():
         )
 
     async with Client(server_with(app)) as client:
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
 
 
@@ -409,7 +410,7 @@ async def test_hashed_name_pin_reaches_an_app_version_below_a_model_only_one(
         by_name = await client.call_tool(listed_name, {"name": "alice"}, version="1.0")
         by_hash = await client.call_tool(SAVE, {"name": "alice"}, version="1.0")
         unpinned = await client.call_tool(SAVE, {"name": "alice"})
-        with pytest.raises(ToolError, match="Unknown tool"):
+        with pytest.raises(MCPError, match="Unknown tool"):
             await client.call_tool(SAVE, {"name": "alice"}, version="2.0")
 
     assert by_name.data == "v1.0 saved alice"
@@ -601,7 +602,7 @@ async def test_hashed_lookup_checks_authorization_of_the_same_tool_as_the_listed
         async with Client(server) as client:
             try:
                 await client.call_tool(name, {"name": "alice"})
-            except ToolError as exc:
+            except MCPError as exc:
                 assert "Unknown tool" in str(exc)
         return calls
 

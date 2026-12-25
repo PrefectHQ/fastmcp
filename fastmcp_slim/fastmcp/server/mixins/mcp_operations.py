@@ -349,18 +349,8 @@ class MCPOperationsMixin:
             try:
                 with _serving_client_tool_call():
                     result = await self.call_tool(key, arguments, version=version)
-            except (DisabledError, NotFoundError):
-                # Unknown/disabled tool: return an error result (matching the
-                # v1 SDK's call_tool behavior) so the client surfaces a
-                # ToolError rather than a raw protocol error.
-                return mcp_types.CallToolResult(
-                    content=[
-                        mcp_types.TextContent(
-                            type="text", text=f"Unknown tool: {key!r}"
-                        )
-                    ],
-                    is_error=True,
-                )
+            except (DisabledError, NotFoundError) as e:
+                raise to_mcp_error(NotFoundError(f"Unknown tool: {key!r}")) from e
             except FastMCPError as e:
                 # Tool-visible errors (ToolError, ValidationError, ...) must be
                 # RETURNED as an error result, never raised — the SDK v2 runner

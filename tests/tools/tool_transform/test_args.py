@@ -5,13 +5,14 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 import pytest
+from mcp import MCPError
 from mcp_types import TextContent
 from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.client.client import Client
-from fastmcp.exceptions import ToolError, ValidationError
+from fastmcp.exceptions import ValidationError
 from fastmcp.tools import Tool, forward, forward_raw
 from fastmcp.tools.function_tool import FunctionTool
 from fastmcp.tools.tool_transform import (
@@ -505,7 +506,7 @@ class TestEnableDisable:
             assert isinstance(result.content[0], TextContent)
             assert result.content[0].text == "3"
 
-            with pytest.raises(ToolError):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool("add", {"x": 1, "y": 2})
 
     async def test_disable_transformed_tool(self):
@@ -530,7 +531,7 @@ class TestEnableDisable:
             tools = await client.list_tools()
             assert len(tools) == 0
 
-            with pytest.raises(ToolError):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool("new_add", {"x": 1, "y": 2})
 
 

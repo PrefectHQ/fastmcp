@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 from hypothesis import event, given, note
 from hypothesis import strategies as st
+from mcp import MCPError
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -206,7 +207,7 @@ async def _refused_deferred(parent: Tool, config: ToolTransformConfig) -> None:
         result = await client.call_tool("other", {})
         assert result.content[0].text == "ok", "an unrelated tool failed"
         for name in ("t0", "parent"):
-            with pytest.raises(ToolError):
+            with pytest.raises(MCPError, match="Unknown tool"):
                 await client.call_tool(name, {})
 
 
