@@ -34,6 +34,21 @@ func TestEventsWithoutAnIDAreAllDelivered(t *testing.T) {
 	}
 }
 
+func TestAPolledEventTheReaderNeverGotDoesNotMoveTheCursor(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	sub := &EventSubscription{
+		ctx: ctx, cursor: "before", events: make(chan *Event), seen: map[string]bool{}, settled: make(chan struct{}),
+	}
+
+	open := sub.deliverBatch(&pollEventsResult{Events: []*Event{{ID: "1"}}, Cursor: "after"})
+
+	if open || sub.Cursor() != "before" {
+		t.Fatalf("open is %v and the cursor is %q", open, sub.Cursor())
+	}
+}
+
 func TestSchemaPositionsSkipAnythingButASchema(t *testing.T) {
 	t.Parallel()
 	schema := map[string]any{"properties": map[string]any{"a": true}, "allOf": []any{false}}

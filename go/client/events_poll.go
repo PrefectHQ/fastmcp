@@ -89,6 +89,7 @@ func (s *EventSubscription) deliverBatch(res *pollEventsResult) bool {
 	s.mu.Unlock()
 	for i, event := range fresh {
 		s.mu.Lock()
+		before := s.cursor
 		if i == len(fresh)-1 {
 			s.cursor = res.Cursor
 		}
@@ -98,6 +99,10 @@ func (s *EventSubscription) deliverBatch(res *pollEventsResult) bool {
 		select {
 		case s.events <- event:
 		case <-s.ctx.Done():
+			// The reader never gets this event, so resuming must not skip it.
+			s.mu.Lock()
+			s.cursor = before
+			s.mu.Unlock()
 			return false
 		}
 	}
