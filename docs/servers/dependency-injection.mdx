@@ -15,6 +15,8 @@ The dependency injection system is powered by [uncalled-for](https://github.com/
 Dependency parameters are automatically excluded from the MCP schema—clients never see them as callable parameters. This separation keeps your function signatures clean while giving you access to the runtime context you need.
 </Note>
 
+For values supplied by the user, [declare an elicitation](/servers/elicitation#ask-for-a-tool-argument). A resolver can use `Depends` to share work with another question, and `Snapshot` can carry a result across requests while a tool waits for confirmation.
+
 ## How Dependency Injection Works
 
 Dependency injection in FastMCP follows a simple pattern: declare a parameter with a recognized type annotation or a dependency default value, and FastMCP injects the resolved value at runtime.

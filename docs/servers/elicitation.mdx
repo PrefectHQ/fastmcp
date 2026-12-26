@@ -9,25 +9,155 @@ import { VersionBadge } from '/snippets/version-badge.mdx'
 
 <VersionBadge version="2.10.0" />
 
-User elicitation allows MCP servers to request input from users during tool execution. Instead of requiring all inputs upfront, tools can interactively ask for missing parameters, clarification, or additional context as needed.
+Use `Elicit` to ask the user for a tool argument. The agent sees the other arguments in the tool's input schema. FastMCP gathers the answers before calling your function, on both handshake and modern connections.
 
-Elicitation enables tools to request specific information from users mid-task:
+## Ask for a tool argument
 
-- **Missing parameters**: Ask for required information not provided initially
-- **Clarification requests**: Get user confirmation or choices for ambiguous scenarios
-- **Progressive disclosure**: Collect complex information step-by-step
-- **Dynamic workflows**: Adapt tool behavior based on user responses
+Here the agent supplies the city and the user chooses how to get there. FastMCP builds the form from the parameter's type.
 
-For example, a file management tool might ask "Which directory should I create?" or a data analysis tool might request "What date range should I analyze?"
+```python
+from typing import Literal
+
+from fastmcp import FastMCP
+from fastmcp.elicitation import Elicit
+
+mcp = FastMCP("Trips")
+
+
+@mcp.tool
+def plan_trip(
+    city: str,
+    travel_by: Literal["train", "plane"] = Elicit("How do you want to travel?"),
+) -> str:
+    return f"Travel to {city} by {travel_by}."
+```
+
+A decline, cancellation, invalid answer, or missing form capability stops the call with a tool error. The tool body never runs in those cases. You can also write `Annotated[str, Elicit("Which city?")]` if you prefer to keep dependency declarations in the type annotation.
+
+## Confirm an action
+
+Put `@confirm` directly below `@mcp.tool`. Its message can refer to any resolved argument, including a value from [a dependency](/servers/dependency-injection). FastMCP asks this question last. The user must accept the form **and** check the boolean field.
+
+```python
+from fastmcp import FastMCP
+from fastmcp.elicitation import confirm
+
+mcp = FastMCP("Projects")
+archived = set()
+
+
+@mcp.tool
+@confirm("Archive project {name}?")
+def archive(name: str) -> str:
+    archived.add(name)
+    return f"Archived {name}."
+```
+
+For conditional confirmation, pass a function to `@confirm`. It receives resolved arguments by name and returns a message or `None` to skip the question. Include the details that matter to the decision in the message. If the message changes while an answer is outstanding, FastMCP asks again.
+
+<Warning>
+A client can supply an answer programmatically. Keep authorization checks in your application. For sensitive actions that require proof of a person's identity or approval, [send the user to your application](#send-the-user-to-a-browser).
+</Warning>
+
+## Ask a question based on an earlier answer
+
+Pass a function to `Elicit` when the question depends on a lookup. This function, called a resolver, can return an answer directly to skip the question, or return `Elicit(message, response_type)` to ask it. Required parameters on the resolver refer to tool arguments by name. Resolvers can also declare dependencies with `Depends`.
+
+In this example the user supplies an airport pair. The server asks about nearby airports only when it finds an alternative, then searches once and confirms the exact itinerary. The example uses a small in-memory timetable.
+
+```python
+from pydantic import BaseModel
+
+from fastmcp import FastMCP
+from fastmcp.elicitation import Elicit, Snapshot, confirm
+
+mcp = FastMCP("Flights")
+alternatives = {"JFK": "EWR", "LGA": "EWR"}
+bookings = set()
+
+
+class Airports(BaseModel):
+    origin: str
+    destination: str
+
+
+class Route(BaseModel):
+    airports: Airports
+    alternative: str | None
+
+
+def lookup(airports: Airports = Elicit("Which airports?")) -> Route:
+    alternative = alternatives.get(airports.origin)
+    return Route(airports=airports, alternative=alternative)
+
+
+def include_nearby(route: Route = Snapshot(lookup)):
+    if route.alternative is None:
+        return False
+    return Elicit(f"Include flights from {route.alternative}?", bool)
+
+
+def search(
+    route: Route = Snapshot(lookup),
+    nearby: bool = Elicit(include_nearby),
+) -> str:
+    origin = route.alternative if nearby else route.airports.origin
+    fare = 180 if nearby else 225
+    return f"{origin} to {route.airports.destination} for USD {fare}"
+
+
+@mcp.tool
+@confirm("Book {itinerary}?")
+def book(itinerary: str = Snapshot(search)) -> str:
+    bookings.add(itinerary)
+    return f"Booked {itinerary}."
+```
+
+### Share work between questions
+
+Two resolvers using `Depends(search)` with the same bindings share one result in a request. On modern connections FastMCP asks independent questions together. When the answers arrive, each `Elicit` validates its answer against the original question and skips its resolver, including any dependencies used only to prepare that question.
+
+Use `Snapshot(lookup)` when another step needs the same value in a **later** request. In the flight example, `include_nearby` and `search` use the same route, and `book` receives the itinerary the user saw. With a real booking API, carry a quote ID and its displayed details, verify that the quote is still valid, and make the booking idempotent.
+
+FastMCP carries snapshots and answers in [sealed request state](#carrying-state-across-rounds). Keep snapshots small and JSON-serializable. Declare a concrete parameter type so FastMCP can reconstruct the value. Use ordinary dependencies for live connections, credentials, and permission checks that must run on every request. Dropped responses and repeated requests can still repeat work.
+
+## Send the user to a browser
+
+Use `ElicitURL` for decisions made outside the client. A billing tool can offer an ordinary sign-in page and return the same link if the client lacks URL support.
+
+```python
+from fastmcp import FastMCP
+from fastmcp.elicitation import ElicitURL, UrlElicitationResult
+
+mcp = FastMCP("Accounts")
+sign_in = "https://example.com/billing/sign-in"
+
+
+@mcp.tool
+def manage_billing(
+    navigation: UrlElicitationResult | None = ElicitURL(
+        "Sign in to manage billing.", url=sign_in
+    ),
+) -> str:
+    if navigation is None:
+        return f"Sign in at {sign_in}"
+    if navigation.action == "accept":
+        return "Continue in your browser."
+    return "Billing prompt dismissed."
+```
+
+An acceptance means the user agreed to navigate. The browser operation can finish before the client answers or remain unfinished after it answers. Check your application's record to report completion. A decline or cancellation dismisses the prompt and cannot undo a completed operation.
+
+For a per-user flow, `ElicitURL` also accepts a resolver returning `ElicitURL(message, url=...)`. Bind a short-lived flow to the authenticated user and client, verify the same user in the browser, and enforce single use in your application. Require explicit confirmation there before destructive actions. Never send personal information, credentials, or a preauthenticated portal link through the client. Use HTTPS. HTTP is accepted only on localhost or a loopback address.
 
 ## Which approach to use
 
-Elicitation reaches the user two different ways, depending on the protocol era the connection negotiated:
+Use the dependencies above for foreground function tools. FastMCP chooses the protocol for you. If you need to control the exchange yourself, choose the API that matches the connection. A tool has one request state channel, so keep manual guard results and declarative input in separate tools.
 
-- **On handshake-era connections (≤ 2025-11-25)**, a running tool calls [`ctx.elicit()`](#requesting-input-on-handshake-connections). The tool pauses mid-execution, the server sends a request over the session back-channel, and the tool resumes with the answer. This is the original elicitation API and the rest of this page's first half covers it in full.
-- **On the modern protocol (2026-07-28)**, that back-channel is gone — server-initiated requests were removed from the wire (SEP-2322, with statelessness from SEP-2575), so a tool cannot issue a request mid-execution and block on the answer. Instead a tool asks for input by *returning* a description of what it needs; each round completes normally and the client issues a new call with the answer attached. This is the [guard pattern](#elicitation-on-the-modern-protocol), covered in the second half.
+- **On handshake-era connections (≤ 2025-11-25)**, a running tool calls [`ctx.elicit()`](#requesting-input-on-handshake-connections). The tool pauses mid-execution, the server sends a request over the session back-channel, and the tool resumes with the answer. This is the original elicitation API and is covered below.
+- **On the modern protocol (2026-07-28)**, that back-channel is gone — server-initiated requests were removed from the wire (SEP-2322, with statelessness from SEP-2575), so a tool cannot issue a request mid-execution and block on the answer. Instead a tool asks for input by *returning* a description of what it needs; each round completes normally and the client issues a new call with the answer attached. This is the [guard pattern](#elicitation-on-the-modern-protocol), covered below.
 
-The era gate is strict: `ctx.elicit()` only works on handshake connections, and the guard pattern only works on modern ones. A [background task](/servers/tasks#gathering-input-mid-task) also gathers input with the guard pattern; `ctx.elicit()` raises inside one. A tool that returns a guard result on a handshake connection — or calls `ctx.elicit()` on a modern one — raises a clear era error rather than failing obscurely. A server that serves both eras may need both paths; branch on `ctx.request_context.protocol_version` to pick the right one. `fastmcp.Client` drives whichever the connection negotiated automatically.
+The era gate is strict: `ctx.elicit()` only works on handshake connections, and the guard pattern only works on modern ones. A [background task](/servers/tasks#gathering-input-mid-task) also gathers input with the guard pattern; `ctx.elicit()` raises inside one. A tool that returns a guard result on a handshake connection — or calls `ctx.elicit()` on a modern one — raises a clear era error rather than failing obscurely. `fastmcp.Client` drives whichever the connection negotiated automatically.
 
 ## Requesting input on handshake connections
 
@@ -543,7 +673,7 @@ connection negotiated '2025-11-25'. Use ctx.elicit() for server-initiated input
 on handshake-era connections.
 ```
 
-If you need to support both eras, branch on `ctx.request_context.protocol_version`: return an `InputRequiredResult` on modern connections and fall back to [`ctx.elicit()`](#requesting-input-on-handshake-connections) on handshake-era ones.
+For manual elicitation across both eras, branch on `ctx.request_context.protocol_version`: return an `InputRequiredResult` on modern connections and fall back to [`ctx.elicit()`](#requesting-input-on-handshake-connections) on handshake-era ones.
 
 The client must also declare that it can answer. When a request asks for elicitation, sampling, or roots that the client didn't declare, FastMCP doesn't send the question. The client gets error `-32021` instead, and its `data.requiredCapabilities` lists everything that is missing. A FastMCP client declares elicitation when it has an [`elicitation_handler`](/clients/elicitation).
 
