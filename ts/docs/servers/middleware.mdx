@@ -100,4 +100,4 @@ When a user cancels a search, pass the [request signal](/servers/context) to the
 
 On stdio and legacy HTTP with a session, the SDK aborts the signal when it receives `notifications/cancelled`. `CancellationMiddleware` also stops waiting for the handler, even if the handler ignores the signal. On `2026-07-28` HTTP, the SDK aborts the signal when the client closes the response stream. This works with or without the middleware.
 
-On legacy HTTP in [stateless mode](/servers/running#stateless-mode), the call and its cancellation arrive in separate POSTs. Enable `CancellationMiddleware` so it can match the two by request ID. Both POSTs must reach the same middleware instance. Cancellation is best-effort if a load balancer can send them to different instances.
+On legacy HTTP in [stateless mode](/servers/running#stateless-mode), `CancellationMiddleware` matches the call and cancellation POSTs by request ID. Both POSTs must reach the same instance. If two clients use the same ID for concurrent requests, one client can cancel the other's request. Use sessions when clients need independent cancellation.
