@@ -1725,7 +1725,15 @@ export class FastMCP {
       this._staticResources.set(config.uri, registered)
     }
     this._notifyResourceListChanged()
-    for (const cb of this._resourceRegisteredCallbacks) cb(registered)
+    let firstError: unknown
+    for (const callback of this._resourceRegisteredCallbacks) {
+      try {
+        callback(registered)
+      } catch (error) {
+        firstError ??= error
+      }
+    }
+    if (firstError) throw firstError
   }
 
   /**
