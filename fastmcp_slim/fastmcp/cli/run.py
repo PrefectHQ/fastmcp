@@ -377,6 +377,25 @@ def _watch_filter(_change: Change, path: str) -> bool:
     return any(path.endswith(ext) for ext in WATCHED_EXTENSIONS)
 
 
+async def kill_windows_process_tree(process: asyncio.subprocess.Process) -> None:
+    """Kill a Windows process and everything it started.
+
+    `process.kill()` ends only the process itself. A server started through
+    `uv run` or a reload watcher would keep running and hold its port.
+    """
+    system_root = os.environ.get("SYSTEMROOT", "C:\\Windows")
+    taskkill = os.path.join(system_root, "System32", "taskkill.exe")
+    with contextlib.suppress(OSError):
+        await asyncio.to_thread(
+            subprocess.run,
+            [taskkill, "/F", "/T", "/PID", str(process.pid)],
+            capture_output=True,
+        )
+    # Still needed when taskkill is unavailable or was refused.
+    with contextlib.suppress(ProcessLookupError):
+        process.kill()
+
+
 async def _terminate_process(process: asyncio.subprocess.Process) -> None:
     """Terminate a subprocess and all its children.
 
@@ -404,7 +423,7 @@ async def _terminate_process(process: asyncio.subprocess.Process) -> None:
         with contextlib.suppress(ProcessLookupError, OSError):
             os.killpg(os.getpgid(pid), signal.SIGKILL)
     else:
-        process.kill()
+        await kill_windows_process_tree(process)
 
     await process.wait()
 

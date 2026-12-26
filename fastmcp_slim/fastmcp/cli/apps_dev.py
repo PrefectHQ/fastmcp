@@ -53,6 +53,7 @@ from starlette.routing import Route
 
 from fastmcp.cli.apps_dev_log import _log_response_bytes, _MessageLog
 from fastmcp.cli.apps_dev_security import DevSessionMiddleware
+from fastmcp.cli.run import kill_windows_process_tree
 from fastmcp.utilities.json_schema_type import safe_create_model
 from fastmcp.utilities.logging import get_logger
 
@@ -1856,7 +1857,7 @@ async def run_dev_apps(
                 if sys.platform != "win32":
                     os.killpg(os.getpgid(user_proc.pid), signal.SIGTERM)
                 else:
-                    user_proc.kill()
+                    await kill_windows_process_tree(user_proc)
             except (ProcessLookupError, PermissionError):
                 user_proc.kill()
             await user_proc.wait()
