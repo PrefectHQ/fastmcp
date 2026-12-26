@@ -150,7 +150,10 @@ def _replace_ref_with_defs(
                     f"Please include all schema definitions within the OpenAPI document."
                 )
     if properties := schema.get("properties"):
-        if "$ref" in properties:
+        # A string `$ref` directly under `properties` is a reference standing in
+        # for the properties map. A property merely *named* `$ref` holds a
+        # schema, so it must be rewritten like any other property.
+        if isinstance(properties.get("$ref"), str):
             schema["properties"] = _replace_ref_with_defs(properties)
         else:
             schema["properties"] = {

@@ -809,3 +809,101 @@ def test_output_schema_does_not_inline_a_component_named_like_the_pointer_tail()
 
     assert schema is not None
     assert schema["properties"]["result"] == {"$ref": "#/$defs/Pet/properties/status"}
+
+
+class TestReplaceRefWithDefsPropertyNamedRef:
+    """A property literally named `$ref` is a property, not a JSON Reference."""
+
+    def test_property_named_ref_keeps_sibling_refs_rewritten(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "$ref": {"type": "string"},
+                "user": {"$ref": "#/components/schemas/User"},
+            },
+            "$defs": {"User": {"type": "object"}},
+        }
+
+        result = _replace_ref_with_defs(schema)
+
+        assert result == {
+            "type": "object",
+            "properties": {
+                "$ref": {"type": "string"},
+                "user": {"$ref": "#/$defs/User"},
+            },
+            "$defs": {"User": {"type": "object"}},
+        }
+
+    def test_property_named_ref_beside_property_named_any_of(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "$ref": {"type": "string"},
+                "anyOf": {"type": "string"},
+            },
+        }
+
+        assert _replace_ref_with_defs(schema) == schema
+
+    def test_property_named_ref_whose_schema_is_a_reference(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "$ref": {"$ref": "#/components/schemas/Target"},
+                "other": {"$ref": "#/components/schemas/Other"},
+            },
+        }
+
+        result = _replace_ref_with_defs(schema)
+
+        assert result["properties"]["$ref"] == {"$ref": "#/$defs/Target"}
+        assert result["properties"]["other"] == {"$ref": "#/$defs/Other"}
+
+    def test_property_named_ref_with_nested_object_schema(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "$ref": {
+                    "type": "object",
+                    "properties": {
+                        "inner": {"$ref": "#/components/schemas/Inner"},
+                        "$ref": {"$ref": "#/components/schemas/Nested"},
+                    },
+                },
+                "items": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/Item"},
+                },
+            },
+        }
+
+        result = _replace_ref_with_defs(schema)
+
+        nested = result["properties"]["$ref"]["properties"]
+        assert nested["inner"] == {"$ref": "#/$defs/Inner"}
+        assert nested["$ref"] == {"$ref": "#/$defs/Nested"}
+        assert result["properties"]["items"]["items"] == {"$ref": "#/$defs/Item"}
+
+    def test_normal_ref_resolution_unchanged(self):
+        schema = {
+            "$ref": "#/components/schemas/Root",
+            "properties": {
+                "user": {"$ref": "#/components/schemas/User"},
+            },
+        }
+
+        result = _replace_ref_with_defs(schema)
+
+        assert result["$ref"] == "#/$defs/Root"
+        assert result["properties"]["user"] == {"$ref": "#/$defs/User"}
+
+    def test_properties_that_are_themselves_a_reference_still_rewritten(self):
+        schema = {
+            "type": "object",
+            "properties": {"$ref": "#/components/schemas/ObjectFoo"},
+        }
+
+        result = _replace_ref_with_defs(schema)
+
+        assert result["properties"] == {"$ref": "#/$defs/ObjectFoo"}
