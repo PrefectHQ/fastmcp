@@ -166,6 +166,26 @@ describe('Server — Composition', () => {
       expect(resources.map((r) => r.uri)).toContain('memo://late')
     })
 
+    it('updates other parents when a mounted resource collides with a local override', async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      const report = { uri: 'memo://report', name: 'report' }
+      child.resource({ ...report, description: 'Draft' }, () => 'draft')
+      const first = track(new FastMCP({ name: 'first' })).mount(child, 'a')
+      const second = track(new FastMCP({ name: 'second' })).mount(child, 'b')
+      first.resource({ uri: 'memo://a/report', name: 'local' }, () => 'local')
+
+      expect(() => child.resource({ ...report, description: 'Published' }, () => 'published'))
+        .toThrow('Resource URI collision on mount: "memo://a/report"')
+
+      const firstClient = await trackedClient(first)
+      const secondClient = await trackedClient(second)
+      expect((await firstClient.readResource({ uri: 'memo://a/report' })).contents[0]).toMatchObject({ text: 'local' })
+      expect((await secondClient.listResources()).resources).toMatchObject([
+        { uri: 'memo://b/report', description: 'Published' },
+      ])
+      expect((await secondClient.readResource({ uri: 'memo://b/report' })).contents[0]).toMatchObject({ text: 'published' })
+    })
+
     it('prompts added to a child server after mounting immediately appear in the parent', async () => {
       const child = track(new FastMCP({ name: 'child' }))
       const parent = track(new FastMCP({ name: 'parent' }))

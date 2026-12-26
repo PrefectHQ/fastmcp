@@ -23,6 +23,8 @@ gateway.mount(maps, 'maps')         // → maps_<tool_name>
 
 A prefix keeps two children from colliding. Tool and prompt names become `${prefix}_${name}`, and resource display names are prefixed the same way, so `weather` mounted under `weather` advertises `weather_forecast`. Mounting also cascades: mount a child into a parent that is itself mounted into a grandparent, and registrations propagate up the whole chain, because each mirror fires the next level's callbacks in turn.
 
+If several parents mount the same child, a resource URI collision on one parent leaves its own resource in place. The child's `resource()` call updates the other parents that can accept the resource, then throws the first collision error.
+
 ### Mounted resource URIs
 
 To read a mounted resource, connect your client to the parent, call `listResources()`, and pass the resource's `uri` to `readResource()`. For URIs of the form `scheme://…`, `mount()` inserts the prefix and a slash immediately after `://`, keeping the scheme intact.
