@@ -48,9 +48,15 @@ const [content] = await client.readResource(readme.uri)
 if ('text' in content) console.log(content.text)
 ```
 
-Resource templates follow the same rule, so the parent lists `memo://entry/{id}` as `memo://v1/entry/{id}` and you can read `memo://v1/entry/7`.
+When a mounted tool or prompt returns a `resource_link` to a child resource with a `scheme://` URI, pass the link's `uri` directly to `readResource()`. A link to `memo://readme` reaches the client as `memo://v1/readme`, so it opens the child's document even when the parent has its own `memo://readme`.
 
-Mounting without a prefix (`parent.mount(child)`) preserves the original URI, `memo://readme`. If you apply only [`new NamespaceTransform('v1_')`](/servers/transforms#the-uri-invariant), the displayed name changes to `v1_readme` and clients still read `memo://readme`.
+Resource templates follow the same rule. The parent lists `memo://entry/{id}` as `memo://v1/entry/{id}`, and a link to entry 7 becomes `memo://v1/entry/7`. Each mount adds its own prefix. If you mount the parent under `api`, the link becomes `memo://api/v1/entry/7`.
+
+The prefix applies to every `scheme://` resource link, including external URLs. For example, `https://example.com/help` becomes `https://v1/example.com/help`. Return an external URL as text to keep it unchanged.
+
+Links with other URI forms keep their original value. For example, a link to `urn:guide:billing` still points to `urn:guide:billing` after a prefixed mount. To read that child resource through the parent, use the URI from `listResources()`.
+
+Mounting without a prefix (`parent.mount(child)`) preserves the original resource and link URIs. If you apply only [`new NamespaceTransform('v1_')`](/servers/transforms#the-uri-invariant), the displayed name changes to `v1_readme` and clients still read `memo://readme`.
 
 ## Why it composes
 
@@ -62,7 +68,7 @@ The consequence is that the cross-cutting concerns layer on without special-casi
 
 A child has to be in-process to mount, but plenty of servers you want to compose run elsewhere — a Python MCP server, a managed service, a process you'd rather not embed. `createProxy(config)` bridges that gap. It connects to a remote server, fetches its tools, resources, resource templates, and prompts, and returns a plain `FastMCP` instance whose handlers forward each call to the remote. Because the return value is just a `FastMCP`, you mount it exactly like an in-process child — the gateway can't tell the difference.
 
-Forwarding is verbatim. The proxy passes responses straight through without re-running return-value conversion, so the remote server's output reaches your client unchanged. Lifecycle is wired through too: closing the parent (or the proxy directly) closes the underlying connection to the remote.
+The proxy forwards responses without re-running return-value conversion. When you mount the proxy with a prefix, the parent applies the same [resource URI and link rules](#mounted-resource-uris) as for a local child. Closing the parent or the proxy closes the connection to the remote server.
 
 ```typescript
 import { FastMCP, createProxy } from '@prefecthq/fastmcp-ts/server'

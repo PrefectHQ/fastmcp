@@ -1,4 +1,6 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, assert } from 'vitest'
+import { Client as FastMCPClient } from 'fastmcp-ts/client'
+import { PromptResult, ToolResult } from 'fastmcp-ts/server'
 import { FastMCP } from '../../src/server/FastMCP'
 import { createProxy } from '../../src/server/proxy'
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -362,6 +364,75 @@ describe('Server — Composition', () => {
       const client = await trackedClient(parent)
       const result = await client.readResource({ uri: 'memo://v1/readme' })
       expect(result.contents[0]).toMatchObject({ text: 'hello from readme' })
+    })
+
+    it.each([true, false])('tool and prompt links open the mounted document (parent has its own copy: %s)', async (collision) => {
+      const child = track(new FastMCP({ name: 'child' }))
+      const link = { type: 'resource_link', name: 'readme', uri: 'memo://readme', mimeType: 'text/plain' } as const
+      child.resource({ name: link.name, uri: link.uri }, () => 'child document')
+      child.tool({ name: 'lookup' }, () => new ToolResult({ content: [link] }))
+      child.prompt({ name: 'help' }, () => ({ role: 'user', content: link }))
+      const parent = track(new FastMCP({ name: 'parent' }))
+      if (collision) parent.resource({ name: link.name, uri: link.uri }, () => 'parent document')
+      parent.mount(child, 'billing')
+
+      await using client = await FastMCPClient.connect(parent)
+      const listed = (await client.listResources()).find(({ name }) => name === 'billing_readme')
+      assert(listed)
+      expect(listed.uri).toBe('memo://billing/readme')
+      if (collision) expect(await client.readResource('memo://readme')).toMatchObject([{ text: 'parent document' }])
+      const expected = { ...link, uri: listed.uri }
+      expect((await client.callTool('billing_lookup')).content[0]).toEqual(expected)
+      expect((await client.getPrompt('billing_help')).messages[0].content).toEqual(expected)
+      expect(await client.readResource(listed.uri)).toMatchObject([{ text: 'child document' }])
+    })
+
+    it('prefixes external links once without mutating shared tool and prompt results', async () => {
+      const child = track(new FastMCP({ name: 'child' }))
+      const url = 'https://example.com/help'
+      const link = { type: 'resource_link', name: 'help', uri: url } as const
+      const contact = { type: 'resource_link', name: 'contact', uri: 'mailto:help@example.com' } as const
+      const text = { type: 'text', text: url } as const
+      const metadata = { structuredContent: { id: 1 }, _meta: { source: 'child' }, isError: true }
+      const tool = new ToolResult({ ...metadata, content: [text, link, contact] })
+      const prompt = new PromptResult([{ role: 'user', content: text }, { role: 'assistant', content: link }], 'Guide')
+      child.tool({ name: 'lookup' }, () => tool)
+      child.prompt({ name: 'help' }, () => prompt)
+      const parent = track(new FastMCP({ name: 'parent' })).mount(child, 'v1')
+
+      await using client = await FastMCPClient.connect(parent)
+      const expected = { ...link, uri: 'https://v1/example.com/help' }
+      for (let call = 0; call < 2; call++) {
+        expect(await client.callToolRaw('v1_lookup')).toMatchObject({ ...metadata, content: [text, expected, contact] })
+        expect(await client.getPrompt('v1_help')).toMatchObject({
+          description: 'Guide',
+          messages: [{ role: 'user', content: text }, { role: 'assistant', content: expected }],
+        })
+      }
+
+      await using direct = await FastMCPClient.connect(child)
+      expect((await direct.callToolRaw('lookup')).content[1]).toEqual({ ...link, uri: url })
+      expect((await direct.getPrompt('help')).messages[1].content).toEqual({ ...link, uri: url })
+    })
+
+    it('applies each mount prefix to concrete links from a proxied resource template', async () => {
+      const remote = track(new FastMCP({ name: 'remote' }))
+      const link = { type: 'resource_link', name: 'note', uri: 'memo://notes/42' } as const
+      remote.resource({ name: 'note', uri: 'memo://notes/{id}' }, (params) => `note ${params?.id}`)
+      remote.tool({ name: 'lookup' }, () => new ToolResult({ content: [link] }))
+      remote.prompt({ name: 'help' }, () => ({ role: 'user', content: link }))
+      await remote.run({ transport: 'http', port: 0 })
+      const proxy = track(await createProxy({ type: 'http', url: `http://127.0.0.1:${remote.address!.port}/mcp` }))
+      const middle = track(new FastMCP({ name: 'middle' })).mount(proxy, 'billing')
+      const parent = track(new FastMCP({ name: 'parent' })).mount(middle, 'v1')
+
+      await using client = await FastMCPClient.connect(parent)
+      const [template] = await client.listResourceTemplates()
+      expect(template.uriTemplate).toBe('memo://v1/billing/notes/{id}')
+      const uri = template.uriTemplate.replace('{id}', '42')
+      expect((await client.callTool('v1_billing_lookup')).content[0]).toEqual({ ...link, uri })
+      expect((await client.getPrompt('v1_billing_help')).messages[0].content).toEqual({ ...link, uri })
+      expect(await client.readResource(uri)).toMatchObject([{ text: 'note 42' }])
     })
   })
 

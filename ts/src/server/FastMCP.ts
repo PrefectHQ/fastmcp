@@ -1937,28 +1937,23 @@ export class FastMCP {
     // the child advertises. The child stays the only validator: the parent
     // forwards the raw arguments and marks the mirrored tool accordingly.
     const forwardedConfig: ResolvedToolConfig = { ...tool.config, name: key }
-    this.tool(forwardedConfig, (args: unknown) => {
+    this.tool(forwardedConfig, async (args: unknown) => {
       const parentCtx = contextStore.getStore()!
       // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.
       const childCtx: typeof parentCtx = prefix
         ? { ...parentCtx, resolveToolName: (name) => `${prefix}_${name}` }
         : parentCtx
-      // _dispatchTool already ran the child's own convertResult, so its resolved
-      // value is either a finished CallToolResult (wrap in ToolResult so the parent's
-      // own convertResult passes it through unchanged) or an InputRequiredResult
-      // (multi-round-trip escape hatch — already recognized directly by convertResult,
-      // must not be wrapped).
-      //
-      // LOAD-BEARING for the stateless inputRequests guard: if this ever wraps an
-      // InputRequiredResult too, the parent's top-level convertResult takes the
-      // `instanceof ToolResult` branch instead of the `isInputRequiredResult` one, which
-      // skips assertInputRequestsAllowedStateless (mrtr.ts) entirely — a stateless legacy
-      // client would then receive an unusable inputRequests result with no error. See the
-      // matching comment on `_dispatchTool` above (this method's counterpart on the other
-      // side of the coupling).
-      return child._dispatchTool(originalName, args, childCtx).then((result) =>
-        isInputRequiredResult(result) ? result : new ToolResult(result),
-      )
+      const result = await child._dispatchTool(originalName, args, childCtx)
+      // Wrapping an InputRequiredResult would bypass the parent's stateless
+      // inputRequests guard in convertResult.
+      if (isInputRequiredResult(result)) return result
+      if (!prefix || !result.content?.some((block) => block.type === 'resource_link')) {
+        return new ToolResult(result)
+      }
+      const content = result.content.map((block) => block.type === 'resource_link'
+        ? prefixResourceLink(block, prefix)
+        : block)
+      return new ToolResult({ ...result, content })
     })
     const mirrored = this._tools.get(key)!
     mirrored.delegatesValidation = true
@@ -1999,15 +1994,20 @@ export class FastMCP {
     const existing = this._prompts.get(key)
     if (existing && existing.mountedFrom !== child) throw new Error(`Prompt name collision on mount: "${key}" is already registered`)
     const forwardedConfig = { ...prompt.config, name: key }
-    const handler = (args?: Record<string, string>) => {
+    const handler = async (args?: Record<string, string>) => {
       const ctx = contextStore.getStore()!
-      // LOAD-BEARING for the stateless inputRequests guard, same reasoning as _mirrorTool's
-      // matching comment above: wrapping an InputRequiredResult here would skip the parent's
-      // top-level convertPromptResult -> assertInputRequestsAllowedStateless (mrtr.ts) check,
-      // silently handing a stateless legacy client an unusable inputRequests result.
-      return child._dispatchPrompt(originalName, args ?? {}, ctx).then((result) =>
-        isInputRequiredResult(result) ? result : new PromptResult(result.messages, result.description),
-      )
+      const result = await child._dispatchPrompt(originalName, args ?? {}, ctx)
+      // Keep the parent's stateless guard in convertPromptResult, as in _mirrorTool.
+      if (isInputRequiredResult(result)) return result
+      if (!prefix || !result.messages.some(({ content }) => content.type === 'resource_link')) {
+        return new PromptResult(result.messages, result.description)
+      }
+      const messages = result.messages.map((message) => {
+        const { content } = message
+        if (content.type !== 'resource_link') return message
+        return { ...message, content: prefixResourceLink(content, prefix) }
+      })
+      return new PromptResult(messages, result.description)
     }
     this._registerPrompt({ config: forwardedConfig, handler, mountedFrom: child })
   }
@@ -2937,4 +2937,9 @@ export class FastMCP {
       this._protectedResourceRoutePath = null
     }
   }
+}
+
+function prefixResourceLink<Link extends { uri: string }>(link: Link, prefix: string): Link {
+  if (!/^[^:]+:\/\//.test(link.uri)) return link
+  return { ...link, uri: prefixResourceUri(link.uri, prefix) }
 }
