@@ -232,7 +232,7 @@ proxy.run(transport="http", port=8000)
 
 When the backend publishes a change, subscribed clients receive `ToolsListChanged` and can call `list_tools()` to refresh their catalog. On shutdown, the task group waits for the cancelled listener before the stream and connection close.
 
-This example assumes a healthy connection. If the stream drops, events aren't replayed. After `SubscriptionLost`, reconnect, refresh the catalog and subscribe again as described in [Listening for Changes](/clients/notifications#listening-for-changes).
+If the connection to the backend drops, the listener raises `SubscriptionLost` and the gateway in this example exits. Restart the gateway once the backend is available again. Missed events aren't replayed, so downstream clients need to reconnect, refresh the tool list, and [subscribe again](/clients/notifications#listening-for-changes).
 
 ### Disabling Features
 
