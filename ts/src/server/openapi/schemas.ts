@@ -40,9 +40,10 @@ export function replaceRefWithDefs(info: JsonSchema, description?: string): Json
     }
   } else if (truthy(schema.properties)) {
     const properties = schema.properties as Record<string, unknown>
-    if ('$ref' in properties) {
-      // A property literally named "$ref": the Python implementation treats the
-      // whole properties map as one schema in this case. Same here, for parity.
+    if (typeof properties.$ref === 'string') {
+      // A string `$ref` directly under `properties` is a reference standing in
+      // for the properties map. A property merely *named* `$ref` holds a
+      // schema, so it is rewritten like any other property.
       schema.properties = replaceRefWithDefs(properties as JsonSchema)
     } else {
       schema.properties = Object.fromEntries(
