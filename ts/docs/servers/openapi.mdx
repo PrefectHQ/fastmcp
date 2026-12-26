@@ -26,6 +26,10 @@ await server.run()
 
 Each operation's tool advertises a single flat input schema. Path, query, header, and cookie parameters merge with the request body's properties into one object, so a model calling the tool fills in plain named arguments and the generator routes each one back to its proper location in the HTTP request. When a parameter name appears in more than one location, the non-body occurrences are disambiguated with a location suffix (`id__path`, `id__query`); body properties always keep their bare names.
 
+For query parameters declared with `content` of type `application/json` or a
+`+json` media type, FastMCP sends the entire value as one JSON string. For
+example, an array of IDs produces `?ids=%5B1%2C2%5D` for `[1, 2]`.
+
 The generator also respects OpenAPI access modes. A property marked
 `readOnly: true` belongs to responses only, so it is omitted from the tool's
 input schema and its name is removed from the input `required` list. A

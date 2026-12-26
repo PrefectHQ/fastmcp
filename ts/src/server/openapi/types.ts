@@ -30,6 +30,8 @@ export interface ParameterInfo {
   required: boolean
   schema: JsonSchema
   description?: string
+  /** Media type declared by a content-based parameter. */
+  contentType?: string
   /** OpenAPI explode property for array/object serialization. */
   explode?: boolean
   /** OpenAPI style property (form, spaceDelimited, pipeDelimited, deepObject, ...). */
