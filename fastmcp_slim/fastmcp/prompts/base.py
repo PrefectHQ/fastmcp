@@ -2,6 +2,7 @@
 
 from __future__ import annotations as _annotations
 
+import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -34,6 +35,20 @@ from fastmcp.utilities.types import (
 )
 
 logger = get_logger(__name__)
+
+
+def _reject_nonfinite_constant(constant: str) -> Any:
+    raise ValueError(
+        f"Prompt message contains a non-finite float ({constant}); "
+        "JSON cannot represent NaN or Infinity"
+    )
+
+
+def _serialize_json_strict(value: Any) -> str:
+    payload = pydantic_core.to_json(value, fallback=str)
+    if b"NaN" in payload or b"Infinity" in payload:
+        json.loads(payload, parse_constant=_reject_nonfinite_constant)
+    return payload.decode()
 
 
 class Message(pydantic.BaseModel):
@@ -92,7 +107,7 @@ class Message(pydantic.BaseModel):
             normalized_content = TextContent(type="text", text=content)
         else:
             # dict, list, BaseModel → JSON string
-            serialized = pydantic_core.to_json(content, fallback=str).decode()
+            serialized = _serialize_json_strict(content)
             normalized_content = TextContent(type="text", text=serialized)
 
         super().__init__(role=role, content=normalized_content)

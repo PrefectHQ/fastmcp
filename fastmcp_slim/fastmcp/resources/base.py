@@ -33,6 +33,24 @@ from fastmcp.utilities.components import FastMCPComponent, public_result_meta
 from fastmcp.utilities.types import CacheScope
 
 
+def _reject_nonfinite_constant(constant: str) -> Any:
+    raise ValueError(
+        f"Resource content contains a non-finite float ({constant}); "
+        "JSON cannot represent NaN or Infinity"
+    )
+
+
+def _dump_json_strict(value: Any) -> str:
+    return json.dumps(value, allow_nan=False)
+
+
+def _serialize_json_strict(value: Any) -> str:
+    payload = pydantic_core.to_json(value, fallback=str)
+    if b"NaN" in payload or b"Infinity" in payload:
+        json.loads(payload, parse_constant=_reject_nonfinite_constant)
+    return payload.decode()
+
+
 class ResourceContent(pydantic.BaseModel):
     """Wrapper for resource content with optional MIME type and metadata.
 
@@ -83,7 +101,7 @@ class ResourceContent(pydantic.BaseModel):
             mime_type = mime_type or "application/octet-stream"
         else:
             # dict, list, BaseModel, etc → JSON
-            normalized_content = pydantic_core.to_json(content, fallback=str).decode()
+            normalized_content = _serialize_json_strict(content)
             mime_type = mime_type or "application/json"
 
         super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
@@ -203,7 +221,11 @@ class ResourceResult(pydantic.BaseModel):
             isinstance(contents, dict | list | tuple | int | float | bool)
             or contents is None
         ):
-            return [ResourceContent(json.dumps(contents), mime_type="application/json")]
+            return [
+                ResourceContent(
+                    _dump_json_strict(contents), mime_type="application/json"
+                )
+            ]
         raise TypeError(
             f"contents must be str, bytes, or list[ResourceContent], got {type(contents).__name__}"
         )
@@ -330,7 +352,7 @@ def convert_raw_to_resource_result(
         return ResourceResult(
             [
                 ResourceContent(
-                    json.dumps(raw_value),
+                    _dump_json_strict(raw_value),
                     mime_type=mime_type or "application/json",
                     meta=meta,
                 )

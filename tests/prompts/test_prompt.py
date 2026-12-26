@@ -1154,3 +1154,12 @@ class TestPromptCallableAndConcurrency:
             prompt.render(),
         )
         assert all(r.messages == [Message("done")] for r in results)
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_message_rejects_nonfinite_floats(self, value: float):
+        with pytest.raises(ValueError, match="non-finite"):
+            Message({"value": value})
+
+    def test_message_allows_nan_and_infinity_strings(self):
+        msg = Message({"msg": "NaN and Infinity"})
+        assert '"NaN and Infinity"' in msg.content.text

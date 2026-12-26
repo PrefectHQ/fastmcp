@@ -500,3 +500,17 @@ class TestResourceMetaPropagation:
         assert result.contents[0].text == "[]"
         assert result.contents[0].mime_type == "text/plain"
         assert result.contents[0].meta == {"csp": "default-src 'none'"}
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_resource_content_rejects_nonfinite_floats(self, value: float):
+        with pytest.raises(ValueError, match="non-finite"):
+            ResourceContent({"value": value})
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+    def test_resource_result_rejects_nonfinite_floats(self, value: float):
+        with pytest.raises(ValueError, match="not JSON compliant"):
+            ResourceResult({"value": value})
+
+    def test_resource_content_allows_nan_and_infinity_strings(self):
+        rc = ResourceContent({"msg": "NaN and Infinity"})
+        assert '"NaN and Infinity"' in rc.content
