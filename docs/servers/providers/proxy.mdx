@@ -214,9 +214,13 @@ async def lifespan(proxy):
         watcher.listen(tools_list_changed=True) as changes,
         asyncio.TaskGroup() as tasks,
     ):
+        if not changes.honored.tools_list_changed:
+            raise RuntimeError("Backend declined tool list notifications")
+
         async def relay():
             async for _ in changes:
                 await proxy.notify_tools_changed()
+            raise RuntimeError("Backend ended the tool list subscription")
 
         listener = tasks.create_task(relay())
         try:
@@ -232,7 +236,9 @@ proxy.run(transport="http", port=8000)
 
 When the backend publishes a change, subscribed clients receive `ToolsListChanged` and can call `list_tools()` to refresh their catalog. On shutdown, the task group waits for the cancelled listener before the stream and connection close.
 
-If the connection to the backend drops, the listener raises `SubscriptionLost` and the gateway in this example exits. Restart the gateway once the backend is available again. Missed events aren't replayed, so downstream clients need to reconnect, refresh the tool list, and [subscribe again](/clients/notifications#listening-for-changes).
+The gateway checks that the backend agreed to send tool list changes before it starts serving clients. If the backend closes the stream, the loop ends and `relay()` raises `RuntimeError`. If the connection drops, the iterator raises `SubscriptionLost`. In both cases the task group stops the gateway. Restart it once the backend is available again.
+
+Missed events aren't replayed, so downstream clients need to reconnect, refresh the tool list, and [subscribe again](/clients/notifications#listening-for-changes).
 
 ### Disabling Features
 
