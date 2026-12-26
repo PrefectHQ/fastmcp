@@ -560,23 +560,33 @@ def generate_cli_script(
             return schema_type if isinstance(schema_type, str) else "any"
 
 
-        def _safe(value) -> str:
-            \"\"\"Escape Rich markup and encode control characters in server text.\"\"\"
+        def _encode_control_chars(text: str) -> str:
             return "".join(
                 ch
                 if ch in {"\\n", "\\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
                 else f"\\\\x{ord(ch):02x}"
-                for ch in escape(str(value))
+                for ch in text
             )
+
+
+        def _safe(value) -> str:
+            \"\"\"Escape Rich markup and encode control characters in server text.\"\"\"
+            return _encode_control_chars(escape(str(value)))
+
+
+        def _print_text(value) -> None:
+            \"\"\"Print server text without Rich, which would wrap and reformat it.\"\"\"
+            print(_encode_control_chars(str(value)), file=console.file)
 
 
         def _print_tool_result(result):
             if result.is_error:
                 for block in result.content:
+                    console.print("[bold red]Error:[/bold red] ", end="")
                     if isinstance(block, mcp_types.TextContent):
-                        console.print(f"[bold red]Error:[/bold red] {_safe(block.text)}")
+                        _print_text(block.text)
                     else:
-                        console.print(f"[bold red]Error:[/bold red] {_safe(block)}")
+                        _print_text(block)
                 sys.exit(1)
 
             if result.structured_content is not None:
@@ -585,7 +595,7 @@ def generate_cli_script(
 
             for block in result.content:
                 if isinstance(block, mcp_types.TextContent):
-                    console.print(_safe(block.text))
+                    _print_text(block.text)
                 elif isinstance(block, mcp_types.ImageContent):
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
@@ -593,7 +603,7 @@ def generate_cli_script(
                     size = len(block.data) * 3 // 4
                     console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
                 else:
-                    console.print(str(block), markup=False)
+                    _print_text(block)
 
 
         async def _call_tool(tool_name: str, arguments: dict) -> None:
@@ -672,7 +682,7 @@ def generate_cli_script(
                 contents = await client.read_resource(uri)
                 for block in contents:
                     if isinstance(block, mcp_types.TextResourceContents):
-                        console.print(_safe(block.text))
+                        _print_text(block.text)
                     elif isinstance(block, mcp_types.BlobResourceContents):
                         size = len(block.blob) * 3 // 4
                         console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
@@ -716,12 +726,12 @@ def generate_cli_script(
                 for msg in result.messages:
                     console.print(f"[bold]{_safe(msg.role)}:[/bold]")
                     if isinstance(msg.content, mcp_types.TextContent):
-                        console.print(f"  {_safe(msg.content.text)}")
+                        _print_text(f"  {msg.content.text}")
                     elif isinstance(msg.content, mcp_types.ImageContent):
                         size = len(msg.content.data) * 3 // 4
                         console.print(f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]")
                     else:
-                        console.print(f"  {_safe(msg.content)}")
+                        _print_text(f"  {msg.content}")
                     console.print()""")
     )
     lines.append("")
