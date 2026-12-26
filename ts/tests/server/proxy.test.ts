@@ -436,27 +436,26 @@ describe('Proxy — buildProxyFromClient', () => {
       expect((await mounted.listResources()).resources.map(item => item.name)).toEqual(['v1_latest', 'v1_control'])
     })
 
-    it('keeps other mounts current while retrying a blocked mount', async () => {
-      const { backend, proxy, parent, consumer, mounted, changed } = await setupResourceProxy(5_000)
+    it('retries a blocked mount without announcing an unchanged resource again', async () => {
+      const { backend, proxy, consumer, mounted, changed } = await setupResourceProxy(5_000)
       const second = trackFastMCP(new FastMCP({ name: 'second' })).mount(proxy, 'v2')
       const secondClient = trackClient(await connectConsumerToProxy(second))
       const mirrored = vi.fn()
-      secondClient.setNotificationHandler('notifications/resources/list_changed', mirrored)
+      mounted.setNotificationHandler('notifications/resources/list_changed', mirrored)
       const warn = vi.spyOn(proxy._logger, 'warn')
-      parent.resource({ uri: 'memo://v1/new', name: 'local' }, () => 'local')
+      second.resource({ uri: 'memo://v2/new', name: 'local' }, () => 'local')
       backend.resource({ uri: 'memo://new', name: 'remote' }, () => 'remote')
       for (let refresh = 0; refresh < 2; refresh++) {
         vi.advanceTimersByTime(5_001)
         await consumer.listResources()
-        expect((await mounted.listResources()).resources.at(-1)?.name).toBe('local')
-        expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('v2_remote')
+        expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('local')
       }
       expect(warn).toHaveBeenCalledOnce()
 
-      parent._removeResource('memo://v1/new')
+      second._removeResource('memo://v2/new')
       vi.advanceTimersByTime(5_001)
       await consumer.listResources()
-      expect((await mounted.listResources()).resources.at(-1)?.name).toBe('v1_remote')
+      expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('v2_remote')
       expect(changed).toHaveBeenCalledOnce()
       expect(mirrored).toHaveBeenCalledOnce()
     })

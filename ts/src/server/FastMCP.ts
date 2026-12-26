@@ -1730,15 +1730,7 @@ export class FastMCP {
   /** @internal */
   _syncResourceMounts(resource: RegisteredResource): void {
     if (resource.mountsSynced) return
-    let firstError: unknown
-    for (const callback of this._resourceRegisteredCallbacks) {
-      try {
-        callback(resource)
-      } catch (error) {
-        firstError ??= error
-      }
-    }
-    if (firstError) throw firstError
+    for (const callback of this._resourceRegisteredCallbacks) callback(resource)
     resource.mountsSynced = true
   }
 
