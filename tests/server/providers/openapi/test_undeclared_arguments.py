@@ -417,7 +417,7 @@ async def test_body_allowing_additional_properties_receives_extra_arguments(
     body_schema = {
         "type": "object",
         "properties": {"name": {"type": "string"}},
-        "required": ["name"],
+        "required": ["name", "team"],
         "additionalProperties": additional_properties,
     }
     spec = _extra_fields_spec(body_schema)
@@ -438,6 +438,7 @@ async def test_body_allowing_additional_properties_receives_extra_arguments(
             )
 
     assert tool.input_schema["additionalProperties"] == additional_properties
+    assert tool.input_schema["required"] == ["name", "team"]
     [request] = requests
     _assert_sent_as_configured(request)
     assert dict(request.url.params) == {"limit": "5"}

@@ -118,4 +118,4 @@ A generated server file is an ordinary FastMCP entry point, so the [CLI](/cli) t
 
 The TypeScript tests compare component names, input and output schemas, wrap markers, collision suffixes, and route mappings against snapshots from Python FastMCP. A few behaviors differ. Python forwards inbound MCP HTTP request headers to the upstream API; the TypeScript server does not, because its request context does not yet expose inbound headers, so upstream credentials belong in `client.headers` or `client.auth`. And where Python renders error-response bodies through its own object formatting, TypeScript appends the raw response text; the `HTTP error {status}` prefix is identical in both.
 
-Three generation behaviors are deliberate fixes of bugs the Python implementation still has: required fields inside an optional requestBody stay required, a lone body field of an object-like schema is JSON-wrapped, and output schemas drop `format` keywords.
+One generation behavior is a deliberate fix of a bug the Python implementation still has: output schemas drop `format` keywords.
