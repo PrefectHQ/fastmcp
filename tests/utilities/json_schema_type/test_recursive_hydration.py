@@ -160,6 +160,36 @@ def test_recursive_default_on_a_reserved_property_name() -> None:
     assert result.node.field_children == []
 
 
+@pytest.mark.parametrize("model", [False, True], ids=["dataclass", "pydantic"])
+@pytest.mark.parametrize("use_defs", [False, True], ids=["root-ref", "defs-ref"])
+def test_self_referential_object_default_does_not_recurse(
+    model: bool, use_defs: bool
+) -> None:
+    node_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "value": {"type": "integer"},
+            "next": {
+                "$ref": "#/$defs/Node" if use_defs else "#",
+                "default": {"value": 1},
+            },
+        },
+    }
+    if model:
+        node_schema["additionalProperties"] = True
+    schema: dict[str, Any] = (
+        {"$defs": {"Node": node_schema}, "$ref": "#/$defs/Node"}
+        if use_defs
+        else node_schema
+    )
+
+    generated = json_schema_type.json_schema_to_type(schema)
+    result = TypeAdapter[Any](generated).validate_python({"value": 2})
+
+    assert result.value == 2
+    assert result.next == {"value": 1}
+
+
 class HydrationPerson(BaseModel):
     name: str
     pet: HydrationPet | None = None

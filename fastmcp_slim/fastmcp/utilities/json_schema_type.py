@@ -545,19 +545,25 @@ def _resolve_recursive_types(conversion: _Conversion) -> None:
                 if (info.alias or name) == field_name
             )
             field_info = cls.model_fields[field_name]
-            # `annotation` alone drops constraints such as `minimum`
+            # `annotation` alone drops constraints such as `minimum`.
+            # Enable validate_default while validating so self-referential
+            # object defaults that would recurse infinitely stay unchecked.
             annotation = field_info.rebuild_annotation()
-            if _default_is_valid(annotation, field_info.default):
-                field_info.validate_default = True
-                rechecked.add(cls)
+            field_info.validate_default = True
+            cls.model_rebuild(force=True, _types_namespace=namespace)
+            if not _default_is_valid(annotation, field_info.default, namespace):
+                field_info.validate_default = False
+            rechecked.add(cls)
             continue
         dataclass_field = cls.__dataclass_fields__[field_name]  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
         factory = dataclass_field.default_factory
         default = factory() if callable(factory) else dataclass_field.default
-        if _default_is_valid(dataclass_field.type, default, namespace):
-            dataclass_field.metadata = MappingProxyType(
-                {**dataclass_field.metadata, "validate_default": True}
-            )
+        original_metadata = dataclass_field.metadata
+        dataclass_field.metadata = MappingProxyType(
+            {**original_metadata, "validate_default": True}
+        )
+        if not _default_is_valid(dataclass_field.type, default, namespace):
+            dataclass_field.metadata = original_metadata
     for model in rechecked:
         model.model_rebuild(force=True, _types_namespace=namespace)
 
