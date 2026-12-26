@@ -49,6 +49,8 @@ from pydantic import BaseModel
 from fastmcp.server.dependencies import _lift_meta, bind_request_context, get_context
 
 if TYPE_CHECKING:
+    from starlette.routing import BaseRoute
+
     from fastmcp.server.context import Context
     from fastmcp.server.server import FastMCP
     from fastmcp.tools.base import ToolResult
@@ -241,6 +243,10 @@ class ServerExtension:
     def _requires_live_resource(self, uri: str) -> bool:
         """Whether an extension requires this resource to bypass response caching."""
         return False
+
+    def _http_routes(self) -> Sequence[BaseRoute]:
+        """Routes specific to this extension on the server that owns the transport."""
+        return ()
 
     def methods(self) -> Sequence[MethodBinding]:
         """New request methods this extension serves (additive)."""

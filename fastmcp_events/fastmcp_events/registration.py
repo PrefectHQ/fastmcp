@@ -169,32 +169,38 @@ class EventRegistration:
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
 
-    def deliver(
-        self, event: Event, arguments: dict[str, Any], *, from_reader: bool
-    ) -> Event | None:
-        """What a subscription with these validated arguments receives of `event`.
-
-        An emitted event was dumped from the model, so it is only rebuilt when
-        there is a hook to run; a reader's event is always checked against it.
-        """
-        if self._hook is None and not from_reader:
-            return event
+    def _restore_emitted(self, data: dict[str, Any]) -> BaseModel:
         try:
-            instance = self.model.model_validate(copy.deepcopy(event.data))
+            return self.model.model_validate(copy.deepcopy(data))
         except ValidationError:
-            if from_reader:
-                raise
             # Rebuild dates and enums in Python mode so a string in a union
-            # like datetime | str stays a string. Only accept a lossless
-            # round trip to the emitted JSON, including numeric types.
-            instance = self.model.model_validate(
-                copy.deepcopy(event.data), strict=False
-            )
+            # like datetime | str stays a string. Only trust this conversion
+            # if it preserves the JSON, including numeric types.
+            instance = self.model.model_validate(copy.deepcopy(data), strict=False)
             restored = self._serialize_payload(instance)
-            if json.dumps(restored, sort_keys=True) != json.dumps(
-                event.data, sort_keys=True
-            ):
+            if json.dumps(restored, sort_keys=True) != json.dumps(data, sort_keys=True):
                 raise
+            return instance
+
+    def evaluate(
+        self, data: dict[str, Any], arguments: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Prepare pre-delivery JSON for one subscription."""
+        if self.reader is not None:
+            try:
+                instance = self.model.model_validate(copy.deepcopy(data))
+            except ValidationError:
+                # Strict models only accept a date string in JSON mode.
+                instance = self.model.model_validate_json(json.dumps(data))
+        elif self._hook is None:
+            return data
+        else:
+            instance = self._restore_emitted(data)
+        return self._for_subscription(instance, arguments)
+
+    def _for_subscription(
+        self, instance: BaseModel, arguments: dict[str, Any]
+    ) -> dict[str, Any] | None:
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
@@ -203,7 +209,7 @@ class EventRegistration:
                 f"{self.model.__name__}.for_subscription must return a "
                 f"{self.model.__name__} or None, not {type(result).__name__}"
             )
-        return replace(event, data=self._serialize_payload(result))
+        return self._serialize_payload(result)
 
     async def poll(self, poll: EventPoll) -> EventBatch:
         # Checked on the first poll too, which reads nothing.
@@ -232,9 +238,9 @@ class EventRegistration:
                 if floor is not None and event.timestamp and event.timestamp < floor:
                     truncated = True
                     continue
-                delivered = self.deliver(event, arguments, from_reader=False)
-                if delivered is not None:
-                    events.append(delivered)
+                data = self.evaluate(event.data, arguments)
+                if data is not None:
+                    events.append(replace(event, data=data))
             if not read.more:
                 return EventBatch(
                     events=events, cursor=read.cursor, truncated=truncated
@@ -260,10 +266,13 @@ class EventRegistration:
             )
         if inspect.isawaitable(batch):
             batch = await batch
-        delivered = [
-            self.deliver(event, arguments, from_reader=True) for event in batch.events
-        ]
-        return replace(batch, events=[e for e in delivered if e is not None])
+        events: list[Event] = []
+        for event in batch.events:
+            instance = self.model.model_validate(copy.deepcopy(event.data))
+            data = self._for_subscription(instance, arguments)
+            if data is not None:
+                events.append(replace(event, data=data))
+        return replace(batch, events=events)
 
 
 def _without_self(

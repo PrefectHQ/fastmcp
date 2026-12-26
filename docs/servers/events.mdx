@@ -62,7 +62,7 @@ class AlertFired(BaseModel):
 
 A client that subscribes with `{"project": "api"}` receives only that project's alerts. One that also passes `"include_message": false` receives them without the message, while other subscriptions still get the message.
 
-FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
+FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O. It must be a plain, synchronous method. A model without `for_subscription` takes no subscription arguments, and every subscriber receives every event.
 
 ## Where events come from
 
@@ -309,6 +309,107 @@ The service controls retention and implements three operations under the base UR
 The service sets `truncated` when it can no longer resume from the requested cursor and `more` when another page is available. The log opens one HTTP client with the server's lifespan. For authentication, pass an open `httpx2.AsyncClient` as `client=` to `RemoteEventLog` and close it when the server stops.
 
 Push streams check the remote log at the poll interval. The HTTP API has no source positions or leases, so it can't run `@events.source` listeners. Use `events.emit()` from a tool or request handler, or use a [Redis log](#keeping-the-log-in-redis) to coordinate background sources.
+
+## Evaluating an event before delivery
+
+If a worker already has an event and a set of authorized subscriptions, it can ask FastMCP what each subscriber should receive. `events.evaluate()` validates the arguments, runs `for_subscription` on a fresh copy when defined, and returns the occurrence that subscriber should receive, or `None` to skip it. An invalid argument or a failed hook raises an exception. Evaluation never reads the log, advances a cursor, or runs a reader.
+
+Set the occurrence's `data` to the payload **before delivery**. For an emitted event, use the JSON stored in the log. For an event type with a reader, use the reader's original `data` as JSON. Avoid feeding a result from `events/poll` back into evaluation. It already reflects one subscription's filter and the model's serializers, so you could apply a transformation twice.
+
+For an event type with a reader, evaluation validates the supplied data as polling does, and also accepts dates as JSON strings on strict models. If a strict model needs that conversion, a string in a `datetime | str` field can become a date too. Both paths apply the model's defaults and serialization even without a filter. Logged events without a filter pass through unchanged.
+
+When a filter runs, evaluation rebuilds the model from the supplied JSON. Keep fields the filter needs in that JSON. If you exclude a field, the filter may see its default value instead.
+
+```python
+from typing import Self
+
+from pydantic import BaseModel
+
+from fastmcp_events import EventOccurrence, EventsExtension
+
+events = EventsExtension()
+
+
+@events.event("build.completed")
+class Build(BaseModel):
+    branch: str
+
+    def for_subscription(self, branch: str) -> Self | None:
+        return self if self.branch == branch else None
+
+
+event = EventOccurrence(
+    name="build.completed",
+    eventId="build-42",
+    timestamp="2026-12-23T18:00:00Z",
+    data={"branch": "main"},
+)
+result = events.evaluate(event, arguments={"branch": "main"})
+assert result is not None and result.data == {"branch": "main"}
+assert events.evaluate(event, arguments={"branch": "dev"}) is None
+```
+
+Pass a verified FastMCP `AccessToken` as `identity` to make the subscriber's identity available through `get_access_token()`. FastMCP strips the bearer token and hides the calling request during evaluation. Omitting `identity` runs the filter anonymously. The caller must check access first, including any permissions normally enforced by a reader.
+
+### Evaluating batches over HTTP
+
+For a delivery worker in a separate process, FastMCP can expose `POST /_events/evaluate` on the server where you registered `EventsExtension`. The route is off by default.
+
+<Warning>
+  This route has no built-in authentication, even when your MCP endpoint requires sign-in. Anyone who can reach it can supply subscriber identities and run your filters. Before enabling it, block public access and restrict the route to trusted workers. If you can't isolate the route, use `events.evaluate()` in process.
+</Warning>
+
+Set `FASTMCP_EVENTS_EVALUATOR_ENABLED=true` and send a JSON body from the worker. The worker must authorize each subscription before sending it. A repeated request can run the filter again, so keep filters free of side effects.
+
+Each entry in `evaluations` pairs an MCP event occurrence with one or more subscriptions. Results come back in request order, each with the `id` you sent. The `arguments` object defaults to empty. For an authenticated subscriber, send `identity` as the JSON representation of the verified access token with the `token` field removed.
+
+```json
+{
+  "evaluations": [
+    {
+      "event": {
+        "name": "build.completed",
+        "eventId": "build-42",
+        "timestamp": "2026-12-23T18:00:00Z",
+        "data": {"branch": "main"}
+      },
+      "subscriptions": [
+        {
+          "id": "a",
+          "arguments": {"branch": "main"},
+          "identity": {"client_id": "ci", "subject": "user-1", "scopes": ["builds:read"]}
+        },
+        {"id": "b", "arguments": {"branch": "dev"}},
+        {"id": "c"}
+      ]
+    }
+  ]
+}
+```
+
+Only `deliver` supplies data. The worker retains the original event ID, timestamp, metadata and destination. A filter can redact the payload but cannot redact metadata.
+
+```json
+{
+  "results": [
+    {"id": "a", "status": "deliver", "data": {"branch": "main"}},
+    {"id": "b", "status": "skip"},
+    {
+      "id": "c",
+      "status": "error",
+      "error": {
+        "code": -32602,
+        "message": "Invalid arguments for build.completed: branch: Missing required argument",
+        "data": null
+      }
+    }
+  ]
+}
+```
+
+An exception during evaluation affects only its own subscription. FastMCP passes through MCP errors such as `NotFound` (`-32023`), `Forbidden` (`-32024`) and `Unsupported` (`-32026`). Other exceptions return an internal error (`-32603`) for that subscription. The evaluator logs only the event name and exception type for those failures.
+
+A malformed batch returns HTTP 400. A request over 1 MiB or 100 event/subscription pairs returns 413. If FastMCP can't encode a result as JSON, the entire batch returns HTTP 500. The response repeats the payload for every match, so size batches for what your transport can return.
 
 ## Rejecting and ending subscriptions
 

@@ -653,6 +653,9 @@ def create_sse_app(
             )
         )
 
+    for extension in server._extensions.values():
+        server_routes.extend(extension._http_routes())
+
     # Add custom routes with lowest precedence
     if routes:
         server_routes.extend(routes)
@@ -787,6 +790,9 @@ def create_streamable_http_app(
                 methods=http_methods,
             )
         )
+
+    for extension in server._extensions.values():
+        server_routes.extend(extension._http_routes())
 
     # Add custom routes with lowest precedence
     if routes:

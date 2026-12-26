@@ -65,6 +65,9 @@ from fastmcp_events.models import (
 )
 
 if TYPE_CHECKING:
+    from starlette.routing import BaseRoute
+
+    from fastmcp.server.auth import AccessToken
     from fastmcp_events.log import EventLog
     from fastmcp_events.registration import EventRegistration
     from fastmcp_events.source import Source
@@ -86,6 +89,7 @@ class _EventsSettings(BaseSettings):
     )
 
     remote_url: str | None = None
+    evaluator_enabled: bool = False
 
 
 @dataclass
@@ -386,6 +390,40 @@ class EventsExtension(ServerExtension):
         if self._webhooks is not None:
             self._webhooks.wake()
 
+    def evaluate(
+        self,
+        event: EventOccurrence,
+        arguments: dict[str, Any] | None = None,
+        identity: AccessToken | None = None,
+    ) -> EventOccurrence | None:
+        """Evaluate an event before delivery to one subscription.
+
+        Supply the JSON stored in the log or the reader's original row as
+        JSON. A poll result has already been filtered and serialized.
+
+        The hook sees `identity` without its bearer token, or an anonymous
+        subscriber when omitted. The caller owns authorization and delivery:
+        no reader runs, even for an event type that has one.
+
+        Returns `None` when the filter skips the event. Invalid arguments and
+        filter failures raise.
+        """
+        from fastmcp_events._subscriber import as_subscriber
+
+        registration = self._registration(event.name)
+        with as_subscriber(identity):
+            data = registration.evaluate(
+                event.data, registration.arguments(arguments or {})
+            )
+        return None if data is None else event.model_copy(update={"data": data})
+
+    def _http_routes(self) -> Sequence[BaseRoute]:
+        if not _EventsSettings().evaluator_enabled:
+            return ()
+        from fastmcp_events.evaluator import evaluator_route
+
+        return (evaluator_route(self),)
+
     async def deliver_webhooks(self) -> None:
         """Send every webhook subscription the events it is owed, once.
 
@@ -477,6 +515,16 @@ class EventsExtension(ServerExtension):
         )
         return ListEventsResult(events=page, next_cursor=next_cursor)
 
+    def _registration(self, name: str) -> EventRegistration:
+        registration = self._registrations.get(name)
+        if registration is None:
+            raise MCPError(
+                code=NOT_FOUND,
+                message=f"Unknown event: {name}",
+                data={"kind": "event"},
+            )
+        return registration
+
     def _subscription(
         self, name: str, arguments: dict[str, Any] | None
     ) -> tuple[EventRegistration, dict[str, Any]]:
@@ -488,13 +536,7 @@ class EventsExtension(ServerExtension):
                 code=HEADER_MISMATCH,
                 message=f"{MCP_NAME_HEADER} header does not match the event name",
             )
-        registration = self._registrations.get(name)
-        if registration is None:
-            raise MCPError(
-                code=NOT_FOUND,
-                message=f"Unknown event: {name}",
-                data={"kind": "event"},
-            )
+        registration = self._registration(name)
         arguments = arguments or {}
         if headers:
             rejection = validate_mcp_param_headers(
