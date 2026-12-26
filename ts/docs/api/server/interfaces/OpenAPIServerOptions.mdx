@@ -137,9 +137,9 @@ validateOutput?: boolean;
 
 Defined in: [server/openapi/index.ts:64](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/index.ts#L64)
 
-When true (default), tools advertise the output schema extracted from
-the spec. When false, a permissive schema is advertised instead (the
-wrap-result marker is preserved).
+Set to `false` to let generated output schemas accept any object while
+preserving `x-fastmcp-wrap-result`. Defaults to `true`. If the success
+response declares only a `text/plain` string, neither mode generates a schema.
 
 ***
 
