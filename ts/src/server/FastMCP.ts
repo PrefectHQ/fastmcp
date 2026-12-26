@@ -1718,12 +1718,13 @@ export class FastMCP {
   }
 
   resource(config: ResourceConfig, handler: (params?: Record<string, string>) => unknown): void {
-    const registered: RegisteredResource = { config, handler }
-    if (isUriTemplate(config.uri)) {
-      this._templateResources.set(config.uri, registered)
-    } else {
-      this._staticResources.set(config.uri, registered)
-    }
+    this._registerResource({ config, handler })
+  }
+
+  private _registerResource(registered: RegisteredResource): void {
+    const { uri } = registered.config
+    const resources = isUriTemplate(uri) ? this._templateResources : this._staticResources
+    resources.set(uri, registered)
     this._notifyResourceListChanged()
     for (const cb of this._resourceRegisteredCallbacks) cb(registered)
   }
@@ -1970,8 +1971,7 @@ export class FastMCP {
     const name = resource.config.name ?? resource.config.uri
     const originalUri = resource.config.uri
     const targetUri = prefix ? prefixResourceUri(originalUri, prefix) : originalUri
-    const getMirrored = () => this._staticResources.get(targetUri) ?? this._templateResources.get(targetUri)
-    const existing = getMirrored()
+    const existing = this._staticResources.get(targetUri) ?? this._templateResources.get(targetUri)
     if (existing && existing.mountedFrom !== child) {
       throw new Error(`Resource URI collision on mount: "${targetUri}" is already registered`)
     }
@@ -1982,15 +1982,14 @@ export class FastMCP {
     }
     // Return the raw handler result so the parent's ReadResource handler can call
     // convertResourceResult with the actual requested URI (correct for template expansions).
-    this.resource(forwardedConfig, (params?: Record<string, string>) => {
+    const handler = (params?: Record<string, string>) => {
       const ctx = contextStore.getStore()!
       return child._dispatchResource(originalUri, params, ctx).then((result) =>
         prefix && resource.skillOwner && result instanceof ResourceResult
           ? new ResourceResult(result.contents.map((content) => ({ ...content, uri: prefixResourceUri(content.uri, prefix) })))
           : result)
-    })
-    getMirrored()!.mountedFrom = child
-    if (resource.skillOwner) this._markSkillResourceOwner(targetUri, resource.skillOwner)
+    }
+    this._registerResource({ config: forwardedConfig, handler, mountedFrom: child, skillOwner: resource.skillOwner })
   }
 
   private _mirrorPrompt(child: FastMCP, prompt: RegisteredPrompt, prefix?: string): void {
@@ -2060,7 +2059,11 @@ export class FastMCP {
     this._mountedChildren.add(child)
     if (child._skillRegistry.enabled) this._mountSkills(child, prefix)
     child._skillsRegisteredCallbacks.push(() => this._mountSkills(child, prefix))
-    child._skillOwnerUpdatedCallbacks.push((uri, owner) => this._markSkillResourceOwner(prefix ? prefixResourceUri(uri, prefix) : uri, owner))
+    child._skillOwnerUpdatedCallbacks.push((uri, owner) => {
+      const key = prefix ? prefixResourceUri(uri, prefix) : uri
+      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
+      if (mirrored?.mountedFrom === child) this._markSkillResourceOwner(key, owner)
+    })
 
     for (const tool of child._tools.values()) this._mirrorTool(child, tool, prefix)
     for (const resource of child._staticResources.values()) this._mirrorResource(child, resource, prefix)
@@ -2913,6 +2916,12 @@ export class FastMCP {
     this._prompts.set(registered.config.name, registered)
     this._notifyPromptListChanged()
     for (const cb of this._promptRegisteredCallbacks) cb(registered)
+  }
+
+  /** @internal */
+  _hasResourceHandler(uri: string, handler: RegisteredResource['handler'] | undefined): boolean {
+    const resource = this._staticResources.get(uri) ?? this._templateResources.get(uri)
+    return resource?.handler === handler
   }
 
   /** @internal */

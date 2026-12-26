@@ -177,6 +177,46 @@ describe('Proxy — buildProxyFromClient', () => {
     expect(resources.map((r) => r.uri)).not.toContain('mem://gone')
   })
 
+  async function setupResourceProxy(cacheTtl: number) {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    const draft = { description: 'Draft', mimeType: 'text/plain' }
+    backend.resource({ uri: 'memo://summary', name: 'summary', ...draft }, () => 'draft')
+    backend.resource({ uri: 'memo://row/{id}', name: 'row', ...draft }, () => 'draft')
+    const direct = trackClient(await connectBackendToClient(backend))
+    const proxy = trackFastMCP(await buildProxyFromClient(direct, { cacheTtl }))
+    if (cacheTtl) direct.setNotificationHandler('notifications/resources/list_changed', vi.fn())
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(proxy, 'v1')
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    const mounted = trackClient(await connectConsumerToProxy(parent))
+    const changed = vi.fn()
+    consumer.setNotificationHandler('notifications/resources/list_changed', changed)
+    return { backend, direct, proxy, parent, consumer, mounted, changed }
+  }
+
+  it('refreshes resource and template metadata through a mount on list_changed', async () => {
+    const { backend, direct, consumer, mounted, changed } = await setupResourceProxy(0)
+    const metadata = { description: 'Current', mimeType: 'application/json' }
+    backend.resource({ uri: 'memo://summary', name: 'report', ...metadata }, () => '{"current":true}')
+    backend.resource({ uri: 'memo://row/{id}', name: 'record', ...metadata }, params => JSON.stringify(params))
+    backend.resource({ uri: 'memo://control', name: 'control' }, () => 'other')
+    await vi.waitFor(async () => expect((await consumer.listResources()).resources).toHaveLength(2))
+    expect((await consumer.listResources()).resources).toEqual((await direct.listResources()).resources)
+    expect((await consumer.listResourceTemplates()).resourceTemplates).toEqual((await direct.listResourceTemplates()).resourceTemplates)
+    expect(changed).toHaveBeenCalledTimes(3)
+    expect((await mounted.listResources()).resources).toEqual([
+      { uri: 'memo://v1/summary', name: 'v1_report', ...metadata },
+      { uri: 'memo://v1/control', name: 'v1_control' },
+    ])
+    expect((await mounted.listResourceTemplates()).resourceTemplates).toEqual([
+      { uriTemplate: 'memo://v1/row/{id}', name: 'v1_record', ...metadata },
+    ])
+    expect((await mounted.readResource({ uri: 'memo://v1/summary' })).contents[0])
+      .toMatchObject({ mimeType: 'application/json', text: '{"current":true}' })
+    expect((await mounted.readResource({ uri: 'memo://v1/row/1' })).contents[0])
+      .toMatchObject({ mimeType: 'application/json', text: '{"id":"1"}' })
+  })
+
   it('adds a prompt when the backend sends prompts/list_changed', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
 
@@ -336,6 +376,71 @@ describe('Proxy — buildProxyFromClient', () => {
   describe('TTL-based resync', () => {
     beforeEach(() => {
       vi.useFakeTimers()
+    })
+
+    it('updates descriptions and clears optional resource fields only on a changed refresh', async () => {
+      const { backend, consumer, mounted, changed } = await setupResourceProxy(5_000)
+      const summary = { uri: 'memo://summary', name: 'summary' }
+      const row = { uri: 'memo://row/{id}', name: 'row' }
+      const metadata = { description: 'Edited', mimeType: 'text/plain' }
+      backend.resource({ ...summary, ...metadata }, () => 'edited')
+      backend.resource({ ...row, ...metadata }, () => 'edited')
+      expect((await consumer.listResources()).resources[0].description).toBe('Draft')
+
+      vi.advanceTimersByTime(5_001)
+      expect((await consumer.listResourceTemplates()).resourceTemplates[0].description).toBe('Edited')
+      expect((await mounted.listResources()).resources[0].description).toBe('Edited')
+      expect(changed).toHaveBeenCalledTimes(2)
+
+      backend.resource(summary, () => 'plain')
+      backend.resource(row, () => 'plain')
+      for (let refresh = 0; refresh < 2; refresh++) {
+        vi.advanceTimersByTime(5_001)
+        expect((await consumer.listResources()).resources).toEqual([summary])
+        expect((await mounted.listResourceTemplates()).resourceTemplates).toEqual([
+          { uriTemplate: 'memo://v1/row/{id}', name: 'v1_row' },
+        ])
+        expect(changed).toHaveBeenCalledTimes(4)
+      }
+    })
+
+    it('preserves local resources on the proxy and parent without blocking other updates', async () => {
+      const { backend, proxy, parent, consumer, mounted } = await setupResourceProxy(5_000)
+      proxy.resource({ uri: 'memo://row/{id}', name: 'local' }, () => 'local')
+      const outer = trackFastMCP(new FastMCP({ name: 'outer' })).mount(parent)
+      const outerClient = trackClient(await connectConsumerToProxy(outer))
+      outer.resource({ uri: 'memo://v1/summary', name: 'custom' }, () => 'custom')
+      backend.resource({ uri: 'memo://summary', name: 'updated' }, () => 'updated')
+      backend.resource({ uri: 'memo://row/{id}', name: 'remote' }, () => 'remote')
+      backend.resource({ uri: 'memo://control', name: 'control' }, () => 'control')
+      vi.advanceTimersByTime(5_001)
+      expect((await consumer.listResources()).resources.map(item => item.name)).toEqual(['updated', 'control'])
+      expect((await outerClient.listResources()).resources.map(item => item.name)).toEqual(['custom', 'v1_control'])
+      expect((await mounted.readResource({ uri: 'memo://v1/row/1' })).contents[0]).toMatchObject({ text: 'local' })
+      backend.resource({ uri: 'memo://summary', name: 'latest' }, () => 'latest')
+      vi.advanceTimersByTime(5_001)
+      await consumer.listResources()
+      expect((await mounted.listResources()).resources.map(item => item.name)).toEqual(['v1_latest', 'v1_control'])
+    })
+
+    it('ignores a stale resource refresh that finishes after a newer one', async () => {
+      const { backend, direct, consumer, changed } = await setupResourceProxy(5_000)
+      const original = await direct.listResourceTemplates()
+      let release!: (result: typeof original) => void
+      const delayed = new Promise<typeof original>((resolve) => { release = resolve })
+      const list = vi.spyOn(direct, 'listResourceTemplates').mockReturnValueOnce(delayed)
+      vi.advanceTimersByTime(5_001)
+      const pending = consumer.listResources()
+      await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+
+      backend.resource({ uri: 'memo://summary', name: 'current' }, () => 'current')
+      backend.resource({ uri: 'memo://row/{id}', name: 'record' }, () => 'record')
+      const refreshed = await consumer.listResources()
+      release(original)
+      expect((await pending).resources).toEqual(refreshed.resources)
+      expect(refreshed.resources[0].name).toBe('current')
+      expect((await consumer.listResourceTemplates()).resourceTemplates[0].name).toBe('record')
+      expect(changed).toHaveBeenCalledTimes(2)
     })
 
     async function setupPromptProxy() {
