@@ -410,13 +410,16 @@ export function createContext(
   // redaction must fail closed, never open.
   const sensitive = sensitiveHeaders ?? resolveSensitiveHeaders()
 
+  const http = httpReq ? buildHttpRequestContext(httpReq, sensitive, logger) : undefined
+  if (http && sessionlessReason) sessionlessRequests.set(http, { kind: sessionlessReason, id: sdkCtx.mcpReq.id })
+
   return {
     auth,
     requestId,
     signal: sdkCtx.mcpReq.signal,
     clientCapabilities,
 
-    http: httpReq ? buildHttpRequestContext(httpReq, sensitive, logger) : undefined,
+    http,
 
     log,
     debug: (msg, logger) => log('debug', msg, logger),
@@ -553,3 +556,8 @@ export function createContext(
     },
   }
 }
+
+export const sessionlessRequests = new WeakMap<HttpRequestContext, {
+  kind: 'modern-http' | 'stateless-http'
+  id: string | number
+}>()

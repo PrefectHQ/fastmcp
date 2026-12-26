@@ -2,20 +2,12 @@
 title: "CancellationMiddleware"
 ---
 
-Defined in: [server/middleware.ts:393](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L393)
+Defined in: [server/middleware.ts:407](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L407)
 
-Intercepts `notifications/cancelled` from the client and aborts the matching
-in-flight handler via Promise.race + AbortController.
-
-KNOWN GAP (2026-07-28): this only covers legacy (2025-era) and stdio cancellation.
-On a modern Streamable HTTP connection, the SDK signals cancellation by closing the
-request's response stream rather than sending `notifications/cancelled` — the client
-is correctly told the call was cancelled either way, but a handler registered here
-keeps running server-side to completion on the modern path, since this middleware
-never observes that stream closure. The SDK exposes it per-request as
-`ctx.mcpReq.signal` (a `BaseContext` field, present on every era) — unifying this
-middleware with that signal (so long-running handlers actually stop executing on
-both eras) is tracked as follow-up work, not yet implemented here.
+Stops waiting for a cancelled request on stdio and legacy HTTP. Pass
+`mcp.getContext().signal` to `fetch` or other operations to stop the work too.
+On stateless legacy HTTP, the call and cancellation must reach the same instance.
+On modern HTTP, the SDK signals cancellation when the response stream closes.
 
 ## Implements
 
@@ -41,7 +33,7 @@ new CancellationMiddleware(): CancellationMiddleware;
 onRequest(ctx, next): Promise<unknown>;
 ```
 
-Defined in: [server/middleware.ts:403](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L403)
+Defined in: [server/middleware.ts:422](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L422)
 
 #### Parameters
 
@@ -69,7 +61,7 @@ Defined in: [server/middleware.ts:403](https://github.com/PrefectHQ/fastmcp/blob
 setup(server): void;
 ```
 
-Defined in: [server/middleware.ts:396](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L396)
+Defined in: [server/middleware.ts:410](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/middleware.ts#L410)
 
 Called once per Server instance. Use to register notification handlers or other server-level setup.
 
