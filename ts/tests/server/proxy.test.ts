@@ -423,22 +423,27 @@ describe('Proxy — buildProxyFromClient', () => {
       expect((await mounted.listResources()).resources.map(item => item.name)).toEqual(['v1_latest', 'v1_control'])
     })
 
-    it('retries a blocked mount without announcing an unchanged resource again', async () => {
-      const { backend, proxy, consumer, mounted, changed } = await setupResourceProxy(5_000)
+    it('keeps other mounts current while retrying a blocked mount', async () => {
+      const { backend, proxy, parent, consumer, mounted, changed } = await setupResourceProxy(5_000)
       const second = trackFastMCP(new FastMCP({ name: 'second' })).mount(proxy, 'v2')
       const secondClient = trackClient(await connectConsumerToProxy(second))
       const mirrored = vi.fn()
-      mounted.setNotificationHandler('notifications/resources/list_changed', mirrored)
-      second.resource({ uri: 'memo://v2/new', name: 'local' }, () => 'local')
+      secondClient.setNotificationHandler('notifications/resources/list_changed', mirrored)
+      const warn = vi.spyOn(proxy._logger, 'warn')
+      parent.resource({ uri: 'memo://v1/new', name: 'local' }, () => 'local')
       backend.resource({ uri: 'memo://new', name: 'remote' }, () => 'remote')
-      vi.advanceTimersByTime(5_001)
-      await consumer.listResources()
-      expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('local')
+      for (let refresh = 0; refresh < 2; refresh++) {
+        vi.advanceTimersByTime(5_001)
+        await consumer.listResources()
+        expect((await mounted.listResources()).resources.at(-1)?.name).toBe('local')
+        expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('v2_remote')
+      }
+      expect(warn).toHaveBeenCalledOnce()
 
-      second._removeResource('memo://v2/new')
+      parent._removeResource('memo://v1/new')
       vi.advanceTimersByTime(5_001)
       await consumer.listResources()
-      expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('v2_remote')
+      expect((await mounted.listResources()).resources.at(-1)?.name).toBe('v1_remote')
       expect(changed).toHaveBeenCalledOnce()
       expect(mirrored).toHaveBeenCalledOnce()
     })

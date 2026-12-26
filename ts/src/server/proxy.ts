@@ -184,8 +184,9 @@ export async function buildProxyFromClient(
       if (current?.handler !== previousHandler) continue
       const { name, description, mimeType } = entry
       const config = { uri, name, description, mimeType }
+      const unchanged = current && isDeepStrictEqual(current.config, config)
       try {
-        if (current && isDeepStrictEqual(current.config, config)) {
+        if (unchanged) {
           proxy._syncResourceMounts(current)
           continue
         }
@@ -193,6 +194,7 @@ export async function buildProxyFromClient(
         proxiedResources.set(uri, handler)
         proxy.resource(config, handler)
       } catch (error) {
+        if (unchanged) continue
         logger.warn('Error registering proxied resource', { component: 'proxy', uri, error })
       }
       if (forwardsSkills) proxy._markSkillResourceOwner(uri, skillOwner)
