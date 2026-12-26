@@ -25,6 +25,9 @@
  */
 import {
   FastMCP,
+  acceptedContent,
+  inputRequired,
+  inputResponse,
   Image,
   ToolResult,
   ResourceResult,
@@ -48,7 +51,11 @@ const WAV_SILENCE = 'UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAA
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const server = new FastMCP({ name: 'fastmcp-everything', version: '1.0.0' })
+const server = new FastMCP({
+  name: 'fastmcp-everything',
+  version: '1.0.0',
+  requestState: { key: crypto.getRandomValues(new Uint8Array(32)) },
+})
 
 // =========================================================================
 // Tools — content types
@@ -257,6 +264,59 @@ server.tool(
     return `Elicitation completed: action=${result.action}, content=${JSON.stringify(result.content ?? {})}`
   },
 )
+
+const nameSchema = z.object({ name: z.string() })
+
+server.tool({ name: 'test_input_required_result_elicitation' }, () => {
+  const answer = acceptedContent(server.getContext().inputResponses, 'user_name', nameSchema)
+  if (answer) return `Hello, ${answer.name}!`
+  return inputRequired({
+    inputRequests: {
+      user_name: inputRequired.elicit({ message: 'What is your name?', requestedSchema: nameSchema }),
+    },
+  })
+})
+
+server.tool({ name: 'test_input_required_result_sampling' }, () => {
+  const answer = inputResponse(server.getContext().inputResponses, 'capital_question')
+  if (answer.kind === 'sampling') {
+    const { content } = answer.result
+    const blocks = Array.isArray(content) ? content : [content]
+    return blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n')
+  }
+  return inputRequired({
+    inputRequests: {
+      capital_question: inputRequired.createMessage({
+        messages: [{ role: 'user', content: { type: 'text', text: 'What is the capital of France?' } }],
+        maxTokens: 100,
+      }),
+    },
+  })
+})
+
+server.tool({ name: 'test_input_required_result_list_roots' }, () => {
+  const answer = inputResponse(server.getContext().inputResponses, 'client_roots')
+  if (answer.kind === 'roots') return `Client roots: ${answer.roots.map((root) => root.uri).join(', ')}`
+  return inputRequired({ inputRequests: { client_roots: inputRequired.listRoots() } })
+})
+
+const confirmationSchema = z.object({ ok: z.boolean() })
+
+server.tool({ name: 'test_input_required_result_request_state' }, async () => {
+  const ctx = server.getContext()
+  const state = 'conformance-state-v1'
+  const confirmation = acceptedContent(ctx.inputResponses, 'confirm', confirmationSchema)
+  if (confirmation?.ok) {
+    if (ctx.requestState() !== state) throw new Error('Expected the original requestState')
+    return 'state-ok: requestState round-tripped'
+  }
+  return inputRequired({
+    inputRequests: {
+      confirm: inputRequired.elicit({ message: 'Please confirm', requestedSchema: confirmationSchema }),
+    },
+    requestState: await ctx.mintRequestState(state),
+  })
+})
 
 // =========================================================================
 // Tools — JSON Schema 2020-12 preservation (SEP-1613)

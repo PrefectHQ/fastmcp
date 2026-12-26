@@ -14,10 +14,8 @@
 # (exit 1, remove it — this loud failure on a passing+listed scenario IS the
 # maintenance signal that keeps this file honest as main moves); an unlisted
 # scenario that fails => regression (exit 1). Verified empirically 2026-07-22:
-# a baseline entry for a scenario whose only bad checks are WARNING-status
-# (e.g. `input-required-result-missing-input-response`) is REQUIRED — omitting it
-# still trips "Unexpected failures (not in baseline)" even though the tool's own
-# bare per-scenario passed/failed tally shows "0 passed, 0 failed" for it.
+# a warning-only scenario needs a baseline entry even when the runner's
+# per-scenario tally shows "0 passed, 0 failed".
 #
 # Regenerate the observed set — same two commands the nightly workflow runs
 # (.github/workflows/conformance-nightly.yml):
@@ -40,7 +38,7 @@
 # scenarios (auth/wif-jwt-bearer, auth/enterprise-managed-authorization) and
 # SEP-2352 auth/authorization-server-migration. Task 22 (2026-07-23) burned down
 # server-sse-polling (SEP-1699 SSE resumability). This file covers what's left:
-# 23 server + 3 client scenarios.
+# 16 server + 3 client scenarios.
 
 # --- server (--suite all against the everything-server fixture) -------------
 server:
@@ -57,23 +55,12 @@ server:
   - tasks-required-task-error # tools/call for a TaskSupport=required tool returns -32602 not -32021 — no such tool exists to dispatch to
   - tasks-mrtr-composition # unknown tool "test_tool_with_task" — MRTR-then-escalate-to-task tool not on the fixture
 
-  # SEP-2322 input-required-result — 2026-07-28 draft scenarios. The MRTR
-  # mechanism itself shipped in W2 (src/server/mrtr.ts, isInputRequiredResult
-  # passthrough on tools/call, resources/read, prompts/get), but the
-  # everything-server fixture was never extended with the specific diagnostic
-  # tools/prompts these draft conformance checks dispatch to by name.
-  - input-required-result-basic-elicitation # unknown tool "test_input_required_result_elicitation" — no diagnostic tool registered
-  - input-required-result-basic-sampling # unknown tool "test_input_required_result_sampling" — no diagnostic tool registered
-  - input-required-result-basic-list-roots # unknown tool "test_input_required_result_list_roots" — no diagnostic tool registered
-  - input-required-result-request-state # unknown tool "test_input_required_result_request_state" — no diagnostic tool registered
+  # SEP-2322 — these scenarios still need additional fixture tools or prompts.
   - input-required-result-multiple-input-requests # unknown tool "test_input_required_result_multiple_inputs" — no diagnostic tool registered
   - input-required-result-multi-round # round-1 InputRequiredResult+requestState not observed — no multi-round diagnostic tool registered
-  - input-required-result-missing-input-response # WARNING: server errors instead of re-requesting via InputRequiredResult — no diagnostic tool to exercise the SHOULD
   - input-required-result-non-tool-request # unknown prompt "test_input_required_result_prompt" — no diagnostic prompt registered
-  - input-required-result-result-type # unknown tool "test_input_required_result_elicitation" — no diagnostic tool registered
   - input-required-result-tampered-state # prerequisite InputRequiredResult+requestState unavailable — no diagnostic tool registered
   - input-required-result-capability-check # unknown tool "test_input_required_result_capabilities" — no diagnostic tool registered
-  - input-required-result-ignore-extra-params # WARNING: server errors on extra inputResponses keys instead of ignoring — no diagnostic tool to exercise the SHOULD
 
   # server-stateless — 2026-07-28 draft scenario, partially exercisable: the
   # SEP-2575 envelope/version-negotiation checks pass (24/28); the remainder
