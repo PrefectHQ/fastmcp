@@ -54,7 +54,7 @@ An array of command-line arguments passed to the server executable. Arguments ar
 ```
 
 #### `env` (optional)
-An object containing environment variables to set when launching the server. All values must be strings.
+An object containing environment variables to set when launching the server. Values are usually strings. FastMCP's `Client` also accepts numbers and booleans and passes them to the server as strings (`8080` becomes `"8080"`, `true` becomes `"true"`), as Node-based clients do.
 
 ```json
 {
