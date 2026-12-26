@@ -557,7 +557,8 @@ async def call_tool_task(
     returns as soon as the server accepts the task, so the caller can do other
     work and drive the task through the handle. Requires the server to run the
     call as a task (a `task=True` tool on a task-serving backend); a call the
-    server runs synchronously raises `ToolError`.
+    server rejects or runs synchronously raises `ToolError`, even with
+    `raise_on_error=False`.
 
     `version` targets a specific component version, the same as
     `client.call_tool(..., version=...)`: the server tasks that version rather
@@ -599,6 +600,9 @@ async def call_tool_task(
             pinned_version=version,
             validation_version=validation_version,
         )
+    if isinstance(raw, CallToolResult) and raw.is_error:
+        # The server rejected the call. Raise its error, as `call_tool` does.
+        await client._parse_call_tool_result(name, raw, raise_on_error=True)
     raise ToolError(
         f"Tool {name!r} did not run as a task: the server returned a "
         f"{type(raw).__name__} instead of a task. Ensure the tool is declared "
