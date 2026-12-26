@@ -1,6 +1,6 @@
 import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
 import { createHash } from 'node:crypto'
-import type { McpContext } from './context'
+import { httpRequests, type McpContext } from './context'
 import type { ResolvedLogger } from './logger'
 import { toolErrorResult } from './telemetry'
 
@@ -376,47 +376,59 @@ export class ErrorNormalizationMiddleware implements Middleware {
   }
 }
 
+export const statelessLegacyServers = new WeakSet<Server>()
+
 /**
- * Intercepts `notifications/cancelled` from the client and aborts the matching
- * in-flight handler via Promise.race + AbortController.
- *
- * KNOWN GAP (2026-07-28): this only covers legacy (2025-era) and stdio cancellation.
- * On a modern Streamable HTTP connection, the SDK signals cancellation by closing the
- * request's response stream rather than sending `notifications/cancelled` — the client
- * is correctly told the call was cancelled either way, but a handler registered here
- * keeps running server-side to completion on the modern path, since this middleware
- * never observes that stream closure. The SDK exposes it per-request as
- * `ctx.mcpReq.signal` (a `BaseContext` field, present on every era) — unifying this
- * middleware with that signal (so long-running handlers actually stop executing on
- * both eras) is tracked as follow-up work, not yet implemented here.
+ * Stops waiting for a cancelled request on stdio and legacy HTTP. Pass
+ * `mcp.getContext().signal` to `fetch` or other operations to stop the work too.
+ * On stateless legacy HTTP, the call and cancellation must reach the same instance.
+ * On modern HTTP, the SDK signals cancellation when the response stream closes.
  */
 export class CancellationMiddleware implements Middleware {
-  private readonly _inFlight = new Map<string, AbortController>()
+  private readonly _inFlight = new Map<string | number, AbortController>()
 
   setup(server: Server): void {
+    if (!statelessLegacyServers.has(server)) return
     server.setNotificationHandler('notifications/cancelled', (notification) => {
-      const requestId = String(notification.params.requestId)
-      this._inFlight.get(requestId)?.abort()
+      const { requestId } = notification.params
+      if (requestId !== undefined) this._inFlight.get(requestId)?.abort()
     })
   }
 
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
-    const { requestId } = ctx.mcpContext
-    if (!requestId) return next()
+    const { mcpContext } = ctx
+    const { http } = mcpContext
+    const request = http && httpRequests.get(http)
+    if (request?.kind === 'modern-http') return next()
 
-    const controller = new AbortController()
-    this._inFlight.set(requestId, controller)
+    const cancelled = () => {
+      const error = new ProtocolError(ProtocolErrorCode.InternalError, 'Request was cancelled by the client')
+      if (http && request?.kind === 'session-http' && httpRequests.delete(http)) {
+        const { id, server } = request
+        void server.transport?.send({ jsonrpc: '2.0', id, error: { code: error.code, message: error.message } })
+          .catch((err) => server.onerror?.(err))
+      }
+      return error
+    }
+    if (mcpContext.signal.aborted) throw cancelled()
 
+    let controller: AbortController | undefined
+    if (request?.kind === 'stateless-http') {
+      controller = new AbortController()
+      this._inFlight.set(request.id, controller)
+      mcpContext.signal = AbortSignal.any([mcpContext.signal, controller.signal])
+    }
+    const { signal } = mcpContext
+    let onAbort!: () => void
     const abortPromise = new Promise<never>((_, reject) => {
-      controller.signal.addEventListener('abort', () =>
-        reject(new ProtocolError(ProtocolErrorCode.InternalError, 'Request was cancelled by the client')),
-      )
+      onAbort = () => reject(cancelled())
+      signal.addEventListener('abort', onAbort, { once: true })
     })
-
     try {
       return await Promise.race([next(), abortPromise])
     } finally {
-      this._inFlight.delete(requestId)
+      signal.removeEventListener('abort', onAbort)
+      if (request && controller && this._inFlight.get(request.id) === controller) this._inFlight.delete(request.id)
     }
   }
 }

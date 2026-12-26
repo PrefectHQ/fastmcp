@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import http from 'node:http'
-import { FastMCP } from 'fastmcp-ts/server'
+import { CancellationMiddleware, FastMCP } from 'fastmcp-ts/server'
 import { BoundedEventStore } from '../../src/server/legacyEventStore.js'
 
 // ---------------------------------------------------------------------------
@@ -150,6 +150,36 @@ async function handshake(connectHost: string, port: number, path: string): Promi
 }
 
 describe('server-sse-polling (SEP-1699) — legacy Streamable HTTP resumability', () => {
+  it('ends the original POST stream when the client cancels a tool', async () => {
+    const mcp = new FastMCP({ name: 'sse', middleware: [new CancellationMiddleware()] })
+    let signal: AbortSignal | undefined
+    mcp.tool({ name: 'search' }, async () => {
+      signal = mcp.getContext().signal
+      await new Promise<void>((resolve) => signal!.addEventListener('abort', () => resolve(), { once: true }))
+      return 'done'
+    })
+    const host = '127.0.0.1'
+    await mcp.run({ transport: 'http', port: 0, host })
+    const { port, path } = mcp.address!
+    try {
+      const session = await handshake(host, port, path)
+      const headers = { 'MCP-Protocol-Version': '2025-11-25', 'Mcp-Session-Id': session }
+      const call = rawPost(host, port, path, headers, {
+        jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search' },
+      })
+      await expect.poll(() => signal?.aborted).toBe(false)
+      await rawPost(host, port, path, headers, {
+        jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 },
+      })
+      const replies = parseSse((await call).body).filter(event => event.data)
+      expect(replies).toHaveLength(1)
+      expect(JSON.parse(replies[0].data!)).toMatchObject({ id: 2, error: { code: -32603 } })
+      expect(signal!.aborted).toBe(true)
+    } finally {
+      await mcp.close()
+    }
+  })
+
   it('sends a priming event (id + empty data) with a retry field first on a POST tools/call SSE stream', async () => {
     const mcp = new FastMCP({ name: 'sse' })
     mcp.tool({ name: 'echo', description: 'echo' }, () => 'ok')

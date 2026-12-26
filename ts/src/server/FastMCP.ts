@@ -38,7 +38,7 @@ import { resolveSensitiveHeaders, nodeRequestToHttpContext } from './httpContext
 import { CustomRouteRegistry, serveCustomRouteNode, writeMethodNotAllowed, resolveHealth } from './customRoutes'
 import type { CustomRouteConfig, CustomRouteHandler, HealthOptions } from './customRoutes'
 import { envBool } from './env'
-import { runMiddlewareChain, LoggingMiddleware } from './middleware'
+import { runMiddlewareChain, LoggingMiddleware, statelessLegacyServers } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
@@ -723,6 +723,7 @@ export class FastMCP {
         ...(this._inputRequiredOptions ? { inputRequired: this._inputRequiredOptions } : {}),
       },
     )
+    if (opts?.stateless) statelessLegacyServers.add(server)
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)

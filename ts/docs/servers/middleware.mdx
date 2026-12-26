@@ -42,7 +42,7 @@ The built-ins cover the concerns most servers need, so you compose them rather t
 | `RateLimitingMiddleware(limit, windowMs)` | Cap requests per fixed window; throws `ProtocolError(InvalidRequest)` when exceeded |
 | `SizeLimitingMiddleware(maxBytes)` | Reject responses whose serialized size exceeds `maxBytes` |
 | `ErrorNormalizationMiddleware` | Convert uncaught tool errors to `isError` results; re-throw `ProtocolError` unchanged |
-| `CancellationMiddleware` | Cancel in-flight requests when the client sends a cancellation notification (legacy and stdio only) |
+| `CancellationMiddleware` | Stop waiting for a cancelled request on stdio and legacy HTTP |
 
 `CachingMiddleware` is safe under [per-component auth](/servers/auth/authorization) with no tuning. The default key is `method`, plus an auth partition, plus the serialized params, so a result computed for one caller is never served to another. An anonymous request uses a single `anon` partition; an authenticated request is partitioned by the SHA-256 hash of its bearer token. Auth-filtered results such as a per-caller `tools/list` therefore stay correct out of the box.
 
@@ -92,8 +92,12 @@ export class TimingMiddleware implements Middleware {
 }
 ```
 
-Because middleware composes on top of the registration system, it works the same way regardless of where a component came from. A middleware you write sees [mounted and proxied](/servers/composition) components and [transformed](/servers/transforms) ones identically to locally registered ones — they are all just requests flowing through the same chain. When a middleware needs to participate in client-initiated traffic rather than wrap a request, register a notification handler in `setup` instead of using a request hook; `CancellationMiddleware` works exactly this way, registering its cancellation handler in `setup` and aborting matching in-flight requests.
+Because middleware composes on top of the registration system, it works the same way regardless of where a component came from. A middleware you write sees [mounted and proxied](/servers/composition) components and [transformed](/servers/transforms) ones identically to locally registered ones — they are all just requests flowing through the same chain.
 
-Cancellation carries one era boundary worth knowing. `CancellationMiddleware` observes the legacy `notifications/cancelled` message, which covers stdio and legacy HTTP connections. A modern Streamable HTTP client signals cancellation by closing the request's response stream instead of sending that notification, so this middleware never observes it — the client is correctly told the call was cancelled, but the handler keeps running to completion server-side. Unifying the middleware with the modern stream-close signal is tracked work, not yet implemented, so on the modern era treat a long-running handler as uncancellable by this middleware.
+## Cancellation
 
-That "legacy HTTP" coverage carries its own caveat on a legacy HTTP server running in [stateless mode](/servers/running#stateless-mode). `CancellationMiddleware` tracks in-flight requests on a map that lives on the middleware instance itself, not on the per-request `Server` stateless mode rebuilds for every call, so cancellation still works within one process: a cancel notification handled by the same instance that is running the call aborts it correctly. But that instance-scoped map is exactly the limit on a fleet of several stateless instances behind a load balancer, which is what stateless mode is for — a cancel notification that lands on a different instance than the one running the call has no way to find or abort it there. Treat cancellation as best-effort, not guaranteed, on a multi-instance stateless deployment.
+When a user cancels a search, pass the [request signal](/servers/context) to the operation that holds the connection. For example, `fetch(url, { signal: mcp.getContext().signal })` lets `fetch` close the connection before the backend finishes its response. A handler that ignores the signal can keep running after the client has stopped waiting.
+
+On stdio and legacy HTTP with a session, the SDK aborts the signal when it receives `notifications/cancelled`. `CancellationMiddleware` also stops waiting for the handler, even if the handler ignores the signal. On `2026-07-28` HTTP, the SDK aborts the signal when the client closes the response stream. This works with or without the middleware.
+
+On legacy HTTP in [stateless mode](/servers/running#stateless-mode), the call and its cancellation arrive in separate POSTs. Enable `CancellationMiddleware` so it can match the two by request ID. Both POSTs must reach the same middleware instance. Cancellation is best-effort if a load balancer can send them to different instances.

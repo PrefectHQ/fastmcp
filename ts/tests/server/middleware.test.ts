@@ -1,4 +1,8 @@
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, it, expect, vi } from 'vitest'
+import { Client } from 'fastmcp-ts/client'
 import { FastMCP, staticTokenVerifier, requireScopes, inputRequired, acceptedContent } from 'fastmcp-ts/server'
 import {
   LoggingMiddleware,
@@ -837,40 +841,86 @@ describe('Server — Middleware', () => {
       }
     })
 
-    it('cancellation middleware intercepts notifications/cancelled and aborts the in-flight handler', async () => {
-      // This test exercises the SERVER-SIDE cancellation path. When the client AbortController
-      // fires, the SDK sends a notifications/cancelled message to the server. Because use() now
-      // calls setup() on the primary server immediately (see the use() fix), CancellationMiddleware
-      // registers the notifications/cancelled handler before connect(), so the server races the
-      // in-flight handler against an abort promise and rejects early.
+    it.each([
+      { mode: 'legacy', stateless: false },
+      { mode: 'legacy', stateless: true },
+      { mode: { pin: '2026-07-28' }, stateless: false },
+    ] as const)('cancellation closes a pending fetch over HTTP ($mode, stateless=$stateless)', async ({ mode, stateless }) => {
+      const backend = createServer().listen(0, '127.0.0.1')
+      await once(backend, 'listening')
+      const { port } = backend.address() as AddressInfo
       const mcp = new FastMCP({ name: 'test' })
-      let handlerStarted = false
-
-      mcp.tool({ name: 'slow', description: 'slow' }, async () => {
-        handlerStarted = true
-        await new Promise((r) => setTimeout(r, 5_000))
-        return 'done'
-      })
-
       mcp.use(new CancellationMiddleware())
-
-      const { client, close } = await createTestClient(mcp)
+      let aborted: boolean | undefined
+      mcp.tool({ name: 'search' }, async () => {
+        const { signal } = mcp.getContext()
+        try {
+          const response = await fetch(`http://127.0.0.1:${port}`, { signal })
+          return await response.text()
+        } finally {
+          aborted = signal.aborted
+        }
+      })
+      await mcp.run({ transport: 'http', host: '127.0.0.1', port: 0, stateless })
+      const client = await Client.connect(`http://127.0.0.1:${mcp.address!.port}/mcp`, { versionNegotiation: { mode } })
       try {
         const controller = new AbortController()
-        const callPromise = client.callTool({ name: 'slow', arguments: {} }, {
-          signal: controller.signal,
-        })
-
-        // (a) Wait long enough for the handler to start executing on the server
-        await new Promise((r) => setTimeout(r, 30))
-        expect(handlerStarted).toBe(true)
-
-        // (b) Abort — SDK sends notifications/cancelled; CancellationMiddleware aborts the race
+        const received = once(backend, 'request')
+        const call = client.callTool('search', {}, { signal: controller.signal })
+        const [, response] = await received
+        const closed = once(response, 'close')
         controller.abort()
-
-        // (c) The call must reject — server rejected via the abort race, not just client dropout
-        await expect(callPromise).rejects.toThrow()
+        await expect(call).rejects.toThrow()
+        await expect.poll(() => aborted).toBe(true)
+        await closed
+        expect(response.writableFinished).toBe(false)
       } finally {
+        backend.close()
+        backend.closeAllConnections()
+        await client.close()
+        await mcp.close()
+      }
+    })
+
+    it.each(ERA_COMBOS.filter(combo => combo.sessionStatePersists))('cancellation stops waiting only for the cancelled call on $name', async (combo) => {
+      const mcp = new FastMCP({ name: 'test' })
+      const signals: AbortSignal[] = []
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      const exited: AbortSignal[] = []
+      mcp.use({
+        async onCallTool(ctx, next) {
+          try {
+            return await next()
+          } finally {
+            exited.push(ctx.mcpContext.signal)
+          }
+        },
+      })
+      mcp.use(new CancellationMiddleware())
+      mcp.tool({ name: 'slow' }, async () => {
+        signals.push(mcp.getContext().signal)
+        await gate
+        return 'done'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        const controller = new AbortController()
+        const first = client.callTool({ name: 'slow' }, { signal: controller.signal })
+        await expect.poll(() => signals.length).toBe(1)
+        const second = client.callTool({ name: 'slow' })
+        await expect.poll(() => signals.length).toBe(2)
+        controller.abort()
+        await expect(first).rejects.toThrow()
+        await expect.poll(() => exited.length).toBe(1)
+        release()
+        const done = { content: [{ type: 'text', text: 'done' }] }
+        await expect(second).resolves.toMatchObject(done)
+        expect(exited[0]).toBe(signals[0])
+        expect(signals.map(signal => signal.aborted)).toEqual([true, false])
+        await expect(client.callTool({ name: 'slow' })).resolves.toMatchObject(done)
+      } finally {
+        release()
         await close()
       }
     })
