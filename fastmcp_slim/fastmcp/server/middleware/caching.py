@@ -170,6 +170,7 @@ class CacheableResourceContent(FastMCPBaseModel):
     content: str | bytes
     mime_type: str | None = None
     meta: dict[str, Any] | None = None
+    uri: str | None = None
     is_binary: bool = False
 
 
@@ -197,6 +198,7 @@ class CacheableResourceResult(FastMCPBaseModel):
                     else item.content,
                     mime_type=item.mime_type,
                     meta=item.meta,
+                    uri=item.uri,
                     is_binary=isinstance(item.content, bytes),
                 )
                 for item in value.contents
@@ -216,6 +218,7 @@ class CacheableResourceResult(FastMCPBaseModel):
                     else item.content,
                     mime_type=item.mime_type,
                     meta=item.meta,
+                    uri=item.uri,
                 )
                 for item in self.contents
             ],

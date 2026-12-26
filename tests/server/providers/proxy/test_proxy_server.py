@@ -1750,3 +1750,105 @@ def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
         mcp_types.Resource(name="doc", uri=listed),
     )
     assert str(resource.uri) == expected
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_proxy_preserves_distinct_uris_in_multi_resource_read(mode: str) -> None:
+    """An unnamespaced proxy preserves per-item URIs returned by a multi-item read (#7877)."""
+    import base64
+
+    from mcp.server.lowlevel.server import Server
+
+    from fastmcp.utilities.asgi_transport import run_asgi_lifespan
+    from fastmcp.utilities.tests import ASGIServer
+
+    async def list_resources(ctx, params):
+        return mcp_types.ListResourcesResult(
+            resources=[
+                mcp_types.Resource(name=name, uri=f"data://{name}")
+                for name in ("single", "bundle", "bundle/a", "bundle/b")
+            ]
+        )
+
+    async def read_resource(ctx, params):
+        if params.uri == "data://bundle":
+            return mcp_types.ReadResourceResult(
+                contents=[
+                    mcp_types.TextResourceContents(
+                        uri="data://bundle/a", text="value-0", mime_type="text/plain"
+                    ),
+                    mcp_types.BlobResourceContents(
+                        uri="data://bundle/b",
+                        blob=base64.b64encode(b"bytes-1").decode(),
+                        mime_type="application/octet-stream",
+                    ),
+                ]
+            )
+        return mcp_types.ReadResourceResult(
+            contents=[
+                mcp_types.TextResourceContents(
+                    uri=params.uri, text="single-val", mime_type="text/plain"
+                )
+            ]
+        )
+
+    backend = Server(
+        "backend",
+        on_list_resources=list_resources,
+        on_read_resource=read_resource,
+    )
+    app = backend.streamable_http_app(stateless_http=True)
+    async with run_asgi_lifespan(app):
+        upstream = ASGIServer("http://127.0.0.1:8000/mcp", app, "http")
+        proxy = create_proxy(ProxyClient(upstream.transport(), mode=mode))
+        async with (
+            Client(upstream.transport(), mode=mode) as direct,
+            Client(proxy, mode=mode) as proxied,
+        ):
+            for uri in ("data://single", "data://bundle"):
+                direct_items = await direct.read_resource(uri)
+                proxied_items = await proxied.read_resource(uri)
+                assert [r.uri for r in proxied_items] == [r.uri for r in direct_items]
+
+
+async def test_proxy_template_preserves_distinct_uris_in_multi_resource_read() -> None:
+    """A proxied resource template also preserves per-item URIs in multi-item reads (#7877)."""
+    from mcp.server.lowlevel.server import Server
+
+    from fastmcp.utilities.asgi_transport import run_asgi_lifespan
+    from fastmcp.utilities.tests import ASGIServer
+
+    async def list_templates(ctx, params):
+        return mcp_types.ListResourceTemplatesResult(
+            resource_templates=[
+                mcp_types.ResourceTemplate(name="dir", uri_template="data://dir/{name}")
+            ]
+        )
+
+    async def read_resource(ctx, params):
+        return mcp_types.ReadResourceResult(
+            contents=[
+                mcp_types.TextResourceContents(
+                    uri=f"{params.uri}/a", text="alpha", mime_type="text/plain"
+                ),
+                mcp_types.TextResourceContents(
+                    uri=f"{params.uri}/b", text="beta", mime_type="text/plain"
+                ),
+            ]
+        )
+
+    backend = Server(
+        "backend",
+        on_list_resource_templates=list_templates,
+        on_read_resource=read_resource,
+    )
+    app = backend.streamable_http_app(stateless_http=True)
+    async with run_asgi_lifespan(app):
+        upstream = ASGIServer("http://127.0.0.1:8000/mcp", app, "http")
+        proxy = create_proxy(upstream.transport())
+        async with Client(proxy) as proxied:
+            items = await proxied.read_resource("data://dir/docs")
+            assert [r.uri for r in items] == [
+                "data://dir/docs/a",
+                "data://dir/docs/b",
+            ]

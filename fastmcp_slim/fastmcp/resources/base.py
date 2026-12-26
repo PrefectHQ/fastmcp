@@ -58,12 +58,14 @@ class ResourceContent(pydantic.BaseModel):
     content: str | bytes
     mime_type: str | None = None
     meta: dict[str, Any] | None = None
+    uri: str | None = None
 
     def __init__(
         self,
         content: Any,
         mime_type: str | None = None,
         meta: dict[str, Any] | None = None,
+        uri: AnyUrl | str | None = None,
     ):
         """Create ResourceContent with automatic serialization.
 
@@ -74,6 +76,8 @@ class ResourceContent(pydantic.BaseModel):
                        str → "text/plain", bytes → "application/octet-stream",
                        other → "application/json"
             meta: Optional metadata dictionary.
+            uri: Optional item-specific URI (overrides the requested URI when
+                 converting to MCP resource contents, e.g. for multi-resource reads).
         """
         if isinstance(content, str):
             normalized_content: str | bytes = content
@@ -86,7 +90,12 @@ class ResourceContent(pydantic.BaseModel):
             normalized_content = pydantic_core.to_json(content, fallback=str).decode()
             mime_type = mime_type or "application/json"
 
-        super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
+        super().__init__(
+            content=normalized_content,
+            mime_type=mime_type,
+            meta=meta,
+            uri=str(uri) if uri is not None else None,
+        )
 
     def to_mcp_resource_contents(
         self, uri: AnyUrl | str
@@ -99,16 +108,17 @@ class ResourceContent(pydantic.BaseModel):
         Returns:
             TextResourceContents for str content, BlobResourceContents for bytes
         """
+        effective_uri = self.uri or str(uri)
         if isinstance(self.content, str):
             return mcp_types.TextResourceContents(
-                uri=str(uri),
+                uri=effective_uri,
                 text=self.content,
                 mime_type=self.mime_type or "text/plain",
                 _meta=self.meta,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field
             )
         else:
             return mcp_types.BlobResourceContents(
-                uri=str(uri),
+                uri=effective_uri,
                 blob=base64.b64encode(self.content).decode(),
                 mime_type=self.mime_type or "application/octet-stream",
                 _meta=self.meta,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field

@@ -1566,3 +1566,26 @@ class TestCachedResultsFollowTheResolvedVersion:
             assert second.messages[0].content == TextContent(
                 type="text", text="prompt 1.0"
             )
+
+
+def test_cacheable_resource_result_preserves_item_uris():
+    result = ResourceResult(
+        contents=[
+            ResourceContent("alpha", uri="data://items/a"),
+            ResourceContent(b"beta", uri="data://items/b"),
+            ResourceContent("default"),
+        ]
+    )
+
+    unwrapped = CacheableResourceResult.wrap(result).unwrap()
+    assert [item.uri for item in unwrapped.contents] == [
+        "data://items/a",
+        "data://items/b",
+        None,
+    ]
+    mcp_result = unwrapped.to_mcp_result("data://items")
+    assert [str(item.uri) for item in mcp_result.contents] == [
+        "data://items/a",
+        "data://items/b",
+        "data://items",
+    ]

@@ -633,6 +633,43 @@ class ProxyTool(Tool):
         }
 
 
+def _convert_proxy_resource_contents(
+    items: Sequence[Any],
+    backend_uri: str,
+) -> list[ResourceContent]:
+    """Convert backend MCP resource contents into FastMCP ResourceContent items.
+
+    Preserves item-specific URIs when the backend returns a URI different from
+    the requested backend URI (e.g. multi-resource reads), while leaving matching
+    URIs unset so outer URI rewrites such as namespaces still apply.
+    """
+    contents: list[ResourceContent] = []
+    for item in items:
+        item_uri = str(item.uri) if getattr(item, "uri", None) else None
+        preserved_uri = item_uri if item_uri and item_uri != backend_uri else None
+        if isinstance(item, TextResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=item.text,
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=preserved_uri,
+                )
+            )
+        elif isinstance(item, BlobResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=base64.b64decode(item.blob),
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=preserved_uri,
+                )
+            )
+        else:
+            raise ResourceError(f"Unsupported content type: {type(item)}")
+    return contents
+
+
 class ProxyResource(Resource):
     """A Resource that represents and reads a resource from a remote server."""
 
@@ -727,26 +764,7 @@ class ProxyResource(Resource):
                 return InputRequiredResourceResult(result)
 
             # Process all items in the result list, not just the first one
-            contents: list[ResourceContent] = []
-            for item in result.contents:
-                if isinstance(item, TextResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=item.text,
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                elif isinstance(item, BlobResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=base64.b64decode(item.blob),
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                else:
-                    raise ResourceError(f"Unsupported content type: {type(item)}")
+            contents = _convert_proxy_resource_contents(result.contents, backend_uri)
 
             return ResourceResult(
                 contents=contents,
@@ -889,26 +907,7 @@ class ProxyTemplate(ResourceTemplate):
             )
 
         # Process all items in the result list, not just the first one
-        contents: list[ResourceContent] = []
-        for item in result.contents:
-            if isinstance(item, TextResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=item.text,
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            elif isinstance(item, BlobResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=base64.b64decode(item.blob),
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            else:
-                raise ResourceError(f"Unsupported content type: {type(item)}")
+        contents = _convert_proxy_resource_contents(result.contents, parameterized_uri)
 
         cached_content = ResourceResult(
             contents=contents,
