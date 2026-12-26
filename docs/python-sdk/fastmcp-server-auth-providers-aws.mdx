@@ -1,17 +1,19 @@
 ---
 title: fastmcp.server.auth.providers.aws
 sidebarTitle: aws
-description: "AWS Cognito OAuth provider for FastMCP."
+description: "AWS Cognito OAuth providers for FastMCP."
 ---
 
 
-AWS Cognito OAuth provider for FastMCP.
+AWS Cognito OAuth providers for FastMCP.
 
-This module provides a complete AWS Cognito OAuth integration that's ready to use
-with a user pool ID, domain prefix, client ID and client secret. It handles all
-the complexity of AWS Cognito's OAuth flow, token validation, and user management.
+This module provides two AWS Cognito integrations:
 
-Example:
+- `AWSCognitoProvider` — OAuth proxy for a fixed Cognito app client
+- `AWSCognitoMCPProvider` — resource server for user pools that accept
+  MCP clients themselves (DCR/CIMD)
+
+Example (OAuth proxy):
     ```python
     from fastmcp import FastMCP
     from fastmcp.server.auth.providers.aws import AWSCognitoProvider
@@ -28,10 +30,23 @@ Example:
     mcp = FastMCP("My Protected Server", auth=auth)
     ```
 
+Example (DCR/CIMD):
+    ```python
+    from fastmcp import FastMCP
+    from fastmcp.server.auth.providers.aws import AWSCognitoMCPProvider
+
+    auth = AWSCognitoMCPProvider(
+        config_url="https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_XXXXXXXXX/.well-known/openid-configuration",
+        base_url="https://my-server.com",
+    )
+
+    mcp = FastMCP("My MCP Server", auth=auth)
+    ```
+
 
 ## Classes
 
-### `AWSCognitoTokenVerifier` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L45" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `AWSCognitoTokenVerifier` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L65" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Token verifier for Cognito access tokens.
@@ -44,7 +59,7 @@ to the parent (skipping the ``aud`` check) and validates the
 
 **Methods:**
 
-#### `verify_token` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L76" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `verify_token` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L96" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 verify_token(self, token: str) -> AccessToken | None
@@ -53,7 +68,7 @@ verify_token(self, token: str) -> AccessToken | None
 Verify token and filter claims to Cognito-specific subset.
 
 
-### `AWSCognitoProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L114" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `AWSCognitoProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L134" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Complete AWS Cognito OAuth provider for FastMCP.
@@ -71,7 +86,7 @@ Features:
 
 **Methods:**
 
-#### `get_token_verifier` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L268" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `get_token_verifier` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L288" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 get_token_verifier(self) -> AWSCognitoTokenVerifier
@@ -84,4 +99,42 @@ Creates a Cognito-specific token verifier with claim filtering.
 - `audience`: Optional token verifier audience
 - `required_scopes`: Optional token verifier required_scopes
 - `timeout_seconds`: HTTP request timeout in seconds
+
+
+### `AWSCognitoMCPProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L313" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+AWS Cognito resource server provider for user pools with DCR or CIMD.
+
+FastMCP validates access tokens issued by the user pool while Cognito
+handles sign-in, dynamic client registration, and client ID metadata
+documents. The server holds no client credentials and no OAuth state.
+
+Create a resource server in the user pool whose identifier matches this
+server's resource URL (logged at startup). MCP clients send that URL as
+the `resource` parameter and Cognito puts it in the token's `aud` claim.
+
+
+**Methods:**
+
+#### `set_mcp_path` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L397" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+set_mcp_path(self, mcp_path: str | None) -> None
+```
+
+Bind the default verifier's audience to this server's resource URL.
+
+A Cognito access token carries `aud` only when the client requested
+a resource, so this also rejects tokens issued for other uses of the
+user pool.
+
+
+#### `get_routes` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/providers/aws.py#L418" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+get_routes(self, mcp_path: str | None = None) -> list[Route]
+```
+
+Protected resource routes plus the user pool's authorization server metadata.
 
