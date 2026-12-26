@@ -404,10 +404,11 @@ def _client_extensions(*, skills: bool, events: bool) -> list[Any] | None:
 def _unwrap_nullable(schema: dict[str, Any]) -> dict[str, Any] | bool:
     """Reduce an optional schema (``X | None``) to the schema for ``X``."""
 
-    if "anyOf" in schema:
+    branches = _union_branches(schema)
+    if branches is not None:
         non_null = [
             s
-            for s in schema["anyOf"]
+            for s in branches
             if s is not False and (s is True or s.get("type") != "null")
         ]
         if len(non_null) == 1:

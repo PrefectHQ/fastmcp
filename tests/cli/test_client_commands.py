@@ -115,6 +115,19 @@ class TestCoerceValue:
         assert result == expected
         assert type(result) is type(expected)
 
+    @pytest.mark.parametrize(
+        ("raw", "schema", "expected"),
+        [
+            ("42", {"oneOf": [{"type": "integer"}, {"type": "null"}]}, 42),
+            ("true", {"oneOf": [{"type": "null"}, {"type": "boolean"}]}, True),
+        ],
+    )
+    def test_optional_one_of_uses_non_null_type(self, raw, schema, expected):
+        """A nullable ``oneOf`` (as emitted by Zod or OpenAPI 3.1) is coerced like ``anyOf``."""
+        result = coerce_value(raw, schema)
+        assert result == expected
+        assert type(result) is type(expected)
+
     def test_optional_invalid_value(self):
         with pytest.raises(ValueError, match="Expected JSON array"):
             coerce_value("not-json", {"anyOf": [{"type": "array"}, {"type": "null"}]})
