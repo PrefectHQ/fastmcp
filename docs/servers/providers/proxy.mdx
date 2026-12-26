@@ -187,6 +187,53 @@ The proxy declares roots, sampling, and elicitation to its backend only when you
 
 Protocol extensions are not forwarded automatically, because the proxy doesn't know which ones its backend supports. To forward a backend's Skills discovery, pass `skills=True` to `create_proxy` or `ProxyProvider`; see [Proxied servers](/servers/skills#proxied-servers).
 
+### Forwarding Tool List Changes
+
+On `2026-07-28`, subscribing to a proxy doesn't open a `subscriptions/listen` stream to its backend. To receive tool list changes even when no request is in flight, open that stream explicitly in the gateway's `lifespan`.
+
+Use this pattern in a single-process gateway where all clients share one tool catalog. Set `BACKEND_TOKEN` to the gateway's bearer token for the local backend. The listener uses a separate connection from the proxy's per-operation sessions. Both use the same fixed identity, so disable [HTTP header forwarding](#http-header-forwarding) and keep caller credentials out of the server-wide subscription.
+
+```python
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
+from fastmcp import Client
+from fastmcp.server import create_proxy
+from fastmcp.server.providers.proxy import ProxyClient
+
+url = "http://127.0.0.1:8001/mcp"
+token = os.environ["BACKEND_TOKEN"]
+mode = "2026-07-28"
+
+
+@asynccontextmanager
+async def lifespan(proxy):
+    async with (
+        Client(url, auth=token, mode=mode) as watcher,
+        watcher.listen(tools_list_changed=True) as changes,
+        asyncio.TaskGroup() as tasks,
+    ):
+        async def relay():
+            async for _ in changes:
+                await proxy.notify_tools_changed()
+
+        listener = tasks.create_task(relay())
+        try:
+            yield {}
+        finally:
+            listener.cancel()
+
+
+backend = ProxyClient(url, auth=token, mode=mode, forward_incoming_headers=False)
+proxy = create_proxy(backend, lifespan=lifespan)
+proxy.run(transport="http", port=8000)
+```
+
+When the backend publishes a change, subscribed clients receive `ToolsListChanged` and can call `list_tools()` to refresh their catalog. On shutdown, the task group waits for the cancelled listener before the stream and connection close.
+
+This example assumes a healthy connection. If the stream drops, events aren't replayed. After `SubscriptionLost`, reconnect, refresh the catalog and subscribe again as described in [Listening for Changes](/clients/notifications#listening-for-changes).
+
 ### Disabling Features
 
 Selectively disable forwarding:
