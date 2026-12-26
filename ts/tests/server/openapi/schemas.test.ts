@@ -72,6 +72,62 @@ describe('replaceRefWithDefs', () => {
     })
   })
 
+  it('rewrites the siblings of a property named $ref', () => {
+    expect(
+      replaceRefWithDefs({
+        type: 'object',
+        properties: {
+          $ref: { type: 'string' },
+          user: { $ref: '#/components/schemas/User' },
+          anyOf: { type: 'string' },
+        },
+      }),
+    ).toEqual({
+      type: 'object',
+      properties: {
+        $ref: { type: 'string' },
+        user: { $ref: '#/$defs/User' },
+        anyOf: { type: 'string' },
+      },
+    })
+  })
+
+  it('rewrites a property named $ref whose schema is a reference or an object', () => {
+    expect(
+      replaceRefWithDefs({
+        type: 'object',
+        properties: {
+          $ref: {
+            type: 'object',
+            properties: {
+              inner: { $ref: '#/components/schemas/Inner' },
+              $ref: { $ref: '#/components/schemas/Nested' },
+            },
+          },
+          other: { $ref: '#/components/schemas/Other' },
+        },
+      }),
+    ).toEqual({
+      type: 'object',
+      properties: {
+        $ref: {
+          type: 'object',
+          properties: {
+            inner: { $ref: '#/$defs/Inner' },
+            $ref: { $ref: '#/$defs/Nested' },
+          },
+        },
+        other: { $ref: '#/$defs/Other' },
+      },
+    })
+  })
+
+  it('still rewrites a properties map that is itself a reference', () => {
+    expect(
+      replaceRefWithDefs({ type: 'object', properties: { $ref: '#/components/schemas/ObjectFoo' } }),
+    ).toEqual({ type: 'object', properties: { $ref: '#/$defs/ObjectFoo' } })
+  })
+
   it('applies the fallback description only when the schema has none', () => {
     expect(replaceRefWithDefs({ type: 'string' }, 'from param')).toEqual({
       type: 'string',
