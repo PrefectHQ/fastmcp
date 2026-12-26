@@ -175,6 +175,6 @@ async def complete(ref, argument, context):
 
 ## Authorization
 
-Completion runs behind the server's connection-level authentication: an unauthenticated client never reaches the handler. It is independent of per-component `auth=`, though. FastMCP does not resolve the referenced prompt or resource template, so a completion request is not filtered by that component's visibility the way `prompts/get` or a resource read is — the single handler answers for whatever reference the client names.
+Completion runs behind the server's connection-level authentication: an unauthenticated client never reaches the handler. A completion request is also filtered by the referenced component the way `prompts/get` or a resource read is. If the caller can't see the prompt or resource template, because it is disabled, hidden by a visibility transform, or denied by its own `auth=` or by `AuthMiddleware`, the client gets an empty completion, the same as for an unknown reference.
 
-A completion response carries only candidate strings for one argument, never component content or schema, so this exposes nothing about a hidden component on its own. If a handler computes candidates that should themselves be restricted — matching a prompt hidden from unauthorized callers, say — check the auth context inside the handler (via [`get_context()`](/servers/context)) and return `None` when the caller is not permitted.
+Those checks cover the referenced component, not the values your handler returns. If the candidates for a visible prompt or template should differ by caller, check the auth context inside the handler (via [`get_context()`](/servers/context)) and return `None` when the caller is not permitted.
