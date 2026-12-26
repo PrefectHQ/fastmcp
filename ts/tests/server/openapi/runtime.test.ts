@@ -91,6 +91,22 @@ function makeStub() {
         res.writeHead(200, { 'content-type': 'application/x-ndjson' })
         res.end('{"id":1}\n{"id":2}\n')
         return
+      case '/res-atom-latin1':
+        res.writeHead(200, { 'content-type': 'application/atom+xml; charset=iso-8859-1' })
+        res.end(Buffer.from('<title>Z\u00fcrich</title>', 'latin1'))
+        return
+      case '/res-yaml-bad':
+        res.writeHead(200, { 'content-type': 'application/yaml' })
+        res.end(Buffer.from([0x61, 0x3a, 0x20, 0xff, 0x0a]))
+        return
+      case '/res-dtd':
+        res.writeHead(200, { 'content-type': 'application/xml-dtd' })
+        res.end('<!ELEMENT note (#PCDATA)>')
+        return
+      case '/res-entity':
+        res.writeHead(200, { 'content-type': 'application/xml-external-parsed-entity' })
+        res.end('<note>hi</note>')
+        return
       case '/res-svg':
         res.writeHead(200, { 'content-type': 'image/svg+xml' })
         res.end('<svg/>')
@@ -337,6 +353,38 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/res-atom-latin1': {
+      get: {
+        operationId: 'resAtomLatin1',
+        responses: {
+          '200': { description: 'ok', content: { 'application/atom+xml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-yaml-bad': {
+      get: {
+        operationId: 'resYamlBad',
+        responses: {
+          '200': { description: 'ok', content: { 'application/yaml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-dtd': {
+      get: {
+        operationId: 'resDtd',
+        responses: {
+          '200': { description: 'ok', content: { 'application/xml-dtd': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-entity': {
+      get: {
+        operationId: 'resEntity',
+        responses: {
+          '200': { description: 'ok', content: { 'application/xml-external-parsed-entity': { schema: { type: 'string' } } } },
+        },
+      },
+    },
     '/res-svg': {
       get: {
         operationId: 'resSvg',
@@ -550,6 +598,35 @@ describe('OpenAPI runtime over the MCP wire', () => {
       ['resource://resYaml', 'application/yaml', 'name: demo\n'],
       ['resource://resAtom', 'application/atom+xml', '<feed><title>demo</title></feed>'],
       ['resource://resNdjson', 'application/x-ndjson', '{"id":1}\n{"id":2}\n'],
+    ] as const
+    for (const [uri, mimeType, text] of cases) {
+      const result = await tc.client.readResource({ uri })
+      expect(result.contents).toEqual([{ uri, mimeType, text }])
+    }
+  })
+
+  it('decodes text resources with their declared charset', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resAtomLatin1' })
+    expect(result.contents).toEqual([
+      { uri: 'resource://resAtomLatin1', mimeType: 'application/atom+xml', text: '<title>Z\u00fcrich</title>' },
+    ])
+  })
+
+  it('keeps text resources that do not decode as base64 blobs', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resYamlBad' })
+    expect(result.contents).toEqual([
+      {
+        uri: 'resource://resYamlBad',
+        mimeType: 'application/yaml',
+        blob: Buffer.from([0x61, 0x3a, 0x20, 0xff, 0x0a]).toString('base64'),
+      },
+    ])
+  })
+
+  it('still reads XML DTD and entity resources as text', async () => {
+    const cases = [
+      ['resource://resDtd', 'application/xml-dtd', '<!ELEMENT note (#PCDATA)>'],
+      ['resource://resEntity', 'application/xml-external-parsed-entity', '<note>hi</note>'],
     ] as const
     for (const [uri, mimeType, text] of cases) {
       const result = await tc.client.readResource({ uri })

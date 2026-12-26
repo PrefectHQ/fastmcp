@@ -233,6 +233,20 @@ function isTextMediaType(mediaType: string): boolean {
   )
 }
 
+/**
+ * Decode a text body with its declared charset (UTF-8 by default). Returns
+ * undefined when the bytes do not decode, so the caller keeps them as a blob.
+ */
+function decodeTextBody(bytes: Buffer, contentType: string): string | undefined {
+  if (bytes.length === 0) return ''
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)"?/.exec(contentType)?.[1] ?? 'utf-8'
+  try {
+    return new TextDecoder(charset, { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 /** Execute a resource read: send the HTTP request and convert the response. */
 export async function readResourceRequest(
   client: ResolvedClient,
@@ -254,9 +268,14 @@ export async function readResourceRequest(
     const text = response.status === 204 && body === '' ? '' : JSON.stringify(JSON.parse(body))
     return new ResourceResult([{ uri, mimeType: mediaType, text }])
   }
-  if (isTextMediaType(mediaType)) {
+  if (contentType.includes('text/') || contentType.includes('application/xml')) {
     return new ResourceResult([{ uri, mimeType, text: await response.text() }])
   }
   const bytes = Buffer.from(await response.arrayBuffer())
+  // Other text types (YAML, +xml, NDJSON) are text only when they decode cleanly.
+  const text = isTextMediaType(mediaType) ? decodeTextBody(bytes, contentType) : undefined
+  if (text !== undefined) {
+    return new ResourceResult([{ uri, mimeType, text }])
+  }
   return new ResourceResult([{ uri, mimeType, blob: bytes.toString('base64') }])
 }
