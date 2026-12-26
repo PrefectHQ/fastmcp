@@ -1,7 +1,9 @@
 import datetime
+from enum import IntEnum, StrEnum
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from fastmcp import FastMCP
 from fastmcp.server.transforms.search.base import (
@@ -417,3 +419,125 @@ async def test_markdown_renders_non_json_defaults_and_enums() -> None:
 
     assert 'one of "2024-01-01"' in rendered
     assert 'default "2024-01-01"' in rendered
+
+
+async def test_markdown_resolves_ref_enums_to_match_dereferenced_output() -> None:
+    class Status(StrEnum):
+        OPEN = "open"
+        CLOSED = "closed"
+
+    class Priority(IntEnum):
+        LOW = 1
+        HIGH = 2
+
+    def register(mcp: FastMCP) -> None:
+        @mcp.tool
+        def list_issues(
+            status: Status,
+            statuses: list[Status],
+            fallback: Status | None = None,
+            defaulted: Status = Status.OPEN,
+            either: Status | Priority = Status.OPEN,
+            mixed: Status | int = 1,
+        ) -> Status:
+            """List issues filtered by status."""
+            return status
+
+    deref = FastMCP("deref", dereference_schemas=True)
+    ref = FastMCP("ref", dereference_schemas=False)
+    register(deref)
+    register(ref)
+
+    deref_md = serialize_tools_for_output_markdown(await deref.list_tools())
+    ref_md = serialize_tools_for_output_markdown(await ref.list_tools())
+
+    assert ref_md == deref_md
+    assert '- `status` (string, one of "open"/"closed", required)' in ref_md
+    assert "- `statuses` (string[], required)" in ref_md
+    assert '- `fallback` (string?, one of "open"/"closed")' in ref_md
+    assert '- `defaulted` (string, one of "open"/"closed", default "open")' in ref_md
+    assert (
+        '- `either` (string | integer, one of "open"/"closed"/1/2, default "open")'
+        in ref_md
+    )
+    assert "- `mixed` (string | integer, default 1)" in ref_md
+    assert '- `result` (string, one of "open"/"closed", required)' in ref_md
+
+
+async def test_markdown_resolves_ref_enum_alongside_recursive_model() -> None:
+    class Status(StrEnum):
+        OPEN = "open"
+        CLOSED = "closed"
+
+    class Node(BaseModel):
+        value: int
+        next: "Node | None" = None
+
+    mcp = FastMCP("recursive")
+
+    @mcp.tool
+    def walk(node: Node, status: Status) -> Status:
+        return status
+
+    rendered = serialize_tools_for_output_markdown(await mcp.list_tools())
+
+    assert "- `node` (object, required): `value`, `next`" in rendered
+    assert '- `status` (string, one of "open"/"closed", required)' in rendered
+    assert '- `result` (string, one of "open"/"closed", required)' in rendered
+
+
+def test_schema_section_ref_enum_edge_cases() -> None:
+    schema = {
+        "type": "object",
+        "$defs": {
+            "Status": {"type": "string", "enum": ["open", "closed"]},
+            "Alias": {"$ref": "#/$defs/Status"},
+            "Flag": {"type": "boolean", "const": False},
+            "LoopA": {"$ref": "#/$defs/LoopB"},
+            "LoopB": {"$ref": "#/$defs/LoopA"},
+            "WeirdArray": {
+                "type": "array",
+                "enum": [["a"]],
+                "items": {"$ref": "#/$defs/WeirdArray"},
+            },
+            "NonDict": "invalid",
+            "Mixed": {"enum": ["a", 1]},
+            "Model": {"type": "object", "properties": {"id": {"type": "string"}}},
+        },
+        "properties": {
+            "aliased": {"$ref": "#/$defs/Alias"},
+            "flag": {"$ref": "#/$defs/Flag"},
+            "sibling_enum": {"$ref": "#/$defs/Status", "enum": ["open"]},
+            "loop": {"$ref": "#/$defs/LoopA"},
+            "weird_array": {"$ref": "#/$defs/WeirdArray"},
+            "non_dict": {"$ref": "#/$defs/NonDict"},
+            "mixed": {"$ref": "#/$defs/Mixed"},
+            "model": {"$ref": "#/$defs/Model"},
+            "missing": {"$ref": "#/$defs/Missing"},
+            "external": {"$ref": "https://example.com/status.json"},
+            "oneof_opt": {"oneOf": [{"$ref": "#/$defs/Status"}, {"type": "null"}]},
+        },
+    }
+
+    lines = _schema_section(schema, "Parameters")
+
+    assert '- `aliased` (string, one of "open"/"closed")' in lines
+    assert "- `flag` (boolean, one of false)" in lines
+    assert '- `sibling_enum` (object, one of "open")' in lines
+    assert "- `loop` (object)" in lines
+    assert '- `weird_array` (object[], one of ["a"])' in lines
+    assert "- `non_dict` (object)" in lines
+    assert '- `mixed` (any, one of "a"/1)' in lines
+    assert "- `model` (object): `id`" in lines
+    assert "- `missing` (object)" in lines
+    assert "- `external` (object)" in lines
+    assert "- `oneof_opt` (string?)" in lines
+
+
+def test_schema_section_top_level_enum_ref() -> None:
+    schema = {
+        "$defs": {"Status": {"type": "string", "enum": ["open", "closed"]}},
+        "$ref": "#/$defs/Status",
+    }
+
+    assert _schema_section(schema, "Returns") == ["**Returns**", "- `value` (string)"]
