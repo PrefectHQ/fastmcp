@@ -276,6 +276,11 @@ function serializeQueryParams(
   for (const [key, value] of Object.entries(queryParams)) {
     const paramInfo = paramLookup.get(key)
     if (paramInfo !== undefined) {
+      const mediaType = paramInfo.contentType?.split(';')[0].trim().toLowerCase()
+      if (mediaType === 'application/json' || mediaType?.endsWith('+json')) {
+        assign(key, JSON.stringify(value))
+        continue
+      }
       const style = paramInfo.style ?? 'form'
       // OpenAPI defaults explode to true for the form style only; space- and
       // pipe-delimited arrays default to false, joining with their delimiter
