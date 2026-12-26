@@ -299,6 +299,20 @@ export function combineSchemasAndMapParams(
     for (const name of names) allNonBodyParams.add(name)
   }
   const bodyParamNames = new Set(Object.keys(bodyProps))
+  let wholeBodyParamName = 'body'
+  if (requestBody && truthy(requestBody.contentSchema) && !truthy(bodyProps)) {
+    // Whole-body arguments participate in collision detection too. References
+    // keep the name "body"; other schemas use their normalized title.
+    if (!('$ref' in bodySchema)) {
+      let paramName = String(
+        typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
+      ).toLowerCase()
+      paramName = paramName.replace(/[^a-zA-Z0-9_]/g, '_')
+      if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+      wholeBodyParamName = paramName
+    }
+    bodyParamNames.add(wholeBodyParamName)
+  }
   const paramCounts = new Map<string, number>()
   for (const param of route.parameters) {
     paramCounts.set(param.name, (paramCounts.get(param.name) ?? 0) + 1)
@@ -336,12 +350,7 @@ export function combineSchemasAndMapParams(
 
   // Request body properties are added without suffixes.
   if (requestBody && truthy(requestBody.contentSchema)) {
-    if ('$ref' in bodySchema && !truthy(bodyProps)) {
-      // The entire body is a reference: keep it as a single `body` property.
-      properties.body = bodySchema
-      if (requestBody.required) required.push('body')
-      bodyArgNames.push('body')
-    } else if (truthy(bodyProps)) {
+    if (truthy(bodyProps)) {
       for (const [propName, propSchema] of Object.entries(bodyProps)) {
         properties[propName] = propSchema
         bodyArgNames.push(propName)
@@ -351,16 +360,9 @@ export function combineSchemasAndMapParams(
       // optional (issue #82; Python drops it — deliberate divergence).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
     } else {
-      // Direct array/primitive body: name the parameter from the schema title.
-      let paramName = String(
-        typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
-      ).toLowerCase()
-      paramName = paramName.replace(/[^a-zA-Z0-9_]/g, '_')
-      if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
-
-      properties[paramName] = bodySchema
-      if (requestBody.required) required.push(paramName)
-      bodyArgNames.push(paramName)
+      properties[wholeBodyParamName] = bodySchema
+      if (requestBody.required) required.push(wholeBodyParamName)
+      bodyArgNames.push(wholeBodyParamName)
     }
   }
 

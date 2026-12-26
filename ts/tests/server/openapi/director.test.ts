@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { buildRequest } from '../../../src/server/openapi/director'
 import { parseOpenAPIToHttpRoutes } from '../../../src/server/openapi/parser'
+import { combineSchemasAndMapParams } from '../../../src/server/openapi/schemas'
 import type { HTTPRoute, ParameterInfo } from '../../../src/server/openapi/types'
 
 const petstore = JSON.parse(
@@ -135,6 +136,60 @@ describe('buildRequest', () => {
     expect(request.url).toBe('https://api.example.com/v1/pets/7')
     expect(request.headers['content-type']).toBe('application/json')
     expect(JSON.parse(request.body as string)).toEqual({ petId: 9, name: 'Rex' })
+  })
+
+  it('routes a colliding path parameter and whole-body $ref separately', () => {
+    const route = makeRoute({
+      path: '/items/{body}',
+      method: 'POST',
+      parameters: [{ name: 'body', location: 'path', required: true, schema: { type: 'string' } }],
+      requestBody: {
+        required: true,
+        contentSchema: { 'application/json': { $ref: '#/$defs/Payload' } },
+      },
+      requestSchemas: {
+        Payload: { type: 'object', properties: { name: { type: 'string' } } },
+      },
+    })
+    const [flatSchema, parameterMap] = combineSchemasAndMapParams(route)
+    route.flatParamSchema = flatSchema
+    route.parameterMap = parameterMap
+    expect(flatSchema.required).toEqual(['body__path', 'body'])
+    const request = buildRequest(route, { body__path: 'item-1', body: { name: 'x' } }, BASE)
+    expect(request.url).toBe('https://api.example.com/v1/items/item-1')
+    expect(request.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(request.body as string)).toEqual({ name: 'x' })
+  })
+
+  it('routes a colliding query parameter and title-named array body separately', () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 't', version: '1' },
+      paths: {
+        '/batch': {
+          post: {
+            operationId: 'batch_items',
+            parameters: [
+              { name: 'items', in: 'query', required: true, schema: { type: 'string' } },
+            ],
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: { type: 'array', title: 'Items', items: { type: 'string' } },
+                },
+              },
+            },
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+    }
+    const [route] = parseOpenAPIToHttpRoutes(spec)
+    const request = buildRequest(route, { items__query: 'active', items: ['a', 'b'] }, BASE)
+    expect(request.url).toBe('https://api.example.com/v1/batch?items=active')
+    expect(request.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(request.body as string)).toEqual(['a', 'b'])
   })
 
   it('drops null and undefined query arguments', () => {

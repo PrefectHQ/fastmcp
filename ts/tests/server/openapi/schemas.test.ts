@@ -225,6 +225,89 @@ describe('combineSchemasAndMapParams', () => {
     expect(schema.required).toEqual([])
   })
 
+  it.each([
+    {
+      label: 'whole-body $ref collides with path parameter named body',
+      path: '/items/{body}',
+      location: 'path' as const,
+      paramName: 'body',
+      bodySchema: { $ref: '#/$defs/Payload', title: 'Other' },
+      bodyArgName: 'body',
+      bodyRequired: true,
+    },
+    {
+      label: 'array body titled Items collides with query parameter named items',
+      path: '/batch',
+      location: 'query' as const,
+      paramName: 'items',
+      bodySchema: { type: 'array', title: 'Items', items: { type: 'string' } },
+      bodyArgName: 'items',
+      bodyRequired: false,
+    },
+    {
+      label: 'numeric title falls back to body_data and collides with query parameter',
+      path: '/values',
+      location: 'query' as const,
+      paramName: 'body_data',
+      bodySchema: { type: 'string', title: '123Values' },
+      bodyArgName: 'body_data',
+      bodyRequired: false,
+    },
+    {
+      label: 'empty title falls back to body_data and collides with query parameter',
+      path: '/values',
+      location: 'query' as const,
+      paramName: 'body_data',
+      bodySchema: { type: 'string', title: '' },
+      bodyArgName: 'body_data',
+      bodyRequired: false,
+    },
+    {
+      label: 'untitled primitive body defaults to body and collides with header parameter',
+      path: '/values',
+      location: 'header' as const,
+      paramName: 'body',
+      bodySchema: { type: 'string' },
+      bodyArgName: 'body',
+      bodyRequired: true,
+    },
+  ])(
+    'suffixes non-body parameter when $label',
+    ({ path, location, paramName, bodySchema, bodyArgName, bodyRequired }) => {
+      const route = makeRoute({
+        method: 'POST',
+        path,
+        parameters: [
+          param({ name: paramName, location, required: true, schema: { type: 'string' } }),
+        ],
+        requestBody: {
+          required: bodyRequired,
+          contentSchema: { 'application/json': bodySchema },
+        },
+        requestSchemas: {
+          Payload: { type: 'object', properties: { name: { type: 'string' } } },
+        },
+      })
+      const [schema, map] = combineSchemasAndMapParams(route)
+      const suffixedName = `${paramName}__${location}`
+      const properties = schema.properties as Record<string, unknown>
+      expect(Object.keys(properties)).toEqual([suffixedName, bodyArgName])
+      expect(properties[bodyArgName]).toEqual(bodySchema)
+      const capLocation = location.charAt(0).toUpperCase() + location.slice(1)
+      expect(properties[suffixedName]).toEqual({
+        type: 'string',
+        description: `(${capLocation} parameter)`,
+      })
+      expect(schema.required).toEqual(
+        bodyRequired ? [suffixedName, bodyArgName] : [suffixedName],
+      )
+      expect(map).toEqual({
+        [suffixedName]: { location, openapiName: paramName },
+        [bodyArgName]: { location: 'body', openapiName: bodyArgName, sendsNull: false },
+      })
+    },
+  )
+
   it('flattens discriminator subtypes into optional fields with an anyOf for conflicts', () => {
     const route = makeRoute({
       requestBody: {
