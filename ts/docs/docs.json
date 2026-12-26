@@ -47,6 +47,7 @@
               "servers/prompts",
               "servers/context",
               "servers/running",
+              "servers/cloudflare-workers",
               "servers/logging",
               "servers/telemetry"
             ]
