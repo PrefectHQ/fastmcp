@@ -665,6 +665,36 @@ class TestPages:
         assert 'target.protocol !== "https:"' in page
         assert "window.location.href = url;" not in page
 
+    def test_proxy_logs_valid_sse_responses_without_altering_the_stream(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stream = (
+            b"data: null\n\n"
+            b'data: [null,{"jsonrpc":"2.0","id":1,"result":{}}]\n\n'
+            b'data: {"jsonrpc":"2.0","id":2,"result":{}}\n\n'
+        )
+        original_client = httpx2.AsyncClient
+
+        def backend(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200, content=stream, headers={"Content-Type": "text/event-stream"}
+            )
+
+        def client_factory(**kwargs: Any) -> httpx2.AsyncClient:
+            return original_client(transport=httpx2.MockTransport(backend), **kwargs)
+
+        monkeypatch.setattr(apps_dev.httpx2, "AsyncClient", client_factory)
+        log = apps_dev._MessageLog()
+        client = build_client(session=True, log_panel=True, message_log=log)
+        response = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}
+        )
+
+        assert response.content == stream
+        entries = [e for e in log.get_since() if e["direction"] == "response"]
+        assert [e["body"]["id"] for e in entries] == [1, 2]
+        assert entries[0]["method"] == "ping"
+
     def test_proxy_omits_browser_cookies_and_origin(
         self, monkeypatch: pytest.MonkeyPatch
     ):
