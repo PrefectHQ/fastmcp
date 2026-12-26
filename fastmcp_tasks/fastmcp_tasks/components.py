@@ -285,4 +285,6 @@ def _call_shape_probe(fn: Callable[..., Any]) -> Callable[..., dict[str, Any]]:
     }
     probe.__signature__ = sig  # type: ignore[attr-defined]  # ty: ignore[missing-attribute]
     probe.__annotations__ = annotations
+    # Pydantic puts this name in the error. Use the one a direct call shows.
+    probe.__name__ = getattr(fn, "__name__", "wrapper")
     return probe

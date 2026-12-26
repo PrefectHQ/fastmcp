@@ -214,7 +214,37 @@ describe('Proxy — buildProxyFromClient', () => {
     expect(prompts.map((p) => p.name)).not.toContain('old_prompt')
   })
 
-  // ─── TTL-based resync ────────────────────────────────────────────────────
+  function registerHello(backend: FastMCP, argument: string, description = 'Greeting') {
+    backend.prompt(
+      { name: 'hello', description, arguments: [{ name: argument, required: true }] },
+      (args) => `hello ${args?.[argument]}`,
+    )
+  }
+
+  it('refreshes required arguments on prompts/list_changed, including removal of the last one', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    registerHello(backend, 'old')
+    const proxyClient = trackClient(await connectBackendToClient(backend))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    const changed = vi.fn()
+    consumer.setNotificationHandler('notifications/prompts/list_changed', changed)
+
+    registerHello(backend, 'current')
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+    expect((await consumer.listPrompts()).prompts).toMatchObject([
+      { name: 'hello', arguments: [{ name: 'current', required: true }] },
+    ])
+    const result = await consumer.getPrompt({ name: 'hello', arguments: { current: 'Ada' } })
+    expect(result.messages[0].content).toEqual({ type: 'text', text: 'hello Ada' })
+    await expect(consumer.getPrompt({ name: 'hello', arguments: { old: 'Ada' } }))
+      .rejects.toThrow('Missing required argument "current"')
+
+    backend.prompt({ name: 'hello', description: 'Greeting', arguments: [] }, () => 'hello')
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2))
+    expect((await consumer.listPrompts()).prompts).toEqual([{ name: 'hello', description: 'Greeting' }])
+    expect((await consumer.getPrompt({ name: 'hello' })).messages[0].content).toEqual({ type: 'text', text: 'hello' })
+  })
 
   it('keeps a parent in sync when the backend of a mounted proxy adds, edits, and removes components', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
@@ -224,6 +254,7 @@ describe('Proxy — buildProxyFromClient', () => {
       backend.resource({ uri: `mem://${name}/{id}`, name }, () => description)
       backend.prompt({ name, description }, () => description)
     }
+    registerHello(backend, 'old')
     register('seed', 'v1')
     register('gone', 'v1')
 
@@ -234,7 +265,10 @@ describe('Proxy — buildProxyFromClient', () => {
     const consumer = trackClient(await connectConsumerToProxy(parent))
     const toolListChanged = vi.fn()
     consumer.setNotificationHandler('notifications/tools/list_changed', toolListChanged)
+    const promptListChanged = vi.fn()
+    consumer.setNotificationHandler('notifications/prompts/list_changed', promptListChanged)
 
+    registerHello(backend, 'current')
     backend.tool({ name: 'seed', description: 'v2' }, () => 'v2')
     register('newer', 'v1')
     backend._removeTool('gone')
@@ -252,16 +286,127 @@ describe('Proxy — buildProxyFromClient', () => {
         'mem://srv/seed/{id}',
         'mem://srv/newer/{id}',
       ])
-      expect((await consumer.listPrompts()).prompts.map((p) => p.name)).toEqual(['srv_seed', 'srv_newer'])
+      expect((await consumer.listPrompts()).prompts.map((p) => p.name)).toEqual(['srv_hello', 'srv_seed', 'srv_newer'])
     })
     // One each for the edit, the addition, and the removal; unchanged tools stay quiet.
     expect(toolListChanged).toHaveBeenCalledTimes(3)
+    expect(promptListChanged).toHaveBeenCalledTimes(3)
+    const greeting = await consumer.getPrompt({ name: 'srv_hello', arguments: { current: 'Ada' } })
+    expect(greeting.messages[0].content).toEqual({ type: 'text', text: 'hello Ada' })
     expect((await consumer.callTool({ name: 'srv_newer', arguments: {} })).content).toEqual([{ type: 'text', text: 'v1' }])
+
+    const other = trackFastMCP(new FastMCP({ name: 'other' }))
+    registerHello(other, 'other')
+    expect(() => parent.mount(other, 'srv')).toThrow('Prompt name collision on mount: "srv_hello"')
+  })
+
+  it('keeps local overrides without blocking other prompts or losing mount ownership', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    registerHello(backend, 'old')
+    backend.prompt({ name: 'custom' }, () => 'remote')
+    const proxyClient = trackClient(await connectBackendToClient(backend))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
+    proxy.prompt({ name: 'hello', disabled: true }, () => 'hidden')
+    const middle = trackFastMCP(new FastMCP({ name: 'middle' }))
+    middle.mount(proxy, 'srv')
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(middle)
+    parent.prompt({ name: 'srv_custom' }, () => 'local')
+    const consumer = trackClient(await connectConsumerToProxy(parent))
+
+    registerHello(backend, 'old', 'Changed')
+    backend.prompt({ name: 'custom', description: 'Changed' }, () => 'remote')
+    backend.prompt({ name: 'control' }, () => 'ok')
+    await vi.waitFor(async () => {
+      expect((await consumer.listPrompts()).prompts.map((prompt) => prompt.name))
+        .toEqual(['srv_custom', 'srv_control'])
+    })
+    await expect(consumer.getPrompt({ name: 'srv_hello', arguments: { old: 'Ada' } }))
+      .rejects.toThrow('Unknown prompt')
+    const middleClient = trackClient(await connectConsumerToProxy(middle))
+    backend._removePrompt('custom')
+    await vi.waitFor(async () => {
+      expect((await middleClient.listPrompts()).prompts.map((prompt) => prompt.name))
+        .toEqual(['srv_control'])
+    })
+    expect((await consumer.getPrompt({ name: 'srv_custom' })).messages[0].content)
+      .toEqual({ type: 'text', text: 'local' })
   })
 
   describe('TTL-based resync', () => {
     beforeEach(() => {
       vi.useFakeTimers()
+    })
+
+    async function setupPromptProxy() {
+      const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+      registerHello(backend, 'old')
+      const proxyClient = trackClient(await connectBackendToClient(backend))
+      const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 5_000 }))
+      proxyClient.setNotificationHandler('notifications/prompts/list_changed', vi.fn())
+      const consumer = trackClient(await connectConsumerToProxy(proxy))
+      const changed = vi.fn()
+      consumer.setNotificationHandler('notifications/prompts/list_changed', changed)
+      return { backend, proxy, proxyClient, consumer, changed }
+    }
+
+    it('restores the original prompt arguments after a mount collision', async () => {
+      const { backend, proxy, consumer, changed } = await setupPromptProxy()
+      const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+      parent.mount(proxy)
+      parent.prompt({ name: 'hello' }, () => 'local')
+
+      for (const argument of ['current', 'old']) {
+        registerHello(backend, argument)
+        vi.advanceTimersByTime(5_001)
+        expect((await consumer.listPrompts()).prompts[0].arguments?.[0].name).toBe(argument)
+        const result = await consumer.getPrompt({ name: 'hello', arguments: { [argument]: 'Ada' } })
+        expect(result.messages[0].content).toEqual({ type: 'text', text: 'hello Ada' })
+      }
+      expect(changed).toHaveBeenCalledTimes(2)
+    })
+
+    it('refreshes prompt definitions on expiry and only notifies for changes', async () => {
+      const { backend, proxyClient, consumer, changed } = await setupPromptProxy()
+      registerHello(backend, 'current', 'New greeting')
+      const direct = await proxyClient.listPrompts()
+      const list = vi.spyOn(proxyClient, 'listPrompts')
+      expect((await consumer.listPrompts()).prompts[0].arguments?.[0].name).toBe('old')
+      expect(list).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(5_001)
+      const refreshed = await consumer.listPrompts()
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(refreshed.prompts).toEqual(direct.prompts)
+      expect(changed).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(5_001)
+      await consumer.listPrompts()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(changed).toHaveBeenCalledTimes(1)
+
+      registerHello(backend, 'current', 'Reworded greeting')
+      vi.advanceTimersByTime(5_001)
+      expect((await consumer.listPrompts()).prompts[0].description).toBe('Reworded greeting')
+      expect(changed).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not roll back a newer prompt when an earlier list response arrives late', async () => {
+      const { backend, proxyClient, consumer, changed } = await setupPromptProxy()
+      const original = await proxyClient.listPrompts()
+      let release!: (result: typeof original) => void
+      const delayed = new Promise<typeof original>((resolve) => { release = resolve })
+      const list = vi.spyOn(proxyClient, 'listPrompts').mockReturnValueOnce(delayed)
+      vi.advanceTimersByTime(5_001)
+      const pending = consumer.listPrompts()
+      await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+
+      registerHello(backend, 'current')
+      const refreshed = await consumer.listPrompts()
+      release(original)
+      expect((await pending).prompts).toEqual(refreshed.prompts)
+      expect(refreshed.prompts[0].arguments?.[0].name).toBe('current')
+      expect(changed).toHaveBeenCalledTimes(1)
     })
 
     it('resyncs on list_tools when cacheTtl has elapsed', async () => {
