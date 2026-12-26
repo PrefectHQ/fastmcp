@@ -1,5 +1,34 @@
 # @prefecthq/fastmcp-ts
 
+## 1.22.0
+
+### Minor Changes
+
+- 10fadc1: Add `ClientGroup`, which combines `Client`s you configured yourself. Each client keeps its own handlers and protocol era, tools are listed as `{server}_{tool}`, and each call goes to the client that listed the tool. Two tools with the same final name are an error. `resolveTool()` returns the client that owns a tool, and `listSkills()`, `getSkill()`, and `readSkill()` work across servers.
+  
+  Add `cacheMode` to `Client`'s `listTools()`, `listResources()`, `listResourceTemplates()`, `listPrompts()`, and `readResource()`. `'refresh'` asks the server even when a cached result is still fresh.
+- 499f15b: Let the client opt in to MCP tasks with `TASKS_EXTENSION_ID`. `callTool()` then waits for a tool that the server runs in the background and returns its result. Experimental.
+- ae7a4b1: Add `server.addExtension()`, which serves MCP protocol extensions, and export `EventsExtension` so a server can publish events that clients subscribe to. Both are experimental.
+- 5566c58: Add `task: true` for tools that run in the background while a client polls for the result, and `ctx.signal`, which aborts when the client cancels. Tasks are experimental.
+
+### Patch Changes
+
+- 82167bd: `CachingMiddleware` now drops expired responses from memory when it stores a new one, instead of keeping every response for the life of the server.
+- 54bf476: `AnthropicSamplingAdapter` now preserves text alongside tool calls and joins all text blocks in responses.
+- aaff1da: When an OpenAPI operation declares only a `text/plain` string response, FastMCP now omits the generated `outputSchema`. The tool returns plain text like `1.10` unchanged in `content`, even after `listTools()`. JSON objects and arrays still appear in `structuredContent.result`, including with `validateOutput: false`.
+- 57dcdd6: Preserve prompt arguments such as `id=9007199254740993` and `active=false` as strings in `fastmcp call`.
+- 0f90704: `GoogleSamplingAdapter` now returns the text and tool calls from every streamed chunk instead of only the last one.
+- f57bb1c: Fix `Client.connect()` leaking references when concurrent calls fail so a single successful retry needs only one `close()`.
+- ac1a6c9: Keep a parent server in sync with its mounted servers: adding, replacing, or removing a component on a mounted proxy or child now updates the parent's tools, resources, and prompts.
+- adb7768: Read an OpenAPI resource that answers `204 No Content` with a JSON content type as empty text instead of failing with `Unexpected end of JSON input`.
+- d98f5b8: Resolve OpenAPI `$ref` pointers that use JSON Pointer escapes (`~1`, `~0`) or percent-encoding, such as `#/paths/~1pets~1%7BpetId%7D/...`, instead of dropping the referenced body or response schema.
+- e7148c1: Fix `MultiServerClient` sending calls to the wrong server when one server name starts with another, such as `team` and `team_docs`. If both servers produce the same tool or prompt name, it is now listed once.
+- 8cda45b: Fix sign-in through `oauthProxy`. The server promised clients an `iss` parameter that the upstream provider never sends, so clients that check it, including FastMCP's own, refused the login.
+- 658bbe6: Fix `Client` staying connected when `close()` is called while `connect()` is still running. The pending `connect()` now rejects.
+- a41a400: Match resource templates that write their query as literal text, such as `search://items?q={q}`, including a following `{&...}` continuation.
+- bab5f55: `server.tool()` now takes the tool's `name` and `description` from the handler function when the config leaves them out, as the docs describe and as `server.prompt()` already does.
+- 263c52d: The proxy now refreshes a prompt's arguments and description even when the prompt name stays the same.
+
 ## 1.21.0
 
 ### Minor Changes
