@@ -238,7 +238,7 @@ When the backend publishes a change, subscribed clients receive `ToolsListChange
 
 The gateway checks that the backend agreed to send tool list changes before it starts serving clients. If the backend closes the stream, the loop ends and `relay()` raises `RuntimeError`. If the connection drops, the iterator raises `SubscriptionLost`. In both cases the task group stops the gateway. Restart it once the backend is available again.
 
-Missed events aren't replayed, so downstream clients need to reconnect, refresh the tool list, and [subscribe again](/clients/notifications#listening-for-changes).
+Missed events aren't replayed. After the gateway restarts, reconnect and [subscribe again](/clients/notifications#listening-for-changes). Once the gateway acknowledges the subscription, call `list_tools(cache_mode="refresh")` so you also see changes made while you were disconnected.
 
 ### Disabling Features
 
