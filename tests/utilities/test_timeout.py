@@ -31,6 +31,13 @@ class TestNormalizeTimeoutToSeconds:
     def test_invalid_type_raises_type_error(self):
         with pytest.raises(TypeError, match="Invalid timeout type"):
             normalize_timeout_to_seconds(cast(Any, "1"))
+        with pytest.raises(TypeError, match="Invalid timeout type"):
+            normalize_timeout_to_seconds(cast(Any, True))
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_raises_value_error(self, bad: float):
+        with pytest.raises(ValueError, match="finite"):
+            normalize_timeout_to_seconds(bad)
 
 
 class TestNormalizeTimeoutToTimedelta:
@@ -48,3 +55,10 @@ class TestNormalizeTimeoutToTimedelta:
     def test_invalid_type_raises_type_error(self):
         with pytest.raises(TypeError, match="Invalid timeout type"):
             normalize_timeout_to_timedelta(cast(Any, "1"))
+        with pytest.raises(TypeError, match="Invalid timeout type"):
+            normalize_timeout_to_timedelta(cast(Any, False))
+
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_non_finite_raises_value_error(self, bad: float):
+        with pytest.raises(ValueError, match="finite"):
+            normalize_timeout_to_timedelta(bad)

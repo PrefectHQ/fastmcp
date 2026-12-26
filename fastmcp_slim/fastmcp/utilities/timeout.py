@@ -3,6 +3,16 @@
 from __future__ import annotations
 
 import datetime
+import math
+
+
+def _validate_numeric_timeout(value: int | float) -> float:
+    if isinstance(value, bool):
+        raise TypeError(f"Invalid timeout type: {type(value)}")
+    timeout = float(value)
+    if not math.isfinite(timeout):
+        raise ValueError(f"Timeout must be finite, got {value!r}")
+    return timeout
 
 
 def normalize_timeout_to_timedelta(
@@ -21,7 +31,7 @@ def normalize_timeout_to_timedelta(
     if isinstance(value, datetime.timedelta):
         return value
     if isinstance(value, int | float):
-        return datetime.timedelta(seconds=float(value))
+        return datetime.timedelta(seconds=_validate_numeric_timeout(value))
     raise TypeError(f"Invalid timeout type: {type(value)}")
 
 
@@ -43,5 +53,6 @@ def normalize_timeout_to_seconds(
         seconds = value.total_seconds()
         return None if seconds == 0 else seconds
     if isinstance(value, int | float):
-        return None if value == 0 else float(value)
+        seconds = _validate_numeric_timeout(value)
+        return None if seconds == 0 else seconds
     raise TypeError(f"Invalid timeout type: {type(value)}")
