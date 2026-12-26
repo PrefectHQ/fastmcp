@@ -2,11 +2,11 @@ import { isDeepStrictEqual } from 'node:util'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import { ProtocolError } from '@modelcontextprotocol/client'
 import { Client } from "@modelcontextprotocol/client";
-import type { CallToolResult } from "@modelcontextprotocol/client";
+import type { CallToolResult, Resource, ResourceTemplateType } from '@modelcontextprotocol/client'
 import { parseTemplate } from 'url-template'
 import { FastMCP } from './FastMCP'
 import { ToolResult } from './tool'
-import { isUriTemplate, type ResourceConfig, ResourceResult } from './resource'
+import { isUriTemplate, ResourceResult } from './resource'
 import { PromptResult } from './prompt'
 import type { PromptConfig, PromptMessage } from './prompt'
 import type { Logger, ResolvedLogger, FrameworkLogLevel } from './logger'
@@ -43,15 +43,12 @@ type HttpTransport = {
 
 export type ProxyTransport = StdioTransport | HttpTransport
 
-/** Log a swallowed probe failure at the right severity: a missing capability
- * (method not found) is normal and logged at debug; anything else is a real
- * failure worth a warn, since the proxy silently serves none for that type. */
 function logProbeFailure(logger: ResolvedLogger, what: string, err: unknown): void {
   const code = (err as { code?: number } | null)?.code
   if (code === -32601) {
     logger.debug(`proxied server does not support ${what}`, { component: 'proxy' })
   } else {
-    logger.warn(`proxied server ${what} probe failed; serving none`, { component: 'proxy', error: err })
+    logger.warn(`proxied server ${what} probe failed`, { component: 'proxy', error: err })
   }
 }
 
@@ -155,7 +152,7 @@ export async function buildProxyFromClient(
   }
 
   let resourceRequest = 0
-  let lastAppliedResourceRequest = 0
+  const lastAppliedResourceRequest = { resources: 0, templates: 0 }
 
   function resourceHandler(uri: string) {
     const expander = isUriTemplate(uri) ? parseTemplate(uri) : undefined
@@ -168,37 +165,25 @@ export async function buildProxyFromClient(
 
   async function resyncResources(): Promise<void> {
     const request = ++resourceRequest
-    const incoming = new Map<string, ResourceConfig>()
+    const resources = await client.listResources().catch(err => logProbeFailure(logger, 'resources', err))
+    const templates = await client.listResourceTemplates().catch(err => logProbeFailure(logger, 'resource templates', err))
+    if (resources) applyResourceList('resources', request, resources.resources)
+    if (templates) applyResourceList('templates', request, templates.resourceTemplates)
+  }
 
-    try {
-      // client.listResources() with no cursor auto-aggregates every page for us.
-      const { resources } = await client.listResources()
+  function applyResourceList(kind: 'resources' | 'templates', request: number, entries: Resource[] | ResourceTemplateType[]): void {
+    if (request < lastAppliedResourceRequest[kind]) return
+    lastAppliedResourceRequest[kind] = request
+    const incoming = new Set<string>()
 
-      for (const { uri, name, description, mimeType } of resources) {
-        incoming.set(uri, { uri, name, description, mimeType })
-      }
-    } catch (err) {
-      logProbeFailure(logger, 'resources', err)
-    }
-
-    try {
-      // client.listResourceTemplates() with no cursor auto-aggregates every page for us.
-      const { resourceTemplates } = await client.listResourceTemplates()
-
-      for (const { uriTemplate: uri, name, description, mimeType } of resourceTemplates) {
-        incoming.set(uri, { uri, name, description, mimeType })
-      }
-    } catch (err) {
-      logProbeFailure(logger, 'resource templates', err)
-    }
-
-    if (request < lastAppliedResourceRequest) return
-    lastAppliedResourceRequest = request
-
-    for (const [uri, config] of incoming) {
+    for (const entry of entries) {
+      const uri = 'uri' in entry ? entry.uri : entry.uriTemplate
+      incoming.add(uri)
       const current = proxy._getRegisteredResource(uri)
       const previousHandler = proxiedResources.get(uri)
       if (current?.handler !== previousHandler) continue
+      const { name, description, mimeType } = entry
+      const config = { uri, name, description, mimeType }
       try {
         if (current && isDeepStrictEqual(current.config, config)) {
           proxy._syncResourceMounts(current)
@@ -214,7 +199,7 @@ export async function buildProxyFromClient(
     }
 
     for (const [uri, handler] of proxiedResources) {
-      if (!incoming.has(uri)) {
+      if (isUriTemplate(uri) === (kind === 'templates') && !incoming.has(uri)) {
         if (proxy._getRegisteredResource(uri)?.handler === handler) proxy._removeResource(uri)
         proxiedResources.delete(uri)
       }

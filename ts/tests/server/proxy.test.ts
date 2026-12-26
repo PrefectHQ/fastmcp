@@ -443,6 +443,27 @@ describe('Proxy — buildProxyFromClient', () => {
       expect(mirrored).toHaveBeenCalledOnce()
     })
 
+    it('applies a pending resource list when only the newer template list succeeds', async () => {
+      const { backend, direct, consumer, changed } = await setupResourceProxy(5_000)
+      backend.resource({ uri: 'memo://new', name: 'new' }, () => 'new')
+      const snapshot = await direct.listResources()
+      let release!: () => void
+      const delayed = new Promise<void>((resolve) => { release = resolve })
+      const list = vi.spyOn(direct, 'listResources')
+        .mockReturnValueOnce(delayed.then(() => snapshot))
+        .mockRejectedValueOnce(new Error('temporarily unavailable'))
+      vi.advanceTimersByTime(5_001)
+      const pending = consumer.listResources()
+      await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+
+      backend.resource({ uri: 'memo://row/{id}', name: 'record' }, () => 'record')
+      const refreshed = await consumer.listResourceTemplates()
+      release()
+      expect((await pending).resources).toEqual(snapshot.resources)
+      expect(refreshed.resourceTemplates[0].name).toBe('record')
+      expect(changed).toHaveBeenCalledTimes(2)
+    })
+
     it('ignores a stale resource refresh that finishes after a newer one', async () => {
       const { backend, direct, consumer, changed } = await setupResourceProxy(5_000)
       const original = await direct.listResourceTemplates()
