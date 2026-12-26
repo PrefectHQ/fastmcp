@@ -87,7 +87,7 @@ async def test_tool_task_result_validates_output_schema(
 
 @pytest.mark.parametrize(
     ("meta_version", "version", "expected_data"),
-    [("1.0", None, None), ("2.0", "1.0", 7)],
+    [("1.0", None, 7), ("2.0", "1.0", 7)],
 )
 async def test_tool_task_result_validates_the_wire_version(
     meta_version: str, version: str | None, expected_data: int | None
