@@ -28,9 +28,10 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import ResourceError
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
-from fastmcp.utilities.types import CacheScope
+from fastmcp.utilities.types import CacheScope, reject_nonfinite_json
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -83,7 +84,11 @@ class ResourceContent(pydantic.BaseModel):
             mime_type = mime_type or "application/octet-stream"
         else:
             # dict, list, BaseModel, etc → JSON
-            normalized_content = pydantic_core.to_json(content, fallback=str).decode()
+            serialized = pydantic_core.to_json(content, fallback=str)
+            reject_nonfinite_json(
+                serialized, error_cls=ResourceError, label="Resource content"
+            )
+            normalized_content = serialized.decode()
             mime_type = mime_type or "application/json"
 
         super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
@@ -203,7 +208,11 @@ class ResourceResult(pydantic.BaseModel):
             isinstance(contents, dict | list | tuple | int | float | bool)
             or contents is None
         ):
-            return [ResourceContent(json.dumps(contents), mime_type="application/json")]
+            serialized = json.dumps(contents)
+            reject_nonfinite_json(
+                serialized, error_cls=ResourceError, label="Resource content"
+            )
+            return [ResourceContent(serialized, mime_type="application/json")]
         raise TypeError(
             f"contents must be str, bytes, or list[ResourceContent], got {type(contents).__name__}"
         )
@@ -327,10 +336,14 @@ def convert_raw_to_resource_result(
         isinstance(raw_value, dict | list | tuple | int | float | bool)
         or raw_value is None
     ):
+        serialized = json.dumps(raw_value)
+        reject_nonfinite_json(
+            serialized, error_cls=ResourceError, label="Resource content"
+        )
         return ResourceResult(
             [
                 ResourceContent(
-                    json.dumps(raw_value),
+                    serialized,
                     mime_type=mime_type or "application/json",
                     meta=meta,
                 )

@@ -2,6 +2,8 @@
 
 import base64
 import inspect
+import json
+import math
 import mimetypes
 import os
 from collections.abc import Callable
@@ -656,3 +658,49 @@ class ContextSamplingFallbackProtocol(Protocol):
         max_tokens: int | None = None,
         model_preferences: ModelPreferences | str | list[str] | None = None,
     ) -> ContentBlock: ...
+
+
+def _find_nonfinite_float(value: Any, path: str = "$") -> tuple[float, str] | None:
+    """Return the first non-finite float and its JSON path, if any."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return value, path
+    if isinstance(value, dict):
+        for key, item in value.items():
+            found = _find_nonfinite_float(item, f"{path}.{key}")
+            if found is not None:
+                return found
+    elif isinstance(value, list | tuple):
+        for index, item in enumerate(value):
+            found = _find_nonfinite_float(item, f"{path}[{index}]")
+            if found is not None:
+                return found
+    return None
+
+
+def reject_nonfinite_json(
+    payload: bytes | str,
+    *,
+    error_cls: type[Exception],
+    label: str,
+) -> None:
+    """Raise ``error_cls`` if serialized JSON contains a non-finite float literal.
+
+    Checks for ``NaN`` / ``Infinity`` substrings first so clean payloads stay
+    on the fast path, then parses to distinguish literal tokens from strings
+    containing ``"NaN"`` or ``"Infinity"``.
+    """
+    has_token = (
+        (b"NaN" in payload or b"Infinity" in payload)
+        if isinstance(payload, bytes)
+        else ("NaN" in payload or "Infinity" in payload)
+    )
+    if not has_token:
+        return
+    parsed = json.loads(payload)
+    found = _find_nonfinite_float(parsed)
+    if found is not None:
+        bad_value, path = found
+        raise error_cls(
+            f"{label} contains a non-finite float ({bad_value!r}) at {path}; "
+            "JSON cannot represent NaN or Infinity"
+        )

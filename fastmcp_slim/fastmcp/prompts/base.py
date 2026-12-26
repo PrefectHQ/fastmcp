@@ -26,11 +26,13 @@ from mcp_types import PromptArgument as SDKPromptArgument
 from pydantic import Field, PrivateAttr
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import PromptError
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import (
     FastMCPBaseModel,
+    reject_nonfinite_json,
 )
 
 logger = get_logger(__name__)
@@ -92,8 +94,13 @@ class Message(pydantic.BaseModel):
             normalized_content = TextContent(type="text", text=content)
         else:
             # dict, list, BaseModel → JSON string
-            serialized = pydantic_core.to_json(content, fallback=str).decode()
-            normalized_content = TextContent(type="text", text=serialized)
+            serialized_bytes = pydantic_core.to_json(content, fallback=str)
+            reject_nonfinite_json(
+                serialized_bytes, error_cls=PromptError, label="Prompt message"
+            )
+            normalized_content = TextContent(
+                type="text", text=serialized_bytes.decode()
+            )
 
         super().__init__(role=role, content=normalized_content)
 
