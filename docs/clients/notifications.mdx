@@ -188,7 +188,11 @@ async def watch_tools() -> None:
 
 `listen()` also accepts `prompts_list_changed`, `resources_list_changed`, and `resource_subscriptions` (a list of resource URIs). While a stream is open, its events also reach the message handler. With [response caching](/clients/client#response-caching) enabled, the matching cached list is cleared before each event is yielded, so refetching right away returns the new list.
 
-Leaving the `listen()` block closes the stream. When the stream ends from the server side instead, because a FastMCP server shut down or restarted or the connection dropped, iterating raises `SubscriptionLost` rather than ending the loop. The loop ends without an exception only when a server closes the stream with the protocol's graceful close, which FastMCP servers do not send. Events are not replayed, so after `SubscriptionLost`, reconnect and refetch before opening a new stream. On a handshake-era connection, entering `listen()` raises `ListenNotSupportedError`, and notifications reach the message handler without a stream. Both exceptions come from `mcp.client.subscriptions`:
+Leaving the `listen()` block closes the stream. If the server closes it gracefully, the loop ends. If the connection drops without a graceful close, iterating raises `SubscriptionLost`. This also happens when a FastMCP Python server shuts down or restarts.
+
+Events aren't replayed. When you reconnect, enter `listen()` before you refetch the list. Entering the block waits for the server's acknowledgment, so the stream can receive changes during the refresh. If you cache the tool list, use `list_tools(cache_mode="refresh")`.
+
+On a handshake-era connection, entering `listen()` raises `ListenNotSupportedError`, and notifications reach the message handler without a stream. Both exceptions come from `mcp.client.subscriptions`.
 
 ```python
 from pathlib import Path
@@ -210,7 +214,7 @@ async def watch_tools_until_lost() -> None:
         except ListenNotSupportedError:
             print("Handshake-era server: handle changes in the message handler")
         except SubscriptionLost:
-            print("The server ended the stream; reconnect and refetch")
+            print("Reconnect, subscribe again, then refresh the tool list")
 ```
 
 A FastMCP server serves listen streams by default. Setting `FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false` in the environment before FastMCP is imported, or `fastmcp.settings.enable_subscriptions_listen = False` before the server is created, turns them off: on `2026-07-28` connections the server advertises `listChanged` and `resources.subscribe` as `false`, `listen()` fails with a `Method not found` error (`-32601`), and the server's `notify_*` methods do nothing. Handshake-era connections are unaffected.
