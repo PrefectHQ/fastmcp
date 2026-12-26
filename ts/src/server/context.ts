@@ -411,7 +411,7 @@ export function createContext(
   const sensitive = sensitiveHeaders ?? resolveSensitiveHeaders()
 
   const http = httpReq ? buildHttpRequestContext(httpReq, sensitive, logger) : undefined
-  if (http) httpRequests.set(http, { kind: sessionlessReason ?? 'session-http', id: sdkCtx.mcpReq.id, server })
+  if (http && sessionlessReason) sessionlessRequests.set(http, { kind: sessionlessReason, id: sdkCtx.mcpReq.id })
 
   return {
     auth,
@@ -557,8 +557,7 @@ export function createContext(
   }
 }
 
-export const httpRequests = new WeakMap<HttpRequestContext, {
-  kind: 'modern-http' | 'stateless-http' | 'session-http'
+export const sessionlessRequests = new WeakMap<HttpRequestContext, {
+  kind: 'modern-http' | 'stateless-http'
   id: string | number
-  server: Server
 }>()

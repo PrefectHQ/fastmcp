@@ -38,7 +38,7 @@ import { resolveSensitiveHeaders, nodeRequestToHttpContext } from './httpContext
 import { CustomRouteRegistry, serveCustomRouteNode, writeMethodNotAllowed, resolveHealth } from './customRoutes'
 import type { CustomRouteConfig, CustomRouteHandler, HealthOptions } from './customRoutes'
 import { envBool } from './env'
-import { runMiddlewareChain, LoggingMiddleware, statelessLegacyServers } from './middleware'
+import { runMiddlewareChain, LoggingMiddleware, MiddlewareServer } from './middleware'
 import type { Middleware } from './middleware'
 import { applyTransformChain } from './transform'
 import type { Transform, ToolView, ResourceView, PromptView, SynthesizedTool } from './transform'
@@ -61,7 +61,7 @@ import { corsPreflightHeaders, corsResponseHeaders, resolveCors } from './cors'
 import type { CorsOptions, ResolvedCors } from './cors'
 import { resolveLogger } from './logger'
 import type { Logger, FrameworkLogLevel, ResolvedLogger } from './logger'
-import { TracedServer, toolErrorResult } from './telemetry'
+import { toolErrorResult } from './telemetry'
 import { TaskRunner } from './tasks'
 import type { TaskOptions } from './tasks'
 
@@ -704,7 +704,7 @@ export class FastMCP {
       ...(this._hasUiComponents() ? { [UI_EXTENSION_KEY]: { mimeTypes: [UI_RESOURCE_MIME_TYPE] } } : {}),
       ...(this._skillRegistry.enabled ? { [SKILLS_EXTENSION_ID]: {} } : {}),
     }
-    const server = new TracedServer(
+    const server = new MiddlewareServer(
       {
         name: this.name,
         version: this.version,
@@ -723,7 +723,7 @@ export class FastMCP {
         ...(this._inputRequiredOptions ? { inputRequired: this._inputRequiredOptions } : {}),
       },
     )
-    if (opts?.stateless) statelessLegacyServers.add(server)
+    server.stateless = opts?.stateless ?? false
     for (const mw of this._middleware) mw.setup?.(server)
     this._setupHandlers(server, state, opts)
     if (this._skillRegistry.enabled) this._setupSkills(server, state, opts)

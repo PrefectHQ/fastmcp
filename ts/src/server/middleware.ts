@@ -1,8 +1,8 @@
-import { ProtocolError, ProtocolErrorCode, Server } from "@modelcontextprotocol/server";
+import { ProtocolError, ProtocolErrorCode, type BaseContext, type MessageExtraInfo, type Server, type ServerContext } from '@modelcontextprotocol/server'
 import { createHash } from 'node:crypto'
-import { httpRequests, type McpContext } from './context'
+import { sessionlessRequests, type McpContext } from './context'
 import type { ResolvedLogger } from './logger'
-import { toolErrorResult } from './telemetry'
+import { TracedServer, toolErrorResult } from './telemetry'
 
 // ---------------------------------------------------------------------------
 // Core types
@@ -376,7 +376,27 @@ export class ErrorNormalizationMiddleware implements Middleware {
   }
 }
 
-export const statelessLegacyServers = new WeakSet<Server>()
+function cancellationError(): ProtocolError {
+  return new ProtocolError(ProtocolErrorCode.InternalError, 'Request was cancelled by the client')
+}
+
+export class MiddlewareServer extends TracedServer {
+  stateless = false
+  finishCancelledRequests = false
+
+  protected override buildContext(base: BaseContext, info?: MessageExtraInfo): ServerContext {
+    const ctx = super.buildContext(base, info)
+    if (this.finishCancelledRequests && ctx.sessionId && ctx.http?.req) {
+      const { id, signal } = ctx.mcpReq
+      signal.addEventListener('abort', () => {
+        const { code, message } = cancellationError()
+        void this.transport?.send({ jsonrpc: '2.0', id, error: { code, message } })
+          .catch((err) => this.onerror?.(err))
+      }, { once: true })
+    }
+    return ctx
+  }
+}
 
 /**
  * Stops waiting for a cancelled request on stdio and legacy HTTP. Pass
@@ -388,7 +408,11 @@ export class CancellationMiddleware implements Middleware {
   private readonly _inFlight = new Map<string | number, AbortController>()
 
   setup(server: Server): void {
-    if (!statelessLegacyServers.has(server)) return
+    if (!(server instanceof MiddlewareServer)) return
+    if (!server.stateless) {
+      server.finishCancelledRequests = true
+      return
+    }
     server.setNotificationHandler('notifications/cancelled', (notification) => {
       const { requestId } = notification.params
       if (requestId !== undefined) this._inFlight.get(requestId)?.abort()
@@ -398,19 +422,9 @@ export class CancellationMiddleware implements Middleware {
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
     const { mcpContext } = ctx
     const { http } = mcpContext
-    const request = http && httpRequests.get(http)
+    const request = http && sessionlessRequests.get(http)
     if (request?.kind === 'modern-http') return next()
-
-    const cancelled = () => {
-      const error = new ProtocolError(ProtocolErrorCode.InternalError, 'Request was cancelled by the client')
-      if (http && request?.kind === 'session-http' && httpRequests.delete(http)) {
-        const { id, server } = request
-        void server.transport?.send({ jsonrpc: '2.0', id, error: { code: error.code, message: error.message } })
-          .catch((err) => server.onerror?.(err))
-      }
-      return error
-    }
-    if (mcpContext.signal.aborted) throw cancelled()
+    if (mcpContext.signal.aborted) throw cancellationError()
 
     let controller: AbortController | undefined
     if (request?.kind === 'stateless-http') {
@@ -421,7 +435,7 @@ export class CancellationMiddleware implements Middleware {
     const { signal } = mcpContext
     let onAbort!: () => void
     const abortPromise = new Promise<never>((_, reject) => {
-      onAbort = () => reject(cancelled())
+      onAbort = () => reject(cancellationError())
       signal.addEventListener('abort', onAbort, { once: true })
     })
     try {
