@@ -1,5 +1,6 @@
 """Header and path parameter values follow their OpenAPI serialization style."""
 
+import json
 from typing import Any
 
 import httpx2
@@ -8,6 +9,7 @@ from jsonschema_path import SchemaPath
 
 from fastmcp import Client, FastMCP
 from fastmcp.utilities.openapi.director import RequestDirector
+from fastmcp.utilities.openapi.parser import parse_openapi_to_http_routes
 
 
 def make_spec(parameters: list[dict[str, Any]], path: str = "/items") -> dict[str, Any]:
@@ -305,3 +307,158 @@ def test_path_label_rejects_dot_segment(value: Any) -> None:
             path_explode={"id": True},
             path_style={"id": "label"},
         )
+
+
+@pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "application/json",
+        "application/vnd.demo+json",
+        "application/json; charset=utf-8",
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [{"status": "open", "active": True}, ["x", 2], "café", False, 0, {}, []],
+)
+async def test_json_header(version: str, content_type: str, value: Any) -> None:
+    parameter = {
+        "name": "X-Filter",
+        "in": "header",
+        "content": {content_type: {"schema": {}}},
+    }
+    spec = make_spec([parameter])
+    spec["openapi"] = version
+    (request,) = await call_and_capture(spec, {"X-Filter": value})
+    (raw,) = request.headers.get_list("x-filter")
+    actual = json.loads(raw)
+    assert actual == value
+    assert type(actual) is type(value)
+
+
+@pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize("nullable", [True, False])
+async def test_json_header_null(version: str, nullable: bool) -> None:
+    schema: dict[str, Any] = {"type": "object"}
+    if nullable:
+        schema = (
+            {"type": "object", "nullable": True}
+            if version == "3.0.3"
+            else {"type": ["object", "null"]}
+        )
+    spec = make_spec(
+        [
+            {
+                "name": "X-Filter",
+                "in": "header",
+                "content": {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/F"}}
+                },
+            }
+        ]
+    )
+    spec["openapi"] = version
+    spec["components"] = {"schemas": {"F": schema}}
+    (omitted,) = await call_and_capture(spec, {})
+    assert "X-Filter" not in omitted.headers
+    (request,) = await call_and_capture(spec, {"X-Filter": None})
+    assert request.headers.get("X-Filter") == ("null" if nullable else None)
+
+
+async def test_json_header_preserves_client_default_when_omitted() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "X-Filter",
+                "in": "header",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            }
+        ]
+    )
+    requests: list[httpx2.Request] = []
+
+    def capture(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json={"ok": True})
+
+    default_header = '{"preset": true}'
+    async with httpx2.AsyncClient(
+        base_url="https://example.test",
+        headers={"X-Filter": default_header},
+        transport=httpx2.MockTransport(capture),
+    ) as http:
+        async with Client(
+            FastMCP.from_openapi(openapi_spec=spec, client=http)
+        ) as client:
+            await client.call_tool("get_items", {})
+            await client.call_tool("get_items", {"X-Filter": {"status": "open"}})
+        assert http.headers["X-Filter"] == default_header
+
+    assert requests[0].headers["X-Filter"] == default_header
+    assert json.loads(requests[1].headers["X-Filter"]) == {"status": "open"}
+
+
+async def test_json_header_non_json_content_keeps_simple_serialization() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "X-Note",
+                "in": "header",
+                "content": {"text/plain": {"schema": {"type": "string"}}},
+            }
+        ]
+    )
+    (request,) = await call_and_capture(spec, {"X-Note": "plain"})
+    assert request.headers["X-Note"] == "plain"
+
+
+async def test_json_header_referenced_parameter_preserves_json_encoding() -> None:
+    spec = make_spec([{"$ref": "#/components/parameters/Filter"}])
+    spec["components"] = {
+        "parameters": {
+            "Filter": {
+                "name": "X-Filter",
+                "in": "header",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            }
+        }
+    }
+    (request,) = await call_and_capture(spec, {"X-Filter": {"q": [1, 2]}})
+    assert json.loads(request.headers["X-Filter"]) == {"q": [1, 2]}
+
+
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf")])
+def test_json_header_rejects_non_finite_float(bad_value: float) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "X-Filter",
+                "in": "header",
+                "content": {"application/json": {"schema": {}}},
+            }
+        ]
+    )
+    (route,) = parse_openapi_to_http_routes(spec)
+    director = RequestDirector(SchemaPath.from_dict(spec))
+    with pytest.raises(ValueError, match="Out of range float values"):
+        director.build(route, {"X-Filter": bad_value}, "https://example.test")
+
+
+async def test_json_header_keeps_query_of_same_name_separate() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "X-Filter",
+                "in": "header",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+            },
+            {"name": "X-Filter", "in": "query", "schema": {"type": "string"}},
+        ]
+    )
+    value = {"name": "سعر", "ids": [1, 2]}
+    (request,) = await call_and_capture(
+        spec, {"X-Filter__header": value, "X-Filter__query": "unchanged"}
+    )
+    assert request.url.params["X-Filter"] == "unchanged"
+    assert json.loads(request.headers["X-Filter"]) == value
