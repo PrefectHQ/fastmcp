@@ -200,6 +200,46 @@ describe('combineSchemasAndMapParams', () => {
     expect(map.body).toEqual({ location: 'body', openapiName: 'body', sendsNull: false })
   })
 
+  it('suffixes a path parameter that collides with a whole $ref body', () => {
+    const route = makeRoute({
+      parameters: [
+        param({ name: 'body', location: 'path', required: true, schema: { type: 'string' } }),
+      ],
+      requestBody: {
+        required: true,
+        contentSchema: { 'application/json': { $ref: '#/$defs/Payload' } },
+      },
+    })
+    const [schema, map] = combineSchemasAndMapParams(route)
+    expect(schema.properties).toEqual({
+      body__path: { type: 'string', description: '(Path parameter)' },
+      body: { $ref: '#/$defs/Payload' },
+    })
+    expect(schema.required).toEqual(['body__path', 'body'])
+    expect(map.body).toEqual({ location: 'body', openapiName: 'body', sendsNull: false })
+    expect(map.body__path).toEqual({ location: 'path', openapiName: 'body' })
+  })
+
+  it('suffixes a query parameter that collides with an array body title', () => {
+    const route = makeRoute({
+      parameters: [param({ name: 'items', location: 'query', schema: { type: 'string' } })],
+      requestBody: {
+        required: true,
+        contentSchema: {
+          'application/json': { type: 'array', title: 'Items', items: { type: 'string' } },
+        },
+      },
+    })
+    const [schema, map] = combineSchemasAndMapParams(route)
+    expect(Object.keys(schema.properties as Record<string, unknown>)).toEqual([
+      'items__query',
+      'items',
+    ])
+    expect(schema.required).toEqual(['items'])
+    expect(map.items).toEqual({ location: 'body', openapiName: 'items', sendsNull: false })
+    expect(map.items__query).toEqual({ location: 'query', openapiName: 'items' })
+  })
+
   it('names a non-object body from its title', () => {
     const route = makeRoute({
       requestBody: {

@@ -222,6 +222,18 @@ function capitalize(text: string): string {
 }
 
 /**
+ * The argument name for a request body that is sent whole rather than
+ * flattened into properties: `body` for a `$ref`, otherwise the schema title.
+ */
+function wholeBodyArgName(bodySchema: JsonSchema): string {
+  if ('$ref' in bodySchema) return 'body'
+  let paramName = String(typeof bodySchema.title === 'string' ? bodySchema.title : 'body')
+  paramName = paramName.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '_')
+  if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+  return paramName
+}
+
+/**
  * Combine parameter and request-body schemas into the flat input schema
  * advertised on the MCP tool, and build the parameter map that routes flat
  * arguments back to their OpenAPI locations at request time.
@@ -246,6 +258,7 @@ export function combineSchemasAndMapParams(
   }
   let bodySchema: JsonSchema = {}
   let bodyProps: Record<string, unknown> = {}
+  let wholeBodyName: string | undefined
 
   for (const param of route.parameters) {
     paramNamesByLocation[param.location].add(param.name)
@@ -290,6 +303,7 @@ export function combineSchemasAndMapParams(
     }
 
     bodyProps = isPlainObject(bodySchema.properties) ? bodySchema.properties : {}
+    if (!truthy(bodyProps)) wholeBodyName = wholeBodyArgName(bodySchema)
   }
 
   // Collisions: a name used in more than one non-body location, or shared
@@ -299,6 +313,7 @@ export function combineSchemasAndMapParams(
     for (const name of names) allNonBodyParams.add(name)
   }
   const bodyParamNames = new Set(Object.keys(bodyProps))
+  if (wholeBodyName !== undefined) bodyParamNames.add(wholeBodyName)
   const paramCounts = new Map<string, number>()
   for (const param of route.parameters) {
     paramCounts.set(param.name, (paramCounts.get(param.name) ?? 0) + 1)
@@ -336,11 +351,11 @@ export function combineSchemasAndMapParams(
 
   // Request body properties are added without suffixes.
   if (requestBody && truthy(requestBody.contentSchema)) {
-    if ('$ref' in bodySchema && !truthy(bodyProps)) {
-      // The entire body is a reference: keep it as a single `body` property.
-      properties.body = bodySchema
-      if (requestBody.required) required.push('body')
-      bodyArgNames.push('body')
+    if (wholeBodyName !== undefined) {
+      // The entire body is sent as one argument, named after a `$ref` or title.
+      properties[wholeBodyName] = bodySchema
+      if (requestBody.required) required.push(wholeBodyName)
+      bodyArgNames.push(wholeBodyName)
     } else if (truthy(bodyProps)) {
       for (const [propName, propSchema] of Object.entries(bodyProps)) {
         properties[propName] = propSchema
@@ -350,17 +365,6 @@ export function combineSchemasAndMapParams(
       // structure, so it is honored even when the requestBody itself is
       // optional (issue #82; Python drops it — deliberate divergence).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
-    } else {
-      // Direct array/primitive body: name the parameter from the schema title.
-      let paramName = String(
-        typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
-      ).toLowerCase()
-      paramName = paramName.replace(/[^a-zA-Z0-9_]/g, '_')
-      if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
-
-      properties[paramName] = bodySchema
-      if (requestBody.required) required.push(paramName)
-      bodyArgNames.push(paramName)
     }
   }
 
