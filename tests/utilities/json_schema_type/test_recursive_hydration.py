@@ -160,6 +160,119 @@ def test_recursive_default_on_a_reserved_property_name() -> None:
     assert result.node.field_children == []
 
 
+@pytest.mark.parametrize("model", [False, True], ids=["dataclass", "pydantic"])
+def test_self_referential_object_default_does_not_recurse_infinitely(
+    model: bool,
+) -> None:
+    """Self-referential fields with non-terminating object defaults must not hit recursion_loop (#7900)."""
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "value": {"type": "integer"},
+            "next": {"$ref": "#", "default": {"value": 1}},
+        },
+    }
+    if model:
+        schema["additionalProperties"] = True
+
+    generated = json_schema_type.json_schema_to_type(schema)
+    adapter: TypeAdapter[Any] = TypeAdapter(generated)
+
+    result = adapter.validate_python({"value": 2})
+    assert result.value == 2
+    assert result.next == {"value": 1}
+
+    # Explicit values still validate recursively against the generated class.
+    explicit = adapter.validate_python({"value": 2, "next": {"value": 3}})
+    assert isinstance(explicit.next, generated)
+    assert explicit.next.value == 3
+    assert explicit.next.next == {"value": 1}
+
+    # Omitted mutable defaults are not shared between instances.
+    result.next["value"] = 99
+    fresh = adapter.validate_python({"value": 4})
+    assert fresh.next == {"value": 1}
+
+
+@pytest.mark.parametrize("model", [False, True], ids=["dataclass", "pydantic"])
+def test_defs_self_referential_object_default_does_not_recurse_infinitely(
+    model: bool,
+) -> None:
+    """Non-root $defs recursive schemas with object defaults must not hit recursion_loop (#7900)."""
+    node_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "value": {"type": "integer"},
+            "next": {"$ref": "#/$defs/Node", "default": {"value": 1}},
+        },
+    }
+    if model:
+        node_schema["additionalProperties"] = True
+
+    schema: dict[str, Any] = {
+        "type": "object",
+        "$defs": {"Node": node_schema},
+        "properties": {"root": {"$ref": "#/$defs/Node"}},
+    }
+    generated = json_schema_type.json_schema_to_type(schema)
+    result = TypeAdapter[Any](generated).validate_python({"root": {"value": 2}})
+    assert result.root.value == 2
+    assert result.root.next == {"value": 1}
+
+
+@pytest.mark.parametrize("model", [False, True], ids=["dataclass", "pydantic"])
+def test_mutually_recursive_object_defaults_do_not_recurse_infinitely(
+    model: bool,
+) -> None:
+    """Mutually recursive object defaults must terminate instead of raising recursion_loop."""
+    a_def: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "x": {"type": "integer"},
+            "b": {"$ref": "#/$defs/B", "default": {"y": 1}},
+        },
+    }
+    b_def: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "y": {"type": "integer"},
+            "a": {"$ref": "#/$defs/A", "default": {"x": 2}},
+        },
+    }
+    if model:
+        a_def["additionalProperties"] = True
+        b_def["additionalProperties"] = True
+
+    schema: dict[str, Any] = {
+        "type": "object",
+        "$defs": {"A": a_def, "B": b_def},
+        "properties": {"start": {"$ref": "#/$defs/A"}},
+    }
+    generated = json_schema_type.json_schema_to_type(schema)
+    result = TypeAdapter[Any](generated).validate_python({"start": {"x": 10}})
+    assert result.start.x == 10
+
+
+def test_self_referential_array_default_does_not_recurse_infinitely() -> None:
+    """Non-empty array defaults referencing self must not raise recursion_loop."""
+    schema: dict[str, Any] = {
+        "type": "object",
+        "additionalProperties": True,
+        "properties": {
+            "value": {"type": "integer"},
+            "children": {
+                "type": "array",
+                "items": {"$ref": "#"},
+                "default": [{"value": 1}],
+            },
+        },
+    }
+    generated = json_schema_type.json_schema_to_type(schema)
+    result = TypeAdapter[Any](generated).validate_python({"value": 2})
+    assert result.value == 2
+    assert result.children == [{"value": 1}]
+
+
 class HydrationPerson(BaseModel):
     name: str
     pet: HydrationPet | None = None
