@@ -107,7 +107,7 @@ export async function buildProxyFromClient(
     handler: (args?: Record<string, string>) => Promise<PromptResult>
   }>()
 
-  // Per-type timestamp of last successful sync (0 forces an immediate resync on first list request).
+  // Per-type timestamp of the last sync (0 forces an immediate resync on first list request).
   const lastSync = { tools: 0, resources: 0, prompts: 0 }
 
   async function resyncTools(): Promise<void> {
@@ -169,6 +169,7 @@ export async function buildProxyFromClient(
     const templates = await client.listResourceTemplates().catch(err => logProbeFailure(logger, 'resource templates', err))
     if (resources) applyResourceList('resources', request, resources.resources)
     if (templates) applyResourceList('templates', request, templates.resourceTemplates)
+    if (request === resourceRequest) lastSync.resources = Date.now()
   }
 
   function applyResourceList(kind: 'resources' | 'templates', request: number, entries: Resource[] | ResourceTemplateType[]): void {
@@ -206,8 +207,6 @@ export async function buildProxyFromClient(
         proxiedResources.delete(uri)
       }
     }
-
-    lastSync.resources = Date.now()
   }
 
   let promptRequest = 0

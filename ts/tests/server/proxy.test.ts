@@ -657,21 +657,20 @@ describe('Proxy — buildProxyFromClient', () => {
     ).toBe(true)
   })
 
-  it('logs a debug, not a warn, when the resources probe fails with method-not-found', async () => {
+  it('logs unsupported resource methods at debug level and respects the cache TTL', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
     const proxyClient = trackClient(await connectBackendToClient(backend))
-    vi.spyOn(proxyClient, 'listResources').mockRejectedValue(
-      Object.assign(new Error('not supported'), { code: -32601 }),
-    )
+    const unsupported = Object.assign(new Error('not supported'), { code: -32601 })
+    const resources = vi.spyOn(proxyClient, 'listResources').mockRejectedValue(unsupported)
+    const templates = vi.spyOn(proxyClient, 'listResourceTemplates').mockRejectedValue(unsupported)
 
     const { logger, calls } = collectingSink()
-    trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0, logger, logLevel: 'debug' }))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { logger, logLevel: 'debug' }))
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    await consumer.listResources()
 
-    expect(
-      calls.some((c) => c.level === 'debug' && c.meta?.['component'] === 'proxy'),
-    ).toBe(true)
-    expect(
-      calls.some((c) => c.level === 'warn' && c.meta?.['component'] === 'proxy'),
-    ).toBe(false)
+    expect(resources).toHaveBeenCalledOnce()
+    expect(templates).toHaveBeenCalledOnce()
+    expect(calls.filter(call => call.meta?.component === 'proxy').map(call => call.level)).toEqual(['debug', 'debug'])
   })
 })
