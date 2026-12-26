@@ -134,7 +134,16 @@ class _MessageLog:
             }
         )
 
-    def log_response(self, body: dict[str, Any]) -> None:
+    def log_response(self, body: object) -> None:
+        """Log JSON-RPC objects from a single response or a batch."""
+        if isinstance(body, list):
+            for item in body:
+                if isinstance(item, dict):
+                    self._log_response_object(item)
+        elif isinstance(body, dict):
+            self._log_response_object(body)
+
+    def _log_response_object(self, body: dict[str, Any]) -> None:
         # Server-initiated notifications have "method" but no "id"
         if "method" in body and "id" not in body:
             self._counter += 1
@@ -204,11 +213,6 @@ def _log_response_bytes(log: _MessageLog, raw: bytes, content_type: str) -> None
                     with contextlib.suppress(json.JSONDecodeError):
                         log.log_response(json.loads(line[6:]))
         else:
-            body = json.loads(raw)
-            if isinstance(body, list):
-                for item in body:
-                    log.log_response(item)
-            else:
-                log.log_response(body)
+            log.log_response(json.loads(raw))
     except (json.JSONDecodeError, TypeError):
         pass

@@ -7,7 +7,7 @@ TypeError used to escape into the streaming response."""
 
 import pytest
 
-from fastmcp.cli.apps_dev_log import _MessageLog
+from fastmcp.cli.apps_dev_log import _log_response_bytes, _MessageLog
 
 
 @pytest.mark.anyio
@@ -38,3 +38,27 @@ def test_overlong_ids_are_not_tracked() -> None:
     assert all(
         e["duration_ms"] is None for e in entries if e["direction"] == "response"
     )
+
+
+@pytest.mark.parametrize("invalid", [b"null", b"[]", b"42", b'"unexpected"'])
+def test_non_object_event_does_not_hide_later_responses(invalid: bytes) -> None:
+    log = _MessageLog()
+    raw = b"data: " + invalid + b'\n\ndata: {"jsonrpc":"2.0","id":1,"result":{}}\n\n'
+
+    _log_response_bytes(log, raw, "text/event-stream")
+
+    assert [entry["body"] for entry in log.get_since(0)] == [
+        {"jsonrpc": "2.0", "id": 1, "result": {}}
+    ]
+
+
+@pytest.mark.parametrize("content_type", ["application/json", "text/event-stream"])
+def test_log_keeps_valid_batch_members(content_type: str) -> None:
+    log = _MessageLog()
+    raw = b'[null,{"id":1,"result":{}},[],{"id":2,"result":{}}]'
+    if content_type == "text/event-stream":
+        raw = b"data: " + raw + b"\n\n"
+
+    _log_response_bytes(log, raw, content_type)
+
+    assert [entry["body"]["id"] for entry in log.get_since(0)] == [1, 2]
