@@ -183,15 +183,13 @@ class SkillManifestProvider(Provider):
         for file_path, file in manifest.files.items():
             uri = _file_uri(path, file_path)
             served = None if listed is None else listed.get(uri)
-            # A listed resource is read at its own URI; anything else may be
-            # respelled or forwarded, so the access check resolves it first.
-            canonical = served is not None
             if served is None:
                 served = await _resolve_read(server, uri)
             if not (
                 isinstance(served, SkillFileResource)
                 and served.file == file
-                and await _may_read(server, uri, canonical=canonical)
+                # Both paths found a concrete file, so no template can redirect the URI.
+                and await _may_read(server, uri, canonical=True)
             ):
                 return False
         return True

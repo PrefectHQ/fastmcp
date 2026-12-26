@@ -153,12 +153,15 @@ async def test_runtime_catalog_changes_are_visible():
 
 
 @pytest.mark.parametrize("denied", ["review/SKILL.md", "review/notes.md"])
-async def test_denied_file_hides_skill(denied: str):
+@pytest.mark.parametrize("mounted", [False, True])
+async def test_denied_file_hides_skill(denied: str, mounted: bool):
     blocked = {denied}
     server = serve(
         SkillCatalogProvider([REVIEW]),
         middleware=[AuthMiddleware(auth=lambda ctx: ctx.component.name not in blocked)],
     )
+    if mounted:
+        server.mount(FastMCP("child"))
     async with skills_client(server) as client:
         assert await client.list_skills() == []
         with pytest.raises(MCPError, match="Unknown skill URI"):
@@ -214,6 +217,36 @@ async def test_list_skills_resolves_files_from_one_listing(
         calls.clear()
         assert len(await client.list_skills()) == 2
     assert calls == ["list"]
+
+
+@pytest.mark.parametrize(
+    "mounted, auth, lookups_per_file",
+    [(True, False, 1), (False, True, 1), (True, True, 2)],
+)
+async def test_list_skills_resolves_each_concrete_file_once_per_check(
+    mounted: bool, auth: bool, lookups_per_file: int, monkeypatch: pytest.MonkeyPatch
+):
+    server = serve(
+        SkillCatalogProvider([REVIEW]),
+        middleware=[AuthMiddleware(auth=lambda ctx: True)] if auth else [],
+    )
+    if mounted:
+        server.mount(FastMCP("child"))
+    lookup = server._lookup_resource
+    calls: list[str] = []
+
+    async def counting_lookup(uri: str, version: Any = None) -> Any:
+        calls.append(uri)
+        return await lookup(uri, version)
+
+    monkeypatch.setattr(server, "_lookup_resource", counting_lookup)
+    async with skills_client(server) as client:
+        calls.clear()
+        (entry,) = await client.list_skills()
+
+    assert entry.resources != "dynamic"
+    uris = [resource.uri for resource in entry.resources]
+    assert sorted(calls) == sorted(uris * lookups_per_file)
 
 
 async def test_unlisted_file_is_resolved_as_a_read():
