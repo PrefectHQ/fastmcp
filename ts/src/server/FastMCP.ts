@@ -548,7 +548,6 @@ export class FastMCP {
     if (this._skillsErrorStrategy === 'raise') throw error
     this._logger.warn('Skill source failed; serving healthy sources', { component: 'skills', error })
   })
-  private readonly _skillOwnerUpdatedCallbacks: Array<(uri: string, owner: object) => void> = []
   private readonly _skillsRegisteredCallbacks: Array<() => void> = []
   private _skillResourceHandler?: (params?: Record<string, string>) => Promise<ResourceResult>
   private _staticResources = new Map<string, RegisteredResource>()
@@ -830,11 +829,8 @@ export class FastMCP {
 
   /** @internal Mark a proxied resource as served by the same backend as its skills. */
   _markSkillResourceOwner(uri: string, owner: object): void {
-    const resource = this._staticResources.get(uri) ?? this._templateResources.get(uri)
-    if (resource) {
-      resource.skillOwner = owner
-      for (const callback of this._skillOwnerUpdatedCallbacks) callback(uri, owner)
-    }
+    const resource = this._getRegisteredResource(uri)
+    if (resource && !resource.mountedFrom) resource.skillOwner = owner
   }
 
   /** @internal Register a source for composed and proxied skills. */
@@ -1971,7 +1967,7 @@ export class FastMCP {
     const name = resource.config.name ?? resource.config.uri
     const originalUri = resource.config.uri
     const targetUri = prefix ? prefixResourceUri(originalUri, prefix) : originalUri
-    const existing = this._staticResources.get(targetUri) ?? this._templateResources.get(targetUri)
+    const existing = this._getRegisteredResource(targetUri)
     if (existing && existing.mountedFrom !== child) {
       throw new Error(`Resource URI collision on mount: "${targetUri}" is already registered`)
     }
@@ -1989,7 +1985,12 @@ export class FastMCP {
           ? new ResourceResult(result.contents.map((content) => ({ ...content, uri: prefixResourceUri(content.uri, prefix) })))
           : result)
     }
-    this._registerResource({ config: forwardedConfig, handler, mountedFrom: child, skillOwner: resource.skillOwner })
+    this._registerResource({
+      config: forwardedConfig,
+      handler,
+      mountedFrom: child,
+      get skillOwner() { return resource.skillOwner },
+    })
   }
 
   private _mirrorPrompt(child: FastMCP, prompt: RegisteredPrompt, prefix?: string): void {
@@ -2059,11 +2060,6 @@ export class FastMCP {
     this._mountedChildren.add(child)
     if (child._skillRegistry.enabled) this._mountSkills(child, prefix)
     child._skillsRegisteredCallbacks.push(() => this._mountSkills(child, prefix))
-    child._skillOwnerUpdatedCallbacks.push((uri, owner) => {
-      const key = prefix ? prefixResourceUri(uri, prefix) : uri
-      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
-      if (mirrored?.mountedFrom === child) this._markSkillResourceOwner(key, owner)
-    })
 
     for (const tool of child._tools.values()) this._mirrorTool(child, tool, prefix)
     for (const resource of child._staticResources.values()) this._mirrorResource(child, resource, prefix)
@@ -2080,7 +2076,7 @@ export class FastMCP {
     })
     child._resourceRemovedCallbacks.push((uri) => {
       const key = prefix ? prefixResourceUri(uri, prefix) : uri
-      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
+      const mirrored = this._getRegisteredResource(key)
       if (mirrored?.mountedFrom === child) this._removeResource(key)
     })
     child._promptRemovedCallbacks.push((name) => {
@@ -2919,9 +2915,8 @@ export class FastMCP {
   }
 
   /** @internal */
-  _hasResourceHandler(uri: string, handler: RegisteredResource['handler'] | undefined): boolean {
-    const resource = this._staticResources.get(uri) ?? this._templateResources.get(uri)
-    return resource?.handler === handler
+  _getRegisteredResource(uri: string): RegisteredResource | undefined {
+    return this._staticResources.get(uri) ?? this._templateResources.get(uri)
   }
 
   /** @internal */

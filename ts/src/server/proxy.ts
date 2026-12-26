@@ -104,10 +104,7 @@ export async function buildProxyFromClient(
 
   // Track which component identifiers were registered by this proxy so we can diff on resync.
   const proxiedTools = new Map<string, unknown>()
-  const proxiedResources = new Map<string, {
-    config: ResourceConfig
-    handler: (params?: Record<string, string>) => Promise<ResourceResult>
-  }>()
+  const proxiedResources = new Map<string, ReturnType<typeof resourceHandler>>()
   const proxiedPrompts = new Map<string, {
     config: PromptConfig
     handler: (args?: Record<string, string>) => Promise<PromptResult>
@@ -199,24 +196,24 @@ export async function buildProxyFromClient(
     lastAppliedResourceRequest = request
 
     for (const [uri, config] of incoming) {
-      const previous = proxiedResources.get(uri)
-      if (isDeepStrictEqual(previous?.config, config)) continue
-      if (!proxy._hasResourceHandler(uri, previous?.handler)) continue
+      const current = proxy._getRegisteredResource(uri)
+      const previousHandler = proxiedResources.get(uri)
+      if (current?.handler !== previousHandler) continue
+      if (isDeepStrictEqual(current?.config, config)) continue
 
-      const handler = previous?.handler ?? resourceHandler(uri)
+      const handler = previousHandler ?? resourceHandler(uri)
+      proxiedResources.set(uri, handler)
       try {
         proxy.resource(config, handler)
       } catch (error) {
         logger.warn('Error registering proxied resource', { component: 'proxy', uri, error })
-        if (!proxy._hasResourceHandler(uri, handler)) continue
       }
       if (forwardsSkills) proxy._markSkillResourceOwner(uri, skillOwner)
-      proxiedResources.set(uri, { config, handler })
     }
 
-    for (const [uri, { handler }] of proxiedResources) {
+    for (const [uri, handler] of proxiedResources) {
       if (!incoming.has(uri)) {
-        if (proxy._hasResourceHandler(uri, handler)) proxy._removeResource(uri)
+        if (proxy._getRegisteredResource(uri)?.handler === handler) proxy._removeResource(uri)
         proxiedResources.delete(uri)
       }
     }
