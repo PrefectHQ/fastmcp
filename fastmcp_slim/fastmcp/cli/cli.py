@@ -25,6 +25,7 @@ from fastmcp.cli.client import call_command, discover_command, list_command
 from fastmcp.cli.deploy.command import login, logout, whoami
 from fastmcp.cli.generate import generate_cli_command
 from fastmcp.cli.install import install_app
+from fastmcp.cli.install.shared import run_cli_command
 from fastmcp.utilities.cli import is_already_in_uv_subprocess, load_and_merge_config
 from fastmcp.utilities.inspect import (
     InspectFormat,
@@ -329,10 +330,8 @@ async def inspector(
         env = dict(os.environ.items()) | env_vars | {"FASTMCP_UV_SPAWNED": "1"}
 
         # Run the MCP Inspector command
-        process = subprocess.run(
-            [npx_cmd, inspector_cmd, *uv_cmd],
-            check=True,
-            env=env,
+        process = run_cli_command(
+            [npx_cmd, inspector_cmd, *uv_cmd], env=env, capture_output=False
         )
         sys.exit(process.returncode)
     except subprocess.CalledProcessError as e:

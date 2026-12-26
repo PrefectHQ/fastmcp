@@ -1,10 +1,11 @@
-"""Client CLI argument handling for `fastmcp install claude-code|gemini-cli|codex-cli`.
+"""Argument handling for the npm CLIs that `fastmcp install` and `fastmcp dev` run.
 
 On Windows, npm installs these CLIs as `.cmd` wrappers that run through
 cmd.exe. The tests below check that each argument reaches the CLI literally.
 """
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Coroutine
@@ -16,6 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from fastmcp.cli.cli import inspector
 from fastmcp.cli.install import claude_code, codex_cli, gemini_cli, shared
 from fastmcp.cli.install.shared import (
     quote_windows_batch_argument,
@@ -476,7 +478,11 @@ class TestInstallerSubprocessBoundary:
 def test_run_cli_command_passes_argument_list(run: Mock):
     run_cli_command(["client", "mcp", "add"])
     run.assert_called_once_with(
-        ["client", "mcp", "add"], check=True, capture_output=True, text=True
+        ["client", "mcp", "add"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=None,
     )
 
 
@@ -614,3 +620,34 @@ def test_native_windows_cmd_wrapper_receives_literal_arguments(
     assert not (wrapper_dir / "out.txt").exists()
     assert not (server.parent / "out.txt").exists()
     assert not (tmp_path / "out.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Runs a real .cmd file")
+@pytest.mark.timeout(30)
+async def test_native_windows_inspector_receives_literal_arguments(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    npm_dir = tmp_path / "npm (x86)"
+    npm_dir.mkdir()
+    (npm_dir / "record_argv.py").write_text(ARGV_RECORDER, encoding="utf-8")
+    # npm's own npx.cmd reads `%~dp0` directly, unlike the cmd-shim wrappers.
+    (npm_dir / "npx.cmd").write_bytes(
+        f'@"{sys.executable}" "%~dp0record_argv.py" %*\r\n'.encode()
+    )
+    monkeypatch.setenv("PATH", str(npm_dir), prepend=os.pathsep)
+    work_dir = tmp_path / "cwd"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    server = tmp_path / "server.py"
+    server.write_text("")
+
+    packages = ["pandas>=2.0", "rich<15", "pkg @ https://example.com/p.whl?a=1&b=2"]
+    with pytest.raises(SystemExit) as exc_info:
+        await inspector(str(server), with_packages=packages)
+
+    assert exc_info.value.code == 0
+    received = json.loads((npm_dir / "argv.json").read_text(encoding="utf-8"))
+    assert received[0] == "@modelcontextprotocol/inspector"
+    assert [package for package in packages if package not in received] == []
+    # An unquoted `>` would have redirected the output to a file.
+    assert list(work_dir.iterdir()) == []

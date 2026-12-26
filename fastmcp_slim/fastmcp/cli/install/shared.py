@@ -4,6 +4,7 @@ import json
 import ntpath
 import os
 import re
+import shutil
 import string
 import subprocess
 import sys
@@ -139,7 +140,12 @@ def _windows_command_processor() -> str:
     return ntpath.join(system_root, "System32", "cmd.exe")
 
 
-def run_cli_command(command: list[str]) -> subprocess.CompletedProcess[str]:
+def run_cli_command(
+    command: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    capture_output: bool = True,
+) -> subprocess.CompletedProcess[str]:
     """Run a client CLI so that it receives each argument literally.
 
     On Windows, a `.cmd` or `.bat` file always runs through cmd.exe, which
@@ -153,14 +159,19 @@ def run_cli_command(command: list[str]) -> subprocess.CompletedProcess[str]:
         ValueError: If an argument cannot be passed to a batch file.
     """
     if sys.platform == "win32" and command[0].lower().endswith((".cmd", ".bat")):
+        # A quoted bare name breaks `%~dp0` in the batch file, so use its path.
+        script = shutil.which(command[0]) or command[0]
         return subprocess.run(
-            windows_batch_command_line(command),
+            windows_batch_command_line([script, *command[1:]]),
             executable=_windows_command_processor(),
             check=True,
-            capture_output=True,
+            capture_output=capture_output,
             text=True,
+            env=env,
         )
-    return subprocess.run(command, check=True, capture_output=True, text=True)
+    return subprocess.run(
+        command, check=True, capture_output=capture_output, text=True, env=env
+    )
 
 
 def parse_env_var(env_var: str) -> tuple[str, str]:
