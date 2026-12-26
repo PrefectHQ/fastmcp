@@ -403,6 +403,8 @@ interface RegisteredTool {
 
 interface RegisteredResource {
   skillOwner?: object
+  mountedResource?: RegisteredResource
+  mountsSynced?: boolean
   config: ResourceConfig
   handler: (params?: Record<string, string>) => unknown
   mountedFrom?: FastMCP
@@ -1722,7 +1724,14 @@ export class FastMCP {
     const resources = isUriTemplate(uri) ? this._templateResources : this._staticResources
     resources.set(uri, registered)
     this._notifyResourceListChanged()
-    for (const cb of this._resourceRegisteredCallbacks) cb(registered)
+    this._syncResourceMounts(registered)
+  }
+
+  /** @internal */
+  _syncResourceMounts(resource: RegisteredResource): void {
+    if (resource.mountsSynced) return
+    for (const callback of this._resourceRegisteredCallbacks) callback(resource)
+    resource.mountsSynced = true
   }
 
   /**
@@ -1971,6 +1980,7 @@ export class FastMCP {
     if (existing && existing.mountedFrom !== child) {
       throw new Error(`Resource URI collision on mount: "${targetUri}" is already registered`)
     }
+    if (existing?.mountedResource === resource) return this._syncResourceMounts(existing)
     const forwardedConfig: ResourceConfig = {
       ...resource.config,
       uri: targetUri,
@@ -1988,6 +1998,7 @@ export class FastMCP {
     this._registerResource({
       config: forwardedConfig,
       handler,
+      mountedResource: resource,
       mountedFrom: child,
       get skillOwner() { return resource.skillOwner },
     })

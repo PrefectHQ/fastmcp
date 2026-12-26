@@ -423,6 +423,26 @@ describe('Proxy — buildProxyFromClient', () => {
       expect((await mounted.listResources()).resources.map(item => item.name)).toEqual(['v1_latest', 'v1_control'])
     })
 
+    it('retries a blocked mount without announcing an unchanged resource again', async () => {
+      const { backend, proxy, consumer, mounted, changed } = await setupResourceProxy(5_000)
+      const second = trackFastMCP(new FastMCP({ name: 'second' })).mount(proxy, 'v2')
+      const secondClient = trackClient(await connectConsumerToProxy(second))
+      const mirrored = vi.fn()
+      mounted.setNotificationHandler('notifications/resources/list_changed', mirrored)
+      second.resource({ uri: 'memo://v2/new', name: 'local' }, () => 'local')
+      backend.resource({ uri: 'memo://new', name: 'remote' }, () => 'remote')
+      vi.advanceTimersByTime(5_001)
+      await consumer.listResources()
+      expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('local')
+
+      second._removeResource('memo://v2/new')
+      vi.advanceTimersByTime(5_001)
+      await consumer.listResources()
+      expect((await secondClient.listResources()).resources.at(-1)?.name).toBe('v2_remote')
+      expect(changed).toHaveBeenCalledOnce()
+      expect(mirrored).toHaveBeenCalledOnce()
+    })
+
     it('ignores a stale resource refresh that finishes after a newer one', async () => {
       const { backend, direct, consumer, changed } = await setupResourceProxy(5_000)
       const original = await direct.listResourceTemplates()

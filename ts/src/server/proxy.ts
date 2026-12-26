@@ -199,11 +199,13 @@ export async function buildProxyFromClient(
       const current = proxy._getRegisteredResource(uri)
       const previousHandler = proxiedResources.get(uri)
       if (current?.handler !== previousHandler) continue
-      if (isDeepStrictEqual(current?.config, config)) continue
-
-      const handler = previousHandler ?? resourceHandler(uri)
-      proxiedResources.set(uri, handler)
       try {
+        if (current && isDeepStrictEqual(current.config, config)) {
+          proxy._syncResourceMounts(current)
+          continue
+        }
+        const handler = previousHandler ?? resourceHandler(uri)
+        proxiedResources.set(uri, handler)
         proxy.resource(config, handler)
       } catch (error) {
         logger.warn('Error registering proxied resource', { component: 'proxy', uri, error })
