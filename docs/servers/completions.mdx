@@ -175,6 +175,6 @@ async def complete(ref, argument, context):
 
 ## Authorization
 
-Completion runs behind the server's connection-level authentication: an unauthenticated client never reaches the handler. A completion request is also filtered by the referenced component the way `prompts/get` or a resource read is. If the caller can't see the prompt or resource template, because it is disabled, hidden by a visibility transform, or denied by its own `auth=` or by `AuthMiddleware`, the client gets an empty completion, the same as for an unknown reference.
+Completion runs behind the server's connection-level authentication: an unauthenticated client never reaches the handler. The server also checks the prompt or resource template being completed. If it is disabled, hidden by a visibility transform, or denied by its own `auth=`, the client gets no suggestions, as for an unknown reference.
 
 Those checks cover the referenced component, not the values your handler returns. If the candidates for a visible prompt or template should differ by caller, check the auth context inside the handler (via [`get_context()`](/servers/context)) and return `None` when the caller is not permitted.
