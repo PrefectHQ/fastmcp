@@ -192,7 +192,6 @@ describe('server-sse-polling (SEP-1699) — legacy Streamable HTTP resumability'
       await rawPost(host, port, path, headers, {
         jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 },
       })
-      release!()
       const replies = parseSse((await call).body).filter(event => event.data)
       expect(replies).toHaveLength(1)
       expect(JSON.parse(replies[0].data!)).toMatchObject({ id: 2, error: { code: -32603 } })
