@@ -48,11 +48,13 @@ const [content] = await client.readResource(readme.uri)
 if ('text' in content) console.log(content.text)
 ```
 
-You can also pass the `uri` of a `resource_link` from a mounted tool or prompt directly to `readResource()`. A link to `memo://readme` reaches the client as `memo://v1/readme`, so it opens the child's document even when the parent has its own `memo://readme`.
+When a mounted tool or prompt returns a `resource_link` to a child resource with a `scheme://` URI, pass the link's `uri` directly to `readResource()`. A link to `memo://readme` reaches the client as `memo://v1/readme`, so it opens the child's document even when the parent has its own `memo://readme`.
 
 Resource templates follow the same rule. The parent lists `memo://entry/{id}` as `memo://v1/entry/{id}`, and a link to entry 7 becomes `memo://v1/entry/7`. Each mount adds its own prefix. If you mount the parent under `api`, the link becomes `memo://api/v1/entry/7`.
 
-The prefix applies to every `scheme://` resource link, including external URLs. For example, `https://example.com/help` becomes `https://v1/example.com/help`. Return an external URL as text to keep it unchanged. Links with other URI forms, such as `mailto:help@example.com`, keep their original value.
+The prefix applies to every `scheme://` resource link, including external URLs. For example, `https://example.com/help` becomes `https://v1/example.com/help`. Return an external URL as text to keep it unchanged.
+
+Links with other URI forms keep their original value. For example, a link to `urn:guide:billing` still points to `urn:guide:billing` after a prefixed mount. To read that child resource through the parent, use the URI from `listResources()`.
 
 Mounting without a prefix (`parent.mount(child)`) preserves the original resource and link URIs. If you apply only [`new NamespaceTransform('v1_')`](/servers/transforms#the-uri-invariant), the displayed name changes to `v1_readme` and clients still read `memo://readme`.
 
