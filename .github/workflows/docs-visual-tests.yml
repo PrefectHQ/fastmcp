@@ -1,0 +1,65 @@
+name: Docs visual tests
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "tests/visual/**"
+      - ".github/workflows/docs-visual-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-visual-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: tests/visual
+
+jobs:
+  capture:
+    name: Capture docs
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    # Browser, fonts and OS fixed by the image, so screenshots don't change with the runner image.
+    container: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The upload finds its reference build among the last 200 commits.
+          fetch-depth: 201
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.4
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Capture screenshots
+        run: npm test
+
+      - name: Upload to Visualtests
+        uses: visualtests-dev/action/upload@a8e499207617691c5dab87b7f83ed6d8fab01ae8
+        with:
+          working-directory: tests/visual
+          suite: docs
+          require-sidecars: true
