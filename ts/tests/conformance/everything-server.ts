@@ -265,19 +265,14 @@ server.tool(
   },
 )
 
+const nameSchema = z.object({ name: z.string() })
+
 server.tool({ name: 'test_input_required_result_elicitation' }, () => {
-  const answer = acceptedContent(server.getContext().inputResponses, 'user_name')
-  if (typeof answer?.name === 'string') return `Hello, ${answer.name}!`
+  const answer = acceptedContent(server.getContext().inputResponses, 'user_name', nameSchema)
+  if (answer) return `Hello, ${answer.name}!`
   return inputRequired({
     inputRequests: {
-      user_name: inputRequired.elicit({
-        message: 'What is your name?',
-        requestedSchema: {
-          type: 'object',
-          properties: { name: { type: 'string' } },
-          required: ['name'],
-        },
-      }),
+      user_name: inputRequired.elicit({ message: 'What is your name?', requestedSchema: nameSchema }),
     },
   })
 })
@@ -305,24 +300,19 @@ server.tool({ name: 'test_input_required_result_list_roots' }, () => {
   return inputRequired({ inputRequests: { client_roots: inputRequired.listRoots() } })
 })
 
+const confirmationSchema = z.object({ ok: z.boolean() })
+
 server.tool({ name: 'test_input_required_result_request_state' }, async () => {
   const ctx = server.getContext()
   const state = 'conformance-state-v1'
-  const confirmation = acceptedContent(ctx.inputResponses, 'confirm')
-  if (confirmation?.ok === true) {
+  const confirmation = acceptedContent(ctx.inputResponses, 'confirm', confirmationSchema)
+  if (confirmation?.ok) {
     if (ctx.requestState() !== state) throw new Error('Expected the original requestState')
     return 'state-ok: requestState round-tripped'
   }
   return inputRequired({
     inputRequests: {
-      confirm: inputRequired.elicit({
-        message: 'Please confirm',
-        requestedSchema: {
-          type: 'object',
-          properties: { ok: { type: 'boolean' } },
-          required: ['ok'],
-        },
-      }),
+      confirm: inputRequired.elicit({ message: 'Please confirm', requestedSchema: confirmationSchema }),
     },
     requestState: await ctx.mintRequestState(state),
   })
