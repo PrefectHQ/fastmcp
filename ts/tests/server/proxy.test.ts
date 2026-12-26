@@ -404,6 +404,19 @@ describe('Proxy — buildProxyFromClient', () => {
       }
     })
 
+    it('keeps a template with no variables across unchanged resource lists', async () => {
+      const { direct, consumer, changed } = await setupResourceProxy(5_000)
+      const { resourceTemplates } = await direct.listResourceTemplates()
+      vi.spyOn(direct, 'listResourceTemplates').mockResolvedValue({
+        resourceTemplates: [...resourceTemplates, { name: 'constant', uriTemplate: 'memo://constant' }],
+      })
+      for (let refresh = 0; refresh < 2; refresh++) {
+        vi.advanceTimersByTime(5_001)
+        await consumer.listResources()
+        expect(changed).toHaveBeenCalledOnce()
+      }
+    })
+
     it('preserves local resources on the proxy and parent without blocking other updates', async () => {
       const { backend, proxy, parent, consumer, mounted } = await setupResourceProxy(5_000)
       proxy.resource({ uri: 'memo://row/{id}', name: 'local' }, () => 'local')

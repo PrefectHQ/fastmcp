@@ -101,7 +101,12 @@ export async function buildProxyFromClient(
 
   // Track which component identifiers were registered by this proxy so we can diff on resync.
   const proxiedTools = new Map<string, unknown>()
-  const proxiedResources = new Map<string, ReturnType<typeof resourceHandler>>()
+  type ResourceList = {
+    lastRequest: number
+    handlers: Map<string, ReturnType<typeof resourceHandler>>
+  }
+  const proxiedResources: ResourceList = { lastRequest: 0, handlers: new Map() }
+  const proxiedTemplates: ResourceList = { lastRequest: 0, handlers: new Map() }
   const proxiedPrompts = new Map<string, {
     config: PromptConfig
     handler: (args?: Record<string, string>) => Promise<PromptResult>
@@ -152,7 +157,6 @@ export async function buildProxyFromClient(
   }
 
   let resourceRequest = 0
-  const lastAppliedResourceRequest = { resources: 0, templates: 0 }
 
   function resourceHandler(uri: string) {
     const expander = isUriTemplate(uri) ? parseTemplate(uri) : undefined
@@ -167,21 +171,21 @@ export async function buildProxyFromClient(
     const request = ++resourceRequest
     const resources = await client.listResources().catch(err => logProbeFailure(logger, 'resources', err))
     const templates = await client.listResourceTemplates().catch(err => logProbeFailure(logger, 'resource templates', err))
-    if (resources) applyResourceList('resources', request, resources.resources)
-    if (templates) applyResourceList('templates', request, templates.resourceTemplates)
+    if (resources) applyResourceList(proxiedResources, request, resources.resources)
+    if (templates) applyResourceList(proxiedTemplates, request, templates.resourceTemplates)
     if (request === resourceRequest) lastSync.resources = Date.now()
   }
 
-  function applyResourceList(kind: 'resources' | 'templates', request: number, entries: Resource[] | ResourceTemplateType[]): void {
-    if (request < lastAppliedResourceRequest[kind]) return
-    lastAppliedResourceRequest[kind] = request
+  function applyResourceList(list: ResourceList, request: number, entries: Resource[] | ResourceTemplateType[]): void {
+    if (request < list.lastRequest) return
+    list.lastRequest = request
     const incoming = new Set<string>()
 
     for (const entry of entries) {
       const uri = 'uri' in entry ? entry.uri : entry.uriTemplate
       incoming.add(uri)
       const current = proxy._getRegisteredResource(uri)
-      const previousHandler = proxiedResources.get(uri)
+      const previousHandler = list.handlers.get(uri)
       if (current?.handler !== previousHandler) continue
       const { name, description, mimeType } = entry
       const config = { uri, name, description, mimeType }
@@ -192,7 +196,7 @@ export async function buildProxyFromClient(
           continue
         }
         const handler = previousHandler ?? resourceHandler(uri)
-        proxiedResources.set(uri, handler)
+        list.handlers.set(uri, handler)
         proxy.resource(config, handler)
       } catch (error) {
         if (unchanged) continue
@@ -201,10 +205,10 @@ export async function buildProxyFromClient(
       if (forwardsSkills) proxy._markSkillResourceOwner(uri, skillOwner)
     }
 
-    for (const [uri, handler] of proxiedResources) {
-      if (isUriTemplate(uri) === (kind === 'templates') && !incoming.has(uri)) {
+    for (const [uri, handler] of list.handlers) {
+      if (!incoming.has(uri)) {
         if (proxy._getRegisteredResource(uri)?.handler === handler) proxy._removeResource(uri)
-        proxiedResources.delete(uri)
+        list.handlers.delete(uri)
       }
     }
   }
