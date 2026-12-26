@@ -28,7 +28,11 @@ def get_http_status_code(exc: BaseException) -> int | None:
     if not is_http_status_error(exc):
         return None
     status_code = getattr(getattr(exc, "response", None), "status_code", None)
-    return status_code if isinstance(status_code, int) else None
+    return (
+        status_code
+        if isinstance(status_code, int) and not isinstance(status_code, bool)
+        else None
+    )
 
 
 def is_timeout_error(exc: BaseException) -> bool:
