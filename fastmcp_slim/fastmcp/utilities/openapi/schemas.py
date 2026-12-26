@@ -898,10 +898,12 @@ def _combine_schemas_and_map_params(
                     "openapi_name": prop_name,
                 }
 
-            # These apply even when the body itself is optional. Names the schema
-            # requires but never defines are skipped: the tool doesn't list them.
+            # These apply even when the body itself is optional. A name the schema
+            # never defines is then left out: clients would refuse calls without it.
             required.extend(
-                name for name in body_schema.get("required", []) if name in body_props
+                name
+                for name in body_schema.get("required", [])
+                if route.request_body.required or name in body_props
             )
         else:
             properties[body_param_name] = body_schema

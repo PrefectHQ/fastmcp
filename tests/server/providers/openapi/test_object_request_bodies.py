@@ -654,12 +654,13 @@ async def test_optional_body_lists_its_required_fields() -> None:
     """The fields a body needs are required arguments even if the body is optional.
 
     Many specs never mark the body itself as required. A name the schema requires
-    but never defines is skipped.
+    but never defines is left out, or clients would refuse calls that work without it.
     """
     schema = {
         "type": "object",
         "properties": {"name": {"type": "string"}, "note": {"type": "string"}},
         "required": ["name", "undefined"],
+        "additionalProperties": True,
     }
     spec = {
         "openapi": "3.1.0",
