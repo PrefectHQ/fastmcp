@@ -8,7 +8,7 @@ import { FastMCP } from './FastMCP'
 import { ToolResult } from './tool'
 import { ResourceResult } from './resource'
 import { PromptResult } from './prompt'
-import type { PromptMessage } from './prompt'
+import type { PromptConfig, PromptMessage } from './prompt'
 import type { Logger, ResolvedLogger, FrameworkLogLevel } from './logger'
 
 type StdioTransport = {
@@ -105,7 +105,10 @@ export async function buildProxyFromClient(
   // Track which component identifiers were registered by this proxy so we can diff on resync.
   const proxiedTools = new Map<string, unknown>()
   const proxiedResources = new Set<string>()
-  const proxiedPrompts = new Set<string>()
+  const proxiedPrompts = new Map<string, {
+    config: PromptConfig
+    handler: (args?: Record<string, string>) => Promise<PromptResult>
+  }>()
 
   // Per-type timestamp of last successful sync (0 forces an immediate resync on first list request).
   const lastSync = { tools: 0, resources: 0, prompts: 0 }
@@ -237,34 +240,46 @@ export async function buildProxyFromClient(
     lastSync.resources = Date.now()
   }
 
+  let promptRequest = 0
+  let lastAppliedPromptRequest = 0
+
   async function resyncPrompts(): Promise<void> {
+    const request = ++promptRequest
     // client.listPrompts() with no cursor auto-aggregates every page for us.
     const { prompts } = await client.listPrompts()
+    if (request < lastAppliedPromptRequest) return
+    lastAppliedPromptRequest = request
 
     const incoming = new Set(prompts.map((p) => p.name))
 
-    for (const name of proxiedPrompts) {
+    for (const name of proxiedPrompts.keys()) {
       if (!incoming.has(name)) {
         proxy._removePrompt(name)
         proxiedPrompts.delete(name)
       }
     }
 
-    for (const prompt of prompts) {
-      if (!proxiedPrompts.has(prompt.name)) {
-        proxy.prompt(
-          {
-            name: prompt.name,
-            description: prompt.description,
-            ...(prompt.arguments?.length ? { arguments: prompt.arguments } : {}),
-          },
-          async (args?: Record<string, string>) => {
-            const result = await client.getPrompt({ name: prompt.name, arguments: args })
-            return new PromptResult(result.messages as PromptMessage[], result.description)
-          },
-        )
-        proxiedPrompts.add(prompt.name)
+    for (const { name, description, arguments: promptArgs } of prompts) {
+      const config = {
+        name,
+        description,
+        ...(promptArgs?.length ? { arguments: promptArgs } : {}),
       }
+      const previous = proxiedPrompts.get(name)
+      if (isDeepStrictEqual(previous?.config, config)) continue
+      if (previous && !proxy._hasPromptHandler(name, previous.handler)) continue
+
+      const handler = previous?.handler ?? (async (args?: Record<string, string>) => {
+        const result = await client.getPrompt({ name, arguments: args })
+        return new PromptResult(result.messages as PromptMessage[], result.description)
+      })
+      try {
+        proxy.prompt(config, handler)
+      } catch (error) {
+        logger.warn('Error registering proxied prompt', { component: 'proxy', name, error })
+        if (!proxy._hasPromptHandler(name, handler)) continue
+      }
+      proxiedPrompts.set(name, { config, handler })
     }
 
     lastSync.prompts = Date.now()
