@@ -593,6 +593,14 @@ describe.sequential('CLI — call', () => {
     expect(stdout).toMatch(/Hello from resource/)
   })
 
+  it('reads a concrete resource URI served by a template', async () => {
+    const { exitCode, stdout } = await runCli([
+      'call', 'user://42', '--file', MANIFEST_SERVER, '--json',
+    ])
+    expect(exitCode).toBe(0)
+    expect(JSON.parse(stdout)).toMatchObject([{ uri: 'user://42', text: 'User 42' }])
+  })
+
   it('gets a prompt by name and prints rendered messages', async () => {
     const { exitCode, stdout } = await runCli([
       'call', 'greet',

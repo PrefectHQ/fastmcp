@@ -120,8 +120,10 @@ export default defineCommand({
     const target = args.target
 
     const matchedTool = tools.find((t) => t.name === target)
-    const matchedResource = resources.find((r) => r.uri === target)
     const matchedPrompt = prompts.find((p) => p.name === target)
+    // Template instances aren't enumerated by resources/list. Let the server resolve concrete URIs.
+    const matchedResource = resources.some((r) => r.uri === target) ||
+      (!matchedTool && !matchedPrompt && URL.canParse(target))
 
     if (!matchedTool && !matchedResource && !matchedPrompt) {
       const allNames = [
