@@ -71,7 +71,7 @@ pub fn run(io: std.Io, gpa: Allocator) !void {
                 const url = try connection.allocator().dupe(u8, command.url);
                 client = try .init(gpa, io, &answers, url, .{
                     .info = .{ .name = "conformance-agent", .version = "0.0.0" },
-                    .capabilities = "{\"elicitation\":{\"form\":{}}}",
+                    .capabilities = "{\"elicitation\":{\"form\":{}},\"extensions\":{\"io.modelcontextprotocol/tasks\":{}}}",
                 });
                 open = true;
                 const connected = client.connect(arena) catch |err| break :reply try raised(arena, err);
@@ -111,6 +111,13 @@ fn send(client: *Client, arena: Allocator, method: []const u8, params: json.Obje
         var response = try client.callWith(arena, method, params, .{
             .on_progress = .{ .ptr = &updates, .onProgress = Updates.add },
         });
+        if (mcp.client.taskIdOf(response)) |id| {
+            const task = switch (try client.awaitTask(arena, id, .{})) {
+                .result => |task| task,
+                .failure => |failure| return .{ .failure = failure },
+            };
+            response = .{ .result = (task.get("result") orelse return error.TaskFailed).object };
+        }
         if (response == .result and updates.seen.items.len > 0)
             try response.result.put(arena, "progress", try toValue(arena, updates.seen.items));
         return response;

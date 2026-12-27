@@ -21,4 +21,4 @@ why = "A tool that returns InputRequiredResult refuses older clients, so authors
 in = "typescript"
 case = "unknown-version"
 lanes = ["stdio"]
-why = "Checks the version on the first message of a connection and not on later ones."
+why = "The MCP SDK checks the version on the first message of a connection and not on later ones: https://github.com/modelcontextprotocol/typescript-sdk/issues/3179"
