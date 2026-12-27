@@ -166,6 +166,7 @@ class TestPerformance:
             },
         }
 
+    @pytest.mark.usefixtures("no_gc_pauses")
     def test_provider_initialization_performance(self, comprehensive_spec):
         """Test that provider initialization is fast (serverless requirement)."""
         num_iterations = 5
@@ -195,6 +196,7 @@ class TestPerformance:
             f"Provider should initialize in under 200ms, got {avg_time:.4f}s"
         )
 
+    @pytest.mark.usefixtures("no_gc_pauses")
     def test_server_initialization_performance(self, comprehensive_spec):
         """Test that full server initialization is fast."""
         num_iterations = 5
