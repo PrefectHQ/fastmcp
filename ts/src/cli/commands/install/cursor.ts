@@ -3,7 +3,7 @@ import { getConfigPaths } from '../../utils/config-paths.js'
 import { installServer, parseArgList, parseEnvMap } from './shared.js'
 
 export default defineCommand({
-  meta: { name: 'cursor', description: 'Install MCP server into Cursor (~/.cursor/mcp.json)' },
+  meta: { name: 'cursor', description: 'Install MCP server into Grok Build (Cursor) (~/.cursor/mcp.json)' },
   args: {
     name: { type: 'positional', description: 'Server name', required: true },
     command: { type: 'positional', description: 'Command to run the server', required: true },

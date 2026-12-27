@@ -1327,7 +1327,7 @@ async def discover_command(
 ) -> None:
     """Discover MCP servers configured in editor and project configs.
 
-    Scans Claude Desktop, Claude Code, Cursor, Gemini CLI, Goose, and
+    Scans Claude Desktop, Claude Code, Grok Build (Cursor), Gemini CLI, Goose, and
     project-level mcp.json files for MCP server definitions.
 
     Discovered server names can be used directly with ``fastmcp list``

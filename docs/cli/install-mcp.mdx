@@ -1,7 +1,7 @@
 ---
 title: Install MCP Servers
 sidebarTitle: Install MCPs
-description: Install MCP servers into Claude, Cursor, Gemini, and other clients
+description: Install MCP servers into Claude, Grok Build (Cursor), Gemini, and other clients
 icon: download
 ---
 
@@ -18,7 +18,7 @@ fastmcp install cursor server.py --with-editable .
 ```
 
 <Warning>
-`uv` must be installed and available in your system PATH. Both Claude Desktop and Cursor run servers in isolated environments managed by `uv`. On macOS, install it globally with Homebrew for Claude Desktop compatibility: `brew install uv`.
+`uv` must be installed and available in your system PATH. Both Claude Desktop and Grok Build (Cursor) run servers in isolated environments managed by `uv`. On macOS, install it globally with Homebrew for Claude Desktop compatibility: `brew install uv`.
 </Warning>
 
 ## Supported Clients
@@ -28,7 +28,7 @@ fastmcp install cursor server.py --with-editable .
 | `claude-code` | Claude Code's built-in MCP management |
 | `claude-desktop` | Direct config file modification |
 | `codex-cli` | Codex CLI's built-in MCP management |
-| `cursor` | Deeplink that opens Cursor for confirmation |
+| `cursor` | Deeplink that opens Grok Build for confirmation |
 | `gemini-cli` | Gemini CLI's built-in MCP management |
 | `goose` | Deeplink that opens Goose for confirmation (uses `uvx`) |
 | `mcp-json` | Generates standard MCP JSON config for manual use |
@@ -111,7 +111,7 @@ The `mcp-json` target generates standard MCP configuration JSON instead of insta
 fastmcp install mcp-json server.py
 ```
 
-The output follows the standard format used by Claude Desktop, Cursor, and other MCP clients:
+The output follows the standard format used by Claude Desktop, Grok Build, and other MCP clients:
 
 ```json
 {
