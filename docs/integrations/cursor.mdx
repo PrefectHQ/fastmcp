@@ -9,16 +9,16 @@ import { VersionBadge } from "/snippets/version-badge.mdx"
 import { LocalFocusTip } from "/snippets/local-focus.mdx"
 
 <Note>
-**Cursor is now Grok Build.** The Cursor editor became the Grok Build desktop app in November 2026 ([announcement](https://grok.com/news/cursor-is-now-grok-build)). These docs call it Grok Build (Cursor) for now. You still run `fastmcp install cursor`, and your configuration stays in `.cursor/mcp.json`.
+**Cursor is now Grok Build.** The Cursor editor became the Grok Build desktop app in November 2026 ([announcement](https://grok.com/news/cursor-is-now-grok-build)). You still run `fastmcp install cursor`, and your configuration stays in `.cursor/mcp.json`.
 </Note>
 
 <LocalFocusTip />
 
-[Grok Build (Cursor)](https://docs.grok.com/build/agents-window/mcp) supports MCP servers through multiple transport methods including STDIO, SSE, and Streamable HTTP, allowing you to extend the AI assistant in Grok Build (Cursor) with custom tools, resources, and prompts from your FastMCP servers.
+[Grok Build](https://docs.grok.com/build/agents-window/mcp) supports MCP servers through multiple transport methods including STDIO, SSE, and Streamable HTTP, allowing you to extend the AI assistant in Grok Build with custom tools, resources, and prompts from your FastMCP servers.
 
 ## Requirements
 
-This integration uses STDIO transport to run your FastMCP server locally. For remote deployments, you can run your FastMCP server with HTTP or SSE transport and configure it directly in the Grok Build (Cursor) settings.
+This integration uses STDIO transport to run your FastMCP server locally. For remote deployments, you can run your FastMCP server with HTTP or SSE transport and configure it directly in the Grok Build settings.
 
 ## Create a Server
 
@@ -44,7 +44,7 @@ if __name__ == "__main__":
 ### FastMCP CLI
 <VersionBadge version="2.10.3" />
 
-The easiest way to install a FastMCP server in Grok Build (Cursor) is using the `fastmcp install cursor` command. This automatically handles the configuration, dependency management, and opens Grok Build (Cursor) with a deeplink to install the server.
+The easiest way to install a FastMCP server in Grok Build is using the `fastmcp install cursor` command. This automatically handles the configuration, dependency management, and opens Grok Build with a deeplink to install the server.
 
 ```bash
 fastmcp install cursor server.py
@@ -53,7 +53,7 @@ fastmcp install cursor server.py
 #### Workspace Installation
 <VersionBadge version="2.12.0" />
 
-By default, FastMCP installs servers globally for Grok Build (Cursor). You can also install servers to project-specific workspaces using the `--workspace` flag:
+By default, FastMCP installs servers globally for Grok Build. You can also install servers to project-specific workspaces using the `--workspace` flag:
 
 ```bash
 # Install to current directory's .cursor/ folder
@@ -76,13 +76,13 @@ fastmcp install cursor server.py:mcp
 fastmcp install cursor server.py:my_custom_server
 ```
 
-After running the command, Grok Build (Cursor) will open automatically and prompt you to install the server. The command will be `uv`, which is expected as this is a Python STDIO server. Click "Install" to confirm:
+After running the command, Grok Build will open automatically and prompt you to install the server. The command will be `uv`, which is expected as this is a Python STDIO server. Click "Install" to confirm:
 
-![The Grok Build (Cursor) Install MCP Server dialog for Dice Roller with type stdio, command uv, and an Install button](./cursor-install-mcp.png)
+![The Grok Build Install MCP Server dialog for Dice Roller with type stdio, command uv, and an Install button](./cursor-install-mcp.png)
 
 #### Dependencies
 
-FastMCP offers multiple ways to manage dependencies for your Grok Build (Cursor) servers:
+FastMCP offers multiple ways to manage dependencies for your Grok Build servers:
 
 If your server declares its dependencies in `pyproject.toml`, use the [`--project` option](#python-version-and-project-configuration) to select that Python project.
 
@@ -142,7 +142,7 @@ fastmcp install cursor server.py --python 3.11
 fastmcp install cursor /path/to/mcp-server/server.py --project /path/to/mcp-server
 ```
 
-`--project` selects the server's Python environment. [`--workspace`](#workspace-installation) selects the Grok Build (Cursor) workspace where FastMCP writes `.cursor/mcp.json`. Use both when your MCP server and editor workspace live in different directories:
+`--project` selects the server's Python environment. [`--workspace`](#workspace-installation) selects the Grok Build workspace where FastMCP writes `.cursor/mcp.json`. Use both when your MCP server and editor workspace live in different directories:
 
 ```bash
 fastmcp install cursor /path/to/mcp-server/server.py \
@@ -155,7 +155,7 @@ fastmcp install cursor /path/to/mcp-server/server.py \
 #### Environment Variables
 
 <Warning>
-Grok Build (Cursor) runs servers in a completely isolated environment with no access to your shell environment or locally installed applications. You must explicitly pass any environment variables your server needs.
+Grok Build runs servers in a completely isolated environment with no access to your shell environment or locally installed applications. You must explicitly pass any environment variables your server needs.
 </Warning>
 
 If your server needs environment variables (like API keys), you must include them:
@@ -173,7 +173,7 @@ fastmcp install cursor server.py --name "Weather Server" --env-file .env
 ```
 
 <Warning>
-**`uv` must be installed and available in your system PATH**. Grok Build (Cursor) runs in its own isolated environment and needs `uv` to manage dependencies.
+**`uv` must be installed and available in your system PATH**. Grok Build runs in its own isolated environment and needs `uv` to manage dependencies.
 </Warning>
 
 ### Generate MCP JSON
@@ -196,7 +196,7 @@ This generates the standard `mcpServers` configuration format that can be used w
 
 ### Manual Configuration
 
-For more control over the configuration, you can manually edit the Grok Build (Cursor) configuration file. The configuration file is located at:
+For more control over the configuration, you can manually edit the Grok Build configuration file. The configuration file is located at:
 - **All platforms**: `~/.cursor/mcp.json`
 
 The configuration file is a JSON object with a `mcpServers` key, which contains the configuration for each MCP server.
@@ -212,7 +212,7 @@ The configuration file is a JSON object with a `mcpServers` key, which contains 
 }
 ```
 
-After updating the configuration file, your server should be available in Grok Build (Cursor).
+After updating the configuration file, your server should be available in Grok Build.
 
 #### Dependencies
 
@@ -263,7 +263,7 @@ You can also manually specify Python versions and project directories in your co
 Note that the order of arguments is important: Python version and project settings should come before package specifications.
 
 <Warning>
-**`uv` must be installed and available in your system PATH**. Grok Build (Cursor) runs in its own isolated environment and needs `uv` to manage dependencies.
+**`uv` must be installed and available in your system PATH**. Grok Build runs in its own isolated environment and needs `uv` to manage dependencies.
 </Warning>
 
 #### Environment Variables
@@ -286,18 +286,18 @@ You can also specify environment variables in the configuration:
 ```
 
 <Warning>
-Grok Build (Cursor) runs servers in a completely isolated environment with no access to your shell environment or locally installed applications. You must explicitly pass any environment variables your server needs.
+Grok Build runs servers in a completely isolated environment with no access to your shell environment or locally installed applications. You must explicitly pass any environment variables your server needs.
 </Warning>
 
 ## Using the Server
 
-Once your server is installed, you can start using your FastMCP server with the AI assistant in Grok Build (Cursor).
+Once your server is installed, you can start using your FastMCP server with the AI assistant in Grok Build.
 
-Try asking Grok Build (Cursor) something like:
+Try asking Grok Build something like:
 
 > "Roll some dice for me"
 
-Grok Build (Cursor) will automatically detect your `roll_dice` tool and use it to fulfill your request, returning something like:
+Grok Build will automatically detect your `roll_dice` tool and use it to fulfill your request, returning something like:
 
 > 🎲 Here are your dice rolls: 4, 6, 4
 > 

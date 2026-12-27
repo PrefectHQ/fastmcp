@@ -94,7 +94,7 @@ fastmcp discover --source claude-code
 fastmcp discover --json
 ```
 
-Scans Claude Desktop, Claude Code, Grok Build (Cursor), Gemini CLI, Goose, and `./mcp.json`. Sources: `claude-desktop`, `claude-code`, `cursor`, `gemini`, `goose`, `project`.
+Scans Claude Desktop, Claude Code, Grok Build, Gemini CLI, Goose, and `./mcp.json`. Sources: `claude-desktop`, `claude-code`, `cursor`, `gemini`, `goose`, `project`.
 
 ## Workflow Pattern
 

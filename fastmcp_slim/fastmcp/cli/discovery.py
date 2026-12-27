@@ -254,7 +254,7 @@ def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
 
 
 def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
-    """Merge global Grok Build (Cursor) servers with the nearest workspace configuration."""
+    """Merge global Grok Build servers with the nearest workspace configuration."""
     current = start_dir.resolve()
     home = Path.home().resolve()
     global_path = home / ".cursor" / "mcp.json"
