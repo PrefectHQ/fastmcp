@@ -336,13 +336,14 @@ export function combineSchemasAndMapParams(
   }
 
   // Request body properties are added without suffixes.
+  const wholeBody = bodyParamNames.size === 0
   if (requestBody && truthy(requestBody.contentSchema)) {
-    if ('$ref' in bodySchema && !truthy(bodyProps)) {
+    if ('$ref' in bodySchema && wholeBody) {
       // The entire body is a reference: keep it as a single `body` property.
       properties.body = bodySchema
       if (requestBody.required) required.push('body')
       bodyArgNames.push('body')
-    } else if (truthy(bodyProps)) {
+    } else if (!wholeBody) {
       for (const [propName, propSchema] of Object.entries(bodyProps)) {
         properties[propName] = propSchema
         bodyArgNames.push(propName)
@@ -352,7 +353,7 @@ export function combineSchemasAndMapParams(
       // optional (issue #82; Python drops it — deliberate divergence).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
     } else {
-      // Direct array/primitive body: name the parameter from the schema title.
+      // Dictionary, array or primitive body: name the parameter from the schema title.
       let paramName = String(
         typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
       ).toLowerCase()
@@ -401,6 +402,7 @@ export function combineSchemasAndMapParams(
     parameterMap[name] = {
       location: 'body',
       openapiName: name,
+      wholeBody,
       sendsNull: isJsonBody && acceptsNull(flatProperties[name], defs),
     }
   }

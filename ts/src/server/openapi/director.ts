@@ -9,7 +9,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterInfo, ParameterMapping } from './types'
-import { isJsonMediaType, isPlainObject, truthy, warn } from './internal'
+import { isJsonMediaType, isPlainObject, warn } from './internal'
 import { combineSchemasAndMapParams } from './schemas'
 import type { ResolvedLogger } from '../logger'
 
@@ -196,13 +196,13 @@ function unflattenArguments(
   const headerParams: Record<string, unknown> = {}
   const cookieParams: Record<string, unknown> = {}
   const bodyProps: Record<string, unknown> = {}
+  let body: unknown
 
   const buckets: Record<string, Record<string, unknown>> = {
     path: pathParams,
     query: queryParams,
     header: headerParams,
     cookie: cookieParams,
-    body: bodyProps,
   }
 
   const parameterMap = parameterMapOf(route)
@@ -216,8 +216,17 @@ function unflattenArguments(
     }
     const mapping = parameterMap[argName]
     if (value === null && !mapping.sendsNull) continue
+    if (mapping.location === 'body') {
+      if (mapping.wholeBody) {
+        body = value
+      } else {
+        bodyProps[mapping.openapiName] = value
+        body = bodyProps
+      }
+      continue
+    }
+
     if (
-      mapping.location !== 'body' &&
       isPlainObject(value) &&
       !admitsObject(schemas.get(`${mapping.location}:${mapping.openapiName}`) ?? {}, route.requestSchemas)
     ) {
@@ -226,32 +235,6 @@ function unflattenArguments(
       )
     }
     buckets[mapping.location][mapping.openapiName] = value
-  }
-
-  // Body construction: an object-typed OR object-like (has at least one
-  // property, e.g. allOf-merged) body schema keeps the property map; a
-  // genuine non-object schema with exactly one property sends the value
-  // directly.
-  let body: unknown
-  if (Object.keys(bodyProps).length > 0) {
-    const contentSchema = route.requestBody?.contentSchema
-    if (contentSchema && Object.keys(contentSchema).length > 0) {
-      const contentType = Object.keys(contentSchema)[0]
-      const bodySchema = contentSchema[contentType]
-
-      if (
-        isPlainObject(bodySchema) &&
-        (bodySchema.type === 'object' || truthy(bodySchema.properties))
-      ) {
-        body = bodyProps
-      } else if (Object.keys(bodyProps).length === 1) {
-        body = Object.values(bodyProps)[0]
-      } else {
-        body = bodyProps
-      }
-    } else {
-      body = bodyProps
-    }
   }
 
   return { pathParams, queryParams, headerParams, cookieParams, body }

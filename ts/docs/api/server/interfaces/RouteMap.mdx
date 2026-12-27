@@ -2,7 +2,7 @@
 title: "RouteMap"
 ---
 
-Defined in: [server/openapi/types.ts:98](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L98)
+Defined in: [server/openapi/types.ts:100](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L100)
 
 Mapping rule from HTTP routes to FastMCP component types.
 
@@ -14,7 +14,7 @@ Mapping rule from HTTP routes to FastMCP component types.
 mcpTags?: string[];
 ```
 
-Defined in: [server/openapi/types.ts:108](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L108)
+Defined in: [server/openapi/types.ts:110](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L110)
 
 Extra tags applied to components created by this map.
 
@@ -26,7 +26,7 @@ Extra tags applied to components created by this map.
 mcpType: MCPType;
 ```
 
-Defined in: [server/openapi/types.ts:106](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L106)
+Defined in: [server/openapi/types.ts:108](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L108)
 
 The component type to create for matching routes.
 
@@ -38,7 +38,7 @@ The component type to create for matching routes.
 methods?: "*" | HttpMethod[];
 ```
 
-Defined in: [server/openapi/types.ts:100](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L100)
+Defined in: [server/openapi/types.ts:102](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L102)
 
 HTTP methods to match. `'*'` (default) matches every method.
 
@@ -50,7 +50,7 @@ HTTP methods to match. `'*'` (default) matches every method.
 pattern?: string | RegExp;
 ```
 
-Defined in: [server/openapi/types.ts:102](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L102)
+Defined in: [server/openapi/types.ts:104](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L104)
 
 Pattern searched (unanchored) against the route path. Default matches all.
 
@@ -62,6 +62,6 @@ Pattern searched (unanchored) against the route path. Default matches all.
 tags?: string[];
 ```
 
-Defined in: [server/openapi/types.ts:104](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L104)
+Defined in: [server/openapi/types.ts:106](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L106)
 
 Tags that must ALL be present on the route for the map to match.
