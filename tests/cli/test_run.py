@@ -1318,6 +1318,43 @@ class TestInspectorServerLoading:
         assert "fastmcp_missing_dependency_for_test" in cmd
 
 
+class TestInspectorWindowsCommand:
+    """On Windows, npx.cmd runs through cmd.exe, which must not read version operators as redirection."""
+
+    @pytest.mark.parametrize("specifier", ["httpx>=0.27", "httpx<1"])
+    async def test_windows_command_quotes_version_specifiers(
+        self, tmp_path: Path, specifier: str
+    ):
+        """A version specifier with cmd.exe operators must be quoted."""
+        server_file = tmp_path / "server.py"
+        server_file.write_text("from fastmcp import FastMCP\n\nmcp = FastMCP('test')\n")
+        mock_process = MagicMock()
+        mock_process.returncode = 0
+
+        # Replace only the cli module's view of sys so the global platform is untouched.
+        fake_sys = MagicMock(wraps=sys)
+        fake_sys.platform = "win32"
+        fake_sys.exit.side_effect = SystemExit
+
+        with (
+            patch("fastmcp.cli.cli.sys", fake_sys),
+            patch("fastmcp.cli.cli._get_npx_command", return_value="npx.cmd"),
+            patch(
+                "fastmcp.cli.cli.subprocess.run", return_value=mock_process
+            ) as mock_subprocess,
+            pytest.raises(SystemExit),
+        ):
+            await inspector(str(server_file), with_packages=[specifier])
+
+        command_line = mock_subprocess.call_args.args[0]
+        assert isinstance(command_line, str), (
+            f"expected a cmd.exe command line, got {command_line!r}"
+        )
+        assert f'"{specifier}"' in command_line, (
+            f"version specifier not quoted for cmd.exe: {command_line!r}"
+        )
+
+
 class TestInspectorHttpDeployment:
     """Test the inspector command with an HTTP deployment in fastmcp.json."""
 

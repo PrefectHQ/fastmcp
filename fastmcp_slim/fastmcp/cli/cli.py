@@ -95,6 +95,31 @@ def _get_npx_command():
     return "npx"  # On Unix-like systems, just use npx
 
 
+def _windows_command_line(argv: list[str]) -> str:
+    """Build a command line for cmd.exe from an argument list.
+
+    npx.cmd is a batch file, so Windows runs it through cmd.exe, which would
+    read `>` and `<` in a version specifier such as `httpx>=0.27` as redirection.
+    cmd.exe does not understand backslash escapes and expands `%VAR%` even
+    inside double quotes, so arguments containing `"` or `%` cannot be passed
+    safely and are rejected.
+    """
+    parts: list[str] = []
+    for arg in argv:
+        if '"' in arg or "%" in arg:
+            raise ValueError(
+                f"Cannot pass argument {arg!r} to npx on Windows: "
+                "double quotes and percent signs are not supported"
+            )
+        if any(char.isspace() or char in "&|<>^()!" for char in arg):
+            # Double trailing backslashes so they do not escape the closing quote.
+            trailing = len(arg) - len(arg.rstrip("\\"))
+            parts.append('"' + arg + "\\" * trailing + '"')
+        else:
+            parts.append(arg)
+    return " ".join(parts)
+
+
 @contextmanager
 def with_argv(args: list[str] | None):
     """Temporarily replace sys.argv if args provided.
@@ -329,11 +354,15 @@ async def inspector(
         env = dict(os.environ.items()) | env_vars | {"FASTMCP_UV_SPAWNED": "1"}
 
         # Run the MCP Inspector command
-        process = subprocess.run(
-            [npx_cmd, inspector_cmd, *uv_cmd],
-            check=True,
-            env=env,
-        )
+        inspector_argv = [npx_cmd, inspector_cmd, *uv_cmd]
+        if sys.platform == "win32":
+            # npx.cmd runs through cmd.exe, so build the command line for it.
+            command_line = _windows_command_line(inspector_argv)
+            process = subprocess.run(  # noqa: S602 - arguments are quoted above
+                command_line, check=True, env=env, shell=True
+            )
+        else:
+            process = subprocess.run(inspector_argv, check=True, env=env)
         sys.exit(process.returncode)
     except subprocess.CalledProcessError as e:
         logger.error(
