@@ -257,7 +257,9 @@ def test_go_rust_and_zig_tags_become_releases(registries):
 def test_a_recorded_version_is_kept_without_fetching_it_again(registries):
     registries["gone"].add("fastmcp-sdk")
     found = list(
-        tagged_releases({"rust/fastmcp-sdk-v0.1.0": "2" * 40}, {}, {"fastmcp-sdk:0.1.0"})
+        tagged_releases(
+            {"rust/fastmcp-sdk-v0.1.0": "2" * 40}, {}, {"fastmcp-sdk:0.1.0"}
+        )
     )
     assert [(v.version, release) for v, release in found] == [("0.1.0", None)]
 
