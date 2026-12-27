@@ -85,6 +85,9 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 | Challenge a triage outcome or a PR head before anyone acts on it | `adversarial-review` |
 | Write regression tests (Python) | `python-tests` |
 | Write regression tests (TypeScript, `ts/`) | `ts-tests` |
+| Write regression tests (Go, `go/`) | `go-tests` |
+| Write regression tests (Rust, `rust/`) | `rust-tests` |
+| Write regression tests (Zig, `zig/`) | `zig-tests` |
 | Write or revise a docs page | `docs` |
 | Write or revise a page on the TypeScript docs site (`ts/docs/`) | `ts-docs` |
 | Evaluate a vulnerability report | `review-security-report` |
@@ -113,7 +116,7 @@ When modifying MCP functionality, changes typically need to be applied across al
 
 - Prek hooks are required (run automatically on commits)
 - Never amend commits to fix prek failures
-- Issues and PRs follow the format in CONTRIBUTING.md ("Issue and PR format"). An issue you file through the API or `gh` must still use the issue form's headings, starting with `### Library` answered `Python` or `TypeScript`.
+- Issues and PRs follow the format in CONTRIBUTING.md ("Issue and PR format"). An issue you file through the API or `gh` must still use the issue form's headings, starting with `### Library` answered `Python`, `TypeScript`, `Go`, `Rust` or `Zig`.
 - Never apply labels manually or invent new ones — issues and PRs are auto-labeled by a bot based on title/body/code changes. Don't note a "suggested" or "appropriate" label anywhere in the PR body either. See the review-pr skill.
 - Improvements = enhancements (not features) unless specified
 - Rebase PR branches when needed. Publish rewritten history with `--force-with-lease` against the verified remote head; use an atomic push when updating a stack. Never overwrite another contributor’s new work or rewrite shared release branches. A requested rebase includes publishing it safely; it does not require separate permission for the lease-protected push.

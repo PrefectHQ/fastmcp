@@ -8,9 +8,9 @@ Docs changes follow [What the docs are for](docs/development/contributing.mdx#wh
 
 ## Issue and PR format
 
-FastMCP holds more than one library (Python at the root, TypeScript in `ts/`), so every issue and pull request says which one it is about and what it is for.
+FastMCP holds one library for each language (Python at the root, TypeScript in `ts/`, Go in `go/`, Rust in `rust/`, Zig in `zig/`), so every issue and pull request says which one it is about and what it is for.
 
-An issue uses the bug or enhancement form. If you file it another way, such as through the API or `gh issue create`, copy the form's headings: a `### Library` section answered `Python` or `TypeScript`, then a `### What happened?` section for a bug (with `### Example Code` and `### Version Information`) or an `### Enhancement` section for a request or docs change.
+An issue uses the bug or enhancement form. If you file it another way, such as through the API or `gh issue create`, copy the form's headings: a `### Library` section answered `Python`, `TypeScript`, `Go`, `Rust` or `Zig`, then a `### What happened?` section for a bug (with `### Example Code` and `### Version Information`) or an `### Enhancement` section for a request or docs change.
 
 A pull request from outside the maintainer team keeps the template's `## Description` section, says what the change does and why, and links its issue with a closing keyword such as `Fixes #123`. Maintainers and agents working for them write a short description of the problem and the change and drop the template's other sections.
 
