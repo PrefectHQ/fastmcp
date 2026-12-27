@@ -181,7 +181,9 @@ jobs:
           cache-dependency-glob: pydantic-ai/uv.lock
 
       # Mirrors pydantic-ai's own "test FastMCP 4 compatibility" job: their locked
-      # environment, with FastMCP overlaid from the wheels under test.
+      # environment, with FastMCP overlaid from the wheels under test. `--frozen`
+      # keeps uv from resolving their lockfile again, which fails once a package
+      # they lock is deleted from PyPI.
       # The OpenTelemetry packages release in lockstep and pin each other exactly,
       # so fastmcp's opentelemetry-api floor drags the whole family along, as a
       # real resolve would. The family is capped below 1.46 because logfire
@@ -191,7 +193,7 @@ jobs:
         working-directory: pydantic-ai
         run: |
           otel_with=$(sed -n 's/^name = "\(opentelemetry-[^"]*\)"$/--with \1/p' uv.lock | tr '\n' ' ')
-          echo "UV_RUN=uv run --all-extras --no-extra mcp-tasks --all-packages \
+          echo "UV_RUN=uv run --frozen --all-extras --no-extra mcp-tasks --all-packages \
             --exclude-newer-package authlib=false \
             --exclude-newer-package certifi=false \
             --exclude-newer-package pydocket=2026-12-12T00:00:00Z \
