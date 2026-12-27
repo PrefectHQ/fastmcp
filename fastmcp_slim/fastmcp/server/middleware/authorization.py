@@ -452,13 +452,15 @@ class AuthMiddleware(Middleware):
         # cases are indistinguishable here. Keep the message ambiguous to avoid
         # disclosing existence of resources the caller is not authorized to see.
         version = _requested_version(context.message.meta)
-        component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
-        if component is None:
+        component, concrete_exists = await fastmcp.fastmcp._lookup_resource(
+            str(uri), version=version
+        )
+        if component is None and not concrete_exists:
             component = await fastmcp.fastmcp.get_resource_template(
                 str(uri),
                 version=version,
             )
-        if component is None:
+        if component is None and not concrete_exists:
             # Prefab renderer resources (`ui://prefab/renderer/<sha256>/
             # renderer.html`, plus legacy per-tool hashed URIs) are synthesized
             # on demand by core `read_resource` rather than stored on a

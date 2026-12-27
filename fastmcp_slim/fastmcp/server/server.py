@@ -1178,7 +1178,8 @@ class FastMCP(
         self, uri: str, upto: Middleware | None = None
     ) -> VersionSpec | None:
         # Resolve as AuthMiddleware does: a concrete resource, else a template.
-        resource = await self.get_resource(uri)
+        # A hidden concrete resource shadows templates for its URI.
+        resource, concrete_exists = await self._lookup_resource(uri)
         if resource is not None:
 
             async def resources() -> Sequence[Resource]:
@@ -1188,6 +1189,8 @@ class FastMCP(
             return await self._listed_version(
                 resource, resources, lambda spec: self.get_resource(uri, spec), upto
             )
+        if concrete_exists:
+            return None
 
         async def templates() -> Sequence[ResourceTemplate]:
             listed = await self.list_resource_templates(run_middleware=False)

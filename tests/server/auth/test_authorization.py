@@ -2244,3 +2244,58 @@ class TestAuthMiddlewareSynthesizedPrefabResources:
             auth_context_var.reset(tok)
 
         assert exc_info.value.required_scopes == ["ui"]
+
+
+class TestDisabledConcreteResourceShadowing:
+    """Disabled or denied concrete resources must shadow matching templates."""
+
+    async def test_versioned_disabled_resource_does_not_fall_through_to_template(self):
+        mcp = FastMCP(
+            middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))]
+        )
+
+        @mcp.resource("data://secret", version="2")
+        def secret() -> str:
+            return "concrete secret"
+
+        @mcp.resource("data://{name}", version="1")
+        def template_v1(name: str) -> str:
+            return f"template v1: {name}"
+
+        @mcp.resource("data://{name}", version="2", tags={"admin"})
+        def template_v2(name: str) -> str:
+            return f"template v2: {name}"
+
+        mcp.disable(names={"data://secret"}, components={"resource"})
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            with pytest.raises(AuthorizationError):
+                await mcp.read_resource("data://secret")
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_disabled_resource_does_not_leak_template_scope_error(self):
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("special", scopes=["special"]))
+            ]
+        )
+
+        @mcp.resource("data://secret")
+        def secret() -> str:
+            return "concrete secret"
+
+        @mcp.resource("data://{name}", tags={"special"})
+        def template(name: str) -> str:
+            return f"template: {name}"
+
+        mcp.disable(names={"data://secret"}, components={"resource"})
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp.read_resource("data://secret")
+            assert not isinstance(exc_info.value, InsufficientScopeError)
+        finally:
+            auth_context_var.reset(tok)
