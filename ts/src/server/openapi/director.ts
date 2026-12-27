@@ -245,6 +245,19 @@ function unflattenArguments(
     } else {
       body = bodyProps
     }
+  } else if (route.requestBody?.required) {
+    // A required object is still a body when all its flattened fields are omitted.
+    const { contentSchema } = route.requestBody
+    const contentType = Object.keys(contentSchema)[0]
+    const mediaType = contentType?.split(';')[0].trim().toLowerCase()
+    const schema = contentSchema[contentType]
+    if (
+      (mediaType === 'application/json' || mediaType?.endsWith('+json')) &&
+      truthy(schema?.properties) &&
+      admitsObject(schema, route.requestSchemas)
+    ) {
+      body = {}
+    }
   }
 
   return { pathParams, queryParams, headerParams, cookieParams, body }

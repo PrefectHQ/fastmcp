@@ -537,6 +537,14 @@ describe('OpenAPI runtime over the MCP wire', () => {
     expect(JSON.parse(request.body)).toEqual({ a: 'x', n: 7 })
   })
 
+  it('sends a required JSON object even when all its optional fields are omitted', async () => {
+    const result = await call('postEcho')
+    const request = stub.lastRequest()
+    expect(request.body).toBe('{}')
+    expect(request.headers['content-type']).toBe('application/json')
+    expect(result.structuredContent).toEqual({})
+  })
+
   it('sends urlencoded bodies', async () => {
     await call('postForm', { a: 'x', b: true })
     const request = stub.lastRequest()

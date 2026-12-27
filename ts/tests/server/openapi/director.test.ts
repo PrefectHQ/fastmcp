@@ -243,6 +243,31 @@ describe('buildRequest', () => {
     expect(request.headers.cookie).toBe('session=true')
   })
 
+  it.each([
+    ['application/vnd.api+json; charset=utf-8', true, '{}'],
+    ['application/json', false, undefined],
+    ['application/x-www-form-urlencoded', true, undefined],
+  ] as const)('handles omitted fields for %s (required: %s)', (mediaType, required, expected) => {
+    const route = makeRoute({
+      method: 'POST',
+      requestBody: {
+        required,
+        contentSchema: { [mediaType]: { type: 'object', properties: { n: { type: 'integer' } } } },
+      },
+    })
+    const request = buildRequest(route, {}, BASE)
+    expect(request.body).toBe(expected)
+    expect(request.headers['content-type']).toBe(expected === undefined ? undefined : mediaType)
+  })
+
+  it('does not invent a body for a missing whole-body argument', () => {
+    const route = makeRoute({
+      method: 'POST',
+      requestBody: { required: true, contentSchema: { 'application/json': { type: 'array' } } },
+    })
+    expect(buildRequest(route, {}, BASE).body).toBeUndefined()
+  })
+
   it('sends object bodies as JSON with the declared content type', () => {
     const request = buildRequest(
       fixtureRoute('POST', '/pets'),
