@@ -1,15 +1,23 @@
 import hashlib
+import urllib.error
 
 import pytest
 
+from scripts import release_records
 from scripts.release_records import (
+    REPO_GIT,
+    TaggedVersion,
     channel_targets,
     cid_for_sha256,
     describe,
     doc_path,
     doc_title,
+    document_record,
+    go_zip_url,
     markdown_to_text,
+    parse_tag,
     release_tag,
+    tagged_releases,
     version_key,
 )
 
@@ -68,8 +76,11 @@ def test_channels_follow_version_order_not_upload_order():
     }
 
 
-def test_ts_gets_no_major_line_channels():
-    assert channel_targets("fastmcp-ts", ["0.1.0", "1.19.0"]) == {
+@pytest.mark.parametrize(
+    "project", ["fastmcp-ts", "fastmcp-go", "fastmcp-rs", "fastmcp-zig"]
+)
+def test_only_python_gets_major_line_channels(project):
+    assert channel_targets(project, ["0.1.0", "1.19.0"]) == {
         "latest": "1.19.0",
         "next": "1.19.0",
     }
@@ -126,6 +137,144 @@ def test_titles():
     assert doc_title("fastmcp", "4.2.9", "v4.2.9: The Whole Nine Yards") == (
         "v4.2.9: The Whole Nine Yards"
     )
+
+
+@pytest.mark.parametrize(
+    "tag, expected",
+    [
+        ("go/v0.2.0", ("go", "fastmcp-go", "0.2.0", "github.com/PrefectHQ/fastmcp/go")),
+        (
+            "go/store/redis/v0.2.0-rc.1",
+            (
+                "go",
+                "fastmcp-go-store-redis",
+                "0.2.0-rc.1",
+                "github.com/PrefectHQ/fastmcp/go/store/redis",
+            ),
+        ),
+        ("rust/fastmcp-rs-v0.1.0", ("rust", "fastmcp-rs", "0.1.0", "fastmcp-rs")),
+        (
+            "rust/fastmcp-rs-store-redis-v0.1.0",
+            (
+                "rust",
+                "fastmcp-rs-store-redis",
+                "0.1.0",
+                "fastmcp-rs-store-redis",
+            ),
+        ),
+        ("zig/v0.1.0-alpha.3", ("zig", "fastmcp-zig", "0.1.0-alpha.3", "fastmcp")),
+    ],
+)
+def test_a_tag_names_its_release(tag, expected):
+    language, project, version, package = expected
+    assert parse_tag(tag) == TaggedVersion(language, project, version, tag, package)
+
+
+@pytest.mark.parametrize(
+    "tag", ["v4.2.10", "@prefecthq/fastmcp-ts@1.19.0", "go/v1", "zig/nightly"]
+)
+def test_other_tags_are_left_alone(tag):
+    assert parse_tag(tag) is None
+
+
+def test_the_go_proxy_url_escapes_capitals():
+    assert go_zip_url("github.com/PrefectHQ/fastmcp/go", "0.2.0") == (
+        "https://proxy.golang.org/github.com/!prefect!h!q/fastmcp/go/@v/v0.2.0.zip"
+    )
+
+
+@pytest.fixture
+def registries(monkeypatch):
+    """crates.io and the files of every registry, without the network."""
+    crates = {
+        "fastmcp-rs": {"repository": REPO_GIT.removesuffix(".git")},
+        "fastmcp": {"repository": "https://example.com/someone/else"},
+    }
+    yanked: set[str] = set()
+    gone: set[str] = set()
+
+    def http_json(url):
+        name, _, version = url.removeprefix(f"{release_records.CRATES_API}/").partition(
+            "/"
+        )
+        if version:
+            return {"version": {"yanked": f"{name}:{version}" in yanked}}
+        return {"crate": crates[name]}
+
+    def sha256_of(url):
+        if any(part in url for part in gone):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)  # ty: ignore[invalid-argument-type]
+        return hashlib.sha256(url.encode()).hexdigest(), 7
+
+    monkeypatch.setattr(release_records, "http_json", http_json)
+    monkeypatch.setattr(release_records, "sha256_of", sha256_of)
+    return {"yanked": yanked, "gone": gone}
+
+
+def zig_notes(version):
+    name = f"fastmcp-zig-{version}.tar.gz"
+    url = (
+        f"https://github.com/PrefectHQ/fastmcp/releases/download/zig/v{version}/{name}"
+    )
+    return {
+        "name": f"FastMCP for Zig {version}",
+        "body": "Notes.",
+        "published_at": "2027-01-01T00:00:00Z",
+        "assets": [{"name": name, "browser_download_url": url}],
+    }
+
+
+def test_go_rust_and_zig_tags_become_releases(registries):
+    commits = {
+        "v4.2.10": "0" * 40,
+        "go/oauth/v0.2.0": "1" * 40,
+        "rust/fastmcp-rs-v0.1.0": "2" * 40,
+        "zig/v0.1.0": "3" * 40,
+    }
+    notes = {"zig/v0.1.0": zig_notes("0.1.0")}
+
+    releases = {
+        release.project: release
+        for _, release in tagged_releases(commits, notes, set())
+        if release
+    }
+
+    assert {p: r.artifacts[0]["fileName"] for p, r in releases.items()} == {
+        "fastmcp-go-oauth": "v0.2.0.zip",
+        "fastmcp-rs": "fastmcp-rs-0.1.0.crate",
+        "fastmcp-zig": "fastmcp-zig-0.1.0.tar.gz",
+    }
+    assert {p: r.revision["directory"] for p, r in releases.items()} == {
+        "fastmcp-go-oauth": "go/oauth",
+        "fastmcp-rs": "rust",
+        "fastmcp-zig": "zig",
+    }
+    document = document_record("at://pub", "fastmcp-zig", releases["fastmcp-zig"])
+    assert document["title"] == "fastmcp-zig 0.1.0"
+    assert document["tags"] == ["fastmcp-zig", "zig", "release"]
+
+
+def test_a_recorded_version_is_kept_without_fetching_it_again(registries):
+    registries["gone"].add("fastmcp-rs")
+    found = list(
+        tagged_releases({"rust/fastmcp-rs-v0.1.0": "2" * 40}, {}, {"fastmcp-rs:0.1.0"})
+    )
+    assert [(v.version, release) for v, release in found] == [("0.1.0", None)]
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "go/v0.2.0",  # the proxy doesn't have it
+        "rust/fastmcp-rs-v0.1.0",  # yanked
+        "rust/fastmcp-v0.1.0",  # someone else's crate
+        "zig/v0.1.0",  # no tarball on the GitHub release
+    ],
+)
+def test_a_tag_without_our_package_is_skipped(registries, tag):
+    registries["gone"].add("proxy.golang.org")
+    registries["yanked"].add("fastmcp-rs:0.1.0")
+    assert list(tagged_releases({tag: "0" * 40}, {}, set())) == []
 
 
 def test_release_tag_reads_the_pinned_revision():

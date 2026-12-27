@@ -2,6 +2,8 @@ import inspect
 import json
 from pathlib import Path
 
+import yaml
+
 from flows.plans import (
     keys,
     label,
@@ -48,3 +50,16 @@ def test_typescript_roles_can_install_the_verifier_node_release():
     assert "NODE_SETUP" not in "".join(OBJECTIVES.values())
     assert "node-v22.24.0-linux-x64" in inspect.getsource(install_tools)
     assert "node-v22.24.0-linux-x64" in NODE_SETUP
+
+
+def test_every_language_publishes_release_records():
+    workflow = yaml.safe_load(
+        (REPO / ".github/workflows/publish-release-records.yml").read_text()
+    )
+    # YAML 1.1 reads the `on` key as true.
+    publishers = workflow[True]["workflow_run"]["workflows"]
+    released = {name.removesuffix(" release") for name in publishers}
+    names = {language["name"] for language in languages().values()}
+    # Python's packages each have their own PyPI workflow.
+    assert "Publish fastmcp to PyPI" in publishers
+    assert names - {"Python"} <= released

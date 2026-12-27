@@ -6,7 +6,8 @@ name: Go release
 # such as go/oauth/vX.Y.Z or go/store/redis/vX.Y.Z. This
 # workflow checks that a pushed tag is a valid release and asks the proxy to
 # fetch it, so pkg.go.dev lists it without waiting for the first user to
-# request it. RELEASING.md gives the order to tag the modules in.
+# request it. A root module tag also gets a GitHub release with its CHANGELOG.md
+# section as the notes. RELEASING.md gives the order to tag the modules in.
 
 on:
   push:
@@ -28,6 +29,9 @@ defaults:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    outputs:
+      dir: ${{ steps.tag.outputs.dir }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,3 +117,32 @@ jobs:
         # main module.
         working-directory: ${{ runner.temp }}
         run: GOPROXY=https://proxy.golang.org go list -m "$MODULE@$VERSION"
+
+  github-release:
+    needs: validate
+    if: needs.validate.outputs.dir == '.'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          version="${VERSION#v}"
+          # The section between this version's heading and the next one.
+          awk -v heading="## [$version]" \
+            'index($0, heading) == 1 { on = 1; next } /^## \[/ { on = 0 } on' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          prerelease=()
+          if [[ "$version" == *-* ]]; then prerelease=(--prerelease); fi
+          # The repository's latest release stays the Python one.
+          gh release create "$TAG" --repo "$REPO" --verify-tag \
+            --title "FastMCP for Go $version" --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest=false "${prerelease[@]}"

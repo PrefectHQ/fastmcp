@@ -49,9 +49,9 @@ name a root version that the proxy already serves.
    pkg.go.dev lists it within a few minutes. Wait until
    `GOPROXY=https://proxy.golang.org go list -m github.com/PrefectHQ/fastmcp/go@v0.2.0`
    succeeds before the next step.
-6. Create a GitHub release from the tag, with the CHANGELOG.md section as
-   its notes. Do not mark it as
-   the latest release: the repository's latest release stays the Python one.
+6. Check the GitHub release that the workflow creates from the tag, with the
+   CHANGELOG.md section as its notes. It is not marked as the latest release:
+   the repository's latest release stays the Python one.
 
 ### Release the nested modules
 
