@@ -9,7 +9,7 @@ addEventListener("DOMContentLoaded", () => {
       pds: "https://pds.prefect.io",
       publication: "at://did:plc:lw3xovv4fu42jcxe4vt7glsg/site.standard.publication/3n4orhalowxlt",
       root: "fastmcp",
-      projects: ["fastmcp", "fastmcp-ts", "fastmcp-slim", "fastmcp-tasks", "fastmcp-remote", "fastmcp-events"],
+      projects: ["fastmcp", "fastmcp-ts", "fastmcp-go", "fastmcp-rs", "fastmcp-zig", "fastmcp-slim", "fastmcp-tasks", "fastmcp-remote", "fastmcp-events"],
       panels: [
         { type: "latest" },
         { type: "downloads", records: false, stats: RAW + "stats.json", downloads: RAW + "downloads.json" },

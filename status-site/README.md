@@ -56,7 +56,7 @@ everything open: drafts, bot PRs and work in progress.
 ## Latest release and release list
 
 Both panels read the `software.release` records and release notes that
-prefect.io publishes for every fastmcp and fastmcp-ts release, so a new release
+prefect.io publishes for every release of every library, so a new release
 shows up without a deploy.
 
 ## Security advisories

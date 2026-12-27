@@ -281,7 +281,8 @@
     for (const p of (cfg.projects || [...model.latest.keys()]).filter((p) => p !== cfg.root && model.latest.has(p))) {
       const r = model.latest.get(p);
       const name = p.replace(/^fastmcp-/, "");
-      const key = p === "fastmcp-ts" ? `ts:${r.version}` : r.version;
+      // each language versions on its own; Python's packages share a version
+      const key = /^fastmcp-(ts|go|rs|zig)$/.test(p) ? `${p}:${r.version}` : r.version;
       if (!others.has(key)) others.set(key, { names: [], r });
       others.get(key).names.push(name);
     }
@@ -308,7 +309,8 @@
     const all = [...rows.values()].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
     let filter = "all";
     const filters = el("div", { class: "ranges", role: "group", "aria-label": "Language" });
-    for (const f of ["all", "python", "typescript"]) {
+    const languages = ["python", "typescript", "go", "rust", "zig"].filter((f) => all.some((r) => (r.doc?.value.tags || []).includes(f)));
+    for (const f of ["all", ...languages]) {
       filters.append(el("button", { "aria-pressed": f === filter ? "true" : "false", onclick: () => { filter = f; shown = 12; paint(); } }, f));
     }
     head.append(filters);
