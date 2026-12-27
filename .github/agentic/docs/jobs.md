@@ -64,7 +64,7 @@ Asks of each ready library fix whether the project wants it, proves it with a te
 
 ### digest
 
-Writes the maintainer's Slack message: the fix batch, the few questions that matter most, and any mistake triage made.
+Writes the maintainer's Slack message: the fix batch, the few questions that matter most, any mistake triage made, and what changed in upcoming MCP specs.
 
 - **runs as:** `fastmcp-stack-digest`
 - **starts:** Weekdays at 8am Chicago time, then 11:30am and 2:30pm for anything that can't wait.

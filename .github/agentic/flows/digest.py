@@ -55,7 +55,8 @@ from flows.vouch import load_standing
 # day and posts only something new that shouldn't wait for the next morning. The
 # morning run also carries the audit of triage's own writes and decisions
 # (`audit.py`), the day's fix batch (`fix_batch.py`) and any new finding of the goals
-# check (`goals.py`), which code puts at the top word for word, and the backlog pass's
+# check (`goals.py`), which code puts at the top word for word, what changed in upcoming
+# MCP specs (`spec.py`), which code puts at the end, and the backlog pass's
 # questions (`backlog.asks`), so the maintainer gets one
 # message a day and it holds every yes or no triage wants from him. A check never
 # sees the closed contributions (those wait for the digest), and `deliver` drops a
@@ -324,7 +325,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
 
     The morning run audits the last `hours` of triage's writes too.
     """
-    from flows import audit, backlog, fix_batch, goals
+    from flows import audit, backlog, fix_batch, goals, spec
 
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
@@ -362,6 +363,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
             "runs": intake_runs(now - timedelta(hours=24)),
             "recent": recent,
             "audit": audit.gather_context(hours) if morning else None,
+            "spec": spec.read() if morning else None,
         }
     }
 
@@ -383,7 +385,7 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     A check post that only repeats items already posted is dropped: the same ask
     every few hours is what taught the maintainer to ignore the channel.
     """
-    from flows import audit
+    from flows import audit, spec
 
     result = Digest.model_validate(decision)
     gathered = (context or {}).get("context", context or {})
@@ -406,11 +408,15 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     # could promise something the proof didn't show.
     batch = (gathered.get("batch") or {}).get("text") or ""
     goals = (gathered.get("goals") or {}).get("text") or ""
+    upcoming = gathered.get("spec")
+    news = upcoming["text"] if upcoming else ""
     own = result.text if posted else ""
-    said = [part for part in (batch, goals, own) if part.strip()]
+    said = [part for part in (batch, goals, own, news) if part.strip()]
     posted = bool(said)
     if posted:
         post("\n\n".join(said))
+    if upcoming:
+        spec.keep(upcoming)
     return {
         "delivery": {
             "posted": posted,

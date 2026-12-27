@@ -71,7 +71,7 @@ cron = [
   "30 11,14 * * 1-5 America/Chicago",
 ]
 late_after = 1080
-does = "Writes the maintainer's Slack message: the fix batch, the few questions that matter most, and any mistake triage made."
+does = "Writes the maintainer's Slack message: the fix batch, the few questions that matter most, any mistake triage made, and what changed in upcoming MCP specs."
 changes = "Nothing."
 next = "The maintainer."
 
