@@ -2060,7 +2060,11 @@ export class FastMCP {
     this._mountedChildren.add(child)
     if (child._skillRegistry.enabled) this._mountSkills(child, prefix)
     child._skillsRegisteredCallbacks.push(() => this._mountSkills(child, prefix))
-    child._skillOwnerUpdatedCallbacks.push((uri, owner) => this._markSkillResourceOwner(prefix ? prefixResourceUri(uri, prefix) : uri, owner))
+    child._skillOwnerUpdatedCallbacks.push((uri, owner) => {
+      const key = prefix ? prefixResourceUri(uri, prefix) : uri
+      const mirrored = this._staticResources.get(key) ?? this._templateResources.get(key)
+      if (mirrored?.mountedFrom === child) this._markSkillResourceOwner(key, owner)
+    })
 
     for (const tool of child._tools.values()) this._mirrorTool(child, tool, prefix)
     for (const resource of child._staticResources.values()) this._mirrorResource(child, resource, prefix)

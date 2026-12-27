@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { ListSkillsRequestParamsSchema, GetSkillRequestParamsSchema, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/core/ext/skills'
 import { SkillsClient } from '@modelcontextprotocol/client/ext/skills'
 import { FastMCP, Skill, createProxy, AuthorizationError } from 'fastmcp-ts/server'
@@ -127,5 +128,38 @@ describe('Proxied skills', () => {
     const { client, close } = await connectEra(proxy, modern)
     try { expect((await client.readResource({ uri: 'memo://note' })).contents[0]).toMatchObject({ text: 'plain' }) }
     finally { await close(); await backend.close() }
+  })
+  it('does not claim a gateway local resource as a proxied skill after a mount collision', async () => {
+    const other = await Skill.create({ name: 'other', description: 'Other skill.', instructions: 'Other.' })
+    const available = [other]
+    const backend = new FastMCP({ name: 'backend' }).skills(async () => available)
+    await backend.run({ transport: 'http', port: 0 })
+    const proxy = await createProxy({
+      type: 'http',
+      url: `http://127.0.0.1:${backend.address!.port}/mcp`,
+      skills: true,
+      cacheTtl: 10,
+      logLevel: 'silent',
+    })
+    const gateway = new FastMCP({ name: 'gateway' })
+    gateway.resource({ uri: 'skill://review/SKILL.md' }, () => 'gateway local content')
+    gateway.mount(proxy)
+
+    available.push(await review())
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    const proxyClient = new Client({ name: 'proxy-refresh', version: '0.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await proxy.connect(serverTransport)
+    await proxyClient.connect(clientTransport)
+    try {
+      await proxyClient.listResources()
+    } finally { await proxyClient.close() }
+
+    const { client, close } = await connectEra(gateway, modern)
+    try {
+      expect((await new SkillsClient(client).list()).skills.map((s) => s.uri)).toEqual(['skill://other/SKILL.md'])
+      expect((await client.readResource({ uri: 'skill://review/SKILL.md' })).contents[0])
+        .toMatchObject({ text: 'gateway local content' })
+    } finally { await close(); await backend.close() }
   })
 })

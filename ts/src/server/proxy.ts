@@ -43,15 +43,19 @@ type HttpTransport = {
 
 export type ProxyTransport = StdioTransport | HttpTransport
 
-/** Log a swallowed probe failure at the right severity: a missing capability
- * (method not found) is normal and logged at debug; anything else is a real
- * failure worth a warn, since the proxy silently serves none for that type. */
-function logProbeFailure(logger: ResolvedLogger, what: string, err: unknown): void {
-  const code = (err as { code?: number } | null)?.code
-  if (code === -32601) {
+function isMethodNotFound(err: unknown): boolean {
+  return (err as { code?: number } | null)?.code === -32601
+}
+
+// A missing capability is normal. Warn only when discovery or refresh fails unexpectedly.
+function logProbeFailure(logger: ResolvedLogger, what: string, err: unknown, hasCached = false): void {
+  if (isMethodNotFound(err)) {
     logger.debug(`proxied server does not support ${what}`, { component: 'proxy' })
   } else {
-    logger.warn(`proxied server ${what} probe failed; serving none`, { component: 'proxy', error: err })
+    const message = hasCached
+      ? `proxied server ${what} refresh failed; keeping cached entries`
+      : `proxied server ${what} probe failed; serving none`
+    logger.warn(message, { component: 'proxy', error: err })
   }
 }
 
@@ -105,13 +109,14 @@ export async function buildProxyFromClient(
   // Track which component identifiers were registered by this proxy so we can diff on resync.
   const proxiedTools = new Map<string, unknown>()
   const proxiedResources = new Set<string>()
+  const proxiedResourceTemplates = new Set<string>()
   const proxiedPrompts = new Map<string, {
     config: PromptConfig
     handler: (args?: Record<string, string>) => Promise<PromptResult>
   }>()
 
   // Per-type timestamp of last successful sync (0 forces an immediate resync on first list request).
-  const lastSync = { tools: 0, resources: 0, prompts: 0 }
+  const lastSync = { tools: 0, resources: 0, resourceTemplates: 0, prompts: 0 }
 
   async function resyncTools(): Promise<void> {
     // client.listTools() with no cursor auto-aggregates every page for us (v2 SDK
@@ -154,90 +159,119 @@ export async function buildProxyFromClient(
     lastSync.tools = Date.now()
   }
 
-  async function resyncResources(): Promise<void> {
-    const incoming = new Set<string>()
+  async function readResource(uri: string): Promise<ResourceResult> {
+    const result = await client.readResource({ uri })
+    return new ResourceResult(result.contents)
+  }
 
+  let staticResourceRequest = 0
+  let lastAppliedStaticResourceRequest = 0
+
+  async function resyncStaticResources(): Promise<void> {
+    const request = ++staticResourceRequest
+    let result
     try {
-      // client.listResources() with no cursor auto-aggregates every page for us.
-      const { resources } = await client.listResources()
-
-      for (const resource of resources) {
-        incoming.add(resource.uri)
-        if (!proxiedResources.has(resource.uri)) {
-          proxy.resource(
-            {
-              uri: resource.uri,
-              name: resource.name,
-              ...(resource.description !== undefined ? { description: resource.description } : {}),
-              ...(resource.mimeType !== undefined ? { mimeType: resource.mimeType } : {}),
-            },
-            async () => {
-              const result = await client.readResource({ uri: resource.uri })
-              return new ResourceResult(
-                result.contents as Array<{
-                  uri: string
-                  mimeType?: string
-                  text?: string
-                  blob?: string
-                }>,
-              )
-            },
-          )
-          if (forwardsSkills) proxy._markSkillResourceOwner(resource.uri, skillOwner)
-          proxiedResources.add(resource.uri)
-        }
-      }
+      result = await client.listResources()
     } catch (err) {
-      logProbeFailure(logger, 'resources', err)
-    }
-
-    try {
-      // client.listResourceTemplates() with no cursor auto-aggregates every page for us.
-      const { resourceTemplates } = await client.listResourceTemplates()
-
-      for (const template of resourceTemplates) {
-        const uriTemplate = template.uriTemplate
-        incoming.add(uriTemplate)
-        if (!proxiedResources.has(uriTemplate)) {
-          const expander = parseTemplate(uriTemplate)
-          proxy.resource(
-            {
-              uri: uriTemplate,
-              name: template.name,
-              ...(template.description !== undefined
-                ? { description: template.description }
-                : {}),
-              ...(template.mimeType !== undefined ? { mimeType: template.mimeType } : {}),
-            },
-            async (params?: Record<string, string>) => {
-              const actualUri = params ? expander.expand(params) : uriTemplate
-              const result = await client.readResource({ uri: actualUri })
-              return new ResourceResult(
-                result.contents as Array<{
-                  uri: string
-                  mimeType?: string
-                  text?: string
-                  blob?: string
-                }>,
-              )
-            },
-          )
-          if (forwardsSkills) proxy._markSkillResourceOwner(uriTemplate, skillOwner)
-          proxiedResources.add(uriTemplate)
-        }
+      logProbeFailure(logger, 'resources', err, proxiedResources.size > 0)
+      if (isMethodNotFound(err) && request >= lastAppliedStaticResourceRequest) {
+        lastSync.resources = Date.now()
       }
-    } catch (err) {
-      logProbeFailure(logger, 'resource templates', err)
+      return
     }
+    if (request < lastAppliedStaticResourceRequest) return
+    lastAppliedStaticResourceRequest = request
 
+    const incoming = new Set(result.resources.map((resource) => resource.uri))
     for (const uri of proxiedResources) {
       if (!incoming.has(uri)) {
-        proxy._removeResource(uri)
+        if (!proxiedResourceTemplates.has(uri)) proxy._removeResource(uri)
         proxiedResources.delete(uri)
       }
     }
 
+    for (const resource of result.resources) {
+      if (proxiedResources.has(resource.uri)) continue
+      try {
+        proxy.resource(
+          {
+            uri: resource.uri,
+            name: resource.name,
+            ...(resource.description !== undefined ? { description: resource.description } : {}),
+            ...(resource.mimeType !== undefined ? { mimeType: resource.mimeType } : {}),
+          },
+          () => readResource(resource.uri),
+        )
+      } catch (error) {
+        logger.warn('Error registering proxied resource', { component: 'proxy', uri: resource.uri, error })
+      }
+      if (forwardsSkills) proxy._markSkillResourceOwner(resource.uri, skillOwner)
+      proxiedResources.add(resource.uri)
+    }
+
     lastSync.resources = Date.now()
+  }
+
+  let resourceTemplateRequest = 0
+  let lastAppliedResourceTemplateRequest = 0
+
+  async function resyncResourceTemplates(): Promise<void> {
+    const request = ++resourceTemplateRequest
+    let result
+    try {
+      result = await client.listResourceTemplates()
+    } catch (err) {
+      logProbeFailure(logger, 'resource templates', err, proxiedResourceTemplates.size > 0)
+      if (isMethodNotFound(err) && request >= lastAppliedResourceTemplateRequest) {
+        lastSync.resourceTemplates = Date.now()
+      }
+      return
+    }
+    if (request < lastAppliedResourceTemplateRequest) return
+    lastAppliedResourceTemplateRequest = request
+
+    const incoming = new Set(result.resourceTemplates.map((template) => template.uriTemplate))
+    for (const uri of proxiedResourceTemplates) {
+      if (!incoming.has(uri)) {
+        if (!proxiedResources.has(uri)) proxy._removeResource(uri)
+        proxiedResourceTemplates.delete(uri)
+      }
+    }
+
+    for (const template of result.resourceTemplates) {
+      const uriTemplate = template.uriTemplate
+      if (proxiedResourceTemplates.has(uriTemplate)) continue
+      const expander = parseTemplate(uriTemplate)
+      try {
+        proxy.resource(
+          {
+            uri: uriTemplate,
+            name: template.name,
+            ...(template.description !== undefined ? { description: template.description } : {}),
+            ...(template.mimeType !== undefined ? { mimeType: template.mimeType } : {}),
+          },
+          (params) => readResource(params ? expander.expand(params) : uriTemplate),
+        )
+      } catch (error) {
+        logger.warn('Error registering proxied resource template', { component: 'proxy', uri: uriTemplate, error })
+      }
+      if (forwardsSkills) proxy._markSkillResourceOwner(uriTemplate, skillOwner)
+      proxiedResourceTemplates.add(uriTemplate)
+    }
+
+    lastSync.resourceTemplates = Date.now()
+  }
+
+  async function resyncResources(): Promise<void> {
+    await Promise.all([resyncStaticResources(), resyncResourceTemplates()])
+  }
+
+  async function resyncStaleResources(): Promise<void> {
+    const now = Date.now()
+    const tasks: Promise<void>[] = []
+    if (now - lastSync.resources > cacheTtl) tasks.push(resyncStaticResources())
+    if (now - lastSync.resourceTemplates > cacheTtl) tasks.push(resyncResourceTemplates())
+    if (tasks.length) await Promise.all(tasks)
   }
 
   let promptRequest = 0
@@ -311,11 +345,11 @@ export async function buildProxyFromClient(
         return next()
       },
       async onListResources(ctx, next) {
-        if (Date.now() - lastSync.resources > cacheTtl) await resyncResources().catch(() => {})
+        if (Date.now() - lastSync.resources > cacheTtl) await resyncStaleResources().catch(() => {})
         return next()
       },
       async onListResourceTemplates(ctx, next) {
-        if (Date.now() - lastSync.resources > cacheTtl) await resyncResources().catch(() => {})
+        if (Date.now() - lastSync.resourceTemplates > cacheTtl) await resyncStaleResources().catch(() => {})
         return next()
       },
       async onListPrompts(ctx, next) {

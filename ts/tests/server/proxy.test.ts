@@ -177,6 +177,91 @@ describe('Proxy — buildProxyFromClient', () => {
     expect(resources.map((r) => r.uri)).not.toContain('mem://gone')
   })
 
+  const staticResource = {
+    method: 'listResources', uri: 'mem://doc', readUri: 'mem://doc', expectedText: 'content',
+    addedUri: 'mem://doc/new', addedReadUri: 'mem://doc/new', addedText: 'new',
+    mountedCollisionUri: 'mem://srv/dup', collisionUri: 'mem://dup',
+    list: async (client: Client) => (await client.listResources()).resources.map((r) => r.uri),
+  } as const
+  const template = {
+    method: 'listResourceTemplates', uri: 'mem://items/{id}', readUri: 'mem://items/42', expectedText: 'item:42',
+    addedUri: 'mem://extra/{id}', addedReadUri: 'mem://extra/7', addedText: 'extra:7',
+    mountedCollisionUri: 'mem://srv/dup/{id}', collisionUri: 'mem://dup/{id}',
+    list: async (client: Client) => (await client.listResourceTemplates()).resourceTemplates.map((r) => r.uriTemplate),
+  } as const
+  const resourceKinds = [
+    { ...staticResource, sibling: template },
+    { ...template, sibling: staticResource },
+  ]
+
+  async function setupResourceProxy(cacheTtl: number) {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    backend.resource({ uri: staticResource.uri }, () => staticResource.expectedText)
+    backend.resource({ uri: template.uri }, (params) => `item:${params?.id}`)
+    const proxyClient = trackClient(await connectBackendToClient(backend))
+    const { logger, calls } = collectingSink()
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl, logger }))
+    // Exercise TTL expiry independently of backend notifications.
+    if (cacheTtl > 0) proxyClient.setNotificationHandler('notifications/resources/list_changed', vi.fn())
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    return { backend, proxy, proxyClient, consumer, calls }
+  }
+
+  it.each(resourceKinds)('keeps mounted entries when $method fails but applies sibling removals on list_changed', async (failed) => {
+    const removed = failed.sibling
+    const { backend, proxy, proxyClient, consumer, calls } = await setupResourceProxy(0)
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(proxy)
+    const mounted = trackClient(await connectConsumerToProxy(parent))
+    expect(await removed.list(mounted)).toEqual([removed.uri])
+
+    const error = new Error('list failed')
+    vi.spyOn(proxyClient, failed.method).mockRejectedValueOnce(error)
+    backend._removeResource(removed.uri)
+    await vi.waitFor(async () => {
+      expect(calls.some((c) => c.meta?.error === error)).toBe(true)
+      expect(await removed.list(mounted)).toEqual([])
+    })
+    for (const client of [consumer, mounted]) {
+      expect(await failed.list(client)).toEqual([failed.uri])
+      expect((await client.readResource({ uri: failed.readUri })).contents).toMatchObject([{ text: failed.expectedText }])
+      expect(await removed.list(client)).toEqual([])
+      await expect(client.readResource({ uri: removed.readUri })).rejects.toThrow('Unknown resource')
+    }
+  })
+
+  it.each(resourceKinds)('handles a prefixed mount collision during $method refresh without looping or leaving ghosts', async (kind) => {
+    const { backend, proxy, consumer, calls } = await setupResourceProxy(0)
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(proxy, 'srv')
+    parent.resource({ uri: kind.mountedCollisionUri }, () => 'local')
+    const mounted = trackClient(await connectConsumerToProxy(parent))
+    const changed = vi.fn()
+    consumer.setNotificationHandler('notifications/resources/list_changed', changed)
+
+    backend.resource({ uri: kind.collisionUri }, () => 'remote')
+    backend.resource({ uri: kind.addedUri }, (params) => (params?.id ? `extra:${params.id}` : 'new'))
+    await vi.waitFor(async () => {
+      expect(await kind.list(consumer)).toEqual([kind.uri, kind.collisionUri, kind.addedUri])
+      expect(await kind.list(mounted)).toContain(kind.addedUri.replace('mem://', 'mem://srv/'))
+    })
+    expect(calls).toContainEqual({
+      level: 'warn',
+      message: expect.stringContaining('Error registering proxied resource'),
+      meta: expect.objectContaining({ component: 'proxy', uri: kind.collisionUri }),
+    })
+
+    // A follow-up refresh with unchanged entries should not re-register or re-notify.
+    const countBefore = changed.mock.calls.length
+    backend._removeResource(kind.collisionUri)
+    await vi.waitFor(async () => {
+      expect(await kind.list(consumer)).toEqual([kind.uri, kind.addedUri])
+    })
+    expect(changed.mock.calls.length).toBe(countBefore + 1)
+    expect((await mounted.readResource({ uri: kind.mountedCollisionUri.replace('{id}', '1') })).contents)
+      .toMatchObject([{ text: 'local' }])
+  })
+
   it('adds a prompt when the backend sends prompts/list_changed', async () => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
 
@@ -338,6 +423,76 @@ describe('Proxy — buildProxyFromClient', () => {
       vi.useFakeTimers()
     })
 
+    it.each(resourceKinds)('keeps cached entries, refreshes the stale sibling, and retries only $method after failure', async (kind) => {
+      const { backend, proxyClient, consumer, calls } = await setupResourceProxy(5_000)
+      const { sibling } = kind
+      const otherList = vi.spyOn(proxyClient, sibling.method)
+      const error = new Error('list failed')
+      const list = vi.spyOn(proxyClient, kind.method).mockRejectedValueOnce(error)
+      backend.resource({ uri: sibling.addedUri }, (params) => (params?.id ? `extra:${params.id}` : 'new'))
+      vi.advanceTimersByTime(5_001)
+
+      expect(await kind.list(consumer)).toEqual([kind.uri])
+      expect((await consumer.readResource({ uri: kind.readUri })).contents).toMatchObject([{ text: kind.expectedText }])
+      expect((await consumer.readResource({ uri: sibling.addedReadUri })).contents).toMatchObject([{ text: sibling.addedText }])
+      expect(calls).toContainEqual({
+        level: 'warn', message: expect.stringContaining('keeping cached entries'),
+        meta: { component: 'proxy', error },
+      })
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(otherList).toHaveBeenCalledTimes(1)
+
+      // Calling the fresh sibling list within cacheTtl must not retry the failed list.
+      expect(await sibling.list(consumer)).toEqual([sibling.uri, sibling.addedUri])
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(otherList).toHaveBeenCalledTimes(1)
+
+      backend.resource({ uri: kind.addedUri }, (params) => (params?.id ? `extra:${params.id}` : 'new'))
+      expect(await kind.list(consumer)).toEqual([kind.uri, kind.addedUri])
+      expect((await consumer.readResource({ uri: kind.addedReadUri })).contents).toMatchObject([{ text: kind.addedText }])
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(otherList).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(resourceKinds)('keeps cached entries and bounds retries to cacheTtl when $method returns method-not-found', async (kind) => {
+      const { proxyClient, consumer, calls } = await setupResourceProxy(5_000)
+      const notSupported = Object.assign(new Error('not supported'), { code: -32601 })
+      const list = vi.spyOn(proxyClient, kind.method).mockRejectedValue(notSupported)
+      vi.advanceTimersByTime(5_001)
+
+      expect(await kind.list(consumer)).toEqual([kind.uri])
+      expect((await consumer.readResource({ uri: kind.readUri })).contents).toMatchObject([{ text: kind.expectedText }])
+      expect(await kind.list(consumer)).toEqual([kind.uri])
+      expect(await kind.list(consumer)).toEqual([kind.uri])
+      expect(list).toHaveBeenCalledTimes(1)
+      expect(calls.some((c) => c.level === 'warn' && c.meta?.['component'] === 'proxy')).toBe(false)
+
+      vi.advanceTimersByTime(5_001)
+      expect(await kind.list(consumer)).toEqual([kind.uri])
+      expect(list).toHaveBeenCalledTimes(2)
+    })
+
+    describe.each(resourceKinds)('$method', (kind) => {
+      it.each(['stale', 'failed'])('ignores a late %s list after a newer successful refresh', async (outcome) => {
+        const { backend, proxyClient, consumer } = await setupResourceProxy(5_000)
+        let release!: () => void
+        const delayed = new Promise<void>((resolve) => { release = resolve }).then(() => {
+          if (outcome === 'failed') throw new Error('late failure')
+          return { resources: [], resourceTemplates: [] }
+        })
+        const list = vi.spyOn(proxyClient, kind.method).mockReturnValueOnce(delayed)
+        vi.advanceTimersByTime(5_001)
+        const pending = kind.list(consumer)
+        await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+
+        backend.resource({ uri: kind.addedUri }, (params) => (params?.id ? `extra:${params.id}` : 'new'))
+        const refreshed = await kind.list(consumer)
+        release()
+        expect(await pending).toEqual([kind.uri, kind.addedUri])
+        expect(refreshed).toEqual([kind.uri, kind.addedUri])
+      })
+    })
+
     async function setupPromptProxy() {
       const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
       registerHello(backend, 'old')
@@ -491,31 +646,39 @@ describe('Proxy — buildProxyFromClient', () => {
 
   // ─── probe-failure logging ───────────────────────────────────────────────
 
-  it('logs a warn when the resources probe fails with a non-capability error', async () => {
+  it.each(resourceKinds)('warns and serves none until $method succeeds after initial discovery fails', async (kind) => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    backend.resource({ uri: kind.uri }, () => 'content')
     const proxyClient = trackClient(await connectBackendToClient(backend))
-    vi.spyOn(proxyClient, 'listResources').mockRejectedValue(
-      Object.assign(new Error('boom'), { code: -32000 }),
-    )
+    const error = Object.assign(new Error('boom'), { code: -32000 })
+    const list = vi.spyOn(proxyClient, kind.method).mockRejectedValue(error)
 
     const { logger, calls } = collectingSink()
-    trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0, logger, logLevel: 'debug' }))
-
-    expect(
-      calls.some((c) => c.level === 'warn' && c.meta?.['component'] === 'proxy'),
-    ).toBe(true)
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { logger }))
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+    expect(calls).toContainEqual({
+      level: 'warn', message: expect.stringContaining('serving none'),
+      meta: { component: 'proxy', error },
+    })
+    expect(await kind.list(consumer)).toEqual([])
+    list.mockRestore()
+    expect(await kind.list(consumer)).toEqual([kind.uri])
   })
 
-  it('logs a debug, not a warn, when the resources probe fails with method-not-found', async () => {
+  it.each(resourceKinds)('logs only at debug and avoids immediate re-probing when $method returns method-not-found', async (kind) => {
     const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
     const proxyClient = trackClient(await connectBackendToClient(backend))
-    vi.spyOn(proxyClient, 'listResources').mockRejectedValue(
+    const list = vi.spyOn(proxyClient, kind.method).mockRejectedValue(
       Object.assign(new Error('not supported'), { code: -32601 }),
     )
 
     const { logger, calls } = collectingSink()
-    trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0, logger, logLevel: 'debug' }))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 5_000, logger, logLevel: 'debug' }))
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
 
+    expect(await kind.list(consumer)).toEqual([])
+    expect(await kind.list(consumer)).toEqual([])
+    expect(list).toHaveBeenCalledTimes(1)
     expect(
       calls.some((c) => c.level === 'debug' && c.meta?.['component'] === 'proxy'),
     ).toBe(true)
