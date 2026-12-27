@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from flows import fix_batch
+from flows import fix_batch, verification
 from flows.fix_batch import (
     POLICY,
     FixBatchConfig,
@@ -12,6 +12,7 @@ from flows.fix_batch import (
     collect,
     credit,
     finished_items,
+    is_library_code,
     item_record,
     message,
     not_ready,
@@ -261,6 +262,70 @@ def test_a_batch_with_typescript_fixes_runs_typescript_checks(monkeypatch, tmp_p
     commands.clear()
     check_together(tmp_path, ["tests/server/test_a.py"], {}, {})
     assert not any(directory == tmp_path / "ts" for _, directory in commands)
+
+
+@pytest.mark.parametrize("status", ["passed", "test_failure"])
+def test_a_batch_with_go_fixes_runs_go_checks(monkeypatch, tmp_path, status):
+    commands = []
+
+    def execute(command, directory, *_args, **_kwargs):
+        commands.append((" ".join(command), directory))
+        return {"returncode": 0, "timed_out": False, "output_tail": "ok"}
+
+    class Runner:
+        def setup(self, repo, env):
+            return execute(["setup"], repo)
+
+        def run(self, repo, paths, env, report, cache, timeout):
+            assert paths == ["go/client/client_test.go"]
+            cases = [{"id": "client::TestClose", "state": "failure"}]
+            return {
+                **execute(["go test"], repo),
+                "status": status,
+                "reason": None,
+                "cases": cases if status == "test_failure" else [],
+            }
+
+    monkeypatch.setattr("flows.verification.execute", execute)
+    monkeypatch.setitem(verification.RUNNERS, "go", Runner())
+    checks = check_together(tmp_path / "repo", ["go/client/client_test.go"], {}, {})
+    ran = {c["name"]: c for c in checks if c["name"].startswith("Go")}
+    assert list(ran) == ["Go setup", "Go types", "Go tests"]
+    assert ("go vet ./...", tmp_path / "repo" / "go") in commands
+    assert ran["Go tests"]["ok"] == (status == "passed")
+    if status == "test_failure":
+        assert ran["Go tests"]["output"] == "client::TestClose"
+
+
+@pytest.mark.parametrize(
+    "path, ships",
+    [
+        ("fastmcp_slim/fastmcp/server/server.py", True),
+        ("go/client/client.go", True),
+        ("go/client/client_test.go", False),
+        ("go/docs/tools.md", False),
+        ("rust/crates/fastmcp-rs/src/lib.rs", True),
+        ("rust/crates/fastmcp-rs/tests/tools.rs", False),
+        ("zig/src/server.zig", True),
+        ("zig/src/mount_tests.zig", False),
+        ("docs/servers/tools.mdx", False),
+    ],
+)
+def test_library_code_is_what_ships(path, ships):
+    assert is_library_code(path) == ships
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TypeScript / TS tests: Node 24",
+        "Go / test (go 1.27.x, ubuntu-latest, all)",
+        "Rust / Test (ubuntu-latest, core)",
+        "Zig / test (ubuntu-latest)",
+    ],
+)
+def test_every_language_can_show_that_its_tests_ran(name):
+    assert ci_problem([check(name, "success")], set()) is None
 
 
 def outcome(**changes) -> dict:

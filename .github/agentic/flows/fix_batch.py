@@ -10,6 +10,7 @@ in it merges, comments on or labels a PR.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -29,7 +30,13 @@ from flows.github import (
     labels_of,
     referenced_issues,
 )
-from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
+from flows.plans import (
+    FixVerdict,
+    digest,
+    language_of_test_file,
+    languages,
+    read_feedback,
+)
 from flows.settings import FixBatchConfig
 
 # The PR reviewer answers "is this change correct?" and finds nothing wrong with most
@@ -66,7 +73,15 @@ LIBRARY = (
     "fastmcp_events/",
     "fastmcp_remote/",
     "ts/src/",
+    "go/",
+    "rust/crates/",
+    "zig/src/",
 )
+# What compiles all of a compiled library, where its tests alone wouldn't.
+COMPILE = {
+    "go": ["go", "vet", "./..."],
+    "rust": ["cargo", "check", "--locked", "--workspace", "--all-targets"],
+}
 NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
@@ -124,8 +139,9 @@ def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
         latest[run["name"]] = run
     if not any(
         run.get("conclusion") == "success"
-        # CI's reusable workflows put their own name first: "Python / Tests: ...".
-        and name.split(" / ")[-1].startswith(("Tests", "TS tests"))
+        # CI's reusable workflows put their own name first: "Python / Tests: ...",
+        # "Go / test (...)".
+        and re.match(r"(TS )?tests?\b", name.split(" / ")[-1], re.IGNORECASE)
         for name, run in latest.items()
     ):
         return "its tests never ran on the latest commit"
@@ -157,11 +173,20 @@ def out_of_scope(pull: dict, config: FixBatchConfig) -> str | None:
     return None
 
 
+def is_library_code(path: str) -> bool:
+    """Whether a changed file ships. Go and Zig keep tests and docs beside the code."""
+    return (
+        path.startswith(LIBRARY)
+        and not path.endswith(".md")
+        and language_of_test_file(path) is None
+    )
+
+
 def not_ready(
     pull: dict, files: list[dict], reviews: list[dict], runs: list[dict], reviewer: str
 ) -> str | None:
     """Why this fix can't be judged yet, from its files, reviews and CI."""
-    if not any(f["filename"].startswith(LIBRARY) for f in files):
+    if not any(is_library_code(f["filename"]) for f in files):
         return "doesn't change library code"
     if pull.get("mergeable") is False:
         return "conflicts with main"
@@ -562,6 +587,21 @@ def check_together(
         folders = sorted({str(Path(t).parent.relative_to("ts")) for t in typescript})
         vitest = ["npx", "--no-install", "vitest", "run", "--maxWorkers=2", *folders]
         check("TypeScript tests", execute(vitest, ts, env, 1500, None))
+    for language, paths in by_language.items():
+        if language in ("python", "ts"):
+            continue
+        name, runner = languages()[language]["name"], RUNNERS[language]
+        if not check(f"{name} setup", runner.setup(repo, env)):
+            continue
+        if command := COMPILE.get(language):
+            check(f"{name} types", execute(command, repo / language, env, 1500, None))
+        # A runner's report names its failures, so go by its status.
+        report = repo.parent / f"{language}-tests"
+        ran = runner.run(repo, paths, env, report, "", 1500)
+        failed = [case["id"] for case in ran["cases"] if case["state"] == "failure"]
+        why = ran["reason"] or "\n".join(failed) or ran["output_tail"]
+        passed = ran["status"] == "passed"
+        check(f"{name} tests", {**ran, "returncode": not passed, "output_tail": why})
     return checks
 
 

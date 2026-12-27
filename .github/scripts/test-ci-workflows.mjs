@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { classifyEvent, classifyPaths, LANGUAGES } from "./classify-changes.mjs";
+import {
+  classifyEvent,
+  classifyPaths,
+  LANGUAGE_CONFIG,
+  LANGUAGES,
+} from "./classify-changes.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const workflows = JSON.parse(
@@ -19,7 +24,7 @@ from pathlib import Path
 import yaml
 # BaseLoader preserves the GitHub Actions 'on' key rather than YAML 1.1's boolean.
 print(json.dumps({name: yaml.load(Path(f'.github/workflows/{name}.yml').read_text(), Loader=yaml.BaseLoader)
-                  for name in ['ci', 'run-tests', 'run-static', 'ts-ci', 'run-upgrade-checks']}))
+                  for name in ['ci', 'run-tests', 'run-static', 'ts-ci', 'go-ci', 'rust-ci', 'zig-ci', 'run-upgrade-checks']}))
 `,
     ],
     { cwd: repoRoot, encoding: "utf8" },
@@ -143,6 +148,25 @@ for (const filename of [
     assert.deepEqual((await classify([{ filename }])).result, only("ts"));
   });
 }
+for (const [language, filenames] of Object.entries({
+  go: ["go/server.go", "go/docs/tools.md", ".github/workflows/go-ci.yml"],
+  rust: [
+    "rust/crates/fastmcp-rs/src/lib.rs",
+    ".github/workflows/rust-release.yml",
+    ".github/actions/setup-rust/action.yml",
+  ],
+  zig: [
+    "zig/src/server.zig",
+    ".github/workflows/zig-ci.yml",
+    ".github/actions/setup-zig/action.yml",
+  ],
+})) {
+  for (const filename of filenames) {
+    test(`${LANGUAGE_CONFIG[language].name} change runs ${language} only: ${filename}`, async () => {
+      assert.deepEqual((await classify([{ filename }])).result, only(language));
+    });
+  }
+}
 for (const filename of [
   ".github/workflows/ci.yml",
   ".github/scripts/classify-changes.mjs",
@@ -245,14 +269,14 @@ test("CI runs on PRs, main and manual runs, and PRs never cancel main", () => {
 test("each stack's workflow is only reachable through ci.yml and has no concurrency of its own", () => {
   // Inside a called workflow github.workflow is the caller's name, so a
   // concurrency group there would collide across stacks.
-  for (const name of ["run-tests", "run-static", "ts-ci"]) {
+  const called = { static: "run-static", python: "run-tests" };
+  for (const key of Object.keys(LANGUAGES)) called[key] ??= `${key}-ci`;
+  for (const [job, name] of Object.entries(called)) {
     assert.deepEqual(Object.keys(workflows[name].on), ["workflow_call"], name);
     assert.equal(workflows[name].concurrency, undefined, name);
+    assert.equal(ci.jobs[job].uses, `./.github/workflows/${name}.yml`);
   }
-  assert.equal(ci.jobs.static.uses, "./.github/workflows/run-static.yml");
   assert.equal(ci.jobs.static.if, undefined);
-  assert.equal(ci.jobs.python.uses, "./.github/workflows/run-tests.yml");
-  assert.equal(ci.jobs.ts.uses, "./.github/workflows/ts-ci.yml");
 });
 test("every language has a job gated on its classification", () => {
   for (const language of Object.keys(LANGUAGES)) {

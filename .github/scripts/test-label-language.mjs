@@ -39,6 +39,9 @@ test("paths map to the languages that own them, docs included", () => {
   assert.deepEqual(languagesOf(["ts/src/server/index.ts"]), ["ts"]);
   assert.deepEqual(languagesOf(["ts/docs/index.mdx"]), ["ts"]);
   assert.deepEqual(languagesOf([".changeset/quick-fox.md"]), ["ts"]);
+  assert.deepEqual(languagesOf(["go/client/client.go"]), ["go"]);
+  assert.deepEqual(languagesOf(["rust/docs/tools.md"]), ["rust"]);
+  assert.deepEqual(languagesOf(["zig/src/server.zig"]), ["zig"]);
   assert.deepEqual(
     languagesOf(["ts/src/a.ts", "tests/test_a.py", ".github/x.yml"]),
     ["python", "ts"],
