@@ -93,6 +93,7 @@ FERNET_IV = bytes(range(16))
 # The key derivations OAuthProxy runs (oauth_proxy/proxy.py): the signing
 # key from the upstream client secret, and the storage key from the
 # signing key's base64url text.
+# store/encrypted/encrypted_test.go repeats these two made-up inputs.
 CLIENT_SECRET = "upstream-client-secret-value"
 PASSPHRASE = "my-signing-passphrase"
 SIGNING_KEY = derive_jwt_key(high_entropy_material=CLIENT_SECRET, salt="fastmcp-jwt-signing-key")
@@ -292,9 +293,7 @@ async def golden_encrypted(out: Path) -> None:
     write_json(
         out / "store/encrypted/testdata/python-keys.json",
         {
-            "client_secret": CLIENT_SECRET,
             "signing_key_from_secret": SIGNING_KEY.decode(),
-            "passphrase": PASSPHRASE,
             "signing_key_from_passphrase": derive_jwt_key(low_entropy_material=PASSPHRASE, salt="fastmcp-jwt-signing-key").decode(),
             "storage_key": STORAGE_KEY.decode(),
             "storage_directory": hashlib.sha256(STORAGE_KEY).hexdigest()[:12],

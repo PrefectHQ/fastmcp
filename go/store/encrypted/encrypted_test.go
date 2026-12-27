@@ -20,13 +20,17 @@ import (
 	"github.com/PrefectHQ/fastmcp/go/store/storetest"
 )
 
+// The inputs interop/testdata/store_python.py derives its keys from.
+const (
+	pythonClientSecret = "upstream-client-secret-value"
+	pythonPassphrase   = "my-signing-passphrase"
+)
+
 // pythonKeys is testdata/python-keys.json, which
 // interop/testdata/store_python.py writes with Python FastMCP's own key
 // derivation and token issuer.
 type pythonKeys struct {
-	ClientSecret             string `json:"client_secret"`
 	SigningKeyFromSecret     string `json:"signing_key_from_secret"`
-	Passphrase               string `json:"passphrase"`
 	SigningKeyFromPassphrase string `json:"signing_key_from_passphrase"`
 	StorageKey               string `json:"storage_key"`
 	StorageDirectory         string `json:"storage_directory"`
@@ -78,8 +82,8 @@ func TestKeysMatchPython(t *testing.T) {
 	t.Parallel()
 	py := readPythonKeys(t)
 
-	signing, err1 := encrypted.KeyFromSecret(py.ClientSecret, "fastmcp-jwt-signing-key")
-	fromPassphrase, err2 := encrypted.KeyFromPassphrase(py.Passphrase, "fastmcp-jwt-signing-key")
+	signing, err1 := encrypted.KeyFromSecret(pythonClientSecret, "fastmcp-jwt-signing-key")
+	fromPassphrase, err2 := encrypted.KeyFromPassphrase(pythonPassphrase, "fastmcp-jwt-signing-key")
 	storage, err3 := encrypted.KeyFromSecret(signing, "fastmcp-storage-encryption-key")
 	sum := sha256.Sum256([]byte(storage))
 

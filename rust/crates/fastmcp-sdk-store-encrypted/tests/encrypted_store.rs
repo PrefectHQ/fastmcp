@@ -25,6 +25,10 @@ use hmac::{KeyInit, Mac};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+// The inputs `interop/store_python.py` derives its keys from.
+const PYTHON_CLIENT_SECRET: &str = "upstream-client-secret-value";
+const PYTHON_PASSPHRASE: &str = "my-signing-passphrase";
+
 /// `tests/testdata/python-keys.json`.
 fn keys() -> Value {
     serde_json::from_str(include_str!("testdata/python-keys.json")).unwrap()
@@ -63,15 +67,9 @@ async fn the_encrypted_store_passes_the_store_checks() {
 #[test]
 fn derives_the_keys_python_derives() {
     let keys = keys();
-    let signing_key = key_from_secret(
-        keys["client_secret"].as_str().unwrap(),
-        "fastmcp-jwt-signing-key",
-    );
+    let signing_key = key_from_secret(PYTHON_CLIENT_SECRET, "fastmcp-jwt-signing-key");
     assert_eq!(signing_key, keys["signing_key_from_secret"]);
-    let from_passphrase = key_from_passphrase(
-        keys["passphrase"].as_str().unwrap(),
-        "fastmcp-jwt-signing-key",
-    );
+    let from_passphrase = key_from_passphrase(PYTHON_PASSPHRASE, "fastmcp-jwt-signing-key");
     assert_eq!(from_passphrase, keys["signing_key_from_passphrase"]);
     let storage_key = key_from_secret(&signing_key, "fastmcp-storage-encryption-key");
     assert_eq!(storage_key, keys["storage_key"]);
