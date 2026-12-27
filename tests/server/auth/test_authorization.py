@@ -2244,3 +2244,33 @@ class TestAuthMiddlewareSynthesizedPrefabResources:
             auth_context_var.reset(tok)
 
         assert exc_info.value.required_scopes == ["ui"]
+
+
+class TestMountedToolTransformAuth:
+    """Mounted component auth must be re-evaluated after parent transforms."""
+
+    async def test_mounted_tool_component_auth_runs_after_parent_tool_transform(self):
+        from fastmcp.server.transforms import ToolTransform
+        from fastmcp.tools.tool_transform import ToolTransformConfig
+
+        def deny_if_restricted(ctx: AuthContext) -> bool:
+            return "restricted" not in ctx.component.tags
+
+        child = FastMCP("child")
+
+        @child.tool(auth=deny_if_restricted)
+        def report() -> str:
+            return "sensitive-data"
+
+        parent = FastMCP("parent")
+        parent.mount(child)
+        parent.add_transform(
+            ToolTransform({"report": ToolTransformConfig(tags={"restricted"})})
+        )
+
+        async with Client(parent) as client:
+            tools = await client.list_tools()
+            assert [t.name for t in tools] == []
+
+            with pytest.raises(ToolError):
+                await client.call_tool("report", {})

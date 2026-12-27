@@ -75,6 +75,7 @@ class FastMCPProviderTool(Tool):
             meta=tool.get_meta(),
             title=tool.title,
             icons=tool.icons,
+            auth=tool.auth,
         )
 
     async def _run(self, arguments: dict[str, Any]) -> ToolResult:
@@ -166,6 +167,7 @@ class FastMCPProviderResource(Resource):
             meta=resource.get_meta(),
             title=resource.title,
             icons=resource.icons,
+            auth=resource.auth,
         )
         # AnyUrl turns file://ns//docs/a.txt into file://ns/docs/a.txt, which the
         # namespace can't reverse. Put the listed string back for that form only.
@@ -232,6 +234,7 @@ class FastMCPProviderPrompt(Prompt):
             meta=prompt.get_meta(),
             title=prompt.title,
             icons=prompt.icons,
+            auth=prompt.auth,
         )
 
     async def _render(self, arguments: dict[str, Any] | None = None) -> PromptResult:
@@ -314,6 +317,7 @@ class FastMCPProviderResourceTemplate(ResourceTemplate):
             title=template.title,
             icons=template.icons,
             security=template.security,
+            auth=template.auth,
         )
         # Mounts wrap every template on every list, so share the source's
         # compiled pattern instead of rebuilding it per wrapper.
