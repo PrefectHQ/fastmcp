@@ -86,10 +86,12 @@ from fastmcp.resources.security import (
 )
 from fastmcp.resources.template import ResourceTemplate, forward_uri
 from fastmcp.server.auth import AuthCheck, AuthContext, AuthProvider, run_auth_checks
+from fastmcp.server.branding import Branding
 from fastmcp.server.caching import build_cache_hints
 from fastmcp.server.completions import CompletionHandler
 from fastmcp.server.dependencies import _dispatching_tool_call
 from fastmcp.server.extensions import _extension_tool_call_scope
+from fastmcp.server.landing import LandingPage, LandingPageHandler
 from fastmcp.server.lifespan import Lifespan
 from fastmcp.server.low_level import LowLevelServer
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
@@ -509,6 +511,8 @@ class FastMCP(
         website_url: str | None = None,
         icons: list[mcp_types.Icon] | None = None,
         auth: AuthProvider | None = None,
+        branding: Branding | None = None,
+        landing_page: LandingPage | LandingPageHandler | bool = True,
         middleware: Sequence[Middleware] | None = None,
         providers: Sequence[Provider] | None = None,
         transforms: Sequence[Transform] | None = None,
@@ -662,6 +666,8 @@ class FastMCP(
         self._mounted_on: list[weakref.ref[FastMCP[Any]]] = []
 
         self.auth: AuthProvider | None = auth
+        self.branding: Branding | None = branding
+        self.landing_page: LandingPage | LandingPageHandler | bool = landing_page
 
         if tools:
             for tool in tools:
@@ -762,6 +768,10 @@ class FastMCP(
     @property
     def version(self) -> str | None:
         return self._mcp_server.version
+
+    @property
+    def description(self) -> str | None:
+        return self._mcp_server.description
 
     @property
     def website_url(self) -> str | None:

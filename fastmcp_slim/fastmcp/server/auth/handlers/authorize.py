@@ -25,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from fastmcp.server.auth.redirect_validation import build_client_redirect
+from fastmcp.server.branding import Branding
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.ui import (
     DETAIL_BOX_STYLES,
@@ -50,6 +51,7 @@ def create_unregistered_client_html(
     server_name: str | None = None,
     server_icon_url: str | None = None,
     title: str = "Client Not Registered",
+    branding: Branding | None = None,
 ) -> str:
     """Create styled HTML error page for unregistered client attempts.
 
@@ -179,7 +181,7 @@ def create_unregistered_client_html(
     return create_page(
         content=content,
         title=title,
-        additional_styles=additional_styles,
+        additional_styles=additional_styles + (branding.styles() if branding else ""),
     )
 
 
@@ -334,9 +336,11 @@ class AuthorizationHandler(SDKAuthorizationHandler):
             server_name = fastmcp.name
             icons = fastmcp.icons
             server_icon_url = icons[0].src if icons else None
+            branding = fastmcp.branding
         else:
             server_name = self._server_name
             server_icon_url = self._server_icon_url
+            branding = None
 
         # Check Accept header for content negotiation
         accept = request.headers.get("accept", "")
@@ -349,6 +353,7 @@ class AuthorizationHandler(SDKAuthorizationHandler):
                 discovery_endpoint=discovery_endpoint,
                 server_name=server_name,
                 server_icon_url=server_icon_url,
+                branding=branding,
             )
             response = create_secure_html_response(html, status_code=400)
         else:
