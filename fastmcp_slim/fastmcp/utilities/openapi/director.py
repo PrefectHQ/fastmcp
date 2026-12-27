@@ -534,6 +534,11 @@ class RequestDirector:
                 for p in route.parameters
                 if p.location == "path" and p.style
             },
+            path_json_content={
+                p.name
+                for p in route.parameters
+                if p.location == "path" and _is_json_media_type(p.content_type)
+            },
         )
 
         # Step 4: Prepare request data
@@ -1209,6 +1214,7 @@ class RequestDirector:
         base_url: str,
         path_explode: dict[str, bool] | None = None,
         path_style: dict[str, str] | None = None,
+        path_json_content: set[str] | None = None,
     ) -> str:
         """
         Build URL by substituting path parameters in the template.
@@ -1221,6 +1227,8 @@ class RequestDirector:
                 definitions; absent names default to the non-exploded form
             path_style: Per-parameter styles from the route's parameter
                 definitions; absent names default to "simple"
+            path_json_content: Names of path parameters declared with a JSON
+                content media type, which are JSON-encoded as one value
 
         Returns:
             Complete URL with path parameters substituted
@@ -1245,16 +1253,23 @@ class RequestDirector:
         # wire; dot-segment validation runs per serialized item.
         path_explode = path_explode or {}
         path_style = path_style or {}
+        path_json_content = path_json_content or set()
         url_path = path_template
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
             if placeholder in url_path:
                 explode = path_explode.get(param_name, False)
-                safe_value = self._simple_param_to_path_segment(
-                    param_name, param_value, explode
-                )
+                if param_name in path_json_content:
+                    safe_value = self._encode_path_scalar(
+                        param_name,
+                        _json.dumps(param_value, allow_nan=False),
+                    )
+                else:
+                    safe_value = self._simple_param_to_path_segment(
+                        param_name, param_value, explode
+                    )
                 style = path_style.get(param_name)
-                if style == "label" or style == "matrix":
+                if style in ("label", "matrix") and param_name not in path_json_content:
                     safe_value = self._restyle_path_segment(
                         param_name, param_value, safe_value, style, explode
                     )

@@ -1,6 +1,8 @@
 """Header and path parameter values follow their OpenAPI serialization style."""
 
+import json
 from typing import Any
+from urllib.parse import unquote
 
 import httpx2
 import pytest
@@ -305,3 +307,76 @@ def test_path_label_rejects_dot_segment(value: Any) -> None:
             path_explode={"id": True},
             path_style={"id": "label"},
         )
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "application/json",
+        "application/problem+json",
+        "application/json; charset=utf-8",
+    ],
+)
+@pytest.mark.parametrize(
+    "value",
+    [
+        "42",
+        42,
+        [2, 3],
+        {"zone": "A", "bin": 3},
+    ],
+)
+async def test_path_json_content_serializes_as_json(
+    content_type: str, value: Any
+) -> None:
+    """JSON-content path parameters send one JSON document, not simple style."""
+
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {content_type: {"schema": {}}},
+            }
+        ],
+        path="/items/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": value})
+    raw_segment = requests[0].url.raw_path.decode().split("/items/", 1)[1]
+
+    decoded = json.loads(unquote(raw_segment))
+    assert decoded == value
+    assert type(decoded) is type(value)
+
+
+async def test_path_plain_schema_still_uses_simple_style() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "ids",
+                "in": "path",
+                "required": True,
+                "schema": {"type": "array", "items": {"type": "integer"}},
+            }
+        ],
+        path="/items/{ids}",
+    )
+    requests = await call_and_capture(spec, {"ids": [2, 3]})
+    assert requests[0].url.raw_path == b"/items/2,3"
+
+
+async def test_path_text_plain_content_is_unchanged() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"text/plain": {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/items/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": "a b"})
+    assert requests[0].url.raw_path == b"/items/a%20b"

@@ -534,6 +534,8 @@ OpenAPI's query styles define encodings for one level of values only. When a que
 
 Query parameters declared with `content: {"application/json": ...}` are JSON-encoded as one query value, rather than serialized with `style` and `explode`. Pass the structured value as the tool argument: for example, `{"filter": {"status": "active"}}` sends a single `filter` parameter containing `{"status": "active"}`. Omitting the argument sends no parameter; an explicit `None` sends JSON `null` only when the parameter schema permits it. JSON media types ending in `+json` follow the same behavior.
 
+Path parameters declared with `content: {"application/json": ...}` are JSON-encoded as one path segment and percent-encoded, rather than serialized with the OpenAPI `simple` style. For example, passing `{"key": [2, 3]}` sends `%5B2%2C%203%5D` (`[2, 3]` after URL decoding) instead of `2,3`. JSON media types ending in `+json` follow the same behavior.
+
 ### Headers
 
 Header parameters are automatically converted to strings and included in the HTTP request.
