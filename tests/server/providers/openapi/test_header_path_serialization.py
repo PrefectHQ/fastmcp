@@ -1,12 +1,15 @@
 """Header and path parameter values follow their OpenAPI serialization style."""
 
+import json
 from typing import Any
+from urllib.parse import unquote
 
 import httpx2
 import pytest
 from jsonschema_path import SchemaPath
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.utilities.openapi.director import RequestDirector
 
 
@@ -305,3 +308,203 @@ def test_path_label_rejects_dot_segment(value: Any) -> None:
             path_explode={"id": True},
             path_style={"id": "label"},
         )
+
+
+@pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "42",
+        [2, 3],
+        {"zone": "A", "bin": 3},
+        42,
+        True,
+        False,
+        {},
+        [],
+        None,
+    ],
+)
+async def test_path_json_content_preserves_json_encoding(
+    version: str, value: Any
+) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": {}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    spec["openapi"] = version
+    requests = await call_and_capture(spec, {"key": value})
+    raw_path = requests[0].url.raw_path.decode()
+    assert raw_path.startswith("/stock/")
+    segment = unquote(raw_path.removeprefix("/stock/"))
+    decoded = json.loads(segment)
+    assert decoded == value
+    assert type(decoded) is type(value)
+
+
+@pytest.mark.parametrize(
+    "content_type", ["application/problem+json", "application/json; charset=utf-8"]
+)
+async def test_path_json_content_media_type_variants(content_type: str) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {content_type: {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": "42"})
+    assert unquote(requests[0].url.raw_path.decode()) == '/stock/"42"'
+
+
+async def test_path_plain_text_content_is_unchanged() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"text/plain": {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": "42"})
+    assert requests[0].url.raw_path == b"/stock/42"
+
+
+async def test_path_json_content_ignores_style_and_explode() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "style": "label",
+                "explode": True,
+                "content": {"application/json": {"schema": {}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": {"zone": "A", "bin": 3}})
+    segment = unquote(requests[0].url.raw_path.decode().removeprefix("/stock/"))
+    assert json.loads(segment) == {"zone": "A", "bin": 3}
+
+
+@pytest.mark.parametrize("value", ["../secret", {"path": "a/b"}])
+async def test_path_json_content_rejects_slashes_by_default(value: Any) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": {}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    with pytest.raises(ToolError, match="cannot contain slashes"):
+        await call_and_capture(spec, {"key": value})
+
+
+async def test_path_json_content_non_nullable_rejects_none() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    with pytest.raises(ToolError):
+        await call_and_capture(spec, {"key": None})
+
+
+@pytest.mark.parametrize("version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize("nullable", [True, False])
+async def test_path_json_content_referenced_schema_controls_explicit_null(
+    version: str, nullable: bool
+) -> None:
+    schema: dict[str, Any] = {"type": "string"}
+    if nullable:
+        if version.startswith("3.0"):
+            schema["nullable"] = True
+        else:
+            schema["type"] = ["string", "null"]
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/Key"}
+                    }
+                },
+            }
+        ],
+        path="/stock/{key}",
+    )
+    spec["openapi"] = version
+    spec["components"] = {"schemas": {"Key": schema}}
+    if nullable:
+        requests = await call_and_capture(spec, {"key": None})
+        assert unquote(requests[0].url.raw_path.decode()) == "/stock/null"
+    else:
+        with pytest.raises(ToolError):
+            await call_and_capture(spec, {"key": None})
+
+
+async def test_path_json_content_omitted_required_raises() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": {}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    with pytest.raises(ToolError, match="Missing required arguments"):
+        await call_and_capture(spec, {})
+
+
+async def test_path_mixed_json_and_simple_parameters() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "string"}}},
+            },
+            {
+                "name": "id",
+                "in": "path",
+                "required": True,
+                "schema": {"type": "string"},
+            },
+        ],
+        path="/stock/{key}/items/{id}",
+    )
+    requests = await call_and_capture(spec, {"key": "42", "id": "42"})
+    assert unquote(requests[0].url.raw_path.decode()) == '/stock/"42"/items/42'

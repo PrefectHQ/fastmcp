@@ -449,23 +449,47 @@ def _missing_path_arguments(
     """Name the arguments for declared path parameters that have no value.
 
     A path parameter is satisfied when any argument mapped to it is present and
-    not None; `build` drops None path values, so null counts as missing. Only
-    parameters that appear in the path template and that the caller can supply
-    through the parameter map are checked. A template placeholder with no
-    declared parameter is a spec fault, which `build` still reports.
+    not None, or when a content-based JSON path parameter receives an explicit
+    None permitted by its schema. Only parameters that appear in the path
+    template and that the caller can supply through the parameter map are
+    checked. A template placeholder with no declared parameter is a spec fault,
+    which `build` still reports.
     """
     template_names = set(_PATH_TEMPLATE_PARAM.findall(route.path))
     aliases: dict[str, list[str]] = {}
     for arg_name, mapping in parameter_map.items():
         if mapping["location"] == "path":
             aliases.setdefault(mapping["openapi_name"], []).append(arg_name)
+    null_validator: Validator | None = None
+    null_properties: dict[str, Any] = {}
+    null_extra: Any = False
     missing = []
     for param in route.parameters:
         if param.location != "path" or param.name not in template_names:
             continue
         names = aliases.get(param.name)
-        if names and all(arguments.get(name) is None for name in names):
-            missing.append(names[0])
+        if not names or any(arguments.get(name) is not None for name in names):
+            continue
+        if _is_json_media_type(param.content_type):
+            explicit_null_names = [
+                name for name in names if name in arguments and arguments[name] is None
+            ]
+            if explicit_null_names:
+                if null_validator is None:
+                    schema = route.flat_param_schema
+                    if not schema:
+                        schema, _ = _combine_schemas_and_map_params(route)
+                    null_validator = Draft202012Validator(schema)
+                    null_properties = schema.get("properties", {})
+                    null_extra = schema.get("additionalProperties", False)
+                if any(
+                    null_validator.evolve(
+                        schema=null_properties.get(name, null_extra)
+                    ).is_valid(None)
+                    for name in explicit_null_names
+                ):
+                    continue
+        missing.append(names[0])
     return missing
 
 
@@ -533,6 +557,11 @@ class RequestDirector:
                 p.name: p.style
                 for p in route.parameters
                 if p.location == "path" and p.style
+            },
+            path_json={
+                p.name
+                for p in route.parameters
+                if p.location == "path" and _is_json_media_type(p.content_type)
             },
         )
 
@@ -743,10 +772,10 @@ class RequestDirector:
         body_props = {}
 
         route, parameter_map = _prepare_parameter_map(route)
-        json_query_names = {
-            p.name
+        json_parameters = {
+            (p.location, p.name)
             for p in route.parameters
-            if p.location == "query" and _is_json_media_type(p.content_type)
+            if p.location in {"query", "path"} and _is_json_media_type(p.content_type)
         }
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
@@ -769,10 +798,11 @@ class RequestDirector:
             openapi_name = mapping["openapi_name"]
 
             if value is None:
-                # JSON bodies and content-based JSON query parameters can carry
-                # an explicit null. Consult the normalized input schema and refs
-                # rather than interpreting raw OpenAPI nullability a second time.
-                is_json_query = location == "query" and openapi_name in json_query_names
+                # JSON bodies and content-based JSON query/path parameters can
+                # carry an explicit null. Consult the normalized input schema
+                # and refs rather than interpreting raw OpenAPI nullability a
+                # second time.
+                is_json_parameter = (location, openapi_name) in json_parameters
                 is_json_body = (
                     location == "body"
                     and route.request_body is not None
@@ -780,7 +810,7 @@ class RequestDirector:
                         next(iter(route.request_body.content_schema), "")
                     )
                 )
-                if not (is_json_query or is_json_body):
+                if not (is_json_parameter or is_json_body):
                     continue
                 if null_validator is None:
                     schema = route.flat_param_schema
@@ -1209,6 +1239,7 @@ class RequestDirector:
         base_url: str,
         path_explode: dict[str, bool] | None = None,
         path_style: dict[str, str] | None = None,
+        path_json: set[str] | None = None,
     ) -> str:
         """
         Build URL by substituting path parameters in the template.
@@ -1221,6 +1252,8 @@ class RequestDirector:
                 definitions; absent names default to the non-exploded form
             path_style: Per-parameter styles from the route's parameter
                 definitions; absent names default to "simple"
+            path_json: Path parameter names declared with a JSON `content` media
+                type, serialized as JSON rather than with `style`/`explode`
 
         Returns:
             Complete URL with path parameters substituted
@@ -1245,19 +1278,25 @@ class RequestDirector:
         # wire; dot-segment validation runs per serialized item.
         path_explode = path_explode or {}
         path_style = path_style or {}
+        path_json = path_json or set()
         url_path = path_template
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
             if placeholder in url_path:
-                explode = path_explode.get(param_name, False)
-                safe_value = self._simple_param_to_path_segment(
-                    param_name, param_value, explode
-                )
-                style = path_style.get(param_name)
-                if style == "label" or style == "matrix":
-                    safe_value = self._restyle_path_segment(
-                        param_name, param_value, safe_value, style, explode
+                if param_name in path_json:
+                    safe_value = self._encode_path_scalar(
+                        param_name, _json.dumps(param_value, allow_nan=False)
                     )
+                else:
+                    explode = path_explode.get(param_name, False)
+                    safe_value = self._simple_param_to_path_segment(
+                        param_name, param_value, explode
+                    )
+                    style = path_style.get(param_name)
+                    if style == "label" or style == "matrix":
+                        safe_value = self._restyle_path_segment(
+                            param_name, param_value, safe_value, style, explode
+                        )
                 url_path = url_path.replace(placeholder, safe_value)
 
         # Combine with base URL. Plain concatenation: urljoin would read a
