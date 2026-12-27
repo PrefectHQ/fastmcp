@@ -73,6 +73,10 @@ pub fn run(io: std.Io, gpa: Allocator) !void {
                     .info = .{ .name = "conformance-agent", .version = "0.0.0" },
                     .capabilities = "{\"elicitation\":{\"form\":{}},\"extensions\":{\"io.modelcontextprotocol/tasks\":{}}}",
                 });
+                // Waiting for a Python task leaves the connection idle for 5
+                // seconds, which is when uvicorn closes it, and the client
+                // doesn't retry on a new one. So use one for each request.
+                client.transport.http.client.connection_pool.free_size = 0;
                 open = true;
                 const connected = client.connect(arena) catch |err| break :reply try raised(arena, err);
                 if (connected == .failure) break :reply try replyTo(arena, connected);
