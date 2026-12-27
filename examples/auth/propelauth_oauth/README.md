@@ -14,7 +14,7 @@ Demonstrates FastMCP server protection with PropelAuth OAuth.
 **Configure Allowed MCP Clients**:
 
 - Under **MCP > Allowed MCP Clients**, add redirect URIs for each MCP client you want to allow
-- PropelAuth provides templates for popular clients like Claude, Cursor, and ChatGPT
+- PropelAuth provides templates for popular clients like Claude, Grok Build (Cursor), and ChatGPT
 
 **Configure Scopes**:
 

@@ -4,7 +4,7 @@ This module provides a two-layer architecture for skill discovery:
 
 - **SkillProvider**: Handles a single skill folder, exposing its files as resources.
 - **SkillsDirectoryProvider**: Scans a directory, creates a SkillProvider per folder.
-- **Vendor providers**: Platform-specific providers for Claude, Cursor, VS Code, Codex,
+- **Vendor providers**: Platform-specific providers for Claude, Grok Build (Cursor), VS Code, Codex,
   Gemini, Goose, Copilot, and OpenCode.
 
 Example:

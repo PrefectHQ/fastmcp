@@ -839,7 +839,7 @@ When running multiple server instances behind a load balancer (Traefik, nginx, H
 You might expect sticky sessions (session affinity) to solve this, but they don't work reliably with MCP clients.
 
 <Warning>
-**Why sticky sessions don't work:** Most MCP clients—including Cursor and Claude Code—use `fetch()` internally and don't properly forward `Set-Cookie` headers. Without cookies, load balancers can't identify which instance should handle subsequent requests. This is a limitation in how these clients implement HTTP, not something you can fix with load balancer configuration.
+**Why sticky sessions don't work:** Most MCP clients—including Grok Build (Cursor) and Claude Code—use `fetch()` internally and don't properly forward `Set-Cookie` headers. Without cookies, load balancers can't identify which instance should handle subsequent requests. This is a limitation in how these clients implement HTTP, not something you can fix with load balancer configuration.
 </Warning>
 
 #### Enabling Stateless Mode

@@ -9,7 +9,7 @@ import { VersionBadge } from "/snippets/version-badge.mdx"
 
 <VersionBadge version="2.10.3" />
 
-FastMCP can generate standard MCP JSON configuration files that work with any MCP-compatible client including Claude Desktop, VS Code, Cursor, and other applications that support the Model Context Protocol.
+FastMCP can generate standard MCP JSON configuration files that work with any MCP-compatible client including Claude Desktop, VS Code, Grok Build (Cursor), and other applications that support the Model Context Protocol.
 
 ## MCP JSON Configuration Standard
 
@@ -91,7 +91,7 @@ A server that is already running over HTTP is configured with a `url` instead of
 This format is widely adopted across the MCP ecosystem:
 
 - **Claude Desktop**: Uses `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows
-- **Cursor**: Uses `~/.cursor/mcp.json`
+- **Grok Build (Cursor)**: Uses `~/.cursor/mcp.json`
 - **VS Code**: Uses workspace `.vscode/mcp.json`, with servers under a top-level `servers` key instead of `mcpServers`
 - **Other clients**: Many MCP-compatible applications follow this standard
 
@@ -464,7 +464,7 @@ The generated configuration works with any MCP-compatible application:
 </Note>
 Copy the `mcpServers` object into Claude Desktop's config file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows)
 
-### Cursor
+### Grok Build (Cursor)
 <Note>
 **Prefer [`fastmcp install cursor`](/integrations/cursor)** for automatic installation. Use MCP JSON for advanced configuration needs.
 </Note>

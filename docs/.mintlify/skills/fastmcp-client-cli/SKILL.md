@@ -65,7 +65,7 @@ All commands accept the same server targets:
 | Stdio command | `--command 'npx -y @mcp/server'` |
 | Discovered name | `weather` or `source:name` |
 
-Servers configured in editor configs (Claude Desktop, Claude Code, Cursor, Gemini CLI, Goose) or project-level `mcp.json` can be referenced by name. Use `source:name` (e.g. `claude-code:my-server`, `cursor:weather`) to target a specific source. Run `fastmcp discover` to see available names.
+Servers configured in editor configs (Claude Desktop, Claude Code, Grok Build (Cursor), Gemini CLI, Goose) or project-level `mcp.json` can be referenced by name. Use `source:name` (e.g. `claude-code:my-server`, `cursor:weather`) to target a specific source. Run `fastmcp discover` to see available names.
 
 For SSE servers, pass `--transport sse`:
 
@@ -94,7 +94,7 @@ fastmcp discover --source claude-code
 fastmcp discover --json
 ```
 
-Scans Claude Desktop, Claude Code, Cursor, Gemini CLI, Goose, and `./mcp.json`. Sources: `claude-desktop`, `claude-code`, `cursor`, `gemini`, `goose`, `project`.
+Scans Claude Desktop, Claude Code, Grok Build (Cursor), Gemini CLI, Goose, and `./mcp.json`. Sources: `claude-desktop`, `claude-code`, `cursor`, `gemini`, `goose`, `project`.
 
 ## Workflow Pattern
 

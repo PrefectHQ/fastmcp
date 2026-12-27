@@ -1,7 +1,7 @@
 """Discover MCP servers configured in editor config files.
 
 Scans filesystem-readable config files from editors like Claude Desktop,
-Claude Code, Cursor, Gemini CLI, and Goose, as well as project-level
+Claude Code, Grok Build (Cursor), Gemini CLI, and Goose, as well as project-level
 ``mcp.json`` files. Each discovered server can be resolved by name
 (or ``source:name``) so the CLI can connect without requiring a URL
 or file path.
@@ -254,7 +254,7 @@ def _is_same_project_dir(stored: str, resolved_start: Path) -> bool:
 
 
 def _scan_cursor_workspace(start_dir: Path) -> list[DiscoveredServer]:
-    """Merge global Cursor servers with the nearest workspace configuration."""
+    """Merge global Grok Build (Cursor) servers with the nearest workspace configuration."""
     current = start_dir.resolve()
     home = Path.home().resolve()
     global_path = home / ".cursor" / "mcp.json"

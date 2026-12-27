@@ -1,4 +1,4 @@
-"""Cursor integration for FastMCP install using Cyclopts."""
+"""Grok Build (Cursor) integration for FastMCP install using Cyclopts."""
 
 import base64
 import sys
@@ -23,7 +23,7 @@ def generate_cursor_deeplink(
     server_name: str,
     server_config: StdioMCPServer,
 ) -> str:
-    """Generate a Cursor deeplink for installing the MCP server.
+    """Generate a Grok Build (Cursor) deeplink for installing the MCP server.
 
     Args:
         server_name: Name of the server
@@ -32,7 +32,7 @@ def generate_cursor_deeplink(
     Returns:
         Deeplink URL that can be clicked to install the server
     """
-    # Create the configuration structure expected by Cursor
+    # Create the configuration structure expected by Grok Build (Cursor)
     # Base64 encode the configuration (URL-safe for query parameter)
     config_json = server_config.model_dump_json(exclude_none=True)
     config_b64 = base64.urlsafe_b64encode(config_json.encode()).decode()
@@ -45,7 +45,7 @@ def generate_cursor_deeplink(
 
 
 def open_deeplink(deeplink: str) -> bool:
-    """Attempt to open a Cursor deeplink URL using the system's default handler.
+    """Attempt to open a Grok Build (Cursor) deeplink URL using the system's default handler.
 
     Args:
         deeplink: The deeplink URL to open
@@ -69,12 +69,12 @@ def install_cursor_workspace(
     with_requirements: Path | None = None,
     project: Path | None = None,
 ) -> bool:
-    """Install FastMCP server to workspace-specific Cursor configuration.
+    """Install FastMCP server to workspace-specific Grok Build (Cursor) configuration.
 
     Args:
         file: Path to the server file
         server_object: Optional server object name (for :object suffix)
-        name: Name for the server in Cursor
+        name: Name for the server in Grok Build (Cursor)
         workspace_path: Path to the workspace directory
         with_editable: Optional list of directories to install in editable mode
         with_packages: Optional list of additional packages to install
@@ -153,12 +153,12 @@ def install_cursor(
     project: Path | None = None,
     workspace: Path | None = None,
 ) -> bool:
-    """Install FastMCP server in Cursor.
+    """Install FastMCP server in Grok Build (Cursor).
 
     Args:
         file: Path to the server file
         server_object: Optional server object name (for :object suffix)
-        name: Name for the server in Cursor
+        name: Name for the server in Grok Build (Cursor)
         with_editable: Optional list of directories to install in editable mode
         with_packages: Optional list of additional packages to install
         env_vars: Optional dictionary of environment variables
@@ -212,15 +212,17 @@ def install_cursor(
     # Generate deeplink
     deeplink = generate_cursor_deeplink(name, server_config)
 
-    print(f"[blue]Opening Cursor to install '{name}'[/blue]")
+    print(f"[blue]Opening Grok Build (Cursor) to install '{name}'[/blue]")
 
     if open_deeplink(deeplink):
-        print("[green]Cursor should now open with the installation dialog[/green]")
+        print(
+            "[green]Grok Build (Cursor) should now open with the installation dialog[/green]"
+        )
         return True
     else:
         print(
-            "[red]Could not open Cursor automatically.[/red]\n"
-            f"[blue]Please copy this link and open it in Cursor: {deeplink}[/blue]"
+            "[red]Could not open Grok Build (Cursor) automatically.[/red]\n"
+            f"[blue]Please copy this link and open it in Grok Build (Cursor): {deeplink}[/blue]"
         )
         return False
 
@@ -232,7 +234,7 @@ async def cursor_command(
         str | None,
         cyclopts.Parameter(
             name=["--name", "-n"],
-            help="Custom name for the server in Cursor",
+            help="Custom name for the server in Grok Build (Cursor)",
         ),
     ] = None,
     with_editable: Annotated[
@@ -291,7 +293,7 @@ async def cursor_command(
         ),
     ] = None,
 ) -> None:
-    """Install an MCP server in Cursor.
+    """Install an MCP server in Grok Build (Cursor).
 
     Args:
         server_spec: Python file to install, optionally with :object suffix

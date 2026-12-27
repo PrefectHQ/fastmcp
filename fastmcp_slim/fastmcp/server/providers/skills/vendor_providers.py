@@ -9,7 +9,7 @@ from fastmcp.server.providers.skills.directory_provider import SkillsDirectoryPr
 
 
 class CursorSkillsProvider(SkillsDirectoryProvider):
-    """Cursor skills from ~/.cursor/skills/."""
+    """Grok Build (Cursor) skills from ~/.cursor/skills/."""
 
     def __init__(
         self,
