@@ -738,13 +738,14 @@ def test_assignment_checks_pass_this_runs_pending_count_to_intakes_checks(
     assert calls[0]["pending"] == 2 and calls[0]["head_sha"] == "aaa"
 
 
-def test_backlog_code_nodes_install_the_client_work_claims_use():
+def test_only_the_code_nodes_that_call_mcp_servers_install_the_client():
     plans = build_code_plans(AGENTIC_DIR / "workflows")
     nodes = plans["backlog"]["plan"]["nodes"]
     for name in ("gather", "deliver"):
         assert "__LOCKED_REQUIREMENTS_memory-server__" in nodes[name]["script"]
-    digest = plans["digest"]["plan"]["nodes"]["gather"]["script"]
-    assert "__LOCKED_REQUIREMENTS__" in digest
+    digest = plans["digest"]["plan"]["nodes"]
+    assert "__LOCKED_REQUIREMENTS_memory-server__" in digest["gather"]["script"]
+    assert "__LOCKED_REQUIREMENTS__" in digest["deliver"]["script"]
 
 
 def test_a_note_that_links_this_repo_is_posted_with_short_links():
