@@ -1,4 +1,4 @@
-# Parity ledger: fastmcp-rs
+# Parity ledger: fastmcp-sdk
 
 Goal: parity of this crate set with Python FastMCP v4.2.8 and with the MCP
 2026-07-28 specification.  The port serves and speaks only that
@@ -35,7 +35,7 @@ for what landed.
 | 13 | Component metadata, `AppConfig` | landed ba00f73 | Metadata, file resources, output wrapping including strings, automatic structured content only for objects without a schema |
 | 14 | Composition | landed 2f83d51 | Providers, `mount`, namespaces |
 | 15 | Auth checks | landed bfa3e96 | `require_scopes`, `require_roles`, `restrict_tag`, `AuthMiddleware` |
-| 16 | Telemetry | landed dc5728a | Spans, `fastmcp-rs-otel`, usage histogram |
+| 16 | Telemetry | landed dc5728a | Spans, `fastmcp-sdk-otel`, usage histogram |
 | 17 | Built-in middleware, tool timeout | landed 1d3383b | Logging, timing, retry, rate limit, tool timeouts |
 | 18 | Context surface | landed 5adaa7b | Request context, redaction, in-process calls bounded at 32 even through `PromptsAsTools` |
 | 19 | Manifest | landed 191a305 | `Server::manifest` (inspect JSON) |
@@ -44,12 +44,12 @@ for what landed.
 | 21 | Transforms | landed c9420a4 | `add_transform`, tool transforms, search, as-tools |
 | 22 | Visibility and versioning | landed 4f775ed and 63b4be6 | Local version registration, filters and server-wide visibility |
 | 23 | Proxy | landed 03d0480 | `create_proxy`, feature `proxy` |
-| 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-rs-tasks` |
+| 24 | Background tasks on docket-rs | landed ce398e8 | `fastmcp-sdk-tasks` |
 | 25 | Sessions | landed fe11418 | `UserSession`, per-user visibility |
 | 26 | Named auth providers | landed | Eight remote providers, three OIDC proxies and seven OAuth proxies. Security review remains |
-| 27 | Events extension | landed cf816e1 | `fastmcp-rs-events`, Redis log, signed webhooks |
+| 27 | Events extension | landed cf816e1 | `fastmcp-sdk-events`, Redis log, signed webhooks |
 | 28 | Response caching middleware | landed | Six methods on the store |
-| 29 | OpenAPI | landed | `fastmcp-rs-openapi` |
+| 29 | OpenAPI | landed | `fastmcp-sdk-openapi` |
 
 ## Remaining scope
 
@@ -386,7 +386,7 @@ Needs 20a (landed).  `RemoteAuthProvider` group needs only 3.  Python:
 `S/server/auth/providers/` (`auth0, authplane, aws, azure, clerk, descope,
 discord, github, google, huggingface, keycloak, oci, propelauth, scalekit,
 supabase, workos`, and their verifiers).  Go: `oauth/providers/*.go`.  Crate
-`fastmcp-rs-auth-providers`.  `OIDCProxy` group: Auth0, AWSCognito, OCI.
+`fastmcp-sdk-auth-providers`.  `OIDCProxy` group: Auth0, AWSCognito, OCI.
 `OAuthProxy` group: Azure (with the on-behalf-of exchange as one `jwt-bearer`
 request and a cache, no Azure SDK), Clerk, Discord, GitHub, Google,
 HuggingFace, WorkOS.  `RemoteAuthProvider` group: Auth0MCP, Authplane,
@@ -447,7 +447,7 @@ See `tests/response_cache.rs` for coverage.
 
 ### 29. OpenAPI (landed)
 
-[OpenAPI](docs/openapi.md) covers `fastmcp-rs-openapi`. The crate upgrades
+[OpenAPI](docs/openapi.md) covers `fastmcp-sdk-openapi`. The crate upgrades
 3.0 schemas for `oas3` 0.22 and retains the JSON Schema fragments that
 carry inline definitions, examples and null defaults. It merges path
 parameters, resolves local references, maps operations to MCP components,
@@ -474,7 +474,7 @@ Chris decided (D-numbers are from the decisions record):
   SDK OAuth handler pass-through.  No browser OAuth helper, no `MCPConfig`
   multi-server client, no response cache, no sampling adapters.
 - D3: no CLI binaries; `manifest()` is library API.
-- D4: proxy in core behind `proxy`; OpenAPI as the separate crate `fastmcp-rs-openapi`.
+- D4: proxy in core behind `proxy`; OpenAPI as the separate crate `fastmcp-sdk-openapi`.
 - D5: no `FastMCPApp`, Prefab or generative UI; a typed `AppConfig` and the `ui://` link check only.
 - D6: tasks on docket-rs.  D7/D6 amendment: events and tasks at full parity.
 - D8: OpenTelemetry equivalent to Python's (same names and attributes; match Python, not more).
@@ -596,8 +596,9 @@ Wire and parity:
 - A skills test binds a Unix socket under `TMPDIR` and fails when the path
   exceeds the `sun_path` limit (108 bytes Linux, 104 macOS): bind under a short
   directory or skip with a clear message.
-- Publishing (crates.io names are held by third parties for `fastmcp`,
-  `fastmcp-rs`, `fastmcp-macros`) is deferred; users install from git.
+- Publishing is deferred; users install from git.  The crates are named
+  `fastmcp-sdk*` because third parties hold `fastmcp`, `fastmcp-rs` and
+  `fastmcp-macros` on crates.io.
 - Macros resolve the main crate path through `proc-macro-crate`, so a
   renamed dependency works.  Keep it that way.
 
@@ -623,7 +624,7 @@ Quality gates.  Run with `PATH=$HOME/.cargo/bin:$PATH`; the recipes are in
 - Five repeats: `cargo nextest run` five times, shuffled.  No sleeps, no
   fixed ports; use tokio's paused time or fakes.
 - `just features` checks the core tests with default features in CI.
-  `cargo nextest run --locked -p fastmcp-rs` runs them locally. Tests
+  `cargo nextest run --locked -p fastmcp-sdk` runs them locally. Tests
   that connect by URL require `http-client` (dfd339c). `just test` runs
   the workspace suite with all features.
 - A change a user would notice updates the page in `docs/` (indexed by

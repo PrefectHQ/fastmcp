@@ -44,7 +44,7 @@ async fn python_behind_rust() {
 #[ignore = "needs Python FastMCP 4.2.8, run with just interop"]
 async fn rust_behind_python() {
     let mut command = python();
-    command.arg(env!("CARGO_BIN_EXE_fastmcp-rs-testserver"));
+    command.arg(env!("CARGO_BIN_EXE_fastmcp-sdk-testserver"));
     let client = Client::builder()
         .init_timeout(Duration::from_secs(90))
         .timeout(Duration::from_secs(30))

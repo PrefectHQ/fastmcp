@@ -6,8 +6,8 @@ description: Require a bearer token on every HTTP request, verify it as a JWT, b
 A server on a network needs to know who is calling it. MCP authorization
 makes the server an OAuth 2.1 resource server: each HTTP request carries a
 bearer token from an authorization server, and the server verifies the
-token before it runs anything. fastmcp-rs does the resource-server half.
-The `fastmcp-rs-auth` crate, whose library is `fastmcp_auth`, holds the
+token before it runs anything. fastmcp-sdk does the resource-server half.
+The `fastmcp-sdk-auth` crate, whose library is `fastmcp_auth`, holds the
 verifiers, and `FastMCP::auth` puts one in front of the HTTP endpoint:
 
 ```rust no_run
@@ -32,12 +32,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Add the crate next to `fastmcp-rs`:
+Add the crate next to `fastmcp-sdk`:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
-fastmcp-rs-auth = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk-auth = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 Authentication covers HTTP only. Over stdio there is no bearer token, as
@@ -94,7 +94,7 @@ A verified token that lacks one of the provider's required scopes gets
 `Required scope: notes:read`. A custom provider that returns
 `VerifyError::Unavailable` because it cannot tell whether a token is valid
 gets the request a 500 with the body `Internal Server Error`, so the client
-keeps a token that may be good. The verifiers in `fastmcp-rs-auth` never
+keeps a token that may be good. The verifiers in `fastmcp-sdk-auth` never
 do: like Python's, they refuse a token they cannot check, so an
 introspection endpoint that is down gets 401.
 
@@ -588,7 +588,7 @@ tests and local development:
 
 ```toml
 [dev-dependencies]
-fastmcp-rs-auth = { git = "https://github.com/PrefectHQ/fastmcp", features = ["testing"] }
+fastmcp-sdk-auth = { git = "https://github.com/PrefectHQ/fastmcp", features = ["testing"] }
 ```
 
 ## Fetching URLs from untrusted input
@@ -715,7 +715,7 @@ These are deliberate, and each one refuses something Python accepts:
 turns on `jsonwebtoken`'s `rust_crypto` feature can install whichever
 provider it wants, before or after building a verifier.
 
-The `fastmcp-rs-auth` crate covers the resource server. A server that
-issues its own tokens uses the `fastmcp-rs-oauth` crate, which
+The `fastmcp-sdk-auth` crate covers the resource server. A server that
+issues its own tokens uses the `fastmcp-sdk-oauth` crate, which
 [Authorization server](authorization-server.md) describes. The OAuth
 proxy and the named identity providers are not part of either yet.

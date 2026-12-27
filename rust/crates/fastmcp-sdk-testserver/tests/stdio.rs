@@ -6,7 +6,7 @@ use tokio::process::Command;
 
 #[tokio::test]
 async fn a_command_that_does_not_exist_is_a_spawn_error() {
-    let command = Command::new("fastmcp-rs-testserver-that-does-not-exist");
+    let command = Command::new("fastmcp-sdk-testserver-that-does-not-exist");
 
     let error = Client::connect(command).await.unwrap_err();
 

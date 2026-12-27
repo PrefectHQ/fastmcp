@@ -184,7 +184,7 @@ impl ClientHandler for Handlers {
         }
         ClientConfig::new(
             capabilities,
-            Implementation::new("fastmcp-rs", crate::version()),
+            Implementation::new("fastmcp-sdk", crate::version()),
         )
     }
 

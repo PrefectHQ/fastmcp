@@ -6,7 +6,7 @@ description: Use a vendor's token verifier and protected resource metadata with 
 For a registered application with fixed credentials, see [OIDC proxies](#oidc-proxies)
 or [OAuth proxies](#oauth-proxies).
 
-Use `fastmcp-rs-auth-providers` when a remote authorization server issues
+Use `fastmcp-sdk-auth-providers` when a remote authorization server issues
 tokens directly to MCP clients. The library name is `fastmcp_auth_providers`.
 Give the provider your server's public base URL, then pass it to
 `FastMCP::auth`. The provider serves [protected resource metadata](auth.md#remote-authorization-servers)

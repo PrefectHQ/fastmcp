@@ -1,6 +1,6 @@
 //! The `tracing` spans that fastmcp records, with the names and attributes
 //! of Python `FastMCP`'s OpenTelemetry spans, and the [`Telemetry`] hooks
-//! that let a bridge such as `fastmcp-rs-otel` do what `tracing` fields
+//! that let a bridge such as `fastmcp-sdk-otel` do what `tracing` fields
 //! cannot.
 //!
 //! Every span has the target `fastmcp::telemetry` and the name `request`.

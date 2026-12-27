@@ -1,4 +1,4 @@
-//! A wrapper that encrypts each value of a fastmcp-rs key-value store with
+//! A wrapper that encrypts each value of a fastmcp-sdk key-value store with
 //! Fernet, in the envelope Python `FastMCP` uses, so either can read values
 //! the other wrote.
 //!

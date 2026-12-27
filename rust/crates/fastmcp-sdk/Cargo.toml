@@ -1,5 +1,5 @@
 [package]
-name = "fastmcp-rs"
+name = "fastmcp-sdk"
 description = "A Rust port of FastMCP, the framework for building Model Context Protocol servers and clients."
 readme = "../../README.md"
 version.workspace = true
@@ -19,7 +19,7 @@ name = "fastmcp"
 proxy = ["client"]
 default = ["macros", "client", "http-server"]
 # #[tool], #[resource], and #[prompt].
-macros = ["dep:fastmcp-rs-macros"]
+macros = ["dep:fastmcp-sdk-macros"]
 # Client, with in-memory and stdio targets.
 client = ["rmcp/client", "rmcp/transport-child-process"]
 # http_service() and run_http().
@@ -49,7 +49,7 @@ client-auth = ["http-client", "rmcp/auth", "dep:reqwest"]
 rate-limit = ["dep:governor"]
 
 [dependencies]
-fastmcp-rs-macros = { workspace = true, optional = true }
+fastmcp-sdk-macros = { workspace = true, optional = true }
 rmcp = { workspace = true, features = [
     "server",
     "schemars",
@@ -92,9 +92,9 @@ governor = { workspace = true, optional = true }
 [dev-dependencies]
 # The store crates depend on this one; they are here for the examples in
 # docs/storage.md.  A path alone keeps them out of the published manifest.
-fastmcp-rs-store-encrypted = { path = "../fastmcp-rs-store-encrypted" }
-fastmcp-rs-store-file = { path = "../fastmcp-rs-store-file" }
-fastmcp-rs-store-redis = { path = "../fastmcp-rs-store-redis" }
+fastmcp-sdk-store-encrypted = { path = "../fastmcp-sdk-store-encrypted" }
+fastmcp-sdk-store-file = { path = "../fastmcp-sdk-store-file" }
+fastmcp-sdk-store-redis = { path = "../fastmcp-sdk-store-redis" }
 rstest.workspace = true
 # start_paused tests of retry delays and rate limits.
 tokio = { workspace = true, features = ["test-util"] }

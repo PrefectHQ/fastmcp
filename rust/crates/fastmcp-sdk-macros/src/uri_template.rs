@@ -4,7 +4,7 @@
 //! The `#[resource]` macro parses templates at compile time and the runtime
 //! parses those given to `Resource::new`.  A proc-macro crate cannot share
 //! a module with the library it serves, so
-//! `crates/fastmcp-rs-macros/src/uri_template.rs` is a byte-for-byte copy of
+//! `crates/fastmcp-sdk-macros/src/uri_template.rs` is a byte-for-byte copy of
 //! this file, and a test in the library fails when the two differ.
 
 /// The longest template, in bytes, that is accepted.  The limit keeps the

@@ -78,7 +78,7 @@ jobs:
         working-directory: rust
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
-        run: cargo build --locked --package fastmcp-rs-conformance --bin conformance-agent
+        run: cargo build --locked --package fastmcp-sdk-conformance --bin conformance-agent
       - name: Build the Zig agent
         working-directory: zig
         run: zig build install

@@ -18,11 +18,11 @@ The versions above are the ones FastMCP 4.2.8's lock file pins.
     store_python.py golden <dir>
         Writes the golden files the Rust store tests read, under <dir> laid
         out as the repository is, in the tests/testdata directory of the
-        fastmcp-rs, fastmcp-rs-store-file, fastmcp-rs-store-encrypted, and
-        fastmcp-rs-store-redis crates. Every file comes from Python
+        fastmcp-sdk, fastmcp-sdk-store-file, fastmcp-sdk-store-encrypted, and
+        fastmcp-sdk-store-redis crates. Every file comes from Python
         FastMCP's and py-key-value's own code, with the clock and Fernet's
         random IV fixed so that a second run writes the same bytes.
-        crates/fastmcp-rs-store-file/tests/interop_python.rs runs this and
+        crates/fastmcp-sdk-store-file/tests/interop_python.rs runs this and
         fails when the output differs from the committed files.
 
     store_python.py read <spec.json>
@@ -199,7 +199,7 @@ def write_json(path: Path, data) -> None:
 
 
 async def golden_file(out: Path) -> None:
-    tree = out / "crates/fastmcp-rs-store-file/tests/testdata/python-tree"
+    tree = out / "crates/fastmcp-sdk-store-file/tests/testdata/python-tree"
     shutil.rmtree(tree, ignore_errors=True)
     await put_entries(file_tree(tree))
     remove_info_files(tree)
@@ -238,7 +238,7 @@ async def golden_file(out: Path) -> None:
     ]
     shutil.rmtree(shallow)
     write_json(
-        out / "crates/fastmcp-rs-store-file/tests/testdata/python-names.json",
+        out / "crates/fastmcp-sdk-store-file/tests/testdata/python-names.json",
         {
             "sanitized": sanitized,
             "linux_key_max_length": key_max,
@@ -271,11 +271,11 @@ async def golden_collection(out: Path) -> None:
     for name, model, value in ADAPTED:
         await PydanticAdapter(key_value=memory, pydantic_model=model).put(key=name, value=value, collection="c")
         stored[name] = await memory.get(key=name, collection="c")
-    write_json(out / "crates/fastmcp-rs/tests/testdata/python-collection.json", stored)
+    write_json(out / "crates/fastmcp-sdk/tests/testdata/python-collection.json", stored)
 
 
 async def golden_encrypted(out: Path) -> None:
-    tree = out / "crates/fastmcp-rs-store-encrypted/tests/testdata/python-tree"
+    tree = out / "crates/fastmcp-sdk-store-encrypted/tests/testdata/python-tree"
     shutil.rmtree(tree, ignore_errors=True)
     plain = file_tree(tree)
     await put_entries(encrypted(plain))
@@ -291,7 +291,7 @@ async def golden_encrypted(out: Path) -> None:
         jwt_issuer.time.time = real_time
 
     write_json(
-        out / "crates/fastmcp-rs-store-encrypted/tests/testdata/python-keys.json",
+        out / "crates/fastmcp-sdk-store-encrypted/tests/testdata/python-keys.json",
         {
             "client_secret": CLIENT_SECRET,
             "signing_key_from_secret": SIGNING_KEY.decode(),
@@ -311,7 +311,7 @@ async def golden_redis(out: Path) -> None:
     await put_entries(encrypted(RedisStore(client=secret)))
     await put_encryption_extras(RedisStore(client=secret), encrypted(RedisStore(client=secret), OLD_KEY))
     write_json(
-        out / "crates/fastmcp-rs-store-redis/tests/testdata/python-redis.json",
+        out / "crates/fastmcp-sdk-store-redis/tests/testdata/python-redis.json",
         {"storage_key": STORAGE_KEY.decode(), "plain": plain.data, "encrypted": secret.data},
     )
 

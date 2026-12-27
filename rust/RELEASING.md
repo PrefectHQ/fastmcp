@@ -1,6 +1,6 @@
 # Releasing
 
-fastmcp-rs is not published to crates.io yet.  Users install it from this
+fastmcp-sdk is not published to crates.io yet.  Users install it from this
 Git repository, as the README shows, and no release process runs today.
 
 ## How releases will work
@@ -17,16 +17,17 @@ push to `main` it does two things:
 2. When a release pull request merges, publishes the changed crates to
    crates.io, tags the release, and creates a GitHub release.
 
-`fastmcp-rs` and `fastmcp-rs-macros` always release together at the same
-version, because `fastmcp-rs` requires the exact version of the macros crate.
+`fastmcp-sdk` and `fastmcp-sdk-macros` always release together at the same
+version, because `fastmcp-sdk` requires the exact version of the macros crate.
 
 ## Turning on publishing
 
 Both workflow jobs skip themselves until the repository has a
 `CARGO_REGISTRY_TOKEN` secret.  To turn publishing on:
 
-1. Decide the crate names to publish under.  `fastmcp` and `fastmcp-rs` on
-   crates.io belong to other projects, so publishing needs new names.
+1. Check that `fastmcp-sdk` and its companion crates are still free on
+   crates.io.  The library can't be `fastmcp` or `fastmcp-rs` there, because
+   those belong to other projects.
 2. Create a crates.io API token with the `publish-new` and `publish-update`
    scopes, and store it as the `CARGO_REGISTRY_TOKEN` repository secret.
 3. In the repository settings, allow GitHub Actions to create pull requests.

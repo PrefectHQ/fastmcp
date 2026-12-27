@@ -1,4 +1,4 @@
-//! fastmcp-rs-auth verifies tokens when `jsonwebtoken` has both of its
+//! fastmcp-sdk-auth verifies tokens when `jsonwebtoken` has both of its
 //! crypto backends on and no process-wide provider is installed, which
 //! would make `jsonwebtoken`'s own verification panic.
 

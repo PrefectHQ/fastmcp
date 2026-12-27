@@ -23,7 +23,7 @@ coverage_min := "100"
 # inside the compiler where coverage cannot reach them. Examples have their
 # own client tests, and the conformance job runs the conformance binaries.
 # Match whole directories so a worktree like python-examples still counts.
-coverage_ignore := '(crates/fastmcp-rs-macros/src/lib\.rs|(^|/)examples/|(^|/)conformance/)'
+coverage_ignore := '(crates/fastmcp-sdk-macros/src/lib\.rs|(^|/)examples/|(^|/)conformance/)'
 
 # List the recipes.
 default:
@@ -83,8 +83,8 @@ _cov:
             echo "just cov: CI needs FASTMCP_TEST_REDIS_URL or docker for the Redis store's tests" >&2
             exit 1
         fi
-        echo "just cov: no Redis server, so crates/fastmcp-rs-store-redis and the events crate's Redis log are not gated" >&2
-        ignore="${ignore%)}|crates/fastmcp-rs-store-redis/|crates/fastmcp-rs-events/src/redis_log\.rs)"
+        echo "just cov: no Redis server, so crates/fastmcp-sdk-store-redis and the events crate's Redis log are not gated" >&2
+        ignore="${ignore%)}|crates/fastmcp-sdk-store-redis/|crates/fastmcp-sdk-events/src/redis_log\.rs)"
     fi
     cargo llvm-cov nextest --workspace --all-features --locked \
         --ignore-filename-regex "$ignore" \
@@ -119,8 +119,8 @@ cov-html:
 # Check the tests with default features and the library with each feature and pair.
 features:
     # The workspace test run enables optional transports that local tests may lack.
-    cargo check --package fastmcp-rs --tests --locked
-    cargo hack check --package fastmcp-rs --feature-powerset --depth 2 --locked
+    cargo check --package fastmcp-sdk --tests --locked
+    cargo hack check --package fastmcp-sdk --feature-powerset --depth 2 --locked
 
 # Build the API docs, failing on any rustdoc warning.
 doc:
@@ -146,16 +146,16 @@ msrv:
 # server, allowing the failures in conformance/expected-failures.yml.  Needs
 # Node and network access.
 conformance:
-    cargo build --package fastmcp-rs-conformance --bin server --locked
+    cargo build --package fastmcp-sdk-conformance --bin server --locked
     scripts/conformance.sh "${CARGO_TARGET_DIR:-target}/debug/server" \
         @modelcontextprotocol/conformance@{{ conformance_version }} \
         conformance/expected-failures.yml
 
 # Run the MCP conformance suite's authorization server scenarios against
-# fastmcp-rs-oauth's in-memory authorization server.  Needs Node and network
+# fastmcp-sdk-oauth's in-memory authorization server.  Needs Node and network
 # access.
 conformance-authorization:
-    cargo test --package fastmcp-rs-oauth --test conformance_authorization \
+    cargo test --package fastmcp-sdk-oauth --test conformance_authorization \
         --all-features --locked -- --ignored
 
 # Run the interop tests against Python FastMCP: skills in both directions,
@@ -166,23 +166,23 @@ conformance-authorization:
 # access for the pinned Python dependencies and a Redis server for the stores.
 interop:
     uv run --script interop/openapi_python.py
-    cargo test -p fastmcp-rs-testserver --test proxy_python --locked -- --ignored
-    cargo test -p fastmcp-rs-conformance --test tasks_python --locked -- --ignored
-    cargo test --package fastmcp-rs --test interop_skills_python \
+    cargo test -p fastmcp-sdk-testserver --test proxy_python --locked -- --ignored
+    cargo test -p fastmcp-sdk-conformance --test tasks_python --locked -- --ignored
+    cargo test --package fastmcp-sdk --test interop_skills_python \
         --test interop_client_python --test interop_input_python \
         --test interop_composition_python --test interop_manifest_python \
         --test interop_integer_python \
         --all-features --locked -- --ignored
-    bash scripts/with-redis.sh cargo test --package fastmcp-rs-store-encrypted \
-        --package fastmcp-rs-store-redis --test interop_python --all-features --locked \
+    bash scripts/with-redis.sh cargo test --package fastmcp-sdk-store-encrypted \
+        --package fastmcp-sdk-store-redis --test interop_python --all-features --locked \
         -- --ignored
-    cargo test --package fastmcp-rs-events --test interop_python --all-features --locked \
+    cargo test --package fastmcp-sdk-events --test interop_python --all-features --locked \
         -- --ignored
-    bash scripts/with-redis.sh cargo test --package fastmcp-rs-events \
+    bash scripts/with-redis.sh cargo test --package fastmcp-sdk-events \
         --test interop_redis_python --all-features --locked -- --ignored
-    cargo test --package fastmcp-rs-auth --test interop_python --all-features --locked \
+    cargo test --package fastmcp-sdk-auth --test interop_python --all-features --locked \
         -- --ignored
-    cargo test --package fastmcp-rs-oauth --test interop_python --all-features --locked \
+    cargo test --package fastmcp-sdk-oauth --test interop_python --all-features --locked \
         -- --ignored
-    cargo test --package fastmcp-rs-otel --test interop_python --all-features --locked \
+    cargo test --package fastmcp-sdk-otel --test interop_python --all-features --locked \
         -- --ignored

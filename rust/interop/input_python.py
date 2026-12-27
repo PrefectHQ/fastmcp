@@ -7,8 +7,8 @@
 # ///
 """Python FastMCP client for the Rust input interop test.
 
-crates/fastmcp-rs/tests/interop_input_python.rs runs this script with
-`uv run --script` against a fastmcp-rs server it serves over HTTP:
+crates/fastmcp-sdk/tests/interop_input_python.rs runs this script with
+`uv run --script` against a fastmcp-sdk server it serves over HTTP:
 
     input_python.py <url>
         Connects with a client that answers every kind of input request:
@@ -18,7 +18,7 @@ crates/fastmcp-rs/tests/interop_input_python.rs runs this script with
         and what the client was asked.
 
 The client's own form validation checks each accepted answer against the
-schema that fastmcp-rs sent.
+schema that fastmcp-sdk sent.
 """
 
 import asyncio

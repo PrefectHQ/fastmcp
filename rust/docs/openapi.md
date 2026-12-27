@@ -1,8 +1,8 @@
 # OpenAPI
 
-The `fastmcp-rs-openapi` package exposes operations from an OpenAPI 3.0 or
+The `fastmcp-sdk-openapi` package exposes operations from an OpenAPI 3.0 or
 3.1 document as tools, resources and resource templates. Add this package
-from the same Git revision as `fastmcp-rs` and import it as `fastmcp_openapi`.
+from the same Git revision as `fastmcp-sdk` and import it as `fastmcp_openapi`.
 You can serve an API without linking its web framework into the MCP server.
 
 ## Serve a document

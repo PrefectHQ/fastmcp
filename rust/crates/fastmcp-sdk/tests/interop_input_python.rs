@@ -1,5 +1,5 @@
 //! Python's `fastmcp` client answers every kind of input request that a
-//! fastmcp-rs server sends: forms with titled choices, multi-select and
+//! fastmcp-sdk server sends: forms with titled choices, multi-select and
 //! limits, URL requests, sampling, and roots, from tools, a prompt, and a
 //! resource.  The Python peer is `interop/input_python.py`, run with
 //! `uv run --script`, which installs the `fastmcp` version pinned in the

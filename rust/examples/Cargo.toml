@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-examples"
-description = "Runnable examples for fastmcp-rs."
+name = "fastmcp-sdk-examples"
+description = "Runnable examples for fastmcp-sdk."
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -13,15 +13,15 @@ categories.workspace = true
 
 [dependencies]
 axum.workspace = true
-fastmcp-rs = { workspace = true, features = ["macros", "client", "http-server", "http-client", "proxy"] }
-fastmcp-rs-auth = { workspace = true, features = ["testing"] }
-fastmcp-rs-auth-providers.workspace = true
-fastmcp-rs-events.workspace = true
-fastmcp-rs-oauth.workspace = true
-fastmcp-rs-openapi.workspace = true
-fastmcp-rs-otel.workspace = true
-fastmcp-rs-store-file.workspace = true
-fastmcp-rs-tasks.workspace = true
+fastmcp-sdk = { workspace = true, features = ["macros", "client", "http-server", "http-client", "proxy"] }
+fastmcp-sdk-auth = { workspace = true, features = ["testing"] }
+fastmcp-sdk-auth-providers.workspace = true
+fastmcp-sdk-events.workspace = true
+fastmcp-sdk-oauth.workspace = true
+fastmcp-sdk-openapi.workspace = true
+fastmcp-sdk-otel.workspace = true
+fastmcp-sdk-store-file.workspace = true
+fastmcp-sdk-tasks.workspace = true
 png.workspace = true
 schemars.workspace = true
 serde.workspace = true

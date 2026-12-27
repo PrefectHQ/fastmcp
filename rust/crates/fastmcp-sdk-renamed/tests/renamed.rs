@@ -1,4 +1,4 @@
-//! The fastmcp macros in a package that renames the `fastmcp-rs`
+//! The fastmcp macros in a package that renames the `fastmcp-sdk`
 //! dependency to `fm`.
 
 #![expect(

@@ -9,8 +9,8 @@
 //! `put_if_present` that only replaces a live entry. There is no way to list keys.
 //!
 //! [`MemoryStore`] keeps entries in this process.  Companion crates hold
-//! the other backends: `fastmcp-rs-store-file` keeps entries in a directory
-//! tree, `fastmcp-rs-store-redis` in Redis, and `fastmcp-rs-store-encrypted`
+//! the other backends: `fastmcp-sdk-store-file` keeps entries in a directory
+//! tree, `fastmcp-sdk-store-redis` in Redis, and `fastmcp-sdk-store-encrypted`
 //! wraps any store to encrypt each value with Fernet.  The file and Redis
 //! stores write the [`Entry`] documents that Python's stores write, so
 //! either language reads what the other wrote.

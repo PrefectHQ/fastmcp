@@ -14,7 +14,7 @@
 //!   `error="invalid_token"`, and a token without a required scope with 403
 //!   and `error="insufficient_scope"`, each with Python's JSON body;
 //! - answers 500 when the provider returns [`VerifyError::Unavailable`]
-//!   because it cannot tell; the verifiers in `fastmcp-rs-auth` refuse the
+//!   because it cannot tell; the verifiers in `fastmcp-sdk-auth` refuse the
 //!   token instead, as Python's do, so only a custom provider returns it;
 //! - and otherwise hands the request on, where
 //!   [`Context::access_token`](crate::Context::access_token) returns the
@@ -23,7 +23,7 @@
 //! Authorization covers HTTP only.  Over stdio there is no bearer token, as
 //! the MCP spec says, and the server serves every request.
 //!
-//! The `fastmcp-rs-auth` crate holds the providers: JWT and introspection
+//! The `fastmcp-sdk-auth` crate holds the providers: JWT and introspection
 //! verifiers, `RemoteAuthProvider`, `MultiAuth`, and static and debug
 //! verifiers for tests.
 //!
@@ -85,7 +85,7 @@ pub enum VerifyError {
     /// The provider could not tell whether the token is valid.  The request
     /// gets 500, as Python `FastMCP`'s `TokenVerificationError` does, so a
     /// client does not throw away a token that may be good.  The verifiers
-    /// in `fastmcp-rs-auth` never return it: like Python's, they refuse a
+    /// in `fastmcp-sdk-auth` never return it: like Python's, they refuse a
     /// token they cannot check, such as when an introspection endpoint
     /// cannot be reached.
     #[error("token verification unavailable: {0}")]

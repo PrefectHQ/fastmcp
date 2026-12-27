@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-conformance"
-description = "Server and client binaries that the MCP conformance suite runs against fastmcp-rs."
+name = "fastmcp-sdk-conformance"
+description = "Server and client binaries that the MCP conformance suite runs against fastmcp-sdk."
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -12,10 +12,10 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["macros", "http-server", "http-client"] }
-fastmcp-rs-auth = { path = "../crates/fastmcp-rs-auth" }
-fastmcp-rs-events = { path = "../crates/fastmcp-rs-events" }
-fastmcp-rs-tasks = { path = "../crates/fastmcp-rs-tasks" }
+fastmcp-sdk = { workspace = true, features = ["macros", "http-server", "http-client"] }
+fastmcp-sdk-auth = { path = "../crates/fastmcp-sdk-auth" }
+fastmcp-sdk-events = { path = "../crates/fastmcp-sdk-events" }
+fastmcp-sdk-tasks = { path = "../crates/fastmcp-sdk-tasks" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 serde.workspace = true
 serde_json.workspace = true

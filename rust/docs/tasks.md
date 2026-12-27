@@ -4,7 +4,7 @@ description: Run a tool in the background and let the client poll, answer questi
 ---
 
 Use a task when a call may outlast the request that starts it. Add
-`fastmcp-rs-tasks` from the same revision as `fastmcp-rs`. Register
+`fastmcp-sdk-tasks` from the same revision as `fastmcp-sdk`. Register
 `TasksExtension` on the server and mark the tool with `#[tool(task)]`.
 
 ```rust,no_run

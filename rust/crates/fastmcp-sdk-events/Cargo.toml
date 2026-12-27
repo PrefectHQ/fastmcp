@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-events"
-description = "The events extension for fastmcp-rs servers: event types clients poll, stream, and subscribe to by webhook."
+name = "fastmcp-sdk-events"
+description = "The events extension for fastmcp-sdk servers: event types clients poll, stream, and subscribe to by webhook."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,8 +18,8 @@ name = "fastmcp_events"
 redis = ["dep:redis"]
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server"] }
-fastmcp-rs-auth.workspace = true
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
+fastmcp-sdk-auth.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 reqwest.workspace = true
@@ -41,7 +41,7 @@ subtle.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
+fastmcp-sdk = { workspace = true, features = ["http-server", "http-client"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "test-util"] }
 rstest.workspace = true
 rcgen.workspace = true

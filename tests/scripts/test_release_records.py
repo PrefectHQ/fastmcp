@@ -77,7 +77,7 @@ def test_channels_follow_version_order_not_upload_order():
 
 
 @pytest.mark.parametrize(
-    "project", ["fastmcp-ts", "fastmcp-go", "fastmcp-rs", "fastmcp-zig"]
+    "project", ["fastmcp-ts", "fastmcp-go", "fastmcp-sdk", "fastmcp-zig"]
 )
 def test_only_python_gets_major_line_channels(project):
     assert channel_targets(project, ["0.1.0", "1.19.0"]) == {
@@ -152,14 +152,14 @@ def test_titles():
                 "github.com/PrefectHQ/fastmcp/go/store/redis",
             ),
         ),
-        ("rust/fastmcp-rs-v0.1.0", ("rust", "fastmcp-rs", "0.1.0", "fastmcp-rs")),
+        ("rust/fastmcp-sdk-v0.1.0", ("rust", "fastmcp-sdk", "0.1.0", "fastmcp-sdk")),
         (
-            "rust/fastmcp-rs-store-redis-v0.1.0",
+            "rust/fastmcp-sdk-store-redis-v0.1.0",
             (
                 "rust",
-                "fastmcp-rs-store-redis",
+                "fastmcp-sdk-store-redis",
                 "0.1.0",
-                "fastmcp-rs-store-redis",
+                "fastmcp-sdk-store-redis",
             ),
         ),
         ("zig/v0.1.0-alpha.3", ("zig", "fastmcp-zig", "0.1.0-alpha.3", "fastmcp")),
@@ -187,7 +187,7 @@ def test_the_go_proxy_url_escapes_capitals():
 def registries(monkeypatch):
     """crates.io and the files of every registry, without the network."""
     crates = {
-        "fastmcp-rs": {"repository": REPO_GIT.removesuffix(".git")},
+        "fastmcp-sdk": {"repository": REPO_GIT.removesuffix(".git")},
         "fastmcp": {"repository": "https://example.com/someone/else"},
     }
     yanked: set[str] = set()
@@ -228,7 +228,7 @@ def test_go_rust_and_zig_tags_become_releases(registries):
     commits = {
         "v4.2.10": "0" * 40,
         "go/oauth/v0.2.0": "1" * 40,
-        "rust/fastmcp-rs-v0.1.0": "2" * 40,
+        "rust/fastmcp-sdk-v0.1.0": "2" * 40,
         "zig/v0.1.0": "3" * 40,
     }
     notes = {"zig/v0.1.0": zig_notes("0.1.0")}
@@ -241,12 +241,12 @@ def test_go_rust_and_zig_tags_become_releases(registries):
 
     assert {p: r.artifacts[0]["fileName"] for p, r in releases.items()} == {
         "fastmcp-go-oauth": "v0.2.0.zip",
-        "fastmcp-rs": "fastmcp-rs-0.1.0.crate",
+        "fastmcp-sdk": "fastmcp-sdk-0.1.0.crate",
         "fastmcp-zig": "fastmcp-zig-0.1.0.tar.gz",
     }
     assert {p: r.revision["directory"] for p, r in releases.items()} == {
         "fastmcp-go-oauth": "go/oauth",
-        "fastmcp-rs": "rust",
+        "fastmcp-sdk": "rust",
         "fastmcp-zig": "zig",
     }
     document = document_record("at://pub", "fastmcp-zig", releases["fastmcp-zig"])
@@ -255,9 +255,9 @@ def test_go_rust_and_zig_tags_become_releases(registries):
 
 
 def test_a_recorded_version_is_kept_without_fetching_it_again(registries):
-    registries["gone"].add("fastmcp-rs")
+    registries["gone"].add("fastmcp-sdk")
     found = list(
-        tagged_releases({"rust/fastmcp-rs-v0.1.0": "2" * 40}, {}, {"fastmcp-rs:0.1.0"})
+        tagged_releases({"rust/fastmcp-sdk-v0.1.0": "2" * 40}, {}, {"fastmcp-sdk:0.1.0"})
     )
     assert [(v.version, release) for v, release in found] == [("0.1.0", None)]
 
@@ -266,14 +266,14 @@ def test_a_recorded_version_is_kept_without_fetching_it_again(registries):
     "tag",
     [
         "go/v0.2.0",  # the proxy doesn't have it
-        "rust/fastmcp-rs-v0.1.0",  # yanked
+        "rust/fastmcp-sdk-v0.1.0",  # yanked
         "rust/fastmcp-v0.1.0",  # someone else's crate
         "zig/v0.1.0",  # no tarball on the GitHub release
     ],
 )
 def test_a_tag_without_our_package_is_skipped(registries, tag):
     registries["gone"].add("proxy.golang.org")
-    registries["yanked"].add("fastmcp-rs:0.1.0")
+    registries["yanked"].add("fastmcp-sdk:0.1.0")
     assert list(tagged_releases({tag: "0" * 40}, {}, set())) == []
 
 

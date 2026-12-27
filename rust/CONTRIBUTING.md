@@ -1,6 +1,6 @@
-# Contributing to fastmcp-rs
+# Contributing to fastmcp-sdk
 
-fastmcp-rs is pre-release, and its API can change in any release before
+fastmcp-sdk is pre-release, and its API can change in any release before
 1.0.0.  Before you start on a change larger than a bug fix, open an issue so
 we can agree on the approach.
 
@@ -23,13 +23,13 @@ interop tests need [uv](https://docs.astral.sh/uv/).
 
 ## Layout
 
-- `crates/fastmcp-rs/`: the library, whose package is `fastmcp-rs` and
+- `crates/fastmcp-sdk/`: the library, whose package is `fastmcp-sdk` and
   whose library is `fastmcp`.  Its `tests/` directory has one file per
   domain, such as `tools.rs` and `skills.rs`.
-- `crates/fastmcp-rs-macros/`: `#[tool]`, `#[resource]`, and `#[prompt]`.
-- `crates/fastmcp-rs-testserver/`: an unpublished server that the
+- `crates/fastmcp-sdk-macros/`: `#[tool]`, `#[resource]`, and `#[prompt]`.
+- `crates/fastmcp-sdk-testserver/`: an unpublished server that the
   subprocess tests run over stdio and HTTP.
-- `crates/fastmcp-rs-renamed/`: an unpublished crate that uses the macros
+- `crates/fastmcp-sdk-renamed/`: an unpublished crate that uses the macros
   through a renamed dependency.
 - `examples/`: the `kitchen_sink` and `unit_converter` example servers,
   with their tests.
@@ -80,13 +80,13 @@ version pinned as `conformance_version` in the justfile.
 `conformance/expected-failures.yml` lists each scenario the server is
 expected to fail, with the reason.  The suite fails the run when a listed
 scenario passes, so when you add the API a scenario needs, remove its entry
-in the same change.  The conformance server uses only the fastmcp-rs API.
+in the same change.  The conformance server uses only the fastmcp-sdk API.
 
 `just interop` runs the ignored tests in
-`crates/fastmcp-rs/tests/interop_skills_python.rs`.  They check that
-fastmcp-rs and Python FastMCP read each other's skills byte for byte, in
+`crates/fastmcp-sdk/tests/interop_skills_python.rs`.  They check that
+fastmcp-sdk and Python FastMCP read each other's skills byte for byte, in
 both directions.  The tests in
-`crates/fastmcp-rs/tests/interop_client_python.rs` connect the Rust client
+`crates/fastmcp-sdk/tests/interop_client_python.rs` connect the Rust client
 to a Python FastMCP server that requires a bearer token and asks the client
 for sampling, elicitation, and roots.  uv installs the Python FastMCP
 version pinned in `interop/skills_python.py` and
@@ -104,7 +104,7 @@ fails CI until it is fixed.
 
 Procedural macros run inside the compiler, where tests and coverage cannot
 reach them.  Keep each `#[proc_macro_attribute]` in
-`crates/fastmcp-rs-macros/src/lib.rs` a one-line call to an expansion
+`crates/fastmcp-sdk-macros/src/lib.rs` a one-line call to an expansion
 function that takes and returns `proc_macro2::TokenStream`, and unit-test the
 expansion function.
 
@@ -167,7 +167,7 @@ A feature isn't done until it is documented.  The guide in `docs/` has one
 page per topic, and `docs/llms.txt` lists every page.  Every `rust` block on
 those pages, in the README, and in
 `skills/fastmcp-server/references/rust.md` is a doctest, because
-`crates/fastmcp-rs/src/doc_examples.rs` and `src/skill_examples.rs` include
+`crates/fastmcp-sdk/src/doc_examples.rs` and `src/skill_examples.rs` include
 the files.  Write each block as a complete program: its imports, a `main`,
 and no hidden lines, so a reader can copy it whole.  A block that runs a
 client against the server in memory runs in `just test`; mark a block
@@ -189,7 +189,7 @@ are lint warnings.
 ## Minimum supported Rust version
 
 The minimum supported Rust version (MSRV) is the `rust-version` in
-`Cargo.toml`, currently 1.99, which docket-rs needs; fastmcp-rs-tasks
+`Cargo.toml`, currently 1.99, which docket-rs needs; fastmcp-sdk-tasks
 builds on it.  Every crate in the workspace shares the one MSRV, so CI
 checks it in one job.  The resolver reads `rust-version` and locks
 dependency versions that support it.

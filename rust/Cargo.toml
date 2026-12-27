@@ -5,7 +5,7 @@ members = ["crates/*", "conformance", "examples"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-# docket-rs, which fastmcp-rs-tasks builds on, needs 1.99, and one MSRV for
+# docket-rs, which fastmcp-sdk-tasks builds on, needs 1.99, and one MSRV for
 # the whole workspace keeps CI to one MSRV job.  See the "Minimum supported
 # Rust version" section of CONTRIBUTING.md before raising it.
 rust-version = "1.99"
@@ -17,29 +17,29 @@ categories = ["development-tools", "network-programming", "asynchronous"]
 
 [workspace.dependencies]
 # Default features off, so that a companion crate turns on only the
-# features it uses, and an application that turns fastmcp-rs's defaults off
+# features it uses, and an application that turns fastmcp-sdk's defaults off
 # does not get them back through a companion crate.
-fastmcp-rs = { path = "crates/fastmcp-rs", version = "0.1.0", default-features = false }
-# The macros crate expands to code that calls into fastmcp-rs, so the two
-# always release together and fastmcp-rs pins the exact macros version.
-fastmcp-rs-macros = { path = "crates/fastmcp-rs-macros", version = "=0.1.0" }
-fastmcp-rs-auth = { path = "crates/fastmcp-rs-auth", version = "0.1.0" }
-fastmcp-rs-auth-providers = { path = "crates/fastmcp-rs-auth-providers", version = "0.1.0" }
-fastmcp-rs-events = { path = "crates/fastmcp-rs-events", version = "0.1.0" }
-fastmcp-rs-openapi = { path = "crates/fastmcp-rs-openapi", version = "0.1.0" }
-fastmcp-rs-otel = { path = "crates/fastmcp-rs-otel", version = "0.1.0" }
-fastmcp-rs-tasks = { path = "crates/fastmcp-rs-tasks", version = "0.1.0" }
+fastmcp-sdk = { path = "crates/fastmcp-sdk", version = "0.1.0", default-features = false }
+# The macros crate expands to code that calls into fastmcp-sdk, so the two
+# always release together and fastmcp-sdk pins the exact macros version.
+fastmcp-sdk-macros = { path = "crates/fastmcp-sdk-macros", version = "=0.1.0" }
+fastmcp-sdk-auth = { path = "crates/fastmcp-sdk-auth", version = "0.1.0" }
+fastmcp-sdk-auth-providers = { path = "crates/fastmcp-sdk-auth-providers", version = "0.1.0" }
+fastmcp-sdk-events = { path = "crates/fastmcp-sdk-events", version = "0.1.0" }
+fastmcp-sdk-openapi = { path = "crates/fastmcp-sdk-openapi", version = "0.1.0" }
+fastmcp-sdk-otel = { path = "crates/fastmcp-sdk-otel", version = "0.1.0" }
+fastmcp-sdk-tasks = { path = "crates/fastmcp-sdk-tasks", version = "0.1.0" }
 png = "0.18"
-fastmcp-rs-oauth = { path = "crates/fastmcp-rs-oauth", version = "0.1.0" }
-fastmcp-rs-store-file = { path = "crates/fastmcp-rs-store-file", version = "0.1.0" }
-fastmcp-rs-store-encrypted = { path = "crates/fastmcp-rs-store-encrypted", version = "0.1.0" }
+fastmcp-sdk-oauth = { path = "crates/fastmcp-sdk-oauth", version = "0.1.0" }
+fastmcp-sdk-store-file = { path = "crates/fastmcp-sdk-store-file", version = "0.1.0" }
+fastmcp-sdk-store-encrypted = { path = "crates/fastmcp-sdk-store-encrypted", version = "0.1.0" }
 proc-macro2 = "1.0.107"
 proc-macro-crate = "3.5.0"
 quote = "1.0.47"
 syn = { version = "3.0.10", features = ["full"] }
 
-# The rmcp features each fastmcp-rs feature needs are named in
-# crates/fastmcp-rs/Cargo.toml.
+# The rmcp features each fastmcp-sdk feature needs are named in
+# crates/fastmcp-sdk/Cargo.toml.
 rmcp = { version = "3.13.0", default-features = false }
 tokio = { version = "1.54.1", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
@@ -73,7 +73,7 @@ governor = { version = "0.10.4", default-features = false, features = ["std", "d
 docket-rs = { version = "0.7.1", features = ["memory"] }
 
 # Authentication.  jsonwebtoken and reqwest use aws-lc-rs, the provider
-# rustls already uses here; fastmcp-rs-jwt-backends checks that turning on
+# rustls already uses here; fastmcp-sdk-jwt-backends checks that turning on
 # jsonwebtoken's rust_crypto beside it still builds.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
@@ -111,7 +111,7 @@ tracing-opentelemetry = "0.34.0"
 
 # OpenAPI.  oas3's default `preserve-order` turns on serde_json's
 # `preserve_order` for the whole build, which changes the key order of every
-# JSON object fastmcp-rs writes, so it stays off.
+# JSON object fastmcp-sdk writes, so it stays off.
 oas3 = { version = "0.22.0", default-features = false }
 
 # Event timestamps in RFC 3339, as the events extension sends and stores them.

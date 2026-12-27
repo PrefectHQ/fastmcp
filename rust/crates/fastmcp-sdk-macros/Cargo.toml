@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-macros"
-description = "Procedural macros for fastmcp-rs. Use them through the fastmcp-rs crate."
+name = "fastmcp-sdk-macros"
+description = "Procedural macros for fastmcp-sdk. Use them through the fastmcp-sdk crate."
 readme = "README.md"
 version.workspace = true
 edition.workspace = true

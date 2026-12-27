@@ -10,7 +10,7 @@ extension lets a tool name an HTML page, and a host that supports the
 extension shows that page in a sandboxed frame next to the conversation,
 with the tool's result as its data.
 
-fastmcp-rs 0.1.0 supports apps at the protocol level: it links a tool to a
+fastmcp-sdk 0.1.0 supports apps at the protocol level: it links a tool to a
 page, serves the page as a resource, configures the page's sandbox, and
 advertises the extension. You
 write the HTML and its JavaScript yourself. Python FastMCP's app framework

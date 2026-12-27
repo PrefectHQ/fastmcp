@@ -1,4 +1,4 @@
-//! fastmcp-rs and Python's `fastmcp` read each other's skills byte for byte, in
+//! fastmcp-sdk and Python's `fastmcp` read each other's skills byte for byte, in
 //! both directions.  The Python peer is `interop/skills_python.py`, run with
 //! `uv run --script`, which installs the `fastmcp` version pinned in the
 //! script.  Every test here is ignored because it needs uv and network

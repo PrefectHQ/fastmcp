@@ -5,7 +5,7 @@ description: Build a server with its options, then serve it over stdio or Stream
 
 A server is only useful once a client can reach it. Desktop hosts usually
 start a server as a subprocess and talk to it over standard input and
-output. Remote and shared servers listen on HTTP. fastmcp-rs serves both
+output. Remote and shared servers listen on HTTP. fastmcp-sdk serves both
 from the same `FastMCP` value, and lets the environment pick between them,
 so one binary works in both places.
 
@@ -20,7 +20,7 @@ server by value:
 | Method | What it sets |
 | --- | --- |
 | `instructions` | Text that tells a model how to use the server. |
-| `version` | The version clients see. The default is the fastmcp-rs version. |
+| `version` | The version clients see. The default is the fastmcp-sdk version. |
 | `title`, `description`, `website_url`, `icons` | What clients show about the server beside its name: a human-readable name, a short description, the address of its website, and its icons. |
 | `state` | A value that handlers read with a `State<T>` parameter; see [Tools](tools.md). |
 | `mask_error_details` | Hides the text of unexpected tool errors from clients; see [Tools](tools.md). A new server starts with the setting of `FASTMCP_MASK_ERROR_DETAILS`. |
@@ -124,7 +124,7 @@ advertises `listChanged` for tools, resources, and prompts, and
 `subscribe` for resources, because it can always send them.
 
 Python FastMCP never announces an add or a remove by itself, and
-its docs tell the caller to notify; fastmcp-rs announces each one, because
+its docs tell the caller to notify; fastmcp-sdk announces each one, because
 the change bus predates the notify methods.  Calling a notify method after
 an add is harmless but unnecessary.
 
@@ -280,7 +280,7 @@ which names the component and the type. A request-state key shorter than
 
 ### The server's own log
 
-fastmcp-rs reports its own events through the
+fastmcp-sdk reports its own events through the
 [`tracing`](https://docs.rs/tracing) crate: a component replacing another
 of the same name, the address HTTP listens on, and a warning when the Host
 and Origin checks are off or request state is sealed with a random key. It
@@ -290,7 +290,7 @@ installs one. To send log messages to the client instead, use the
 
 When the server runs over stdio, standard output carries the protocol, so
 nothing else may write to it. Point the subscriber at standard error.
-fastmcp-rs serves through [rmcp](https://docs.rs/rmcp), which logs three
+fastmcp-sdk serves through [rmcp](https://docs.rs/rmcp), which logs three
 lines at `info` for every request and one at `warn` for every JSON-RPC
 error reply, such as an unknown resource, so filter its target down to
 errors. With the `tracing-subscriber` crate and its `env-filter` feature,
@@ -412,7 +412,7 @@ every interface, for example in a container.
 A server that others reach over the network usually needs to know who is
 calling. `FastMCP::auth` makes the HTTP transport require a bearer token on
 every request and serve the routes that tell clients where to get one;
-[Authentication](auth.md) covers the providers in the `fastmcp-rs-auth`
+[Authentication](auth.md) covers the providers in the `fastmcp-sdk-auth`
 crate. An application that mounts `http_service_with(&config)` serves
 those routes, behind the same Host and Origin checks, with
 `auth_routes(&config)`.
@@ -521,7 +521,7 @@ What the checks look at depends on how the server is configured:
 - On a non-loopback bind with no setting at all, Python FastMCP installs no
   guard, and `Host` is not checked on any connection, so a reverse proxy on
   the same machine that forwards the public `Host` over `127.0.0.1` is
-  served. fastmcp-rs logs a warning at startup. To get per-connection
+  served. fastmcp-sdk logs a warning at startup. To get per-connection
   checks on such a server, list `allowed_hosts` or `allowed_origins`, call
   `host_origin_protection(true)`, or set
   `FASTMCP_HTTP_HOST_ORIGIN_PROTECTION=auto`.
@@ -945,7 +945,7 @@ fn main() {
 ```
 
 `list_page_size` sets how many items one page of a list result holds. The
-fastmcp-rs client's list methods follow the cursors and return every item.
+fastmcp-sdk client's list methods follow the cursors and return every item.
 
 Every list is sorted by key: tools and prompts by name, resources by URI,
 and resource templates by URI template.  A cursor names the last key of the

@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-openapi"
-description = "Build a fastmcp-rs server from an OpenAPI document."
+name = "fastmcp-sdk-openapi"
+description = "Build a fastmcp-sdk server from an OpenAPI document."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,7 @@ categories.workspace = true
 name = "fastmcp_openapi"
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server"] }
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
 oas3.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
@@ -28,7 +28,7 @@ tokio = { workspace = true, features = ["time"] }
 thiserror.workspace = true
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["client"] }
+fastmcp-sdk = { workspace = true, features = ["client"] }
 rstest.workspace = true
 http.workspace = true
 

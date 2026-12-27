@@ -6,7 +6,7 @@ specification, statelessly (no sessions, no SSE transport, no dual-era
 support), on the official go-sdk (v1.9.1 when written).  Python is the
 behavior reference (`~/src/github.com/PrefectHQ/fastmcp`, read with
 `git show origin/main:<path>`; `S/` below means `fastmcp_slim/fastmcp/`).
-The sibling Rust port (`fastmcp-rs`) follows this port's landed designs.  The
+The sibling Rust port (`fastmcp-sdk`) follows this port's landed designs.  The
 next release is 0.2.0 (nothing is tagged yet).
 
 The plan has 30 workstreams.  All have landed.

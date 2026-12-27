@@ -100,7 +100,7 @@ pub struct ServerInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Environment {
-    /// The version of fastmcp-rs.
+    /// The version of fastmcp-sdk.
     pub fastmcp: String,
     /// The version of rmcp, the protocol library.
     pub mcp: String,

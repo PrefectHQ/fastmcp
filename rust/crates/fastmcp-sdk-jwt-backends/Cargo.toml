@@ -1,5 +1,5 @@
 [package]
-name = "fastmcp-rs-jwt-backends"
+name = "fastmcp-sdk-jwt-backends"
 description = "Checks that jsonwebtoken builds and verifies with both of its crypto backends on."
 version.workspace = true
 edition.workspace = true
@@ -19,8 +19,8 @@ name = "fastmcp_jwt_backends"
 jsonwebtoken = { workspace = true, features = ["rust_crypto", "aws_lc_rs"] }
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server"] }
-fastmcp-rs-auth.workspace = true
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
+fastmcp-sdk-auth.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 

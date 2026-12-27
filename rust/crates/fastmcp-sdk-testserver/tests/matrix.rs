@@ -16,7 +16,7 @@
 use std::process::{ExitStatus, Stdio};
 
 use fastmcp::client::{Client, ClientError};
-use fastmcp_rs_testserver::server;
+use fastmcp_sdk_testserver::server;
 use rstest::rstest;
 use serde_json::json;
 use tokio::{
@@ -32,7 +32,7 @@ enum Transport {
 }
 
 fn testserver(transport: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fastmcp-rs-testserver"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fastmcp-sdk-testserver"));
     command.env("FASTMCP_TRANSPORT", transport);
     command
 }

@@ -1,16 +1,16 @@
 # Telemetry
 
-A fastmcp-rs server records one span for each request it answers, and a
+A fastmcp-sdk server records one span for each request it answers, and a
 client records one span for each request it sends, with the names and
 attributes Python FastMCP gives them.  The spans are `tracing` spans, so
-they show up in any `tracing` subscriber.  The `fastmcp-rs-otel` crate
+they show up in any `tracing` subscriber.  The `fastmcp-sdk-otel` crate
 exports them to OpenTelemetry and carries the trace context from a client
 to a server in each request's `_meta`, so a trace follows a tool call
 from the client into the server.
 
 ## Export spans to OpenTelemetry
 
-Add `fastmcp-rs-otel` (its library is `fastmcp_otel`) and an
+Add `fastmcp-sdk-otel` (its library is `fastmcp_otel`) and an
 OpenTelemetry SDK.  Register a `fastmcp_otel::Telemetry` on the server
 and on the client, and install its `layer` in the `tracing` subscriber
 with your tracer:
@@ -197,13 +197,13 @@ the `network.*` attributes of a request, for a metric of your own.
 
 ## Differences from Python FastMCP
 
-- A span has no `mcp.session.id`, because a fastmcp-rs server is
+- A span has no `mcp.session.id`, because a fastmcp-sdk server is
   stateless.
 - `jsonrpc.request.id` keeps the ID's JSON type; Python records a string.
 - The status text is what the server sends.  Python's server span has the
   exception's own text, so a tool's span reads `Error calling tool
   'failing_tool': ...` in Python and the tool's message in Rust.  A missing
-  resource is error -32002 in fastmcp-rs and -32602 in Python, and each
+  resource is error -32002 in fastmcp-sdk and -32602 in Python, and each
   span records its server's code.
 - The `exception` event has `exception.type` and `exception.message` only.
   A Rust error has no stack trace to record, and `exception.type` is the
@@ -211,8 +211,8 @@ the `network.*` attributes of a request, for a metric of your own.
 - A read of a URI that no resource serves records no span for searching
   the mounted servers' templates.  Python records an `INTERNAL`
   `resources/templates/list` span when the server mounts another.
-- `subscriptions/listen` records no span: fastmcp-rs answers it outside
+- `subscriptions/listen` records no span: fastmcp-sdk answers it outside
   the request dispatch that opens a request's span.
 
-`interop/otel_python.py` and `crates/fastmcp-rs-otel/tests/interop_python.rs`
+`interop/otel_python.py` and `crates/fastmcp-sdk-otel/tests/interop_python.rs`
 check these spans against Python FastMCP 4.2.8's, with `just interop`.

@@ -1,4 +1,4 @@
-//! Procedural macros for [`fastmcp-rs`](https://github.com/PrefectHQ/fastmcp/tree/main/rust).
+//! Procedural macros for [`fastmcp-sdk`](https://github.com/PrefectHQ/fastmcp/tree/main/rust).
 //!
 //! Use these through the `fastmcp` library crate, which re-exports them.
 //!
@@ -56,7 +56,7 @@ mod uri_template;
 /// - `task` runs the tool's calls as background tasks when the client asks,
 ///   and `task = EXPR` takes any value that converts into
 ///   `fastmcp::tools::TaskConfig`, such as `TaskConfig::required()`.  The
-///   server needs the tasks extension from the `fastmcp-rs-tasks` crate.
+///   server needs the tasks extension from the `fastmcp-sdk-tasks` crate.
 /// - `blocking` runs a synchronous function on tokio's blocking thread pool.
 /// - `crate = ".."` names the path to the `fastmcp` crate, when the macro
 ///   cannot find it in `Cargo.toml`, such as when it comes through another
@@ -133,7 +133,7 @@ pub fn prompt(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 /// The expansion, or its error, followed by an error that names
-/// `crate = ".."` when the calling package does not list fastmcp-rs and the
+/// `crate = ".."` when the calling package does not list fastmcp-sdk and the
 /// attribute does not say where to find it.
 fn finish(
     attr: &proc_macro2::TokenStream,

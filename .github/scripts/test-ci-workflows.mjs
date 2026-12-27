@@ -151,7 +151,7 @@ for (const filename of [
 for (const [language, filenames] of Object.entries({
   go: ["go/server.go", "go/docs/tools.md", ".github/workflows/go-ci.yml"],
   rust: [
-    "rust/crates/fastmcp-rs/src/lib.rs",
+    "rust/crates/fastmcp-sdk/src/lib.rs",
     ".github/workflows/rust-release.yml",
     ".github/actions/setup-rust/action.yml",
   ],

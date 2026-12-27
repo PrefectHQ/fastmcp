@@ -1,4 +1,4 @@
-//! Background tasks for fastmcp-rs servers, the port of Python `FastMCP`'s
+//! Background tasks for fastmcp-sdk servers, the port of Python `FastMCP`'s
 //! `fastmcp-tasks` package: the `io.modelcontextprotocol/tasks` extension
 //! (SEP-2663) on a [docket](https://github.com/chrisguidry/docket).
 //!

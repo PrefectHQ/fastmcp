@@ -3,17 +3,17 @@
 # interop/ip_vectors.py, and interop/oauth_vectors.py: base64url tokens,
 # keys, and IPv6 addresses, not prose.
 extend-exclude = [
-    "crates/fastmcp-rs-events/tests/testdata/webhook_vectors.json",
-    "crates/fastmcp-rs-auth/tests/golden/",
-    "crates/fastmcp-rs-oauth/tests/golden/",
+    "crates/fastmcp-sdk-events/tests/testdata/webhook_vectors.json",
+    "crates/fastmcp-sdk-auth/tests/golden/",
+    "crates/fastmcp-sdk-oauth/tests/golden/",
     # Python escapes the accented final character of café in the recorded bodies.
-    "crates/fastmcp-rs-openapi/tests/testdata/golden/calls.json",
+    "crates/fastmcp-sdk-openapi/tests/testdata/golden/calls.json",
 ]
 
 [default.extend-words]
 # Apple's itms-services URL scheme, in Python's urllib.parse.uses_netloc.
 itms = "itms"
-# Part of a base64url key coordinate in fastmcp-rs-oauth's JWK tests.
+# Part of a base64url key coordinate in fastmcp-sdk-oauth's JWK tests.
 Stik = "Stik"
 
 [default]

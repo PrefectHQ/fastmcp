@@ -1,9 +1,9 @@
-# fastmcp-rs
+# FastMCP for Rust
 
 [![CI](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/PrefectHQ/fastmcp/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-fastmcp-rs is a framework for building [Model Context Protocol](https://modelcontextprotocol.io)
+FastMCP for Rust is a framework for building [Model Context Protocol](https://modelcontextprotocol.io)
 (MCP) servers and clients in Rust.  It is the Rust port of FastMCP, alongside
 the [Python original](https://github.com/PrefectHQ/fastmcp), the
 [TypeScript port](https://github.com/PrefectHQ/fastmcp/tree/main/ts), and the
@@ -12,24 +12,24 @@ the [Python original](https://github.com/PrefectHQ/fastmcp), the
 Rust SDK.
 
 > [!WARNING]
-> fastmcp-rs is pre-release.  Its API can change in any release before
+> fastmcp-sdk is pre-release.  Its API can change in any release before
 > 1.0.0, and it speaks only MCP protocol version 2026-07-28.
 
 ## Install
 
-fastmcp-rs is not published to crates.io, so add it from this repository,
+fastmcp-sdk is not published to crates.io, so add it from this repository,
 along with tokio to run it, serde and schemars for the types that tools
 take and return, and serde_json:
 
 ```sh
-cargo add --git https://github.com/PrefectHQ/fastmcp fastmcp-rs
+cargo add --git https://github.com/PrefectHQ/fastmcp fastmcp-sdk
 cargo add tokio --features macros,rt-multi-thread
 cargo add serde --features derive
 cargo add schemars serde_json
 ```
 
-The package is named `fastmcp-rs` and its library is named `fastmcp`, so
-code imports it with `use fastmcp::...`.  fastmcp-rs supports Rust 1.99 and
+The package is named `fastmcp-sdk` and its library is named `fastmcp`, so
+code imports it with `use fastmcp::...`.  fastmcp-sdk supports Rust 1.99 and
 later, and schemars must be version 1.
 
 | Feature | Default | Adds |
@@ -41,13 +41,13 @@ later, and schemars must be version 1.
 | `http-client` | no | URL targets for the client, over reqwest with rustls |
 
 To serve an existing HTTP API, use the [OpenAPI provider](docs/openapi.md)
-from the `fastmcp-rs-openapi` companion crate.
+from the `fastmcp-sdk-openapi` companion crate.
 
 ## A tool from a function
 
 A tool is a Rust function marked `#[tool]`.  Its doc comment tells the model
 what the tool does, and its parameters become the input schema the client
-sees.  fastmcp-rs checks each call's arguments against that schema before the
+sees.  fastmcp-sdk checks each call's arguments against that schema before the
 function runs, and the function stays an ordinary function that your own
 code can call:
 

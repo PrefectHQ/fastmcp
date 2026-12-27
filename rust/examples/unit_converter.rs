@@ -1,7 +1,7 @@
 //! A server with one tool that converts lengths between units.
 //!
 //! Run it over stdio with
-//! `cargo run -p fastmcp-rs-examples --example unit_converter`, or over HTTP
+//! `cargo run -p fastmcp-sdk-examples --example unit_converter`, or over HTTP
 //! with `FASTMCP_TRANSPORT=http` set.  `docs/quickstart.md` walks through
 //! this file.
 

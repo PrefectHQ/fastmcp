@@ -1,4 +1,4 @@
-# fastmcp-rs: project context
+# fastmcp-sdk: project context
 
 Rust port of [FastMCP](https://github.com/PrefectHQ/fastmcp), the framework for
 building Model Context Protocol servers and clients.  The siblings are the
@@ -12,7 +12,7 @@ the API as `fastmcp::protocol`.
 
 ## Layout
 
-- `crates/fastmcp-rs/`: the library.  The package is `fastmcp-rs` and the
+- `crates/fastmcp-sdk/`: the library.  The package is `fastmcp-sdk` and the
   library is `fastmcp`, so code writes `use fastmcp::...`.  It re-exports
   the macros.  Each component kind has a module (`tools/`, `resources/`,
   `prompts/`, `skills/`, `elicitation/`), next to `server/`, `context/`,
@@ -25,40 +25,40 @@ the API as `fastmcp::protocol`.
   `serve.rs`; `server/handler.rs` hands each request to them through
   `server/dispatch.rs` in one line.  Its `tests/` directory holds one file
   per domain, each testing through the in-memory client.
-- `crates/fastmcp-rs-tasks/`, `-auth/`, `-oauth/`, `-auth-providers/`,
+- `crates/fastmcp-sdk-tasks/`, `-auth/`, `-oauth/`, `-auth-providers/`,
   `-store-file/`, `-store-redis/`, `-store-encrypted/`, `-events/`,
   `-otel/`, `-openapi/`: the companion crates.  Each library is named
   `fastmcp_<name>`, such as `fastmcp_tasks`.
-- `crates/fastmcp-rs-jwt-backends/`: an unpublished crate that builds
+- `crates/fastmcp-sdk-jwt-backends/`: an unpublished crate that builds
   `jsonwebtoken` with both crypto backends on.
-- `crates/fastmcp-rs-macros/`: the procedural macros.  `src/lib.rs` holds
+- `crates/fastmcp-sdk-macros/`: the procedural macros.  `src/lib.rs` holds
   only `#[proc_macro_attribute]` entry points; each calls an expansion
   function in its own module.
-- `crates/fastmcp-rs-testserver/`: an unpublished server.  `src/lib.rs`
+- `crates/fastmcp-sdk-testserver/`: an unpublished server.  `src/lib.rs`
   builds it and `src/main.rs` serves it.  `tests/matrix.rs` runs one
   scenario against it in memory, over stdio, and over HTTP, and the other
   tests cover signals and transport errors.
-- `crates/fastmcp-rs-renamed/`: an unpublished crate that depends on
-  fastmcp-rs under another name, to prove the macros find the crate path.
-- `examples/`: the unpublished `fastmcp-rs-examples` package.  Each example
+- `crates/fastmcp-sdk-renamed/`: an unpublished crate that depends on
+  fastmcp-sdk under another name, to prove the macros find the crate path.
+- `examples/`: the unpublished `fastmcp-sdk-examples` package.  Each example
   is an `[[example]]` target in `examples/Cargo.toml` with `test = true`, a
   `server()` function, and tests through the client; run one with
-  `cargo run -p fastmcp-rs-examples --example <name>`.
+  `cargo run -p fastmcp-sdk-examples --example <name>`.
 - `conformance/`: the unpublished server and client binaries that the MCP
   conformance suite runs against, and `expected-failures.yml`, which gives
   a reason for each scenario the server is expected to fail.
   `scripts/conformance.sh` runs the suite.  `conformance-agent` is the program
   that the cross-language suite in the repository's `conformance/` runs.
 - `interop/skills_python.py`: the Python FastMCP peer for
-  `crates/fastmcp-rs/tests/interop_skills_python.rs`.
+  `crates/fastmcp-sdk/tests/interop_skills_python.rs`.
 - `interop/manifest_python.py`: prints Python's `fastmcp inspect --format
   fastmcp` output for the server that
-  `crates/fastmcp-rs/tests/interop_manifest_python.rs` builds in Rust, and
+  `crates/fastmcp-sdk/tests/interop_manifest_python.rs` builds in Rust, and
   that test compares it with `FastMCP::manifest`.
   `interop/client_python_server.py` is the Python server for
-  `crates/fastmcp-rs/tests/interop_client_python.rs`.
+  `crates/fastmcp-sdk/tests/interop_client_python.rs`.
 - `docs/`: the user guide, flat Markdown pages indexed by `docs/llms.txt`.
-  `crates/fastmcp-rs/src/doc_examples.rs` includes each page and the
+  `crates/fastmcp-sdk/src/doc_examples.rs` includes each page and the
   README, so every `rust` block is a doctest: a complete program with its
   imports and no hidden lines, marked `no_run` when it starts a server.  A
   new page needs an item there and a line in `llms.txt`.
@@ -109,11 +109,11 @@ add a CI job that runs it.
   or widen `coverage_ignore` to get a change through.  CONTRIBUTING.md lists
   the rules that keep every line reachable.
 - Test a macro through its expansion function, which takes and returns
-  `proc_macro2::TokenStream`, and through a use from `crates/fastmcp-rs/tests/`.
+  `proc_macro2::TokenStream`, and through a use from `crates/fastmcp-sdk/tests/`.
 - Silence a lint on the specific item with `#[expect(lint, reason = "...")]`.
   `#[allow]` and missing reasons are lint warnings.
 - Unsafe code is forbidden.  Every public item needs a doc comment.
-- Keep `fastmcp-rs` and `fastmcp-rs-macros` at the same version; the main
+- Keep `fastmcp-sdk` and `fastmcp-sdk-macros` at the same version; the main
   crate pins the macros crate's exact version.
 - `Cargo.lock` is committed.  Commands in the justfile pass `--locked`, so a
   dependency change must update the lock file in the same commit.

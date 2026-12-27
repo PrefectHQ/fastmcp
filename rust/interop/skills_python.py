@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP peer for the Rust skills interop test.
 
-crates/fastmcp-rs/tests/interop_skills_python.rs runs this script with
+crates/fastmcp-sdk/tests/interop_skills_python.rs runs this script with
 `uv run --script`:
 
     skills_python.py serve

@@ -1,4 +1,4 @@
-//! A key-value store for fastmcp-rs in Redis, in the layout Python
+//! A key-value store for fastmcp-sdk in Redis, in the layout Python
 //! `FastMCP`'s Redis store uses, so either can read entries the other
 //! wrote.
 //!

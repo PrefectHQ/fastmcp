@@ -3,26 +3,26 @@
 use proc_macro_crate::FoundCrate;
 use proc_macro2::{Span, TokenStream, TokenTree};
 
-const MISSING_DEPENDENCY: &str = "fastmcp-rs is not a dependency in this package's Cargo.toml, \
+const MISSING_DEPENDENCY: &str = "fastmcp-sdk is not a dependency in this package's Cargo.toml, \
      so the macro cannot find the fastmcp crate; if this package reaches fastmcp through \
      another crate, name the path with `crate = \"other_crate::fastmcp\"`";
 
 /// The path to the `fastmcp` library: the `crate = ".."` override when one
 /// is given, otherwise the name the calling package's `Cargo.toml` gives
-/// the `fastmcp-rs` dependency.
+/// the `fastmcp-sdk` dependency.
 pub(crate) fn resolve(override_: Option<&syn::LitStr>) -> syn::Result<syn::Path> {
     match override_ {
         Some(path) => path.parse(),
-        None => Ok(from_found(proc_macro_crate::crate_name("fastmcp-rs"))),
+        None => Ok(from_found(proc_macro_crate::crate_name("fastmcp-sdk"))),
     }
 }
 
 /// Maps what `proc-macro-crate` found to a path.  It reports the dependency
-/// key, so the unrenamed `fastmcp_rs` key maps to the library name
+/// key, so the unrenamed `fastmcp_sdk` key maps to the library name
 /// `fastmcp`, and a lookup that fails assumes the unrenamed library.
 fn from_found<E>(found: Result<FoundCrate, E>) -> syn::Path {
     match found {
-        Ok(FoundCrate::Name(name)) if name != "fastmcp_rs" => {
+        Ok(FoundCrate::Name(name)) if name != "fastmcp_sdk" => {
             let ident = syn::Ident::new(&name, Span::call_site());
             syn::parse_quote!(::#ident)
         }
@@ -31,11 +31,11 @@ fn from_found<E>(found: Result<FoundCrate, E>) -> syn::Path {
 }
 
 /// An error for the attribute when the calling package's `Cargo.toml`
-/// lists no `fastmcp-rs` dependency.  The expansion then names `::fastmcp`,
+/// lists no `fastmcp-sdk` dependency.  The expansion then names `::fastmcp`,
 /// which fails with errors that do not mention `crate = ".."`, the usual
 /// fix when a package reaches fastmcp through a crate that re-exports it.
 pub(crate) fn missing_dependency() -> Option<syn::Error> {
-    missing(&proc_macro_crate::crate_name("fastmcp-rs"))
+    missing(&proc_macro_crate::crate_name("fastmcp-sdk"))
 }
 
 fn missing<T>(found: &Result<T, proc_macro_crate::Error>) -> Option<syn::Error> {
@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn the_unrenamed_dependency_is_fastmcp() {
-        let found = Ok::<_, ()>(FoundCrate::Name("fastmcp_rs".to_owned()));
+        let found = Ok::<_, ()>(FoundCrate::Name("fastmcp_sdk".to_owned()));
 
         assert_eq!(render(&from_found(found)), ":: fastmcp");
     }
@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn a_missing_dependency_names_the_crate_override() {
         let found: Result<(), Error> = Err(Error::CrateNotFound {
-            crate_name: "fastmcp-rs".to_owned(),
+            crate_name: "fastmcp-sdk".to_owned(),
             path: PathBuf::from("Cargo.toml"),
         });
 

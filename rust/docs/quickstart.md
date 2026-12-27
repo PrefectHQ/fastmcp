@@ -1,34 +1,34 @@
 ---
 title: Quickstart
-description: Install fastmcp-rs, write a server with one tool, test it, and run it.
+description: Install fastmcp-sdk, write a server with one tool, test it, and run it.
 ---
 
 An MCP server gives a model a set of operations it can call, content it can
-read, and prompts it can use. fastmcp-rs builds that server from ordinary
-Rust functions: you write a function, mark it `#[tool]`, and fastmcp-rs
+read, and prompts it can use. fastmcp-sdk builds that server from ordinary
+Rust functions: you write a function, mark it `#[tool]`, and fastmcp-sdk
 derives the schema the client sees from the parameter types, deserializes
 the arguments, and encodes the result. This page builds a server with one
 tool, tests it, and runs it.
 
 ## Install
 
-fastmcp-rs needs Rust 1.99 or later. It is not published to crates.io, so
+fastmcp-sdk needs Rust 1.99 or later. It is not published to crates.io, so
 add it from the Git repository, along with the crates your own code uses:
 tokio to run the server, serde and schemars to describe your types, and
 serde_json for the tests.
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-The package is named `fastmcp-rs` and its library is named `fastmcp`, so
+The package is named `fastmcp-sdk` and its library is named `fastmcp`, so
 code imports it with `use fastmcp::...`. schemars must be version 1, the
-version fastmcp-rs generates schemas with.
+version fastmcp-sdk generates schemas with.
 
 The crate is pre-release, and its API can change in any release before
 1.0.0. It speaks only MCP protocol version 2026-07-28;
@@ -43,7 +43,7 @@ HTTP transport is the opt-in `http-client` feature;
 
 This program is the whole server, with its tests at the bottom. It is
 `examples/unit_converter.rs` in the repository, so you can run it from a
-checkout with `cargo run -p fastmcp-rs-examples --example unit_converter`.
+checkout with `cargo run -p fastmcp-sdk-examples --example unit_converter`.
 
 ```rust no_run
 use fastmcp::{FastMCP, Json, tool, tools, tools::ToolError};
@@ -202,7 +202,7 @@ and can correct.
 Run the tests with `cargo test`; in the repository, that is:
 
 ```sh
-cargo test -p fastmcp-rs-examples --example unit_converter
+cargo test -p fastmcp-sdk-examples --example unit_converter
 ```
 
 [Testing](testing.md) covers the rest of testing a server, including running
@@ -214,7 +214,7 @@ With no configuration, `run` serves stdio. A host that launches local
 servers runs the program and talks to it over standard input and output:
 
 ```sh
-cargo build --release -p fastmcp-rs-examples --example unit_converter
+cargo build --release -p fastmcp-sdk-examples --example unit_converter
 ./target/release/examples/unit_converter
 ```
 
@@ -222,7 +222,7 @@ To serve Streamable HTTP instead, set `FASTMCP_TRANSPORT`. The server
 listens on `127.0.0.1:8000` and answers at `/mcp`:
 
 ```sh
-FASTMCP_TRANSPORT=http cargo run -p fastmcp-rs-examples --example unit_converter
+FASTMCP_TRANSPORT=http cargo run -p fastmcp-sdk-examples --example unit_converter
 ```
 
 To look at the running server from a terminal, use a client that speaks

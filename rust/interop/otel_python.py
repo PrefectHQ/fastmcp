@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP peer for the Rust telemetry interop tests.
 
-crates/fastmcp-rs-otel/tests/interop_python.rs runs this script with
+crates/fastmcp-sdk-otel/tests/interop_python.rs runs this script with
 `uv run --script`:
 
     otel_python.py serve-and-call <spans>

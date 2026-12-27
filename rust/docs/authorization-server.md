@@ -6,7 +6,7 @@ description: Issue tokens from the MCP server itself, with the OAuth 2.1 endpoin
 [Authentication](auth.md) covers a server that verifies tokens another
 service issued. A server can also issue its own: it then is the OAuth 2.1
 authorization server as well as the resource server, and serves the
-endpoints an MCP client uses to get a token. The `fastmcp-rs-oauth` crate,
+endpoints an MCP client uses to get a token. The `fastmcp-sdk-oauth` crate,
 whose library is `fastmcp_oauth`, holds them. `AuthorizationServer` serves
 the endpoints over an `OAuthProvider`, which stores clients, codes, and
 tokens, and as the server's auth provider verifies the tokens it issued:
@@ -30,12 +30,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Add the crate next to `fastmcp-rs`:
+Add the crate next to `fastmcp-sdk`:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
-fastmcp-rs-oauth = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk-oauth = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 `AuthorizationServer` is the port of Python FastMCP's `OAuthProvider`, and

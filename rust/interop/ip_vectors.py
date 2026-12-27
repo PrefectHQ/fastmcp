@@ -2,17 +2,17 @@
 # /// script
 # requires-python = ">=3.10"
 # ///
-"""Print the address vectors that fastmcp-rs-auth checks ssrf::is_allowed against.
+"""Print the address vectors that fastmcp-sdk-auth checks ssrf::is_allowed against.
 
 Regenerate ip_vectors.json from the repository root with:
 
     uv run --python 3.15 --script interop/ip_vectors.py \
-        > crates/fastmcp-rs-auth/tests/golden/ip_vectors.json
+        > crates/fastmcp-sdk-auth/tests/golden/ip_vectors.json
 
 is_ip_allowed and _embedded_ipv4_addresses are copied from FastMCP's
 fastmcp/server/auth/ssrf.py. Python's ipaddress tables change between
 releases, so the JSON records the Python version that produced it; the
-tables in crates/fastmcp-rs-auth/src/ssrf/allow.rs match that version.
+tables in crates/fastmcp-sdk-auth/src/ssrf/allow.rs match that version.
 """
 
 from __future__ import annotations

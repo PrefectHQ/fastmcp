@@ -339,7 +339,7 @@ impl ServerHandle {
                 return Err(Error::InvalidTool {
                     tool: tool.name().to_owned(),
                     reason: format!(
-                        "it runs as a background task, which needs the {} extension from the fastmcp-rs-tasks crate, and the server has none",
+                        "it runs as a background task, which needs the {} extension from the fastmcp-sdk-tasks crate, and the server has none",
                         crate::protocol::TASKS_EXTENSION_ID
                     ),
                 });

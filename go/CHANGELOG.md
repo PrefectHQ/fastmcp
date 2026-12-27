@@ -292,7 +292,7 @@ The first release, 0.1.0. It serves and speaks MCP protocol version
   its context ends, so a client that exits mid-request no longer holds
   `Run` forever.
 - Host and Origin checks on HTTP, with the rules of Python FastMCP and
-  fastmcp-rs, so a web page cannot reach a local server through DNS
+  fastmcp-sdk, so a web page cannot reach a local server through DNS
   rebinding. On a loopback bind, with a list, or with `auto`, the address
   each connection arrived at decides, so such a server bound to `0.0.0.0`
   still checks the connections that arrive on loopback. A non-loopback bind

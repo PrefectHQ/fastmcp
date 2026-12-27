@@ -1,4 +1,4 @@
-//! fastmcp-rs records the spans Python's `fastmcp` records, for the same
+//! fastmcp-sdk records the spans Python's `fastmcp` records, for the same
 //! requests.  The Python peer is `interop/otel_python.py`, run with
 //! `uv run --script`, which installs the `fastmcp` version pinned in the
 //! script and writes each span it records to a file.  Every test here is
@@ -369,7 +369,7 @@ fn rust_spans(spans: &[Value], kinds: &[&str]) -> Vec<Described> {
 
 /// The `INTERNAL` span Python records when a read of a URI that no
 /// resource serves lists a mounted server's templates to search them, which
-/// docs/telemetry.md lists as a difference: fastmcp-rs records no span for
+/// docs/telemetry.md lists as a difference: fastmcp-sdk records no span for
 /// that search.
 const SEARCH_SPAN: &str = "resources/templates/list";
 

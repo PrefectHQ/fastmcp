@@ -1,12 +1,12 @@
-# fastmcp-rs
+# fastmcp-sdk
 
-> fastmcp-rs builds Model Context Protocol (MCP) servers and clients in Rust, on rmcp, the official MCP Rust SDK. It speaks MCP protocol version 2026-07-28 only.
+> fastmcp-sdk builds Model Context Protocol (MCP) servers and clients in Rust, on rmcp, the official MCP Rust SDK. It speaks MCP protocol version 2026-07-28 only.
 
-These pages ship in the repository's `docs/` directory, so they match the version a project builds with. The package is `fastmcp-rs` and its library is `fastmcp`. The API reference is the crate's rustdoc: run `cargo doc --open -p fastmcp-rs` in a project that depends on it.
+These pages ship in the repository's `docs/` directory, so they match the version a project builds with. The package is `fastmcp-sdk` and its library is `fastmcp`. The API reference is the crate's rustdoc: run `cargo doc --open -p fastmcp-sdk` in a project that depends on it.
 
 ## Servers
 
-- [Quickstart](quickstart.md): Install fastmcp-rs, write a server with one tool, test it, and run it.
+- [Quickstart](quickstart.md): Install fastmcp-sdk, write a server with one tool, test it, and run it.
 - [Tools](tools.md): Expose Rust functions as operations that a model can call, with schemas built from Rust types.
 - [Background tasks](tasks.md) covers polling, input requests, and cancellation for long tool calls.
 - [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
@@ -19,7 +19,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Events](events.md) explains how to publish typed events, share history in Redis, and deliver events by poll, stream, or signed webhook.
 - [Storage](storage.md): Keep server state in a key-value store, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP writes.
 - [Middleware](middleware.md): Run code around every request a server answers, to log it, check it, change its arguments or result, retry it, or turn its errors into others.
-- [Built-in middleware](builtin-middleware.md): Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-rs, the ports of Python FastMCP's own.
+- [Built-in middleware](builtin-middleware.md): Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-sdk, the ports of Python FastMCP's own.
 - [Composition](composition.md): Mount one server on another, serve components from a provider, give them a namespace, and choose what happens to duplicate names.
 - [Component versions](versions.md) explains how to register versions, request a version, and limit the versions a server exposes.
 - [Proxy](proxy.md) shows how to serve a backend from a connected client, a program on stdio or a URL.
@@ -35,7 +35,7 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 - [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
 - [Authorization server](authorization-server.md): Issue tokens from the MCP server itself, with the OAuth 2.1 endpoints the MCP authorization spec names, over storage you provide or in memory.
 - [OAuth proxy](oauth-proxy.md): Let MCP clients sign in through an identity provider without dynamic client registration, such as GitHub or Google, with the proxy as their authorization server.
-- [Telemetry](telemetry.md): Record a span for each request a server answers and each request a client sends, with Python FastMCP's names and attributes, and export them to OpenTelemetry with `fastmcp-rs-otel`.
+- [Telemetry](telemetry.md): Record a span for each request a server answers and each request a client sends, with Python FastMCP's names and attributes, and export them to OpenTelemetry with `fastmcp-sdk-otel`.
 
 ## Clients and testing
 
@@ -44,4 +44,4 @@ These pages ship in the repository's `docs/` directory, so they match the versio
 
 ## Concepts
 
-- [Protocol](protocol.md): fastmcp-rs 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.
+- [Protocol](protocol.md): fastmcp-sdk 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.

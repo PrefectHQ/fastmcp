@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-oauth"
-description = "An OAuth authorization server and OAuth proxy for fastmcp-rs servers."
+name = "fastmcp-sdk-oauth"
+description = "An OAuth authorization server and OAuth proxy for fastmcp-sdk servers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,10 +14,10 @@ categories.workspace = true
 name = "fastmcp_oauth"
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server"] }
-fastmcp-rs-auth.workspace = true
-fastmcp-rs-store-file.workspace = true
-fastmcp-rs-store-encrypted.workspace = true
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
+fastmcp-sdk-auth.workspace = true
+fastmcp-sdk-store-file.workspace = true
+fastmcp-sdk-store-encrypted.workspace = true
 jsonwebtoken.workspace = true
 reqwest.workspace = true
 axum.workspace = true
@@ -40,8 +40,8 @@ httpdate.workspace = true
 futures.workspace = true
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
-fastmcp-rs-auth = { workspace = true, features = ["testing"] }
+fastmcp-sdk = { workspace = true, features = ["http-server", "http-client"] }
+fastmcp-sdk-auth = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "process", "io-util", "net"] }
 rstest.workspace = true
 tower.workspace = true

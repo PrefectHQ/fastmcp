@@ -9,7 +9,7 @@
 
 The document and request cases come from fastmcp-go/openapi/testdata.
 Run `uv run --script interop/openapi_python.py` to check the recordings
-used by fastmcp-rs-openapi. The transport answers each call in memory.
+used by fastmcp-sdk-openapi. The transport answers each call in memory.
 """
 
 import asyncio
@@ -22,7 +22,7 @@ import httpx2
 from fastmcp import Client, FastMCP
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 
-HERE = Path(__file__).resolve().parents[1] / "crates/fastmcp-rs-openapi/tests/testdata"
+HERE = Path(__file__).resolve().parents[1] / "crates/fastmcp-sdk-openapi/tests/testdata"
 
 CONFIGS = {
     "default": {},

@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-store-file"
-description = "A file-tree key-value store for fastmcp-rs, in Python FastMCP's on-disk layout."
+name = "fastmcp-sdk-store-file"
+description = "A file-tree key-value store for fastmcp-sdk, in Python FastMCP's on-disk layout."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ name = "fastmcp_store_file"
 
 [dependencies]
 cap-std.workspace = true
-fastmcp-rs.workspace = true
+fastmcp-sdk.workspace = true
 rand.workspace = true
 same-file.workspace = true
 serde_json.workspace = true
@@ -23,7 +23,7 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["testing"] }
+fastmcp-sdk = { workspace = true, features = ["testing"] }
 futures.workspace = true
 rstest.workspace = true
 serde.workspace = true

@@ -5,7 +5,7 @@ description: Keep server state in a key-value store, in memory, in files, or in 
 
 A server keeps some state of its own between requests: the clients an OAuth
 proxy has registered, the tokens it holds for them, and the codes it has
-issued.  fastmcp-rs keeps that state in a key-value store, as Python FastMCP
+issued.  fastmcp-sdk keeps that state in a key-value store, as Python FastMCP
 does with py-key-value.  `fastmcp::store::Store` has five operations.
 
 - `get(collection, key)` returns the JSON object stored under a key in a
@@ -29,19 +29,19 @@ There is no way to list the keys in a collection.
 
 | Store | Crate | Keeps entries | Shared by replicas |
 | --- | --- | --- | --- |
-| `MemoryStore` | `fastmcp-rs` | in this process | no |
-| `FileStore` | `fastmcp-rs-store-file` | in files under one directory | when they share the directory |
-| `RedisStore` | `fastmcp-rs-store-redis` | in a Redis database | yes |
-| `EncryptedStore` | `fastmcp-rs-store-encrypted` | in the store it wraps, encrypted | as the wrapped store is |
+| `MemoryStore` | `fastmcp-sdk` | in this process | no |
+| `FileStore` | `fastmcp-sdk-store-file` | in files under one directory | when they share the directory |
+| `RedisStore` | `fastmcp-sdk-store-redis` | in a Redis database | yes |
+| `EncryptedStore` | `fastmcp-sdk-store-encrypted` | in the store it wraps, encrypted | as the wrapped store is |
 
 The memory store is the default and what tests use.  The file and Redis
 stores write the same files and Redis keys that Python FastMCP's stores
 write, so either language reads what the other wrote.  Add a companion crate
-from this repository the way you add `fastmcp-rs`:
+from this repository the way you add `fastmcp-sdk`:
 
 ```toml
 [dependencies]
-fastmcp-rs-store-redis = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk-store-redis = { git = "https://github.com/PrefectHQ/fastmcp" }
 ```
 
 ## Store and read values
@@ -316,7 +316,7 @@ wrote, check every one of them.  A Rust server can therefore read a store a
 Python server wrote, and the other way around.
 
 Running a Rust server and a Python server against one store at the same
-time is not something fastmcp-rs promises: the records a component keeps,
+time is not something fastmcp-sdk promises: the records a component keeps,
 such as the OAuth proxy's, follow Python's field names, but Python can
 change them in any release.
 
@@ -346,7 +346,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 The file and Redis stores take a clock the same way.  Redis still expires
 keys by its own clock, which a `ManualClock` does not move.
 
-To check a store of your own, turn on fastmcp-rs's `testing` feature in your
+To check a store of your own, turn on fastmcp-sdk's `testing` feature in your
 dev-dependencies and run `fastmcp::store::testing::check_store` on a
 multi-threaded runtime.  It runs every check that the stores in this
 repository pass, including 50 concurrent deletes of one key and 50

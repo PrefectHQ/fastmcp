@@ -6,7 +6,7 @@ description: Log to the client, report progress, read the request's ID, _meta, a
 A handler sometimes needs more than its arguments. A long import should
 tell the user how far it has got, a tool should log what it did where the
 client can see it, and a slow call should stop when the client gives up on
-it. In fastmcp-rs, each of these is a method on `fastmcp::Context`.
+it. In fastmcp-sdk, each of these is a method on `fastmcp::Context`.
 
 A [tool](tools.md), [resource](resources.md), or [prompt](prompts.md)
 receives a `Context` by taking a parameter of that type. The macros
@@ -82,7 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 The client decides whether it wants log messages, and from which level, on
 each request: it sets the `io.modelcontextprotocol/logLevel` key in the
 request's `_meta`. A message below that level is dropped, and a client that
-sends no level receives nothing. The fastmcp-rs client asks for every level
+sends no level receives nothing. The fastmcp-sdk client asks for every level
 when you give it a log handler with `Client::builder().on_log(..)`, and for
 none otherwise. The client calls `on_log` and `on_progress` from a new task
 for each notification, so a callback can run after the call that caused it
@@ -103,7 +103,7 @@ and server code gets no deprecation warning.
 A message that cannot be sent, because the connection has closed, is
 logged with `tracing` on the server and does not fail the handler. The
 server's own messages, such as that one, go to whatever `tracing`
-subscriber your program installs; fastmcp-rs installs none.
+subscriber your program installs; fastmcp-sdk installs none.
 
 ## Progress
 
@@ -158,13 +158,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A client asks for progress by sending a progress token with its request.
 When there is no token, `report_progress` does nothing, so a handler can
-report progress without checking. The fastmcp-rs client sends a token with
+report progress without checking. The fastmcp-sdk client sends a token with
 every request; `on_progress` decides only whether it does anything with the
 notifications. Progress is advisory: a notification that cannot be sent is
 logged with `tracing` and does not fail the handler.
 
 The server sends progress notifications in the order the handler reports
-them, but a client may see them in any order: the fastmcp-rs client, like
+them, but a client may see them in any order: the fastmcp-sdk client, like
 any client built on rmcp, runs `on_progress` on a new task for each one,
 and some may arrive after the call has returned. Report the total done so
 far, not the amount done since the last report, so that a client can keep

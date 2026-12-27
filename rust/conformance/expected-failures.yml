@@ -5,8 +5,8 @@
 # requires are scored, and only they can appear here.
 #
 # The suite fails the run when a listed entry passes, so an entry comes out
-# as soon as fastmcp-rs gains the API or the behavior it names.  The
-# conformance server uses only the fastmcp-rs API and does not reach under
+# as soon as fastmcp-sdk gains the API or the behavior it names.  The
+# conformance server uses only the fastmcp-sdk API and does not reach under
 # it to rmcp.
 #
 # The suite also runs scenarios that 2026-07-28 does not score (the tasks
@@ -17,7 +17,7 @@
 
 server:
   # The scenario warns that a SKILL.md resource's name SHOULD be the
-  # frontmatter name.  fastmcp-rs names every skill file `{skill}/{path}`,
+  # frontmatter name.  fastmcp-sdk names every skill file `{skill}/{path}`,
   # as Python FastMCP does, so the ports list the same names; changing
   # one port would break that.
   - sep-2640-skills-manifest:sep-2640-skillmd-metadata-name

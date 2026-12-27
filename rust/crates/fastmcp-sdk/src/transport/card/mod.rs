@@ -4,7 +4,7 @@
 //! A card carries a server's identity, its HTTP endpoints, and the protocol
 //! versions it speaks, and nothing about its tools, resources, or prompts.
 //! [`FastMCP::server_card`](crate::FastMCP::server_card) publishes one at
-//! `<endpoint>/server-card`.  The types here are fastmcp-rs's own, in the
+//! `<endpoint>/server-card`.  The types here are fastmcp-sdk's own, in the
 //! shape of the extension's `schema.ts`, and `ServerCard::validate` checks
 //! the constraints of its `schema.json`.
 
@@ -115,7 +115,7 @@ pub enum IconTheme {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RemoteType {
-    /// Streamable HTTP, which fastmcp-rs serves.
+    /// Streamable HTTP, which fastmcp-sdk serves.
     StreamableHttp,
     /// The legacy HTTP+SSE transport.
     Sse,

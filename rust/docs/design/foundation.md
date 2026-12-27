@@ -261,7 +261,7 @@ after OpenTelemetry built it, adding the `exception` event, and writing a
 client span's trace context into `_meta`.  `FastMCP::telemetry` and
 `ClientBuilder::telemetry` register hooks; `FastMCP::on_request_span(hook)`
 registers a hook with only `request_span`.  The client records its spans in
-`telemetry/client.rs`.  `fastmcp-rs-otel` implements the trait; see
+`telemetry/client.rs`.  `fastmcp-sdk-otel` implements the trait; see
 [telemetry.md](../telemetry.md).
 
 ## Crates
@@ -272,9 +272,9 @@ Each companion crate's library is named after the crate without `-rs`:
 `fastmcp_events`, `fastmcp_otel`, `fastmcp_openapi`.  Each is a skeleton
 that links its dependencies, with `publish = false` so that release-plz
 does not publish an empty crate; the workstream that gives a crate its code
-removes the line.  The workspace depends on fastmcp-rs with
-`default-features = false`, and each crate that uses fastmcp-rs names the
-features it needs, so a companion crate never turns fastmcp-rs's defaults
-back on for an application that turned them off.  `fastmcp-rs-jwt-backends` is unpublished and
+removes the line.  The workspace depends on fastmcp-sdk with
+`default-features = false`, and each crate that uses fastmcp-sdk names the
+features it needs, so a companion crate never turns fastmcp-sdk's defaults
+back on for an application that turned them off.  `fastmcp-sdk-jwt-backends` is unpublished and
 builds `jsonwebtoken` with `aws_lc_rs` and `rust_crypto` both on.  The
 workspace MSRV is 1.99, which docket-rs needs.

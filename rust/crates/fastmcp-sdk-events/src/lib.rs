@@ -1,4 +1,4 @@
-//! The events extension for fastmcp-rs servers (SEP-3415), the port of
+//! The events extension for fastmcp-sdk servers (SEP-3415), the port of
 //! Python `FastMCP`'s `fastmcp-events`.
 //!
 //! A server declares event types on an [`EventsExtension`], and clients

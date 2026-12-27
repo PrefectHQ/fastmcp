@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-store-encrypted"
-description = "A Fernet-encrypting wrapper for fastmcp-rs key-value stores."
+name = "fastmcp-sdk-store-encrypted"
+description = "A Fernet-encrypting wrapper for fastmcp-sdk key-value stores."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ name = "fastmcp_store_encrypted"
 
 [dependencies]
 base64.workspace = true
-fastmcp-rs.workspace = true
+fastmcp-sdk.workspace = true
 # fernet_danger_timestamps exposes decrypt_at_time, which lets a get skip the
 # future-timestamp check that Python's decrypt also skips without a TTL.
 fernet = { workspace = true, features = ["fernet_danger_timestamps"] }
@@ -27,8 +27,8 @@ thiserror.workspace = true
 
 [dev-dependencies]
 fernet = { workspace = true, features = ["fernet_danger_timestamps"] }
-fastmcp-rs = { workspace = true, features = ["testing"] }
-fastmcp-rs-store-file.workspace = true
+fastmcp-sdk = { workspace = true, features = ["testing"] }
+fastmcp-sdk-store-file.workspace = true
 hmac.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -61,7 +61,7 @@ request, so the card never contradicts the live server:
 | Card field | Value |
 | --- | --- |
 | `version` | The server's version, the same as in `serverInfo`. |
-| `remotes[0].supportedProtocolVersions` | The versions in `supportedVersions`, which for fastmcp-rs is `["2026-07-28"]`. |
+| `remotes[0].supportedProtocolVersions` | The versions in `supportedVersions`, which for fastmcp-sdk is `["2026-07-28"]`. |
 | `remotes[0].url` | The `url` of the configuration or, when it has none, `<scheme>://<Host><endpoint path>` from the request. |
 
 Set `url` on any server that a proxy fronts or that binds a public
@@ -110,7 +110,7 @@ Never put credentials, internal addresses, or per-user data in a card.
 
 The types in `fastmcp::transport::card` are `ServerCard`, `Remote`,
 `Repository`, `Icon`, `Input`, and `KeyValueInput`, which serialize with
-serde under the JSON names below. They are fastmcp-rs's own, in the shape of
+serde under the JSON names below. They are fastmcp-sdk's own, in the shape of
 the extension's `schema.ts`. `ServerCard::validate` checks the constraints
 of its `schema.json`, and the test suite runs the extension's valid and
 invalid examples through it. This is the card the example above serves,

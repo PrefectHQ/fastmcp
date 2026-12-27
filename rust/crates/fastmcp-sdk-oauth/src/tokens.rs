@@ -24,7 +24,7 @@ const HEADER: &str = r#"{"typ":"JWT","alg":"HS256"}"#;
 /// `claims` as an HS256 JWT signed with `key`.
 ///
 /// The aws-lc-rs backend signs and verifies directly, as
-/// fastmcp-rs-auth's verifier does, so the tokens work whatever provider
+/// fastmcp-sdk-auth's verifier does, so the tokens work whatever provider
 /// the application installs as jsonwebtoken's process default.  With both
 /// of jsonwebtoken's backends turned on there is no default, and
 /// `jsonwebtoken::encode` panics.

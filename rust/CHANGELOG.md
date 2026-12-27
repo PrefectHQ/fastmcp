@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to fastmcp-rs are recorded here.  The format follows
+All notable changes to fastmcp-sdk are recorded here.  The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).  release-plz
 writes the entry for each release from the commit history; see
@@ -8,7 +8,7 @@ writes the entry for each release from the commit history; see
 
 ## [0.1.0] - Unreleased
 
-The first release.  fastmcp-rs builds MCP servers and clients on rmcp 3.13
+The first release.  fastmcp-sdk builds MCP servers and clients on rmcp 3.13
 and serves and speaks only MCP 2026-07-28, statelessly;
 [docs/protocol.md](docs/protocol.md) describes what older clients and
 servers see.  The minimum supported Rust version is 1.99.  Its direct
@@ -51,7 +51,7 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   and version. Registry changes and notifications invalidate cached results.
 
 - [OpenAPI](docs/openapi.md) exposes operations from OpenAPI 3.0 and 3.1
-  documents as tools, resources and templates with the `fastmcp-rs-openapi`
+  documents as tools, resources and templates with the `fastmcp-sdk-openapi`
   companion crate.
 
 - [Microsoft Entra ID and Azure AD B2C](docs/remote-providers.md#microsoft-entra-id-and-azure-ad-b2c)
@@ -63,7 +63,7 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   Callers can have their own visibility rules, and servers can limit state
   size, session count, lifetime and rule count.
 
-- `fastmcp-rs-auth-providers` configures token verification and resource
+- `fastmcp-sdk-auth-providers` configures token verification and resource
   metadata for Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth,
   Scalekit and Supabase. `JwtVerifier` supports permission claims and
   audience checks that follow the mounted resource URL.
@@ -94,11 +94,11 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   and send `{"result": value}` with `_meta.fastmcp.wrap_result`. Without an
   output schema, only objects get automatic structured content, matching
   Python FastMCP.
-- The experimental `fastmcp-rs-events` package supports typed events,
+- The experimental `fastmcp-sdk-events` package supports typed events,
   polling, push streams, and signed webhooks. Replicas can share event
   history and source leases with the `redis` feature. See
   [docs/events.md](docs/events.md).
-- [Background tasks](docs/tasks.md) on docket-rs. The `fastmcp-rs-tasks`
+- [Background tasks](docs/tasks.md) on docket-rs. The `fastmcp-sdk-tasks`
   extension runs tools marked with `#[tool(task)]` and handles `tasks/get`,
   `tasks/update`, and `tasks/cancel`.
 - Transforms, Python FastMCP's `add_transform`, in `fastmcp::transforms`:
@@ -562,7 +562,7 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   Over stdio, served by `run_stdio`, every check passes; `serve_io`
   checks its peer as a caller with no token.  The `auth` module no
   longer needs the `http-server` feature; its providers still do.
-- The `fastmcp-rs-auth` crate (`fastmcp_auth`), the port of Python
+- The `fastmcp-sdk-auth` crate (`fastmcp_auth`), the port of Python
   FastMCP's resource-server providers: `JwtVerifier` on `jsonwebtoken`
   with its own key set cache (one-hour TTL, a refetch on an unknown `kid`
   at most every 30 seconds, one fetch at a time that a client hanging up
@@ -590,7 +590,7 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   counts `active` only when it is `true`, the SSRF fetcher refuses
   `fec0::/10`, a list or object client ID is refused, and a failed
   metadata forward answers 500 without the upstream error.
-- The `fastmcp-rs-oauth` crate (`fastmcp_oauth`), an OAuth 2.1
+- The `fastmcp-sdk-oauth` crate (`fastmcp_oauth`), an OAuth 2.1
   authorization server that the MCP server serves itself
   ([docs/authorization-server.md](docs/authorization-server.md)), the
   port of Python FastMCP's `OAuthProvider` and the MCP SDK's handlers.
@@ -659,7 +659,7 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   `ClientBuilder::telemetry`; `FastMCP::on_request_span` registers a hook
   that sees only each request's span.  [docs/telemetry.md](docs/telemetry.md)
   lists the attributes and where they differ from Python's.
-- `fastmcp-rs-otel`, whose `Telemetry` exports these spans to
+- `fastmcp-sdk-otel`, whose `Telemetry` exports these spans to
   OpenTelemetry through `tracing-opentelemetry`, continues the trace in a
   request's `_meta` `traceparent` and `tracestate`, links a different
   current span with `fastmcp.link.kind=http_ambient` over HTTP, adds an
@@ -692,13 +692,13 @@ the `client-auth` feature, and governor for the `rate-limit` feature.
   without waiting.  A `Ttl::After` of zero is `StoreError::InvalidTtl`.
   The `testing` feature adds `store::testing::check_store`, the checks
   every store in the repository passes.
-- `fastmcp-rs-store-file`, whose `FileStore` keeps entries in the file tree
+- `fastmcp-sdk-store-file`, whose `FileStore` keeps entries in the file tree
   and the sanitized file names that Python FastMCP's file store writes, and
   opens every path relative to its root with cap-std, so no symbolic link
   or junction leads it outside;
-  `fastmcp-rs-store-redis`, whose `RedisStore` keeps them under the Redis
+  `fastmcp-sdk-store-redis`, whose `RedisStore` keeps them under the Redis
   keys and with the expiry that Python's Redis store writes, and needs
-  Redis 6.2 for `GETDEL`; and `fastmcp-rs-store-encrypted`, whose
+  Redis 6.2 for `GETDEL`; and `fastmcp-sdk-store-encrypted`, whose
   `EncryptedStore` encrypts each value in Python's Fernet envelope, with
   `key_from_secret` and `key_from_passphrase` deriving keys as Python's
   OAuth proxy does.  Golden files that Python writes, and interop tests in

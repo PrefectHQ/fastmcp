@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP's side of the shared Redis event log.
 
-crates/fastmcp-rs-events/tests/interop_redis_python.rs runs this script with
+crates/fastmcp-sdk-events/tests/interop_redis_python.rs runs this script with
 `uv run --script`:
 
     events_redis_python.py append <url> <name> <type>

@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-fastmcp-rs has no releases yet.  Until the first release, only the `main`
+fastmcp-sdk has no releases yet.  Until the first release, only the `main`
 branch receives security fixes.
 
 ## Reporting a vulnerability

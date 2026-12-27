@@ -1,6 +1,6 @@
 ---
 name: rust-tests
-description: Reproduce bugs and write or run regression tests for FastMCP for Rust (`rust/`, the `fastmcp-rs` crates).
+description: Reproduce bugs and write or run regression tests for FastMCP for Rust (`rust/`, the `fastmcp-sdk` crates).
 ---
 
 # FastMCP for Rust tests
@@ -13,12 +13,12 @@ Run cargo and `just` from `rust/`. `rust/rust-toolchain.toml` pins the toolchain
 
 ## Run tests
 
-The library is the `fastmcp-rs` package (its library is named `fastmcp`). Its integration tests are one file per domain in `crates/fastmcp-rs/tests/`, such as `tools.rs` and `skills.rs`; each file is its own test target. Run the target you changed, not the workspace:
+The library is the `fastmcp-sdk` package (its library is named `fastmcp`). Its integration tests are one file per domain in `crates/fastmcp-sdk/tests/`, such as `tools.rs` and `skills.rs`; each file is its own test target. Run the target you changed, not the workspace:
 
 ```bash
 cd rust
-cargo test --locked -p fastmcp-rs --test tools
-cargo test --locked -p fastmcp-rs --test tools -- tool_errors_are_results
+cargo test --locked -p fastmcp-sdk --test tools
+cargo test --locked -p fastmcp-sdk --test tools -- tool_errors_are_results
 ```
 
 Unit tests sit in `#[cfg(test)]` modules next to the code; run them with `cargo test -p <package> --lib`. `just test` runs everything with nextest plus the doctests, and `just check` runs everything CI runs except conformance and interop. Coverage is gated at 100% of lines, so new code needs tests that reach it.
@@ -29,6 +29,6 @@ To check a regression against unchanged code, run the new test on the base commi
 
 ## Writing tests
 
-- Extend the test file for the domain. `crates/fastmcp-rs-testserver` is the server the subprocess tests run over stdio and HTTP.
+- Extend the test file for the domain. `crates/fastmcp-sdk-testserver` is the server the subprocess tests run over stdio and HTTP.
 - The port speaks only MCP 2026-07-28, statelessly. There is no older protocol era to test.
 - Python FastMCP is the behavior reference (`rust/PARITY.md`). The interop tests check behavior against real Python servers and clients.

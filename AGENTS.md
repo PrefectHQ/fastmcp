@@ -61,7 +61,7 @@ The gitleaks hook needs the `gitleaks` binary on `PATH` (`brew install gitleaks`
 | `docs/`           | Mintlify docs (gofastmcp.com)          |
 | `ts/`            | FastMCP for TypeScript (`@prefecthq/fastmcp-ts` on npm), with its own docs site in `ts/docs/` |
 | `go/`            | FastMCP for Go (module `github.com/PrefectHQ/fastmcp/go`), pre-release |
-| `rust/`          | FastMCP for Rust (the `fastmcp-rs` crates), pre-release |
+| `rust/`          | FastMCP for Rust (the `fastmcp-sdk` crates), pre-release |
 | `zig/`           | FastMCP for Zig (the `fastmcp` Zig package), pre-release |
 
 **TypeScript.** `ts/` is a separate npm package with its own tests, docs site and releases. Read `ts/AGENTS.md` before changing anything there and run npm commands from `ts/`. A PR that changes the published package needs a changeset (`npx changeset`, written to the root `.changeset/`); `ts-release.yml` publishes it to npm. The uv, pytest and Python release rules in this file don't apply to `ts/`, and the TypeScript workflows (`ts-*.yml`) don't run for Python-only changes.

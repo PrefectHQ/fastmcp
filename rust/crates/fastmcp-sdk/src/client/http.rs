@@ -133,7 +133,7 @@ impl ClientBuilder {
 
     /// Authorizes with rmcp's OAuth client, which asks `manager` for a token
     /// on each request and refreshes it when the server rejects it.
-    /// fastmcp-rs runs no OAuth flow of its own: build and authorize the
+    /// fastmcp-sdk runs no OAuth flow of its own: build and authorize the
     /// manager with [`oauth`](crate::client::oauth) as rmcp documents.  It
     /// cannot be combined with another credential, such as
     /// [`bearer_token`](Self::bearer_token).

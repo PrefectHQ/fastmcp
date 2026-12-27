@@ -5,7 +5,7 @@
 # [tool.uv]
 # exclude-newer = "2026-12-10T00:00:00Z"
 # ///
-"""Golden auth vectors from Python FastMCP, which the fastmcp-rs-auth tests replay.
+"""Golden auth vectors from Python FastMCP, which the fastmcp-sdk-auth tests replay.
 
     jwt_vectors.py generate <dir>
         Writes <dir>/jwt_vectors.json: keys, key sets, and tokens, each with
@@ -24,7 +24,7 @@
 
 Regenerate with:
 
-    uv run --script interop/jwt_vectors.py generate crates/fastmcp-rs-auth/tests/golden
+    uv run --script interop/jwt_vectors.py generate crates/fastmcp-sdk-auth/tests/golden
 
 Every token's times are fixed far in the past or the future, so the
 verdicts do not change as the clock moves.  The Go port generates its

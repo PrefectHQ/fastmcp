@@ -221,7 +221,7 @@ mod tests {
     #[derive(Deserialize, JsonSchema)]
     struct Nothing {}
 
-    /// A fastmcp-rs server with a tool that asks for `request`, and checks
+    /// A fastmcp-sdk server with a tool that asks for `request`, and checks
     /// the client declared the mode it asks in.
     fn asking(request: ElicitRequestParams) -> FastMCP {
         let tool = Tool::new("ask", move |ctx: Context, _: Nothing| {

@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP events client for the Rust events server interop test.
 
-crates/fastmcp-rs-events/tests/interop_python.rs runs this script with
+crates/fastmcp-sdk-events/tests/interop_python.rs runs this script with
 `uv run --script`:
 
     events_python_client.py list <url>

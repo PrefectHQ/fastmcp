@@ -10,7 +10,7 @@ all-features = true
 # { id = "RUSTSEC-0000-0000", reason = "..." }.
 yanked = "deny"
 ignore = [
-    # The path is fastmcp-rs's `client-auth` feature, rmcp's `auth`, oauth2
+    # The path is fastmcp-sdk's `client-auth` feature, rmcp's `auth`, oauth2
     # 5.0.0, chrono.  No chrono release fixes it, and the newest rmcp and
     # oauth2 still require chrono.
     { id = "RUSTSEC-2026-0543", reason = "chrono, through rmcp and oauth2, with no fixed release; remove this when oauth2 drops chrono or rmcp drops oauth2" },

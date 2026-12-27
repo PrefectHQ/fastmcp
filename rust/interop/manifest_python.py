@@ -5,9 +5,9 @@
 # [tool.uv]
 # exclude-newer = "2026-12-10T00:00:00Z"
 # ///
-"""Python FastMCP's manifest for the fastmcp-rs manifest interop test.
+"""Python FastMCP's manifest for the fastmcp-sdk manifest interop test.
 
-crates/fastmcp-rs/tests/interop_manifest_python.rs runs this script with
+crates/fastmcp-sdk/tests/interop_manifest_python.rs runs this script with
 `uv run --script`.  It builds the server that the test builds in Rust,
 prints the output of `fastmcp inspect --format fastmcp` for it as JSON, and
 exits.  The two servers must stay equal: same names, descriptions, tags,

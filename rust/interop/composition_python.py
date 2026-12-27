@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP side of the Rust composition interop test.
 
-crates/fastmcp-rs/tests/interop_composition_python.rs runs this script with
+crates/fastmcp-sdk/tests/interop_composition_python.rs runs this script with
 `uv run --script`:
 
     composition_python.py <url>

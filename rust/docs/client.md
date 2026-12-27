@@ -4,14 +4,14 @@ description: Connect to an MCP server from Rust, call its tools, read its resour
 ---
 
 The `fastmcp::client` module connects to any MCP server that speaks protocol
-version 2026-07-28: a fastmcp-rs server in the same process, a program that
+version 2026-07-28: a fastmcp-sdk server in the same process, a program that
 serves stdio, or a server at a URL. Use it to test your own server through
 the same calls a real client makes, to call another server from a Rust
 program, or to script against one.
 
 The client is a layer over the official Rust SDK, rmcp. Results and handler
 arguments are rmcp's protocol types, such as `CallToolResult` and
-`ElicitRequestParams`, which fastmcp-rs re-exports as `fastmcp::protocol`.
+`ElicitRequestParams`, which fastmcp-sdk re-exports as `fastmcp::protocol`.
 That module follows rmcp's major version.
 
 ## Connect
@@ -98,7 +98,7 @@ it adds an HTTP client, reqwest with rustls, to your build:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
 ```
 
 Any string that does not start with `http://` or `https://` is
@@ -192,7 +192,7 @@ replaces the configuration's `uri`, and `bearer_token` and `header` add to
 its `auth_header` and `custom_headers`.
 
 For a token that expires or comes from an OAuth flow, turn on the
-`client-auth` feature, which turns on rmcp's `auth` feature. fastmcp-rs
+`client-auth` feature, which turns on rmcp's `auth` feature. fastmcp-sdk
 runs no OAuth flow and opens no browser: you build and authorize rmcp's
 `AuthorizationManager`, as rmcp's documentation describes, and pass it to
 `oauth`. rmcp then asks the manager for a token on each request, refreshes

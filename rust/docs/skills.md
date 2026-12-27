@@ -483,7 +483,7 @@ interop tests read skills both ways between this crate and Python FastMCP
 ## Differences from Python
 
 Python FastMCP reads frontmatter as YAML 1.1, where a plain `yes`, `no`,
-`on`, or `off` is a boolean, so it rejects `name: yes`. fastmcp-rs reads
+`on`, or `off` is a boolean, so it rejects `name: yes`. fastmcp-sdk reads
 YAML 1.2, where those are strings, so it accepts that name. Quote such
 values in frontmatter that both languages read. `Skill::new` already quotes
 them when it writes a `SKILL.md`.

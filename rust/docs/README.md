@@ -1,8 +1,8 @@
 # Documentation
 
-The user guide for fastmcp-rs. Start with the [quickstart](quickstart.md).
+The user guide for fastmcp-sdk. Start with the [quickstart](quickstart.md).
 The API reference comes from the crate's doc comments; build it with
-`just doc` in this repository, or `cargo doc --open -p fastmcp-rs` in a
+`just doc` in this repository, or `cargo doc --open -p fastmcp-sdk` in a
 project that depends on it. [llms.txt](llms.txt) lists the same pages for
 coding agents.
 
@@ -34,5 +34,5 @@ Concepts:
 - [Protocol](protocol.md)
 
 Every Rust block in these pages is a complete program.
-`crates/fastmcp-rs/src/doc_examples.rs` includes each page, so `just test`
+`crates/fastmcp-sdk/src/doc_examples.rs` includes each page, so `just test`
 compiles every block and runs every block not marked `no_run`.

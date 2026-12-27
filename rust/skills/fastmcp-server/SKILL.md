@@ -12,7 +12,7 @@ language-specific details live in a reference file:
 | --- | --- | --- | --- |
 | Python | `fastmcp` | [references/python.md](references/python.md) | https://gofastmcp.com/llms.txt |
 | TypeScript | `@prefecthq/fastmcp-ts` | [references/typescript.md](references/typescript.md) | https://fastmcp-ts.docs.prefect.io/llms.txt |
-| Rust | `fastmcp-rs` | [references/rust.md](references/rust.md) | `docs/llms.txt` in the repository |
+| Rust | `fastmcp-sdk` | [references/rust.md](references/rust.md) | `docs/llms.txt` in the repository |
 
 Use the project's existing language and MCP library. A request for an MCP
 server is not a reason to migrate a project to FastMCP or to another language.

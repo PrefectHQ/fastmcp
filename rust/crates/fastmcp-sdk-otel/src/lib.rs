@@ -1,4 +1,4 @@
-//! An OpenTelemetry bridge for fastmcp-rs, the port of Python `FastMCP`'s
+//! An OpenTelemetry bridge for fastmcp-sdk, the port of Python `FastMCP`'s
 //! telemetry: one span per request with the same names and attributes,
 //! client spans that send their trace context in `_meta`, and server spans
 //! that continue it.

@@ -1,13 +1,13 @@
-# Rust: fastmcp-rs
+# Rust: fastmcp-sdk
 
-The package is `fastmcp-rs` and its library is `fastmcp`, so code imports it
+The package is `fastmcp-sdk` and its library is `fastmcp`, so code imports it
 with `use fastmcp::...`. It is built on `rmcp`, the official MCP Rust SDK,
 and needs tokio. Tool arguments and results are described with `serde` and
 `schemars`, so a project that writes tools depends on both:
 
 ```toml
 [dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp" }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -16,13 +16,13 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 ## Version and docs
 
-fastmcp-rs is not on crates.io, so projects depend on the Git repository.
-`cargo pkgid fastmcp-rs` in the project prints the version and the commit
+fastmcp-sdk is not on crates.io, so projects depend on the Git repository.
+`cargo pkgid fastmcp-sdk` in the project prints the version and the commit
 the lock file pins. The docs ship in the repository, so they match that
 commit: `cargo metadata --format-version 1` gives the package's
-`manifest_path`, which is `crates/fastmcp-rs/Cargo.toml` inside the
+`manifest_path`, which is `crates/fastmcp-sdk/Cargo.toml` inside the
 checkout, and `docs/llms.txt` at the checkout's root lists every page. Read
-only the pages the task needs. `cargo doc -p fastmcp-rs --open` builds the
+only the pages the task needs. `cargo doc -p fastmcp-sdk --open` builds the
 API reference.
 
 ## Schemas
@@ -148,7 +148,7 @@ directory listing from an absolute path, and `tools::feedback_tool(handler)`
 is Python's `create_feedback_tool`. `Tool::app(AppConfig)` and
 `Tool::visibility` set an MCP Apps tool's `_meta.ui`; read `docs/apps.md`.
 
-The macros find the library through the `fastmcp-rs` dependency in the
+The macros find the library through the `fastmcp-sdk` dependency in the
 package's `Cargo.toml`, under whatever name it has there. A package that
 reaches fastmcp through another crate that re-exports it names the path
 with `crate`, as in `#[tool(crate = "my_sdk::fastmcp")]`; `#[resource]` and
@@ -160,7 +160,7 @@ Use `version = "2"` on `#[tool]`, `#[prompt]` or `#[resource]` to register
 multiple versions under one name or URI. The server lists the newest
 version each caller can use. See `docs/versions.md`.
 
-For background tasks, add `fastmcp-rs-tasks`, register
+For background tasks, add `fastmcp-sdk-tasks`, register
 `.extension(fastmcp_tasks::TasksExtension::new())`, and mark the tool with
 `#[tool(task)]`. To require task support, use
 `#[tool(task = fastmcp::tools::TaskConfig::required())]`. See `docs/tasks.md`.
@@ -237,7 +237,7 @@ legitimately holds such text. Read `docs/resources.md`.
 
 ## Protocol
 
-fastmcp-rs serves and speaks only MCP 2026-07-28, statelessly: there is no
+fastmcp-sdk serves and speaks only MCP 2026-07-28, statelessly: there is no
 `initialize` handshake and no transport session. An older client that sends
 `initialize` gets JSON-RPC error `-32022` naming the supported version.
 `Client::connect` returns `ClientError::UnsupportedProtocol` for a server
@@ -334,7 +334,7 @@ HTTP, `bearer_token("..")` and `header(name, value)` go only to the
 server's own origin, and `header` refuses `Accept`, `Content-Type`, and
 every `Mcp-` header with `ClientError::Config`. The `client-auth` feature
 adds `oauth(AuthorizationManager)` for rmcp's OAuth client, which follows
-only same-origin redirects; fastmcp-rs runs no OAuth
+only same-origin redirects; fastmcp-sdk runs no OAuth
 flow. `client.peer()` returns rmcp's `Peer` for anything else, and
 `ClientBuilder::extension` declares a `ClientExtension`. Read
 `docs/client.md`.
@@ -397,7 +397,7 @@ Read `docs/skills.md`.
 
 ## Events
 
-Add `fastmcp-rs-events` from the same revision. Create a
+Add `fastmcp-sdk-events` from the same revision. Create a
 `fastmcp_events::EventsExtension`, register `event::<T>(name)` with an
 object payload and pass the extension to `FastMCP::extension`. Call
 `emit` on the event handle. Use `filtered_event` to check the caller's
@@ -415,9 +415,9 @@ collections, with `get`, `put` with a `Ttl`, `delete`, which returns
 returns `true` to at most one caller. Use `put_if_present` to update a
 live entry without recreating it after expiry or deletion.
 `MemoryStore` keeps entries in the process. `FileStore` (crate
-`fastmcp-rs-store-file`) and `RedisStore` (`fastmcp-rs-store-redis`) write
+`fastmcp-sdk-store-file`) and `RedisStore` (`fastmcp-sdk-store-redis`) write
 the files and Redis keys Python FastMCP's stores write, and
-`EncryptedStore` (`fastmcp-rs-store-encrypted`) wraps any store with
+`EncryptedStore` (`fastmcp-sdk-store-encrypted`) wraps any store with
 Python's Fernet envelope. `Collection<T>` stores one serde type, as
 Python's `PydanticAdapter` does. A `Ttl::After` of zero is an error, and
 there is no way to list keys. Give a store a `ManualClock` with
@@ -539,7 +539,7 @@ sets `mask_error_details` for a new server. `server_card(ServerCardConfig::new(
 `<endpoint>/server-card`, with CORS and an `ETag`, built from the live
 `server/discover` values. Read `docs/server-cards.md`.
 
-For OpenTelemetry, add `fastmcp-rs-otel`: register
+For OpenTelemetry, add `fastmcp-sdk-otel`: register
 `fastmcp_otel::Telemetry::from_env()?` with `FastMCP::telemetry(..)` and
 `Client::builder().telemetry(..)`, and install its `layer(tracer)` in the
 `tracing` subscriber. Each request gets a span with Python FastMCP's name
@@ -606,7 +606,7 @@ indented by two spaces. Read `docs/manifest.md`.
 
 Over HTTP, `FastMCP::auth(provider)` requires a bearer token on every
 request; over stdio and in memory nothing changes. The providers live in
-the `fastmcp-rs-auth` package, whose library is `fastmcp_auth`, from the
+the `fastmcp-sdk-auth` package, whose library is `fastmcp_auth`, from the
 same Git repository: `JwtVerifier` for JWTs from a key set URL, a PEM key,
 or a shared secret; `IntrospectionTokenVerifier` for opaque tokens;
 `RemoteAuthProvider`, which wraps a verifier and serves the protected
@@ -631,7 +631,7 @@ token. Read `docs/auth-checks.md`.
 
 For Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth, Scalekit
 and Supabase, use `fastmcp_auth_providers::RemoteProvider` from
-`fastmcp-rs-auth-providers`. Read `docs/remote-providers.md` for the issuer,
+`fastmcp-sdk-auth-providers`. Read `docs/remote-providers.md` for the issuer,
 audience and scope settings. For a registered application with Auth0,
 AWS Cognito or Oracle Cloud Infrastructure, call
 `fastmcp_auth_providers::OidcProvider`'s `auth0`, `aws_cognito` or `oci`
@@ -645,7 +645,7 @@ For Microsoft Entra ID or Azure AD B2C, use
 authority requires `allowed_tenants` or an exact `token_issuer`. See
 `docs/remote-providers.md` for verification and delegated API calls.
 
-A server that issues its own tokens uses the `fastmcp-rs-oauth` package,
+A server that issues its own tokens uses the `fastmcp-sdk-oauth` package,
 whose library is `fastmcp_oauth`: `AuthorizationServer::builder(provider,
 base_url)` serves the OAuth 2.1 endpoints (metadata, `/authorize`,
 `/token`, and with options `/register` and `/revoke`) and verifies the

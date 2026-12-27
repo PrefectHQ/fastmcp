@@ -3,8 +3,8 @@
 Run from the repository root.
 
 ```sh
-cargo run -p fastmcp-rs-examples --example auth -- mounted
-cargo test -p fastmcp-rs-examples --example auth
+cargo run -p fastmcp-sdk-examples --example auth -- mounted
+cargo test -p fastmcp-sdk-examples --example auth
 ```
 
 Use a Python example directory name as the argument. The default is

@@ -900,17 +900,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs"
+name = "fastmcp-sdk"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
  "bytes",
  "cap-std",
- "fastmcp-rs-macros",
- "fastmcp-rs-store-encrypted",
- "fastmcp-rs-store-file",
- "fastmcp-rs-store-redis",
+ "fastmcp-sdk-macros",
+ "fastmcp-sdk-store-encrypted",
+ "fastmcp-sdk-store-file",
+ "fastmcp-sdk-store-redis",
  "futures",
  "governor",
  "hmac 0.13.0",
@@ -942,13 +942,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-auth"
+name = "fastmcp-sdk-auth"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
- "fastmcp-rs",
+ "fastmcp-sdk",
  "http",
  "http-body-util",
  "jsonwebtoken",
@@ -967,14 +967,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-auth-providers"
+name = "fastmcp-sdk-auth-providers"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
- "fastmcp-rs",
- "fastmcp-rs-auth",
- "fastmcp-rs-oauth",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
+ "fastmcp-sdk-oauth",
  "reqwest",
  "rstest",
  "serde_json",
@@ -988,13 +988,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-conformance"
+name = "fastmcp-sdk-conformance"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
- "fastmcp-rs-auth",
- "fastmcp-rs-events",
- "fastmcp-rs-tasks",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
+ "fastmcp-sdk-events",
+ "fastmcp-sdk-tasks",
  "schemars",
  "serde",
  "serde_json",
@@ -1004,13 +1004,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-events"
+name = "fastmcp-sdk-events"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
- "fastmcp-rs",
- "fastmcp-rs-auth",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
  "futures",
  "hmac 0.13.0",
  "http",
@@ -1038,19 +1038,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-examples"
+name = "fastmcp-sdk-examples"
 version = "0.1.0"
 dependencies = [
  "axum",
- "fastmcp-rs",
- "fastmcp-rs-auth",
- "fastmcp-rs-auth-providers",
- "fastmcp-rs-events",
- "fastmcp-rs-oauth",
- "fastmcp-rs-openapi",
- "fastmcp-rs-otel",
- "fastmcp-rs-store-file",
- "fastmcp-rs-tasks",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
+ "fastmcp-sdk-auth-providers",
+ "fastmcp-sdk-events",
+ "fastmcp-sdk-oauth",
+ "fastmcp-sdk-openapi",
+ "fastmcp-sdk-otel",
+ "fastmcp-sdk-store-file",
+ "fastmcp-sdk-tasks",
  "opentelemetry",
  "opentelemetry_sdk",
  "png",
@@ -1067,18 +1067,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-jwt-backends"
+name = "fastmcp-sdk-jwt-backends"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
- "fastmcp-rs-auth",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
  "jsonwebtoken",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "fastmcp-rs-macros"
+name = "fastmcp-sdk-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro-crate",
@@ -1088,15 +1088,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-oauth"
+name = "fastmcp-sdk-oauth"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
- "fastmcp-rs",
- "fastmcp-rs-auth",
- "fastmcp-rs-store-encrypted",
- "fastmcp-rs-store-file",
+ "fastmcp-sdk",
+ "fastmcp-sdk-auth",
+ "fastmcp-sdk-store-encrypted",
+ "fastmcp-sdk-store-file",
  "futures",
  "hmac 0.13.0",
  "http",
@@ -1120,11 +1120,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-openapi"
+name = "fastmcp-sdk-openapi"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "fastmcp-rs",
+ "fastmcp-sdk",
  "futures",
  "http",
  "oas3",
@@ -1140,10 +1140,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-otel"
+name = "fastmcp-sdk-otel"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
+ "fastmcp-sdk",
  "opentelemetry",
  "opentelemetry_sdk",
  "rstest",
@@ -1157,21 +1157,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-renamed"
+name = "fastmcp-sdk-renamed"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
+ "fastmcp-sdk",
  "serde_json",
  "tokio",
 ]
 
 [[package]]
-name = "fastmcp-rs-store-encrypted"
+name = "fastmcp-sdk-store-encrypted"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
- "fastmcp-rs",
- "fastmcp-rs-store-file",
+ "fastmcp-sdk",
+ "fastmcp-sdk-store-file",
  "fernet",
  "hkdf",
  "hmac 0.13.0",
@@ -1184,11 +1184,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-store-file"
+name = "fastmcp-sdk-store-file"
 version = "0.1.0"
 dependencies = [
  "cap-std",
- "fastmcp-rs",
+ "fastmcp-sdk",
  "futures",
  "rand 0.10.5",
  "rstest",
@@ -1201,11 +1201,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-store-redis"
+name = "fastmcp-sdk-store-redis"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
- "fastmcp-rs-store-encrypted",
+ "fastmcp-sdk",
+ "fastmcp-sdk-store-encrypted",
  "rand 0.10.5",
  "redis",
  "serde_json",
@@ -1214,13 +1214,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-tasks"
+name = "fastmcp-sdk-tasks"
 version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
  "docket-rs",
- "fastmcp-rs",
+ "fastmcp-sdk",
  "futures",
  "http-body-util",
  "rand 0.10.5",
@@ -1236,10 +1236,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastmcp-rs-testserver"
+name = "fastmcp-sdk-testserver"
 version = "0.1.0"
 dependencies = [
- "fastmcp-rs",
+ "fastmcp-sdk",
  "rstest",
  "serde_json",
  "tokio",

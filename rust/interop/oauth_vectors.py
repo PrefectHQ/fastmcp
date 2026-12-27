@@ -17,7 +17,7 @@
 
 Regenerate with:
 
-    uv run --script interop/oauth_vectors.py generate crates/fastmcp-rs-oauth/tests/golden
+    uv run --script interop/oauth_vectors.py generate crates/fastmcp-sdk-oauth/tests/golden
 
 The Go port, fastmcp-go, generates the same files with the same script, so
 both ports replay the same vectors.

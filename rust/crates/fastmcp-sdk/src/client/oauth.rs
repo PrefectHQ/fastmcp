@@ -1,6 +1,6 @@
 //! rmcp's OAuth client, for [`ClientBuilder::oauth`](super::ClientBuilder::oauth).
 //!
-//! fastmcp-rs does not run an OAuth flow.  rmcp discovers the server's
+//! fastmcp-sdk does not run an OAuth flow.  rmcp discovers the server's
 //! authorization metadata, registers the client, runs the authorization
 //! code flow with PKCE, stores and refreshes tokens.  This module names the
 //! rmcp types that drive that flow: build an [`AuthorizationManager`], or

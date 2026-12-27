@@ -1,9 +1,9 @@
 ---
 title: Protocol
-description: fastmcp-rs 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.
+description: fastmcp-sdk 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.
 ---
 
-fastmcp-rs 0.1.0 speaks one revision of the Model Context Protocol:
+fastmcp-sdk 0.1.0 speaks one revision of the Model Context Protocol:
 2026-07-28. The server answers nothing older, and the client connects to
 nothing older. Python FastMCP and FastMCP for TypeScript also serve the 2025
 revisions; use one of them when you must reach clients that have not moved
@@ -16,7 +16,7 @@ an `initialize` handshake. It sends `server/discover` to learn the server's
 name, version, instructions, and capabilities, and every later request
 carries the protocol version, the client's information, and its
 capabilities in `_meta`. Any replica of a server can answer any request,
-which is why fastmcp-rs keeps no transport sessions. Tools can still share
+which is why fastmcp-sdk keeps no transport sessions. Tools can still share
 [application state](sessions.md) across calls.
 
 A few other parts of the revision show up in this library:
@@ -45,7 +45,7 @@ A few other parts of the revision show up in this library:
   headers, and a `tools/call`, `resources/read`, or `prompts/get` POST also
   carries `Mcp-Name`, with the tool name, resource URI, or prompt name. A
   POST without a header it needs gets 400 Bad Request with the JSON-RPC
-  error code -32020. The fastmcp-rs client sends them for you.
+  error code -32020. The fastmcp-sdk client sends them for you.
 
 ## An older client
 
@@ -98,7 +98,7 @@ Bad Request with the JSON-RPC error code -32020.
 
 ## An older server
 
-The fastmcp-rs client opens every connection with `server/discover` and asks
+The fastmcp-sdk client opens every connection with `server/discover` and asks
 for 2026-07-28 only; it never falls back to `initialize`.
 `Client::connect` fails in one of two ways, depending on how much of the new
 revision the server knows:

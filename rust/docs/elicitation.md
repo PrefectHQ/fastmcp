@@ -117,7 +117,7 @@ returns the answer instead. The error is a `ToolError`, so the tool's
 return type must be `Result<_, ToolError>`, and
 `FastMCP::mask_error_details` never hides it.
 
-The fastmcp-rs client answers with the handler you give to
+The fastmcp-sdk client answers with the handler you give to
 `Client::builder().on_elicitation(..)`, and calls the tool again for you,
 so `call_tool` returns the final result. The handler receives rmcp's
 `ElicitRequestParams` and returns an `ElicitResult`; both are in
@@ -391,7 +391,7 @@ URL, which does not mean they finished what the page asks, `Decline` means
 they refused, and `Cancel` that they dismissed the request. There is no
 value.
 
-The client must have declared `elicitation.url`, which the fastmcp-rs
+The client must have declared `elicitation.url`, which the fastmcp-sdk
 client does when it has an `on_url_elicitation` handler, or the call fails
 with the missing-capability error. `elicit_url` returns a tool error when
 the URL is not an absolute `http` or `https` URL that parses, or has a
@@ -438,7 +438,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 MCP 2026-07-28 removed the `elicitationId` field of a URL request, along
 with the notification that said the user had finished. rmcp's request type
-still has the field, so fastmcp-rs sends it as an empty string. A handler
+still has the field, so fastmcp-sdk sends it as an empty string. A handler
 that needs to know whether the user finished, across rounds, keeps its own
 identifier with `ctx.set_request_state`.
 
@@ -546,7 +546,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Clients that cannot answer
 
 A client declares the elicitation capability with each request when it can
-show the user a form. The fastmcp-rs client declares it only when you gave
+show the user a form. The fastmcp-sdk client declares it only when you gave
 it an elicitation handler. The server does not send a question to a client
 that did not declare the capability. The call fails instead with the
 protocol's missing-capability error: JSON-RPC code -32021, with
@@ -558,7 +558,7 @@ client's `elicitation` capability, or an empty `elicitation` object, which
 the spec treats as form mode. A URL-mode request, which `ctx.elicit_url` makes, needs `url`. A client
 that lacks the mode gets the same -32021 error, with
 `{"elicitation": {"url": {}}}` or `{"elicitation": {"form": {}}}` in
-`requiredCapabilities`. The fastmcp-rs client declares `form` when it has
+`requiredCapabilities`. The fastmcp-sdk client declares `form` when it has
 an `on_elicitation` handler, and `url` when it has an `on_url_elicitation`
 handler.
 
@@ -879,7 +879,7 @@ returns an error when the value does not serialize to JSON, and
 `request_state` returns `None` when the stored value does not deserialize
 as `T`.
 
-The fastmcp-rs client answers at most 10 rounds of one call. A tool that
+The fastmcp-sdk client answers at most 10 rounds of one call. A tool that
 asks a new question on every round fails on the client with
 `ClientError::Connect` and the message `input_required did not complete
 within 10 MRTR rounds`.
@@ -890,7 +890,7 @@ A tool can end a round without a question, to make the client call again
 later with the state it stored, for example while a job it started is
 still running. Return `ToolError::input_required(InputRequired::default())`
 after `ctx.set_request_state`. The round ends with only the sealed state,
-and the fastmcp-rs client waits before it calls again: 50 milliseconds
+and the fastmcp-sdk client waits before it calls again: 50 milliseconds
 after the first such round, doubling up to 250 milliseconds. These rounds
 count toward the same limit of 10.
 

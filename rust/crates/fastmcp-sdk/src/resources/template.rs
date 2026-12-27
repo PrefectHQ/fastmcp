@@ -464,8 +464,8 @@ mod tests {
     fn the_macro_crate_parses_templates_with_the_same_code() {
         assert!(
             include_str!("uri_template.rs")
-                == include_str!("../../../fastmcp-rs-macros/src/uri_template.rs"),
-            "copy crates/fastmcp-rs/src/resources/uri_template.rs over the macro crate's copy"
+                == include_str!("../../../fastmcp-sdk-macros/src/uri_template.rs"),
+            "copy crates/fastmcp-sdk/src/resources/uri_template.rs over the macro crate's copy"
         );
     }
 

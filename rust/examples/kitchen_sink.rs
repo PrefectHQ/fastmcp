@@ -1,11 +1,11 @@
-//! One server that uses every kind of component fastmcp-rs offers: tools
+//! One server that uses every kind of component fastmcp-sdk offers: tools
 //! with injected context and state, structured results, elicitation, an MCP
 //! Apps page, fixed resources, templates, a prompt, and two skills.
 //!
-//! Run it over stdio with `cargo run -p fastmcp-rs-examples --example
+//! Run it over stdio with `cargo run -p fastmcp-sdk-examples --example
 //! kitchen_sink`, or over HTTP with `FASTMCP_TRANSPORT=http` set.  Its tests
 //! call each component through the in-memory client:
-//! `cargo test -p fastmcp-rs-examples --example kitchen_sink`.
+//! `cargo test -p fastmcp-sdk-examples --example kitchen_sink`.
 
 use fastmcp::{
     Context, FastMCP, Json, State, elicitation::Elicitation, prompt, prompts, prompts::Message,

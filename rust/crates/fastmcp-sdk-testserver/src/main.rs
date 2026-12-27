@@ -12,7 +12,7 @@ use fastmcp::{
     Error,
     transport::{Settings, Transport},
 };
-use fastmcp_rs_testserver::server;
+use fastmcp_sdk_testserver::server;
 use tokio::sync::oneshot;
 
 /// Reads standard input until the test closes it.

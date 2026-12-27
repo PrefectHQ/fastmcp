@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-otel"
-description = "An OpenTelemetry bridge for fastmcp-rs servers and clients."
+name = "fastmcp-sdk-otel"
+description = "An OpenTelemetry bridge for fastmcp-sdk servers and clients."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,10 +17,10 @@ name = "fastmcp_otel"
 default = ["http-server"]
 # Marks the link to an HTTP server span that a request's `_meta` displaced
 # as `fastmcp.link.kind=http_ambient`, as Python FastMCP does.
-http-server = ["fastmcp-rs/http-server"]
+http-server = ["fastmcp-sdk/http-server"]
 
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-sdk.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 tracing.workspace = true
@@ -30,7 +30,7 @@ thiserror.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["client", "http-server", "http-client", "macros"] }
+fastmcp-sdk = { workspace = true, features = ["client", "http-server", "http-client", "macros"] }
 opentelemetry_sdk = { workspace = true, features = ["testing", "metrics"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "process"] }
 tempfile.workspace = true

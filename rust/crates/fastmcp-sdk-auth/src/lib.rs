@@ -1,4 +1,4 @@
-//! Token verification for fastmcp-rs servers, the port of Python `FastMCP`'s
+//! Token verification for fastmcp-sdk servers, the port of Python `FastMCP`'s
 //! `fastmcp.server.auth` verifiers: [`JwtVerifier`],
 //! [`IntrospectionTokenVerifier`], [`RemoteAuthProvider`], [`MultiAuth`],
 //! and [`StaticTokenVerifier`] and [`DebugTokenVerifier`] for tests, with

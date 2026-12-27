@@ -16,7 +16,7 @@
 The versions above are the ones FastMCP 4.2.8's lock file pins, the same
 as interop/store_python.py's.
 
-crates/fastmcp-rs-oauth/tests/proxy_interop/main.rs runs this with a JSON
+crates/fastmcp-sdk-oauth/tests/proxy_interop/main.rs runs this with a JSON
 spec on stdin:
 
     {"command": "register" | "verify" | "refresh" | "csrf_record",

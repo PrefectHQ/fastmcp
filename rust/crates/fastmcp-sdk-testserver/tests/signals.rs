@@ -23,7 +23,7 @@ use tokio::{
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn testserver() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fastmcp-rs-testserver"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fastmcp-sdk-testserver"));
     command
         .env("FASTMCP_TRANSPORT", "http")
         .env("FASTMCP_PORT", "0")

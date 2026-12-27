@@ -1,13 +1,13 @@
 # Runnable examples
 
-Run `cargo test --locked -p fastmcp-rs-examples --example simple_echo` from
+Run `cargo test --locked -p fastmcp-sdk-examples --example simple_echo` from
 the repository root to see a client call the echo tool. To connect your own
 MCP client over stdio, configure it to launch
-`cargo run --locked -p fastmcp-rs-examples --example simple_echo`.
+`cargo run --locked -p fastmcp-sdk-examples --example simple_echo`.
 The server waits for a client message on stdin.
 
 Replace `simple_echo` with another target below. To run the whole collection,
-use `cargo test --locked -p fastmcp-rs-examples --examples`.
+use `cargo test --locked -p fastmcp-sdk-examples --examples`.
 The `user_specific_skills` server listens on loopback HTTP. The `auth`
 example runs local discovery checks and exits.
 
@@ -87,7 +87,7 @@ Python | Rust | What to try
 ## Authentication
 
 Run [`auth`](auth/main.rs) with a provider name. For example,
-`cargo run --locked -p fastmcp-rs-examples --example auth -- github_oauth`
+`cargo run --locked -p fastmcp-sdk-examples --example auth -- github_oauth`
 checks the HTTP challenge and discovery metadata, then calls an echo tool
 separately in memory. It skips browser login and token exchange.
 

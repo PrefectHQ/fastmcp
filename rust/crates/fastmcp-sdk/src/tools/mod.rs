@@ -302,7 +302,7 @@ impl Tool {
     /// `FastMCP`'s `task=` does: `true` or [`TaskConfig::optional`] when
     /// the client asks, [`TaskConfig::required`] always.  The tasks run on
     /// the server's `io.modelcontextprotocol/tasks` extension, from the
-    /// `fastmcp-rs-tasks` crate, and serving fails without one.
+    /// `fastmcp-sdk-tasks` crate, and serving fails without one.
     #[must_use]
     pub fn task(mut self, config: impl Into<TaskConfig>) -> Tool {
         self.task = config.into();

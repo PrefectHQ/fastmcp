@@ -3,9 +3,9 @@ title: Events
 description: Publish typed events, share history in Redis, and deliver events by poll, stream, or signed webhook.
 ---
 
-Use the experimental `fastmcp-rs-events` package to publish typed events
+Use the experimental `fastmcp-sdk-events` package to publish typed events
 from a server. Its library is `fastmcp_events`. Add it from the same Git
-revision as `fastmcp-rs`. Clients that support the
+revision as `fastmcp-sdk`. Clients that support the
 `io.modelcontextprotocol/events` extension can list the event types, poll
 for changes, or receive events as they happen.
 
@@ -101,7 +101,7 @@ lease to run each source on one replica at a time.
 
 Enable webhooks on a server with [authentication](auth.md). The server
 refuses anonymous subscriptions with -32024. This example uses the
-`fastmcp-rs-auth` package to require the `builds:read` scope.
+`fastmcp-sdk-auth` package to require the `builds:read` scope.
 
 ```rust
 use std::time::Duration;

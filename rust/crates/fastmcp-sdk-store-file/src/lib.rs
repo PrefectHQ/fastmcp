@@ -1,4 +1,4 @@
-//! A key-value store for fastmcp-rs that keeps entries as files in a
+//! A key-value store for fastmcp-sdk that keeps entries as files in a
 //! directory tree, in the layout Python `FastMCP`'s file store uses, so
 //! either can read a tree the other wrote.
 //!

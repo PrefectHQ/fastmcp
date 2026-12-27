@@ -818,7 +818,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_command_that_cannot_start_is_a_spawn_error() {
-        let command = std::process::Command::new("/nonexistent/fastmcp-rs-server");
+        let command = std::process::Command::new("/nonexistent/fastmcp-sdk-server");
 
         let error = Client::builder()
             .stderr(std::process::Stdio::null())

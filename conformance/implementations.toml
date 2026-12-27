@@ -40,7 +40,7 @@ path = "rust/"
 available = true
 modern_only = "Speaks only the 2026-07-28 revision, so older clients can't connect."
 agent = ["rust/target/debug/conformance-agent"]
-build = "cd rust && cargo build --package fastmcp-rs-conformance --bin conformance-agent"
+build = "cd rust && cargo build --package fastmcp-sdk-conformance --bin conformance-agent"
 
 [implementations.rust.excluded]
 client-group = "The Rust library has no client group yet."

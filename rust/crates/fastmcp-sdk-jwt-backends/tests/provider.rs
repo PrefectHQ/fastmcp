@@ -1,4 +1,4 @@
-//! fastmcp-rs-auth verifies with `aws-lc-rs` itself and leaves
+//! fastmcp-sdk-auth verifies with `aws-lc-rs` itself and leaves
 //! `jsonwebtoken`'s process-wide provider to the application, which may
 //! install the one it wants after building a verifier.
 

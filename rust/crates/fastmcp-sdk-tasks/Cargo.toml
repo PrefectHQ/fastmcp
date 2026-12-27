@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-tasks"
-description = "Background tasks for fastmcp-rs servers, on docket."
+name = "fastmcp-sdk-tasks"
+description = "Background tasks for fastmcp-sdk servers, on docket."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,7 +20,7 @@ name = "fastmcp_tasks"
 tls-ring = ["docket-rs/tls-ring"]
 
 [dependencies]
-fastmcp-rs.workspace = true
+fastmcp-sdk.workspace = true
 docket-rs.workspace = true
 # The version docket-rs uses, for the scripts that change a task's record
 # on the docket's own Redis.
@@ -34,7 +34,7 @@ tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["client", "macros", "http-server", "http-client"] }
+fastmcp-sdk = { workspace = true, features = ["client", "macros", "http-server", "http-client"] }
 # The client's peer, whose task methods the tests call one at a time.
 rmcp = { workspace = true, features = ["client"] }
 rstest.workspace = true

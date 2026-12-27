@@ -15,13 +15,13 @@ git_release_latest = false
 semver_check = true
 
 [[package]]
-name = "fastmcp-rs"
+name = "fastmcp-sdk"
 changelog_path = "CHANGELOG.md"
-# The macros are part of the fastmcp-rs API, so their changes belong in the
+# The macros are part of the fastmcp-sdk API, so their changes belong in the
 # one changelog users read.
-changelog_include = ["fastmcp-rs-macros"]
+changelog_include = ["fastmcp-sdk-macros"]
 
 [[package]]
-name = "fastmcp-rs-macros"
+name = "fastmcp-sdk-macros"
 changelog_update = false
 git_release_enable = false

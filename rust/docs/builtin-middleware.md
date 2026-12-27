@@ -1,9 +1,9 @@
 ---
 title: Built-in middleware
-description: Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-rs, the ports of Python FastMCP's own.
+description: Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-sdk, the ports of Python FastMCP's own.
 ---
 
-fastmcp-rs ships the middleware that Python FastMCP ships in
+fastmcp-sdk ships the middleware that Python FastMCP ships in
 `fastmcp.server.middleware`, written against the public
 [middleware](middleware.md) API. Each is a type with a builder, added with
 `FastMCP::middleware`, and each is behind the same names as in Python with
@@ -429,7 +429,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 `UsageMiddleware` reports each tool call and prompt get to a
 `UsageRecorder`, once, with a `Usage`: the method, the name, how long it
 took, the `error.type` and `rpc.status_code` the OpenTelemetry MCP
-conventions use, and the user. `fastmcp-rs-otel` records the same facts as
+conventions use, and the user. `fastmcp-sdk-otel` records the same facts as
 Python's `mcp.server.operation.duration` histogram. A closure of
 `Fn(&Context, &Usage)` is a recorder; the `Context` is there for the
 attributes that come from the request, such as the protocol version.

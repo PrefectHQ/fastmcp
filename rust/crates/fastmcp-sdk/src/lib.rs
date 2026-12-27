@@ -57,7 +57,7 @@
 //! - [`apps`]: the identifiers for MCP Apps pages.
 //! - [`transport`]: the settings and HTTP service that serve a server.
 //! - `auth`: bearer token authorization for HTTP, which the
-//!   `fastmcp-rs-auth` crate's providers plug into.
+//!   `fastmcp-sdk-auth` crate's providers plug into.
 //! - `client`: a client for any server that speaks MCP 2026-07-28.
 //! - [`protocol`]: the `rmcp` protocol types that this API exposes.
 //! - `http`: the `http` crate, whose `HeaderMap` [`Context`] returns.
@@ -138,7 +138,7 @@ pub use context::{
 };
 pub use error::{Error, ProtocolError};
 #[cfg(feature = "macros")]
-pub use fastmcp_rs_macros::{prompt, resource, tool};
+pub use fastmcp_sdk_macros::{prompt, resource, tool};
 pub use server::{Changed, Changes, FastMCP, Running, ServerHandle, State};
 /// The token that cancels a [detached](Context::detached) context, from
 /// `tokio-util`, so that code making one needs no dependency of its own.

@@ -3,7 +3,7 @@
 //!
 //! The configuration is a declaration only.  The engine that runs the
 //! tasks is the `io.modelcontextprotocol/tasks` extension in the
-//! `fastmcp-rs-tasks` crate, and serving fails when a server has a tool
+//! `fastmcp-sdk-tasks` crate, and serving fails when a server has a tool
 //! that runs as a task and no such extension.
 
 use std::time::Duration;

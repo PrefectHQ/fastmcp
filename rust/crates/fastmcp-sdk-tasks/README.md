@@ -1,4 +1,4 @@
-# fastmcp-rs-tasks
+# fastmcp-sdk-tasks
 
 Run FastMCP tools in the background with the MCP tasks extension and
 [docket-rs](https://github.com/chrisguidry/docket-rs). Register

@@ -1,4 +1,4 @@
-//! A fastmcp-rs server's manifest equals the output of Python `FastMCP`'s
+//! A fastmcp-sdk server's manifest equals the output of Python `FastMCP`'s
 //! `fastmcp inspect --format fastmcp` for the same server, field for field.
 //! The Python side is `interop/manifest_python.py`, run with
 //! `uv run --script`, which installs the `fastmcp` version pinned in the

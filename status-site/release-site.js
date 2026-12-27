@@ -280,9 +280,9 @@
     const others = new Map();
     for (const p of (cfg.projects || [...model.latest.keys()]).filter((p) => p !== cfg.root && model.latest.has(p))) {
       const r = model.latest.get(p);
-      const name = p.replace(/^fastmcp-/, "");
+      const name = shortName(p);
       // each language versions on its own; Python's packages share a version
-      const key = /^fastmcp-(ts|go|rs|zig)$/.test(p) ? `${p}:${r.version}` : r.version;
+      const key = /^fastmcp-(ts|go|sdk|zig)$/.test(p) ? `${p}:${r.version}` : r.version;
       if (!others.has(key)) others.set(key, { names: [], r });
       others.get(key).names.push(name);
     }
@@ -295,6 +295,9 @@
       el("p", { class: "latest-others" }, line, " · ", el("a", { href: "#releases" }, "all releases")));
     host.append(section);
   });
+
+  // fastmcp-sdk is the Rust crate, and "sdk" alone wouldn't say so
+  const shortName = (project) => project.replace(/^fastmcp-sdk/, "rust").replace(/^fastmcp-/, "");
 
   panels.set("releases", (host, ctx) => {
     const { model } = ctx;
@@ -332,12 +335,12 @@
 
   function releaseRow(row) {
     const lead = row.items.find((r) => !r.project.includes("-") ) || row.items.find((r) => r.project === "fastmcp-ts") || row.items[0];
-    const others = row.items.filter((r) => r !== lead).map((r) => r.project.replace(/^fastmcp-/, "")).sort();
+    const others = row.items.filter((r) => r !== lead).map((r) => shortName(r.project)).sort();
     const title = splitTitle(row.doc?.value.title);
     const wrap = el("div", { class: "release-row" });
     const notes = el("div", { class: "notes", hidden: true });
     const btn = el("button", { "aria-expanded": "false" },
-      el("span", { class: "ver" }, `${lead.project === "fastmcp" ? "" : lead.project.replace("fastmcp-", "") + " "}${lead.version}`),
+      el("span", { class: "ver" }, `${lead.project === "fastmcp" ? "" : shortName(lead.project) + " "}${lead.version}`),
       el("span", {}, el("span", { class: "title" }, title || firstLine(row.doc)),
         others.length ? el("span", { class: "pkgs" }, `also ${others.join(", ")}`) : null),
       el("span", { class: "date" }, row.date ? day(row.date, { month: "short", day: "numeric", year: "numeric" }) : "no date"));

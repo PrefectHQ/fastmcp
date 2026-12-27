@@ -24,7 +24,7 @@ history, and reproduce against that package as published. Keep advisories to one
 language: an advisory lists only packages from the same library (for example `fastmcp` and
 `fastmcp-slim`), each with its own ranges. A flaw in several libraries gets one advisory for each,
 in that library's ecosystem (pip, npm, Go or Rust; GitHub has none for Zig, so use "Other"). Titles
-start with the library's name, except for Python: "fastmcp-ts:", "fastmcp-go:", "fastmcp-rs:" or
+start with the library's name, except for Python: "fastmcp-ts:", "fastmcp-go:", "fastmcp-sdk:" or
 "fastmcp-zig:".
 
 ## Preserve the evidence

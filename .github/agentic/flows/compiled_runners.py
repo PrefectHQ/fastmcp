@@ -251,7 +251,7 @@ def cargo_result(command: dict, output: str, package: str = "") -> dict:
 
     A target that never prints "running N tests" did not compile, which is a
     collection failure, not a test outcome. Case ids carry the package and the
-    test source ("fastmcp-rs::tests/tools.rs::name"), so the same test name in
+    test source ("fastmcp-sdk::tests/tools.rs::name"), so the same test name in
     the library and an integration target stays two cases.
     """
     result = {

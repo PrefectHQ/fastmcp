@@ -1,4 +1,4 @@
-//! An OAuth 2.1 authorization server for fastmcp-rs servers: the port of
+//! An OAuth 2.1 authorization server for fastmcp-sdk servers: the port of
 //! Python `FastMCP`'s `OAuthProvider` and of the MCP SDK's authorization
 //! server handlers it serves.
 //!

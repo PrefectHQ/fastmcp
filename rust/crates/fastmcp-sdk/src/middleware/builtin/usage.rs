@@ -123,7 +123,7 @@ pub struct Usage {
 /// Receives a [`Usage`] for every tool call and prompt get.  It is called
 /// on the request's task when the operation returns or is cancelled, so it
 /// should not block.
-/// `fastmcp-rs-otel` implements it with the `mcp.server.operation.duration`
+/// `fastmcp-sdk-otel` implements it with the `mcp.server.operation.duration`
 /// histogram; the [`Context`] is there for the attributes that come from the
 /// request, such as the protocol version and the server's name.
 ///
@@ -142,7 +142,7 @@ impl<F: Fn(&Context, &Usage) + Send + Sync + 'static> UsageRecorder for F {
 /// Reports each tool call and prompt get to a [`UsageRecorder`], once, with
 /// how long it took, whether it failed, and who called.  It is Python
 /// `FastMCP`'s `UsageMiddleware`; Python records the same facts on an
-/// OpenTelemetry histogram, and the recorder in `fastmcp-rs-otel` does that
+/// OpenTelemetry histogram, and the recorder in `fastmcp-sdk-otel` does that
 /// here.
 ///
 /// The duration is as the middleware sees it, so add it before the

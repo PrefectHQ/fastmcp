@@ -27,10 +27,10 @@ const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../interop/store_p
 /// The directories, under the repository root, that hold the files the
 /// script's `golden` command writes.
 const GOLDEN_DIRS: [&str; 4] = [
-    "crates/fastmcp-rs/tests/testdata",
-    "crates/fastmcp-rs-store-file/tests/testdata",
-    "crates/fastmcp-rs-store-encrypted/tests/testdata",
-    "crates/fastmcp-rs-store-redis/tests/testdata",
+    "crates/fastmcp-sdk/tests/testdata",
+    "crates/fastmcp-sdk-store-file/tests/testdata",
+    "crates/fastmcp-sdk-store-encrypted/tests/testdata",
+    "crates/fastmcp-sdk-store-redis/tests/testdata",
 ];
 
 fn repository() -> PathBuf {

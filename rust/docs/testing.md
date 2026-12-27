@@ -9,7 +9,7 @@ that calls a handler directly skips the parts most likely to go wrong, such
 as the input schema built from the function's parameters, argument
 validation, and how a returned value turns into content.
 
-fastmcp-rs's `Client` connects to a server inside the test process, with no
+fastmcp-sdk's `Client` connects to a server inside the test process, with no
 ports, no subprocess, and no sleeps, so tests run in parallel and finish in
 milliseconds. When behavior depends on the transport, the same calls run
 over stdio and HTTP too.
@@ -184,7 +184,7 @@ the `http-client` feature; turn it on for tests only with a dev-dependency:
 
 ```toml
 [dev-dependencies]
-fastmcp-rs = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
+fastmcp-sdk = { git = "https://github.com/PrefectHQ/fastmcp", features = ["http-client"] }
 ```
 
 ```rust

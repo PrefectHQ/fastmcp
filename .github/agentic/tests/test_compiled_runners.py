@@ -108,7 +108,7 @@ def cargo_command(returncode, timed_out=False):
     return {**go_command(returncode, timed_out), "command": ["cargo", "test"]}
 
 
-CARGO_PASS = """   Compiling fastmcp-rs v0.1.0
+CARGO_PASS = """   Compiling fastmcp-sdk v0.1.0
      Running tests/tools.rs (target/debug/deps/tools-abc)
 
 running 2 tests
@@ -142,47 +142,47 @@ def test_a_cargo_target_that_does_not_compile_is_a_collection_failure():
 
 
 def test_rust_test_files_run_as_their_package_test_target(tmp_path):
-    (tmp_path / "rust/crates/fastmcp-rs/tests").mkdir(parents=True)
+    (tmp_path / "rust/crates/fastmcp-sdk/tests").mkdir(parents=True)
     (tmp_path / "rust/Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
-    (tmp_path / "rust/crates/fastmcp-rs/Cargo.toml").write_text(
-        '[package]\nname = "fastmcp-rs"\n'
+    (tmp_path / "rust/crates/fastmcp-sdk/Cargo.toml").write_text(
+        '[package]\nname = "fastmcp-sdk"\n'
     )
-    assert package_of(tmp_path, "rust/crates/fastmcp-rs/tests/tools.rs") == (
-        "fastmcp-rs",
+    assert package_of(tmp_path, "rust/crates/fastmcp-sdk/tests/tools.rs") == (
+        "fastmcp-sdk",
         "tools",
     )
 
 
 def test_rust_unit_test_modules_run_as_the_library_target(tmp_path):
-    (tmp_path / "rust/crates/fastmcp-rs/src/tests").mkdir(parents=True)
-    (tmp_path / "rust/crates/fastmcp-rs/Cargo.toml").write_text(
-        '[package]\nname = "fastmcp-rs"\n'
+    (tmp_path / "rust/crates/fastmcp-sdk/src/tests").mkdir(parents=True)
+    (tmp_path / "rust/crates/fastmcp-sdk/Cargo.toml").write_text(
+        '[package]\nname = "fastmcp-sdk"\n'
     )
-    assert package_of(tmp_path, "rust/crates/fastmcp-rs/src/tests/tools.rs") == (
-        "fastmcp-rs",
+    assert package_of(tmp_path, "rust/crates/fastmcp-sdk/src/tests/tools.rs") == (
+        "fastmcp-sdk",
         None,
     )
 
 
 def test_cargo_case_ids_name_the_package_and_test_source():
     output = (
-        "     Running unittests src/lib.rs (target/debug/deps/fastmcp_rs-1)\n"
+        "     Running unittests src/lib.rs (target/debug/deps/fastmcp_sdk-1)\n"
         "running 1 test\ntest same_name ... ok\n"
         "     Running tests/tools.rs (target/debug/deps/tools-2)\n"
         "running 1 test\ntest same_name ... ok\n"
     )
-    result = cargo_result(cargo_command(0), output, "fastmcp-rs")
+    result = cargo_result(cargo_command(0), output, "fastmcp-sdk")
     assert result["status"] == "passed"
     assert [case["id"] for case in result["cases"]] == [
-        "fastmcp-rs::src/lib.rs::same_name",
-        "fastmcp-rs::tests/tools.rs::same_name",
+        "fastmcp-sdk::src/lib.rs::same_name",
+        "fastmcp-sdk::tests/tools.rs::same_name",
     ]
 
 
 def test_rust_runner_runs_each_package_once_with_its_targets(tmp_path, monkeypatch):
     import flows.verification as verification
 
-    for crate in ("fastmcp-rs", "fastmcp-rs-auth"):
+    for crate in ("fastmcp-sdk", "fastmcp-sdk-auth"):
         (tmp_path / f"rust/crates/{crate}/tests").mkdir(parents=True)
         (tmp_path / f"rust/crates/{crate}/Cargo.toml").write_text(
             f'[package]\nname = "{crate}"\n'
@@ -198,9 +198,9 @@ def test_rust_runner_runs_each_package_once_with_its_targets(tmp_path, monkeypat
     result = RustRunner().run(
         tmp_path,
         [
-            "rust/crates/fastmcp-rs/tests/tools.rs",
-            "rust/crates/fastmcp-rs/src/tests/a.rs",
-            "rust/crates/fastmcp-rs-auth/tests/jwt.rs",
+            "rust/crates/fastmcp-sdk/tests/tools.rs",
+            "rust/crates/fastmcp-sdk/src/tests/a.rs",
+            "rust/crates/fastmcp-sdk-auth/tests/jwt.rs",
         ],
         {},
         tmp_path / "report.log",
@@ -208,12 +208,12 @@ def test_rust_runner_runs_each_package_once_with_its_targets(tmp_path, monkeypat
         60,
     )
     assert calls == [
-        ["-p", "fastmcp-rs", "--test", "tools", "--lib"],
-        ["-p", "fastmcp-rs-auth", "--test", "jwt"],
+        ["-p", "fastmcp-sdk", "--test", "tools", "--lib"],
+        ["-p", "fastmcp-sdk-auth", "--test", "jwt"],
     ]
     assert result["status"] == "passed"
     assert result["cases"][0]["id"] == (
-        "fastmcp-rs::tests/tools.rs::tool_calls_return_text"
+        "fastmcp-sdk::tests/tools.rs::tool_calls_return_text"
     )
 
 

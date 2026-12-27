@@ -7,7 +7,7 @@
 # ///
 """Python FastMCP server for the Rust client interop test.
 
-crates/fastmcp-rs/tests/interop_client_python.rs runs this script with
+crates/fastmcp-sdk/tests/interop_client_python.rs runs this script with
 `uv run --script`.  It serves Streamable HTTP on a port the operating system
 picks, and prints the port on its first line of standard output.  It stops
 when its standard input closes.  Every request must carry

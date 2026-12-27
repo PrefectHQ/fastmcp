@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-auth"
-description = "Token verification for fastmcp-rs servers: JWT, introspection, and remote authorization servers."
+name = "fastmcp-sdk-auth"
+description = "Token verification for fastmcp-sdk servers: JWT, introspection, and remote authorization servers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,7 @@ name = "fastmcp_auth"
 testing = ["dep:aws-lc-rs"]
 
 [dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server"] }
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
 jsonwebtoken.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "net"] }
@@ -33,7 +33,7 @@ http.workspace = true
 aws-lc-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-fastmcp-rs = { workspace = true, features = ["http-server", "http-client"] }
+fastmcp-sdk = { workspace = true, features = ["http-server", "http-client"] }
 tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "test-util"] }
 rstest.workspace = true
 tower.workspace = true

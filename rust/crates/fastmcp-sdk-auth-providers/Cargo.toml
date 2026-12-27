@@ -1,6 +1,6 @@
 [package]
-name = "fastmcp-rs-auth-providers"
-description = "Named identity providers for fastmcp-rs servers, such as Auth0, Keycloak, and Supabase."
+name = "fastmcp-sdk-auth-providers"
+description = "Named identity providers for fastmcp-sdk servers, such as Auth0, Keycloak, and Supabase."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,7 @@ time.workspace = true
 base64.workspace = true
 sha2.workspace = true
 url.workspace = true
-fastmcp-rs = { workspace = true, features = ["http-server"] }
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
 reqwest.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -26,11 +26,11 @@ tokio = { workspace = true, features = ["sync", "time"] }
 thiserror.workspace = true
 axum.workspace = true
 tower.workspace = true
-fastmcp-rs-auth.workspace = true
-fastmcp-rs-oauth.workspace = true
+fastmcp-sdk-auth.workspace = true
+fastmcp-sdk-oauth.workspace = true
 
 [dev-dependencies]
-fastmcp-rs-auth = { workspace = true, features = ["testing"] }
+fastmcp-sdk-auth = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 rstest.workspace = true
 
