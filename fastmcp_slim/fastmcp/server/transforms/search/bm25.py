@@ -159,4 +159,16 @@ class BM25SearchTransform(BaseSearchTransform):
         indices = self._index.query(query, self._max_results)
         # The catalog is deduplicated by name; resolve the current version's schema.
         tools_by_name = {t.name: t for t in tools}
-        return [tools_by_name[self._indexed_names[i]] for i in indices]
+        if indices:
+            return [tools_by_name[self._indexed_names[i]] for i in indices]
+
+        stripped = query.strip()
+        if stripped and not _tokenize(stripped):
+            normalized = unicodedata.normalize("NFKC", stripped).casefold()
+            matches = [
+                t
+                for t in tools
+                if unicodedata.normalize("NFKC", t.name).casefold() == normalized
+            ]
+            return matches[: self._max_results]
+        return []

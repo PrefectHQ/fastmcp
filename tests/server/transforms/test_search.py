@@ -612,3 +612,32 @@ class TestCatalogHash:
         tool_b.parameters = {}
 
         assert _catalog_hash([tool_a]) != _catalog_hash([tool_b])
+
+
+class TestBM25ExactNameFallback:
+    async def test_exact_name_made_of_one_char_segments(self):
+        """Exact-name queries with no 2+ char tokens still match their tool."""
+        mcp = FastMCP("discovery")
+        names = ["r", "x_y", "a.b", "ls"]
+
+        def run() -> str:
+            return "called"
+
+        for name in names:
+            mcp.tool(name=name)(run)
+        mcp.add_transform(BM25SearchTransform())
+
+        async with Client(mcp) as client:
+            for name in names:
+                search = await client.call_tool("search_tools", {"query": name})
+                hits = [t["name"] for t in search.structured_content["result"]]
+                assert hits == [name], f"expected [{name!r}], got {hits!r}"
+
+            # Case-insensitive / whitespace-trimmed exact match still works.
+            search = await client.call_tool("search_tools", {"query": "  X_Y  "})
+            hits = [t["name"] for t in search.structured_content["result"]]
+            assert hits == ["x_y"]
+
+            # Unknown short query still returns no results.
+            search = await client.call_tool("search_tools", {"query": "z"})
+            assert search.structured_content["result"] == []
