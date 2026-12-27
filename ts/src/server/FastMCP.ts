@@ -2,7 +2,7 @@ import type { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/no
 import { hostHeaderValidation, originValidation } from "@modelcontextprotocol/node";
 import type { OAuthServerProvider } from "@modelcontextprotocol/server-legacy/auth";
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, Server, createMcpHandler, legacyStatelessFallback, isLegacyRequest, isJsonContentType, createRequestStateCodec, localhostAllowedHostnames, localhostAllowedOrigins, getOAuthProtectedResourceMetadataUrl, assertCompleteRequestPrompt, assertCompleteRequestResourceTemplate } from "@modelcontextprotocol/server";
-import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, RequestStateCodec, ServerContext, ServerEventBus, ServerExtension, ServerExtensionContext } from "@modelcontextprotocol/server";
+import type { Transport, AuthInfo, Icon, ListToolsResult, GetPromptResult, CompleteRequestParams, CompleteResult, McpHttpHandler, LegacyHttpHandler, McpHandlerRequestOptions, CacheHint, CacheScope, RequestStateCodec, ServerContext, ServerEventBus, ServerExtension, ServerExtensionContext } from "@modelcontextprotocol/server";
 
 // Not exported by @modelcontextprotocol/server (CacheableResultMethod is internal-only);
 // mirrors its CACHEABLE_RESULT_METHODS literal union (SEP-2549 cacheable operations).
@@ -13,6 +13,8 @@ type CacheableResultMethod =
   | 'resources/templates/list'
   | 'resources/read'
   | 'server/discover'
+// The Skills extension's results carry the same cache fields; FastMCP sets them itself.
+type SkillsCacheableMethod = 'skills/list' | 'skills/get'
 import { GetSkillRequestParamsSchema, ListSkillsRequestParamsSchema, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/core/ext/skills'
 import { TASKS_EXTENSION_ID, declaresTasksExtension } from '@modelcontextprotocol/server/ext/tasks'
 import { SkillRegistry } from '../skills/registry'
@@ -170,15 +172,15 @@ export interface FastMCPOptions {
   /**
    * Cache hints (`ttlMs` / `cacheScope`) for the 2026-07-28 protocol revision's
    * cacheable results (`tools/list`, `prompts/list`, `resources/list`,
-   * `resources/templates/list`, `resources/read`, `server/discover`), keyed by
-   * operation. Only affects modern (2026-07-28) responses — 2025-era responses
+   * `resources/templates/list`, `resources/read`, `server/discover`) and the
+   * Skills extension's `skills/list` and `skills/get`, keyed by operation. Only affects modern (2026-07-28) responses — 2025-era responses
    * never carry these fields. Omitted operations (or omitting this option
    * entirely) keep the conservative defaults (`ttlMs: 0`, `cacheScope: 'private'`).
    * Applies uniformly per operation; per-resource cache hints are not currently
    * supported (that per-registration override is only available through the
    * SDK's high-level `McpServer.registerResource`, which FastMCP does not use).
    */
-  cacheHints?: Partial<Record<CacheableResultMethod, CacheHint>>
+  cacheHints?: Partial<Record<CacheableResultMethod | SkillsCacheableMethod, CacheHint>>
   /**
    * HMAC-SHA256 integrity protection for multi-round-trip `requestState`
    * (protocol revision 2026-07-28) — see `ctx.requestState()` / `ctx.mintRequestState()`.
@@ -375,6 +377,12 @@ export interface ToolConfig {
 /** A tool config after registration, with `name` and `description` filled in. */
 type ResolvedToolConfig = ToolConfig & Required<Pick<ToolConfig, 'name' | 'description'>>
 
+/** The hints the SDK applies itself; it does not know the Skills methods. */
+function sdkCacheHints(hints: Partial<Record<CacheableResultMethod | SkillsCacheableMethod, CacheHint>>): Partial<Record<CacheableResultMethod, CacheHint>> {
+  const { 'skills/list': _list, 'skills/get': _get, ...rest } = hints
+  return rest
+}
+
 function hasOutputSchema(config: ToolConfig): boolean {
   return config.output !== undefined || config.outputSchema !== undefined
 }
@@ -563,7 +571,7 @@ export class FastMCP {
   private _transforms: Transform[]
   private readonly _extensions: ServerExtension[] = []
   private _tasks: TaskRunner | undefined
-  private _cacheHints: Partial<Record<CacheableResultMethod, CacheHint>> | undefined
+  private _cacheHints: Partial<Record<CacheableResultMethod | SkillsCacheableMethod, CacheHint>> | undefined
   private _requestStateCodec: RequestStateCodec | undefined
   private _inputRequiredOptions: FastMCPOptions['inputRequired']
   private _eventBus: ServerEventBus | undefined
@@ -716,7 +724,7 @@ export class FastMCP {
       {
         capabilities: { tools: { listChanged: this._listChanged }, resources: { listChanged: this._listChanged, ...(opts?.stateless ? {} : { subscribe: true }) }, prompts: { listChanged: this._listChanged }, logging: {}, completions: {}, ...(Object.keys(extensions).length ? { extensions } : {}) },
         ...(this.instructions !== undefined ? { instructions: this.instructions } : {}),
-        ...(this._cacheHints ? { cacheHints: this._cacheHints } : {}),
+        ...(this._cacheHints ? { cacheHints: sdkCacheHints(this._cacheHints) } : {}),
         ...(this._requestStateCodec
           ? { requestState: { verify: this._requestStateCodec.verify.bind(this._requestStateCodec) } }
           : {}),
@@ -789,7 +797,7 @@ export class FastMCP {
         const index = cursor === undefined ? -1 : entries.findIndex((entry) => entry.uri === cursor)
         if (cursor !== undefined && index < 0) throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid or expired cursor')
         const page = entries.slice(index + 1, index + 1 + this._resourcesPageSize)
-        return { skills: page, ttlMs: 0, cacheScope: 'private', resultType: 'complete',
+        return { skills: page, ...this._skillsCacheHint('skills/list'), resultType: 'complete',
           ...(index + 1 + page.length < entries.length ? { nextCursor: Buffer.from(page.at(-1)!.uri).toString('base64url') } : {}) }
       }))
     })
@@ -799,9 +807,14 @@ export class FastMCP {
       return contextStore.run(ctx, () => runMiddlewareChain(this._middleware, 'skills/get', params, ctx, async () => {
         const entry = (await this._visibleSkills(ctx, params.uri)).find((entry) => entry.uri === params.uri)
         if (!entry) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown skill URI: ${params.uri}`)
-        return { skill: entry, ttlMs: 0, cacheScope: 'private', resultType: 'complete' }
+        return { skill: entry, ...this._skillsCacheHint('skills/get'), resultType: 'complete' }
       }))
     })
+  }
+
+  private _skillsCacheHint(method: SkillsCacheableMethod): { ttlMs: number; cacheScope: CacheScope } {
+    const hint = this._cacheHints?.[method]
+    return { ttlMs: hint?.ttlMs ?? 0, cacheScope: hint?.cacheScope ?? 'private' }
   }
 
   private _visibleSkills(ctx: McpContext, uri?: string) {

@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Client } from '@modelcontextprotocol/client'
-import { FastMCP } from 'fastmcp-ts/server'
+import { FastMCP, Skill } from 'fastmcp-ts/server'
 import { contextStore } from '../../src/server/context.js'
 import { createTestClient } from '../helpers/createTestClient.js'
 import { LEGACY_INITIALIZE_PROTOCOL_VERSION } from '../helpers/http.js'
@@ -328,6 +328,47 @@ describe('Server', () => {
       const body = await res.json()
       expect(body.result.ttlMs).toBe(60_000)
       expect(body.result.cacheScope).toBe('public')
+    })
+
+    it('cacheHints configure ttlMs/cacheScope on skills/list and skills/get', async () => {
+      const mcp = new FastMCP({
+        name: 'skills-cache-hints-test',
+        cacheHints: { 'skills/list': { ttlMs: 60_000, cacheScope: 'public' } },
+      })
+      mcp.skills([await Skill.create({ name: 'review', description: 'Review code.', instructions: 'Use tests.' })])
+      await mcp.run({ transport: 'http', port: 0, host: '127.0.0.1' })
+      close = () => mcp.close()
+
+      const { port } = mcp.address!
+      const send = async (method: string, params: Record<string, unknown> = {}) => {
+        const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                'io.modelcontextprotocol/clientCapabilities': {},
+              },
+            },
+          }),
+        })
+        return (await res.json()).result
+      }
+
+      const listed = await send('skills/list')
+      expect(listed.skills).toHaveLength(1)
+      expect(listed.ttlMs).toBe(60_000)
+      expect(listed.cacheScope).toBe('public')
+      // An operation without its own hint keeps the conservative defaults.
+      const got = await send('skills/get', { uri: listed.skills[0].uri })
+      expect(got.skill.uri).toBe(listed.skills[0].uri)
+      expect(got.ttlMs).toBe(0)
+      expect(got.cacheScope).toBe('private')
     })
   })
 

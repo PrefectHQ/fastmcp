@@ -10,7 +10,7 @@ FastMCP caches in two distinct places, and they answer different questions. **Ca
 
 A cache hint is metadata the server attaches to a cacheable result. On protocol revision 2026-07-28 the result carries two fields: `ttlMs`, how many milliseconds the value stays fresh, and `cacheScope`, either `'public'` (shareable across callers) or `'private'` (specific to one caller). The client reads these and decides whether to serve a later identical call from its own cache. Cache hints are a [modern-era](/concepts/protocol-eras) feature — legacy-era responses never carry them.
 
-Set hints per operation through `FastMCPOptions.cacheHints`, keyed by the method. The cacheable operations are `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read`, and `server/discover`.
+Set hints per operation through `FastMCPOptions.cacheHints`, keyed by the method. The cacheable operations are `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read`, and `server/discover`, plus the [Skills](/servers/skills) extension's `skills/list` and `skills/get`.
 
 ```typescript server.ts
 import { FastMCP } from '@prefecthq/fastmcp-ts/server'
