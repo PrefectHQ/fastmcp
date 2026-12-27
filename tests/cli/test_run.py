@@ -1357,6 +1357,8 @@ class TestInspectorHttpDeployment:
         assert mock_subprocess.call_args.args[0] == [
             "npx",
             "@modelcontextprotocol/inspector",
+            # Without the separator, the Inspector takes --transport for itself.
+            "--",
             "fastmcp",
             "run",
             str(http_config),

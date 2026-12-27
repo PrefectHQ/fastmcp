@@ -323,7 +323,8 @@ async def inspector(
                     fastmcp_cmd.extend(["--reload-dir", str(dir_path)])
 
         # Use the environment from config (already has CLI overrides applied)
-        uv_cmd = config.environment.build_command(fastmcp_cmd)
+        # After `--`, the Inspector leaves options such as --transport to the server.
+        uv_cmd = ["--", *config.environment.build_command(fastmcp_cmd)]
 
         # Set marker to prevent infinite loops when subprocess calls FastMCP
         env = dict(os.environ.items()) | env_vars | {"FASTMCP_UV_SPAWNED": "1"}
