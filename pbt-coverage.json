@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-28T22:05:32+00:00",
- "source_commit": "585d5601212f6416e71c73ba4794d7fd94042e98",
+ "generated_at": "2026-12-28T22:12:10+00:00",
+ "source_commit": "19e012a3e8e568a062f57dc738da18309a875ce2",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -4585,10 +4585,10 @@
    "module": "fastmcp.tools.tool_transform",
    "path": "fastmcp_slim/fastmcp/tools/tool_transform.py",
    "public": true,
-   "statements": 356,
-   "hit": 149,
-   "functions": 23,
-   "functions_hit": 9,
+   "statements": 369,
+   "hit": 159,
+   "functions": 26,
+   "functions_hit": 11,
    "symbols": [
     {
      "name": "ArgTransform",
@@ -4875,7 +4875,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 475,
+   "hit": 471,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
