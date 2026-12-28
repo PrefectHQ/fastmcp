@@ -57,7 +57,12 @@ def test_digest_posts_every_morning_and_checks_only_on_weekdays():
     }
 
 
-def _ask(number, verdict="DECIDE", question="Ship it? Yes: users hit this.", **extra):
+def _ask(
+    number,
+    verdict="DECIDE",
+    question="Ship it? Recommend yes: users hit this.",
+    **extra,
+):
     return {
         "number": number,
         "kind": "issue",
@@ -74,13 +79,15 @@ def test_every_open_question_is_listed_with_its_link():
         _ask(1),
         _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
         _ask(3, "CLOSE", None),
+        _ask(4, question="Which name? Recommend `x`."),
     ]
     root = "https://github.com/PrefectHQ/fastmcp"
     assert digest.ask_messages(asks) == [
-        "*Waiting on your yes or no: 3*\n"
-        f"• <{root}/issues/1|#1> *Decide:* Ship it? Yes: users hit this.\n"
-        f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;. it is sound\n"
-        f"• <{root}/issues/3|#3> *Close?* Item 3. it is sound"
+        "*Waiting on your yes or no: 4*\n"
+        f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;\n"
+        f"• <{root}/issues/3|#3> *Close?* Item 3: it is sound\n"
+        f"• <{root}/issues/1|#1> *Decide:* Ship it? Recommend yes\n"
+        f"• <{root}/issues/4|#4> *Decide:* Which name? Recommend `x`."
     ]
     assert digest.ask_messages([]) == []
 
@@ -103,6 +110,28 @@ def test_the_questions_go_out_on_a_day_the_agent_says_nothing(monkeypatch):
     context = {"context": {"mode": "morning", "asks": [_ask(1)]}}
     assert digest.deliver(quiet, context)["delivery"]["posted"] is True
     assert sent == [("", [_ask(1)])]
+
+
+def test_messages_are_sent_one_after_another(monkeypatch):
+    done = []
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def create_artifact(self, artifact):
+            done.append(artifact.data["asks"])
+
+    monkeypatch.setattr(digest, "get_client", lambda **kwargs: Client())
+    monkeypatch.setattr(digest.time, "sleep", lambda seconds: done.append("wait"))
+    monkeypatch.setattr(
+        digest, "emit_event", lambda **event: done.append(event["payload"]["text"])
+    )
+    digest.post("The batch", [_ask(1)])
+    assert done == ["The batch", "wait", digest.ask_messages([_ask(1)])[0], [1]]
 
 
 def test_a_check_does_not_repeat_a_question_from_the_morning():
