@@ -1190,6 +1190,88 @@ class TestResourceMimeType:
             assert isinstance(content, BlobResourceContents)
             assert base64.b64decode(content.blob) == body
 
+    async def test_resource_content_mime_type_follows_response(self):
+        """A response served as CSV reports text/csv even when JSON is also declared."""
+        spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "Report API", "version": "1.0.0"},
+            "paths": {
+                "/report": {
+                    "get": {
+                        "operationId": "report",
+                        "responses": {
+                            "200": {
+                                "description": "Report",
+                                "content": {
+                                    "application/json": {"schema": {"type": "object"}},
+                                    "text/csv": {"schema": {"type": "string"}},
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200, content=b"total\n42\n", headers={"content-type": "text/csv"}
+            )
+
+        async with httpx2.AsyncClient(
+            base_url="https://api.example.com",
+            transport=httpx2.MockTransport(handler),
+        ) as client:
+            mcp = FastMCP.from_openapi(
+                spec, client=client, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)]
+            )
+            async with Client(mcp) as mcp_client:
+                resources = await mcp_client.list_resources()
+                [content] = await mcp_client.read_resource("resource://report")
+
+        # The declared type still prefers JSON; the read follows the response.
+        assert resources[0].mime_type == "application/json"
+        assert isinstance(content, TextResourceContents)
+        assert content.text == "total\n42\n"
+        assert content.mime_type == "text/csv"
+
+    async def test_resource_mime_type_falls_back_to_declared(self):
+        """Without a response Content-Type the declared media type is kept."""
+        spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "Text API", "version": "1.0.0"},
+            "paths": {
+                "/value": {
+                    "get": {
+                        "operationId": "get_value",
+                        "responses": {
+                            "200": {
+                                "description": "Value",
+                                "content": {
+                                    "text/plain": {"schema": {"type": "string"}}
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=b"hello")
+
+        async with httpx2.AsyncClient(
+            base_url="https://api.example.com",
+            transport=httpx2.MockTransport(handler),
+        ) as client:
+            mcp = FastMCP.from_openapi(
+                spec, client=client, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)]
+            )
+            async with Client(mcp) as mcp_client:
+                [content] = await mcp_client.read_resource("resource://get_value")
+
+        assert content.mime_type == "text/plain"
+
 
 class TestValidateOutput:
     """Tests for the validate_output option on OpenAPIProvider."""
