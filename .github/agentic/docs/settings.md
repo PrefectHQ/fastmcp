@@ -54,7 +54,7 @@ When one person opens so much at once that triage holds it.
 
 ## fix_batch
 
-The weekday fix batch.
+The daily fix batch.
 
 | key | default | what it does |
 | --- | --- | --- |

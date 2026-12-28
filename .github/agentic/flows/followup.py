@@ -136,26 +136,12 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
-def weekday_time(start: datetime, end: datetime) -> timedelta:
-    """Time between `start` and `end` that falls on a Chicago weekday."""
-    total = end - start
-    day = start.astimezone(OFFICE).replace(hour=0, minute=0, second=0, microsecond=0)
-    while day < end:
-        following = day + timedelta(days=1)
-        if day.weekday() >= 5:
-            total -= max(min(end, following) - max(start, day), timedelta(0))
-        day = following
-    return total
-
-
 def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
     """Each scheduled job that hasn't finished a run within its normal gap."""
     problems = []
     for name, job in SCHEDULED.items():
         last = last_finished.get(name)
-        elapsed = None
-        if last is not None:
-            elapsed = weekday_time(last, now) if job.weekdays_only else now - last
+        elapsed = now - last if last else None
         assert job.late_after is not None
         if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"

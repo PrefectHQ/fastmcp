@@ -54,18 +54,15 @@ def test_scheduled_jobs_flags_late_and_missing():
     }
 
 
-def test_weekday_plans_are_not_late_over_the_weekend():
-    # Friday 2:30pm to Monday 8am Chicago is the digest's normal weekend gap.
+def test_the_digest_is_late_when_it_misses_a_weekend_morning():
+    # The last weekday check ran Friday at 2:30pm Chicago; Saturday's digest runs at 8am.
     friday = datetime(2026, 12, 4, 20, 30, tzinfo=UTC)
-    monday = datetime(2026, 12, 7, 14, 5, tzinfo=UTC)
-    finished = {name: monday - timedelta(minutes=10) for name in SCHEDULED}
-    finished["digest"] = friday
-    assert scheduled_jobs(finished, monday) == []
-    # A digest that misses a weekday morning is still late.
-    tuesday = datetime(2026, 12, 8, 15, 5, tzinfo=UTC)
-    finished = {name: tuesday - timedelta(minutes=10) for name in SCHEDULED}
-    finished["digest"] = datetime(2026, 12, 7, 20, 30, tzinfo=UTC)
-    keys = {p["key"] for p in scheduled_jobs(finished, tuesday)}
+    saturday = datetime(2026, 12, 5, 14, 5, tzinfo=UTC)
+    finished = {name: saturday for name in SCHEDULED} | {"digest": friday}
+    assert scheduled_jobs(finished, saturday) == []
+    sunday = datetime(2026, 12, 6, 14, 5, tzinfo=UTC)
+    finished = {name: sunday for name in SCHEDULED} | {"digest": friday}
+    keys = {p["key"] for p in scheduled_jobs(finished, sunday)}
     assert keys == {"job-late:digest"}
 
 

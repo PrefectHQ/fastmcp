@@ -51,23 +51,23 @@ Decides what should happen to the oldest items nothing else is moving, and has a
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
 - **changes:** Closes issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
-- **next:** The digest asks the maintainer about the rest: merges, takeovers and open questions.
+- **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
 
 ### fix-batch
 
 Asks of each ready library fix whether the project wants it, proves it with a test of its own, and runs the proven ones together.
 
 - **runs as:** `fastmcp-fix-batch`
-- **starts:** Weekdays at 7am Chicago time.
+- **starts:** Every day at 7am Chicago time.
 - **changes:** Nothing.
 - **next:** The digest posts the batch, and the maintainer says yes or no.
 
 ### digest
 
-Writes the maintainer's Slack message: the fix batch, the few questions that matter most, and any mistake triage made.
+Writes the maintainer's Slack message: the fix batch, any mistake triage made, and every question that waits on an answer.
 
 - **runs as:** `fastmcp-stack-digest`
-- **starts:** Weekdays at 8am Chicago time, then 11:30am and 2:30pm for anything that can't wait.
+- **starts:** Every day at 8am Chicago time, and on weekdays at 11:30am and 2:30pm for anything that can't wait.
 - **changes:** Nothing.
 - **next:** The maintainer.
 

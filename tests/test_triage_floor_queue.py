@@ -271,5 +271,31 @@ def test_a_hold_and_a_settled_question_beat_the_next_step():
         2: ("close", at),
         3: ("reproduced", None),
         4: ("on-hold", None),
-        5: ("reproduced", None),
+        5: ("waiting", at),
     }
+
+
+def test_a_verdict_beats_a_next_step_that_says_to_assign_the_author():
+    line = "PR #90 is gate-closed: assign @x to reopen it, or decline"
+    at = "2026-12-06T00:00:00Z"
+    verdicts = {
+        n: {"verdict": verdict, "upheld": True, "at": at}
+        for n, verdict in enumerate(("FIX", "GUIDE", "WAIT", "ASSIGN"), 1)
+    }
+    verdicts[5] = {"verdict": "FIX", "upheld": False, "at": at}
+    items = [row(n) for n in verdicts]
+    steps = {n: {"line": line, "at": None} for n in verdicts}
+    groups = queue.classify(items, steps, {}, verdicts=verdicts)
+    assert groups == {
+        1: ("reproduced", at),
+        2: ("guide", at),
+        3: ("waiting", at),
+        4: ("gate-assign", at),
+        5: ("gate-assign", None),
+    }
+
+
+def test_a_pr_the_pass_would_guide_keeps_the_group_of_its_review():
+    verdict = {"verdict": "GUIDE", "upheld": True, "at": "2026-12-06T00:00:00Z"}
+    detail = {"head": HEAD, "review": "findings"}
+    assert queue.pr_group(row(1, pr=True), detail, None, verdict)[0] == "pr-findings"

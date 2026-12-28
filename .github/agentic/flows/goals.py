@@ -75,6 +75,7 @@ UNDECIDED = frozenset(
         "drafts",
         "fix-pr-closed",
         "gated",
+        "guide",
         "lost",
         "other",
         "own-issues",
@@ -84,6 +85,7 @@ UNDECIDED = frozenset(
         "pr-findings",
         "pr-inconclusive",
         "reproduced",
+        "waiting",
     }
 )
 # The backlog pass takes eight items a run.
