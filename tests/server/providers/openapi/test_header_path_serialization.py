@@ -1,6 +1,8 @@
 """Header and path parameter values follow their OpenAPI serialization style."""
 
+import json
 from typing import Any
+from urllib.parse import unquote
 
 import httpx2
 import pytest
@@ -304,4 +306,141 @@ def test_path_label_rejects_dot_segment(value: Any) -> None:
             "https://api.example.com",
             path_explode={"id": True},
             path_style={"id": "label"},
+        )
+
+
+@pytest.mark.parametrize(
+    "schema,value",
+    [
+        ({"type": "string"}, "42"),
+        ({"type": "integer"}, 42),
+        ({"type": "boolean"}, True),
+        ({"type": "array", "items": {"type": "integer"}}, [2, 3]),
+        (
+            {
+                "type": "object",
+                "properties": {
+                    "zone": {"type": "string"},
+                    "bin": {"type": "integer"},
+                },
+            },
+            {"zone": "A", "bin": 3},
+        ),
+        ({"type": "string"}, "café"),
+    ],
+)
+async def test_path_content_json_serialization(
+    schema: dict[str, Any], value: Any
+) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"application/json": {"schema": schema}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": value})
+    raw_path = requests[0].url.raw_path.decode()
+    assert raw_path.startswith("/stock/")
+    encoded_segment = raw_path.removeprefix("/stock/")
+    assert json.loads(unquote(encoded_segment)) == value
+
+
+@pytest.mark.parametrize("openapi_version", ["3.0.3", "3.1.0"])
+@pytest.mark.parametrize(
+    "media_type",
+    [
+        "application/json",
+        "application/json; charset=utf-8",
+        "application/vnd.api+json",
+    ],
+)
+async def test_path_content_json_media_type_variants(
+    openapi_version: str, media_type: str
+) -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {media_type: {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    spec["openapi"] = openapi_version
+    requests = await call_and_capture(spec, {"key": "42"})
+    decoded = unquote(requests[0].url.raw_path.decode())
+    assert decoded == '/stock/"42"'
+
+
+async def test_path_content_json_nullable() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {
+                    "application/json": {"schema": {"type": ["string", "null"]}}
+                },
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": None})
+    decoded = unquote(requests[0].url.raw_path.decode())
+    assert decoded == "/stock/null"
+
+
+async def test_path_content_non_json_uses_simple_serialization() -> None:
+    spec = make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {"text/plain": {"schema": {"type": "string"}}},
+            }
+        ],
+        path="/stock/{key}",
+    )
+    requests = await call_and_capture(spec, {"key": "42"})
+    assert requests[0].url.raw_path == b"/stock/42"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_path_content_json_rejects_non_finite_floats(value: float) -> None:
+    with pytest.raises(ValueError):
+        RequestDirector(SchemaPath.from_dict({}))._build_url(
+            "/stock/{key}",
+            {"key": value},
+            "https://api.example.com",
+            path_json={"key"},
+        )
+
+
+def test_path_content_json_preserves_path_safety_checks() -> None:
+    director = RequestDirector(SchemaPath.from_dict({}))
+    with pytest.raises(ValueError, match="cannot contain slashes"):
+        director._build_url(
+            "/stock/{key}",
+            {"key": "a/b"},
+            "https://api.example.com",
+            path_json={"key"},
+        )
+    slash_director = RequestDirector(
+        SchemaPath.from_dict({}), allow_path_slashes=True
+    )
+    with pytest.raises(ValueError, match="dot segments"):
+        slash_director._build_url(
+            "/stock/{key}",
+            {"key": "a/../b"},
+            "https://api.example.com",
+            path_json={"key"},
         )

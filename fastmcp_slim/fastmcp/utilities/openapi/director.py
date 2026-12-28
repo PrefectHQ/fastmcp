@@ -534,6 +534,11 @@ class RequestDirector:
                 for p in route.parameters
                 if p.location == "path" and p.style
             },
+            path_json={
+                p.name
+                for p in route.parameters
+                if p.location == "path" and _is_json_media_type(p.content_type)
+            },
         )
 
         # Step 4: Prepare request data
@@ -743,10 +748,11 @@ class RequestDirector:
         body_props = {}
 
         route, parameter_map = _prepare_parameter_map(route)
-        json_query_names = {
-            p.name
+        json_param_keys = {
+            (p.location, p.name)
             for p in route.parameters
-            if p.location == "query" and _is_json_media_type(p.content_type)
+            if p.location in {"query", "path"}
+            and _is_json_media_type(p.content_type)
         }
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
@@ -769,10 +775,10 @@ class RequestDirector:
             openapi_name = mapping["openapi_name"]
 
             if value is None:
-                # JSON bodies and content-based JSON query parameters can carry
+                # JSON bodies and content-based JSON query/path parameters can carry
                 # an explicit null. Consult the normalized input schema and refs
                 # rather than interpreting raw OpenAPI nullability a second time.
-                is_json_query = location == "query" and openapi_name in json_query_names
+                is_json_param = (location, openapi_name) in json_param_keys
                 is_json_body = (
                     location == "body"
                     and route.request_body is not None
@@ -780,7 +786,7 @@ class RequestDirector:
                         next(iter(route.request_body.content_schema), "")
                     )
                 )
-                if not (is_json_query or is_json_body):
+                if not (is_json_param or is_json_body):
                     continue
                 if null_validator is None:
                     schema = route.flat_param_schema
@@ -1122,13 +1128,12 @@ class RequestDirector:
             return ",".join(parts)
         return _query_scalar_to_str(value)
 
-    def _encode_path_scalar(self, param_name: str, value: Any) -> str:
-        """Encode one scalar path item.
+    def _encode_path_text(self, param_name: str, serialized: str) -> str:
+        """Encode one serialized path segment value.
 
         Servers often decode the path before they route it, so anything that could
         move the request to another route is rejected at every encoding layer.
         """
-        serialized = _query_scalar_to_str(value)
         decoded = serialized
         for _ in range(_MAX_PATH_DECODINGS):
             if any(
@@ -1153,6 +1158,10 @@ class RequestDirector:
         # quote() leaves "." unencoded; replace it so a dot segment can never
         # reconstitute after a server decodes the path.
         return quote(serialized, safe="").replace(".", "%2E")
+
+    def _encode_path_scalar(self, param_name: str, value: Any) -> str:
+        """Encode one scalar path item."""
+        return self._encode_path_text(param_name, _query_scalar_to_str(value))
 
     def _simple_param_to_path_segment(
         self, param_name: str, value: Any, explode: bool = False
@@ -1209,6 +1218,7 @@ class RequestDirector:
         base_url: str,
         path_explode: dict[str, bool] | None = None,
         path_style: dict[str, str] | None = None,
+        path_json: set[str] | None = None,
     ) -> str:
         """
         Build URL by substituting path parameters in the template.
@@ -1221,6 +1231,8 @@ class RequestDirector:
                 definitions; absent names default to the non-exploded form
             path_style: Per-parameter styles from the route's parameter
                 definitions; absent names default to "simple"
+            path_json: Names of path parameters declared with a JSON `content`
+                media type, whose values are JSON-encoded instead of style-serialized
 
         Returns:
             Complete URL with path parameters substituted
@@ -1245,19 +1257,26 @@ class RequestDirector:
         # wire; dot-segment validation runs per serialized item.
         path_explode = path_explode or {}
         path_style = path_style or {}
+        path_json = path_json or set()
         url_path = path_template
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
             if placeholder in url_path:
-                explode = path_explode.get(param_name, False)
-                safe_value = self._simple_param_to_path_segment(
-                    param_name, param_value, explode
-                )
-                style = path_style.get(param_name)
-                if style == "label" or style == "matrix":
-                    safe_value = self._restyle_path_segment(
-                        param_name, param_value, safe_value, style, explode
+                if param_name in path_json:
+                    safe_value = self._encode_path_text(
+                        param_name,
+                        _json.dumps(param_value, allow_nan=False, ensure_ascii=False),
                     )
+                else:
+                    explode = path_explode.get(param_name, False)
+                    safe_value = self._simple_param_to_path_segment(
+                        param_name, param_value, explode
+                    )
+                    style = path_style.get(param_name)
+                    if style == "label" or style == "matrix":
+                        safe_value = self._restyle_path_segment(
+                            param_name, param_value, safe_value, style, explode
+                        )
                 url_path = url_path.replace(placeholder, safe_value)
 
         # Combine with base URL. Plain concatenation: urljoin would read a
