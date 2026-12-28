@@ -123,8 +123,9 @@ const scriptedToolCalls = Array.isArray(context.toolCalls) ? context.toolCalls :
 // stable: it is baked into the registered redirect_uri (DCR) and re-sent in the
 // authorization request, so the authorization server's redirect lands here.
 // Scenarios run one at a time (run-client.mjs enumerates them), so a single
-// fixed port never collides.
-const OAUTH_CALLBACK_PORT = 39876
+// fixed port never collides between scenarios. Keep it below 32768, where Linux
+// starts assigning ports to outgoing connections.
+const OAUTH_CALLBACK_PORT = 19876
 
 /**
  * Discovers the authorization server's token endpoint for a client-credentials
