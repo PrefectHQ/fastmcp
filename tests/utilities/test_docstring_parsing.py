@@ -183,6 +183,56 @@ class TestSphinxStyle:
         assert parsed.description == "Summary."
         assert parsed.parameters == {"a": "The number.", "b": "The string."}
 
+    def test_param_description_with_example_section(self):
+        def fn(query: str) -> str:
+            """Search the index.
+
+            :param query: Text to search for.
+
+            Example:
+                fn("fastmcp")
+            """
+            return query
+
+        parsed = parse_docstring(fn)
+        assert parsed.description == "Search the index."
+        assert parsed.parameters == {"query": "Text to search for."}
+
+    def test_param_description_with_note_section(self):
+        def fn(query: str) -> str:
+            """Search the index.
+
+            :param query: Text to search for.
+
+            Note:
+                Only the first ten matches are returned.
+            """
+            return query
+
+        parsed = parse_docstring(fn)
+        assert parsed.description == "Search the index."
+        assert parsed.parameters == {"query": "Text to search for."}
+
+    def test_section_between_params_keeps_both(self):
+        def fn(a: int, b: int) -> int:
+            """Add two numbers.
+
+            :param a: The first number.
+
+            Note:
+                Both numbers must be positive.
+
+            :param b: The second number.
+            """
+            return a + b
+
+        parsed = parse_docstring(fn)
+        assert parsed.description == "Add two numbers."
+        assert parsed.parameters == {
+            "a": "The first number.",
+            "b": "The second number.",
+        }
+
 
 class TestEdgeCases:
     """Unusual, malformed, or partially-correct docstrings."""
@@ -472,6 +522,24 @@ class TestParsedFunctionIntegration:
         assert p.description == "Summary."
         assert p.input_schema["properties"]["a"]["description"] == "The number."
         assert p.input_schema["properties"]["b"]["description"] == "The string."
+
+    def test_sphinx_style_with_example_section_integration(self):
+        def fn(query: str) -> str:
+            """Search the index.
+
+            :param query: Text to search for.
+
+            Example:
+                fn("fastmcp")
+            """
+            return query
+
+        p = ParsedFunction.from_function(fn)
+        assert p.description == "Search the index."
+        assert (
+            p.input_schema["properties"]["query"]["description"]
+            == "Text to search for."
+        )
 
     def test_field_description_takes_precedence(self):
         def fn(

@@ -76,14 +76,42 @@ def _render_free_form_admonition(section: Any) -> str:
     return f"{heading}:\n{indented}"
 
 
+def _trim_section_tail(description: str) -> str:
+    """Drop a trailing Google-style ``Heading:`` section from a description.
+
+    Griffe's Sphinx parser reads every line up to the next ``:field:`` line as
+    continuation text, so a Sphinx-style docstring that also carries a
+    Google-style section (``Example:``, ``Note:``, ``Returns:``, ...) ends up
+    with that section appended to the preceding parameter description. Those
+    headings are sections, not parameter text, so cut the description there.
+    Only unindented known section headings count; prose such as ``Rules:`` is
+    kept.
+    """
+    lines = description.splitlines()
+    for index, line in enumerate(lines):
+        heading = line.strip()
+        if line != heading or not heading.endswith(":"):
+            continue
+        name = heading.removesuffix(":").strip().lower().replace(" ", "-")
+        if (
+            name in _SECTION_ADMONITIONS
+            or name.removesuffix("s") in _SECTION_ADMONITIONS
+        ):
+            trimmed = "\n".join(lines[:index]).rstrip()
+            if trimmed:
+                return trimmed
+    return description
+
+
 def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
     """Parse a function's docstring into a summary and parameter descriptions.
 
-    Tries Google, NumPy, and Sphinx parsers in order, using the first one that
-    recognizes a structured section (parameters, returns, raises, and so on).
-    The description is the free-form text before the first such section. If no
-    parser recognizes a section, returns the full docstring as the description
-    with no parameter descriptions.
+    Tries Google, NumPy, and Sphinx parsers in order. The result that extracts
+    the most parameter descriptions wins; when no parser extracts parameters,
+    the first one that recognizes a structured section (returns, raises, and so
+    on) is used. The description is the free-form text before the first such
+    section. If no parser recognizes a section, returns the full docstring as
+    the description with no parameter descriptions.
     """
     doc = inspect.getdoc(fn)
     if not doc:
@@ -93,11 +121,14 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
     # keeps its parser and model graph out of ordinary server startup.
     from griffe import Docstring, DocstringSectionKind
 
-    # Try each parser and use the first one that recognizes some structure
-    # (parameters, returns, raises, etc.) — not just a parameter section.
-    # A parameterless function can still have a Returns/Raises section that
-    # should be split out of the description, same as Args is for functions
-    # that take arguments.
+    # Try each parser and keep the best result. A parser that only recognized
+    # a section such as Example: must not shadow a later parser that can
+    # extract parameters from the same docstring (for example a Sphinx-style
+    # docstring with a trailing Google-style Example: section).
+    best: ParsedDocstring | None = None
+    best_param_count = 0
+    fallback: ParsedDocstring | None = None
+
     for parser in _PARSERS:
         docstring = Docstring(doc, lineno=1, parser=parser)
         sections = docstring.parse()
@@ -115,7 +146,10 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
                 DocstringSectionKind.other_parameters,
             ):
                 for param in section.value:
-                    parameters[param.name] = param.description
+                    param_description = param.description
+                    if parser == "sphinx":
+                        param_description = _trim_section_tail(param_description)
+                    parameters[param.name] = param_description
                 found_structured_section = True
             elif section.kind == DocstringSectionKind.admonition:
                 if section.value.kind in _SECTION_ADMONITIONS:
@@ -125,10 +159,18 @@ def parse_docstring(fn: Callable[..., Any]) -> ParsedDocstring:
             else:
                 found_structured_section = True
 
-        description = "\n\n".join(p for p in description_parts if p).strip() or None
-
         if parameters or found_structured_section:
-            return ParsedDocstring(description=description, parameters=parameters)
+            description = "\n\n".join(p for p in description_parts if p).strip() or None
+            result = ParsedDocstring(description=description, parameters=parameters)
+            if len(parameters) > best_param_count:
+                best, best_param_count = result, len(parameters)
+            if fallback is None:
+                fallback = result
+
+    if best is not None:
+        return best
+    if fallback is not None:
+        return fallback
 
     # No parser recognized any structure — return the full docstring unchanged.
     return ParsedDocstring(description=doc)
