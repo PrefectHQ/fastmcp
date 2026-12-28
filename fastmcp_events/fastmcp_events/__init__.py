@@ -25,6 +25,7 @@ __all__ = [
     "EventsExtension",
     "ListEventsResult",
     "PollEventsResult",
+    "SubscriptionInfo",
     "list_events",
     "list_events_mcp",
     "poll_events_mcp",
@@ -46,6 +47,7 @@ _LAZY = {
     "EventsExtension": "fastmcp_events.extension",
     "EventsClientExtension": "fastmcp_events.client",
     "EventSubscription": "fastmcp_events.subscription",
+    "SubscriptionInfo": "fastmcp_events.observation",
     "list_events": "fastmcp_events.subscription",
     "list_events_mcp": "fastmcp_events.subscription",
     "poll_events_mcp": "fastmcp_events.subscription",
@@ -83,6 +85,7 @@ if TYPE_CHECKING:
     from fastmcp_events.source import EventFeed as EventFeed
     from fastmcp_events.extension import EventPoll as EventPoll
     from fastmcp_events.extension import EventsExtension as EventsExtension
+    from fastmcp_events.observation import SubscriptionInfo as SubscriptionInfo
     from fastmcp_events.subscription import (
         subscribe_webhook as subscribe_webhook,
     )

@@ -63,6 +63,12 @@ from fastmcp_events.models import (
     UnsubscribeEventsParams,
     UnsubscribeEventsResult,
 )
+from fastmcp_events.observation import (
+    Observer,
+    SentHook,
+    SubscriptionInfo,
+    client_name,
+)
 
 if TYPE_CHECKING:
     from fastmcp_events.log import EventLog
@@ -134,6 +140,7 @@ class EventPoll:
 EventReader: TypeAlias = Callable[[EventPoll], EventBatch | Awaitable[EventBatch]]
 EventReaderT = TypeVar("EventReaderT", bound=EventReader)
 SourceT = TypeVar("SourceT", bound="Source")
+SentHookT = TypeVar("SentHookT", bound=SentHook)
 ModelT = TypeVar("ModelT", bound=type[BaseModel])
 
 
@@ -226,7 +233,10 @@ class EventsExtension(ServerExtension):
 
             log = RemoteEventLog(url)
         self._log = log or InMemoryEventLog(emit_buffer)
+        self._observer = Observer()
         self._webhooks = webhooks
+        if webhooks is not None:
+            webhooks._observer = self._observer
         self._run_sources = sources
         self._sources: dict[str, Source] = {}
         self._registrations: dict[str, EventRegistration] = {}
@@ -330,6 +340,41 @@ class EventsExtension(ServerExtension):
         self._sources[name] = source
         return source
 
+    def on_sent(self, hook: SentHookT) -> SentHookT:
+        """Call an async function with each event that goes out to a subscription.
+
+        The function receives a `SubscriptionInfo` and an `EventOccurrence`,
+        in every delivery mode: after a push stream sends the event, once a
+        poll's answer holds it, and once a webhook's receiver accepts it. An
+        event that is sent again, for example because a client polls from the
+        same cursor twice, is reported again.
+
+        It runs in the background, in the process that sent the event, and
+        never holds delivery up. An exception it raises is logged. Calls are
+        made one at a time, so a slow function falls behind; once 10,000
+        events are waiting, further ones are skipped with a warning. What is
+        still waiting when the server stops gets up to five seconds.
+        """
+        if not is_coroutine_function(hook):
+            raise TypeError("events.on_sent() decorates an async function")
+        self._observer.hooks.append(hook)
+        return hook
+
+    async def subscriptions(self) -> list[SubscriptionInfo]:
+        """The live subscriptions to this server's event types.
+
+        Push and poll subscriptions are the ones this process serves. Webhook
+        subscriptions come from the `WebhookDelivery` store, so they include
+        those that any replica accepted. A client that polls counts as
+        subscribed until it has missed three polls, and for at least a minute.
+        The 1,000 most recent polling subscriptions are remembered, except
+        those with more than about 16 KB of arguments.
+        """
+        found = self._observer.subscriptions()
+        if self._webhooks is not None:
+            found += await self._webhooks.subscriptions(self._registrations)
+        return found
+
     async def run_sources(self) -> None:
         """Run every source until cancelled, outside the server's lifespan.
 
@@ -396,6 +441,7 @@ class EventsExtension(ServerExtension):
         if self._webhooks is None:
             raise RuntimeError("Webhook delivery is not configured")
         await self._webhooks.deliver(self._registrations)
+        await self._observer.finish_unless_running()
 
     def _registration_for(self, model: type[BaseModel]) -> EventRegistration:
         registration = self._models.get(model)
@@ -412,6 +458,7 @@ class EventsExtension(ServerExtension):
     @asynccontextmanager
     async def _lifespan(self) -> AsyncGenerator[None]:
         async with self._log.lifespan(), anyio.create_task_group() as tg:
+            tg.start_soon(self._observer.run)
             webhooks = self._webhooks
             if webhooks is not None and webhooks.sender:
                 tg.start_soon(webhooks.run, lambda: self._registrations)
@@ -420,6 +467,7 @@ class EventsExtension(ServerExtension):
             try:
                 yield
             finally:
+                await self._observer.finish()
                 tg.cancel_scope.cancel()
 
     def methods(self) -> Sequence[MethodBinding]:
@@ -512,7 +560,12 @@ class EventsExtension(ServerExtension):
         assert self._webhooks is not None
         registration, arguments = self._subscription(params.name, params.arguments)
         params = params.model_copy(update={"arguments": arguments})
-        return await self._webhooks.subscribe(registration, params, current_principal())
+        return await self._webhooks.subscribe(
+            registration,
+            params,
+            current_principal(),
+            client=client_name(context.session),
+        )
 
     async def _handle_unsubscribe(
         self,
@@ -549,16 +602,24 @@ class EventsExtension(ServerExtension):
                 max_events=params.max_events,
             )
         )
+        occurrences = [self._occurrence(params.name, event) for event in batch.events]
+        next_poll_ms = (
+            self._poll_interval_ms if batch.next_poll_ms is None else batch.next_poll_ms
+        )
+        self._observer.polled(
+            params.name,
+            arguments,
+            client_name(context.session),
+            current_principal(),
+            next_poll_ms=next_poll_ms,
+            occurrences=occurrences,
+        )
         return PollEventsResult(
-            events=[self._occurrence(params.name, event) for event in batch.events],
+            events=occurrences,
             cursor=batch.cursor,
             truncated=batch.truncated,
             has_more=batch.has_more,
-            next_poll_ms=(
-                self._poll_interval_ms
-                if batch.next_poll_ms is None
-                else batch.next_poll_ms
-            ),
+            next_poll_ms=next_poll_ms,
         )
 
     async def _handle_stream(
@@ -628,68 +689,77 @@ class EventsExtension(ServerExtension):
         # stops partway must still hold the position it asked from.
         resumable = batch.events and params.cursor is not None
         cursor = params.cursor if resumable else batch.cursor
-        await send(
-            "active",
-            cursor=cursor,
-            truncated=batch.truncated,
-            heartbeat_ms=heartbeat_ms,
-        )
-        while True:
-            # A reader that never awaits must still let cancellation and other
-            # requests in, whatever interval it asks for.
-            await anyio.lowlevel.checkpoint()
-            for position, event in enumerate(batch.events, start=1):
-                occurrence = self._occurrence(params.name, event)
-                # Only the batch's cursor is known, so it rides the last event;
-                # earlier ones keep the position before the batch.
-                after = batch.cursor if position == len(batch.events) else cursor
-                await send(
-                    "event",
-                    cursor=after,
-                    event_meta=occurrence.meta,
-                    **occurrence.model_dump(
-                        by_alias=True, exclude_none=True, exclude={"meta"}
-                    ),
-                )
-            cursor = batch.cursor
-            if not batch.has_more:
-                interval_ms = (
-                    self._poll_interval_ms
-                    if batch.next_poll_ms is None
-                    else batch.next_poll_ms
-                )
-                deadline = time.monotonic() + interval_ms / 1000
-                while (remaining := deadline - time.monotonic()) > 0:
-                    until_heartbeat = last_sent + heartbeat_ms / 1000 - time.monotonic()
-                    if until_heartbeat <= 0:
-                        await send("heartbeat", cursor=cursor)
-                        continue
-                    if await registration.wait(cursor, min(remaining, until_heartbeat)):
-                        break
-            try:
-                batch = await registration.poll(
-                    EventPoll(arguments=arguments, cursor=cursor)
-                )
-            except MCPError as error:
-                payload = error.error.model_dump(exclude_none=True)
-                if error.error.code in _TERMINAL_CODES:
-                    await send("terminated", error=payload)
-                    return StreamEventsResult(meta=meta)
-                await send("error", error=payload)
-                batch = EventBatch(cursor=cursor)
-            except Exception:
-                logger.exception("Reading event %r failed", params.name)
-                await send(
-                    "error", error={"code": INTERNAL_ERROR, "message": "Internal error"}
-                )
-                batch = EventBatch(cursor=cursor)
-            if batch.truncated:
-                # As on the first batch: a gap whose events are still to come
-                # keeps the position before them, so a client that persists
-                # this cursor and stops never skips the batch.
-                await send(
-                    "active",
-                    cursor=cursor if batch.events else batch.cursor,
-                    truncated=True,
-                    heartbeat_ms=heartbeat_ms,
-                )
+        with self._observer.stream(
+            params.name, arguments, client_name(context.session)
+        ) as observed:
+            await send(
+                "active",
+                cursor=cursor,
+                truncated=batch.truncated,
+                heartbeat_ms=heartbeat_ms,
+            )
+            while True:
+                # A reader that never awaits must still let cancellation and other
+                # requests in, whatever interval it asks for.
+                await anyio.lowlevel.checkpoint()
+                for position, event in enumerate(batch.events, start=1):
+                    occurrence = self._occurrence(params.name, event)
+                    # Only the batch's cursor is known, so it rides the last event;
+                    # earlier ones keep the position before the batch.
+                    after = batch.cursor if position == len(batch.events) else cursor
+                    await send(
+                        "event",
+                        cursor=after,
+                        event_meta=occurrence.meta,
+                        **occurrence.model_dump(
+                            by_alias=True, exclude_none=True, exclude={"meta"}
+                        ),
+                    )
+                    self._observer.stream_sent(observed, occurrence)
+                cursor = batch.cursor
+                if not batch.has_more:
+                    interval_ms = (
+                        self._poll_interval_ms
+                        if batch.next_poll_ms is None
+                        else batch.next_poll_ms
+                    )
+                    deadline = time.monotonic() + interval_ms / 1000
+                    while (remaining := deadline - time.monotonic()) > 0:
+                        until_heartbeat = (
+                            last_sent + heartbeat_ms / 1000 - time.monotonic()
+                        )
+                        if until_heartbeat <= 0:
+                            await send("heartbeat", cursor=cursor)
+                            continue
+                        if await registration.wait(
+                            cursor, min(remaining, until_heartbeat)
+                        ):
+                            break
+                try:
+                    batch = await registration.poll(
+                        EventPoll(arguments=arguments, cursor=cursor)
+                    )
+                except MCPError as error:
+                    payload = error.error.model_dump(exclude_none=True)
+                    if error.error.code in _TERMINAL_CODES:
+                        await send("terminated", error=payload)
+                        return StreamEventsResult(meta=meta)
+                    await send("error", error=payload)
+                    batch = EventBatch(cursor=cursor)
+                except Exception:
+                    logger.exception("Reading event %r failed", params.name)
+                    await send(
+                        "error",
+                        error={"code": INTERNAL_ERROR, "message": "Internal error"},
+                    )
+                    batch = EventBatch(cursor=cursor)
+                if batch.truncated:
+                    # As on the first batch: a gap whose events are still to come
+                    # keeps the position before them, so a client that persists
+                    # this cursor and stops never skips the batch.
+                    await send(
+                        "active",
+                        cursor=cursor if batch.events else batch.cursor,
+                        truncated=True,
+                        heartbeat_ms=heartbeat_ms,
+                    )
