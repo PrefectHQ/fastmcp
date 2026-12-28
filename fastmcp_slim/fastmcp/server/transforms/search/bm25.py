@@ -30,10 +30,17 @@ def _add_camel_case_words(text: str) -> str:
     return text
 
 
+_HANGUL_RUN_RE = re.compile(r"[\uac00-\ud7af]{3,}")
+
+
 def _tokenize(text: str) -> list[str]:
-    """Normalize and extract Unicode alphanumeric tokens."""
+    """Normalize and extract Unicode alphanumeric tokens, including Hangul bigrams."""
     normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.findall(r"[^\W_]{2,}", normalized)
+    tokens = re.findall(r"[^\W_]{2,}", normalized)
+    for token in list(tokens):
+        for run in _HANGUL_RUN_RE.findall(token):
+            tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
+    return tokens
 
 
 class _BM25Index:
