@@ -6,6 +6,8 @@ icon: "file-code"
 
 Most HTTP APIs already describe themselves. An OpenAPI spec names every operation, types every parameter, and shapes every response; that is exactly the information an MCP server needs to advertise tools. `createOpenAPIServer()` reads a spec and returns a ready `FastMCP`: every operation becomes a tool whose input schema is derived from the operation's parameters and request body, and whose handler calls the real API endpoint. You write no handlers and no schemas; the spec is the source of truth.
 
+Generation is a quick way to try an API with a model, or to expose a few operations that already match what a user would ask for. Don't mirror a whole API this way. Models do better with a few [tools](/servers/tools) designed around tasks than with one tool per endpoint, so exclude the operations you don't need with [route maps](#route-maps) and write tools for the tasks that take several calls. [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp) explains why.
+
 ```typescript
 import { createOpenAPIServer } from '@prefecthq/fastmcp-ts/server'
 import { readFileSync } from 'node:fs'
@@ -63,6 +65,8 @@ const server = createOpenAPIServer({
   },
 })
 ```
+
+Everyone who can call the server uses the API with these credentials. If other people connect to it, [verify who they are](/servers/auth/overview) and limit the credentials to what all of them are allowed to do.
 
 The client sends with the global `fetch`. Pass `client.fetch` to substitute your own, for proxying, recording, or tests.
 

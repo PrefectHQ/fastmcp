@@ -321,4 +321,4 @@ mcp = FastMCP.from_fastapi(
 )
 ```
 
-Every MCP client then acts with this token, so give the server its own [authentication](/servers/auth/authentication).
+Every MCP client then acts with this token's permissions. Give the server its own [authentication](/servers/auth/authentication), and limit the token to what all of its callers are allowed to do.
