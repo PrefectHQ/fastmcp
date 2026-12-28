@@ -36,7 +36,7 @@ class AlertFired(BaseModel):
     severity: Severity = Severity.LOW
     message: str | None = None
 
-    def for_subscription(
+    def filter_event(
         self,
         project: str | None = None,
         severity: Severity | None = None,
@@ -120,7 +120,7 @@ async def test_replay_preserves_strings_that_also_parse_as_timestamps(day: date 
         day: date | None
         value: datetime | str
 
-        def for_subscription(self) -> Record | None:
+        def filter_event(self) -> Record | None:
             return self if isinstance(self.value, str) else None
 
     async with client(server) as c:
@@ -150,7 +150,7 @@ async def test_strict_replay_restores_dates_and_enums_without_coercing_integers(
         severity: Severity
         count: int
 
-        def for_subscription(self) -> StrictAlert:
+        def filter_event(self) -> StrictAlert:
             seen.append((self.day, self.severity))
             return self
 
@@ -171,7 +171,7 @@ async def test_strict_replay_restores_dates_and_enums_without_coercing_integers(
         assert seen == [(day, Severity.HIGH)]
 
 
-async def test_for_subscription_sees_the_payload_as_emitted():
+async def test_filter_event_sees_the_payload_as_emitted():
     server, events = make_server()
     async with client(server) as c:
         payments = await poll_events_mcp(c, "alert.fired", {"project": "payments"})
@@ -209,11 +209,11 @@ async def test_each_subscription_gets_its_own_copy():
     assert to_quiet.events[0].event_id == to_full.events[0].event_id == "a1"
 
 
-def test_for_subscription_must_return_the_model_or_none():
+def test_filter_event_must_return_the_model_or_none():
     class Bad(BaseModel):
         x: int
 
-        def for_subscription(self) -> Bad | None:
+        def filter_event(self) -> Bad | None:
             return True  # ty: ignore[invalid-explicit-return]
 
     server = FastMCP("bad")
@@ -310,7 +310,7 @@ async def test_a_naive_timestamp_is_local_time_and_polls_with_max_age():
     assert sent == emitted.astimezone(UTC)
 
 
-async def test_arguments_that_do_not_fit_for_subscription_are_rejected():
+async def test_arguments_that_do_not_fit_filter_event_are_rejected():
     server, _ = make_server()
     async with client(server) as c:
         with pytest.raises(MCPError) as caught:
@@ -343,7 +343,7 @@ async def test_push_delivers_an_emit_without_waiting_for_the_poll_interval():
     assert received == ["a1", "a2"]
 
 
-async def test_a_model_without_for_subscription_takes_no_arguments():
+async def test_a_model_without_filter_event_takes_no_arguments():
     server = FastMCP("deploys")
     events = EventsExtension()
     server.add_extension(events)
@@ -387,13 +387,13 @@ def test_a_model_registers_as_one_event_type_only():
         events.event("alert.again")(AlertFired)
 
 
-def test_for_subscription_must_be_a_sync_instance_method():
+def test_filter_event_must_be_a_sync_instance_method():
     events = EventsExtension()
 
     class Async(BaseModel):
         x: int
 
-        async def for_subscription(self, x: int | None = None) -> Async:
+        async def filter_event(self, x: int | None = None) -> Async:
             return self
 
     with pytest.raises(TypeError, match="must not be async"):
@@ -406,7 +406,7 @@ class Deploy(BaseModel):
     project_id: str = Field(alias="projectId")
     details: dict[str, Any]
 
-    def for_subscription(self, redact: bool = False) -> Deploy:
+    def filter_event(self, redact: bool = False) -> Deploy:
         if redact:
             self.details["nested"].pop("secret", None)
         return self
@@ -436,7 +436,7 @@ async def test_aliases_and_nested_values_survive_delivery():
     assert full.events[0].data["details"] == {"nested": {"secret": "s"}}
 
 
-async def test_an_inherited_for_subscription_is_the_hook():
+async def test_an_inherited_filter_event_is_the_hook():
     server = FastMCP("deploys")
     events = EventsExtension()
     server.add_extension(events)

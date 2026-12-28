@@ -3,10 +3,10 @@
 Experimental: this API may change in any release without a deprecation period.
 
 The model's fields are the payload schema and its docstring the description.
-Its optional `for_subscription` method takes the subscription arguments as
+Its optional `filter_event` method takes the subscription arguments as
 keyword parameters and decides, per subscription and per event, what that
 subscription receives: the event as is, a changed copy, or nothing. Its
-optional `check_subscription` class method sees the same arguments together
+optional `validate_subscription` class method sees the same arguments together
 and can refuse the subscription. Events come from a reader registered with
 `EventsExtension.reader` that reads an upstream's own history from a cursor,
 or from an `EventLog` that poll and push read from, which sources and
@@ -19,6 +19,7 @@ import copy
 import inspect
 import json
 import uuid
+import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,8 @@ from mcp.shared.inbound import find_invalid_x_mcp_header
 from mcp_types import INVALID_PARAMS
 from pydantic import BaseModel, ValidationError, validate_call
 
+import fastmcp
+from fastmcp.exceptions import FastMCPDeprecationWarning
 from fastmcp.tools.function_parsing import ParsedFunction
 from fastmcp.utilities.async_utils import (
     call_sync_fn_in_threadpool,
@@ -79,14 +82,31 @@ class EventRegistration:
         self.reader: EventReader | None = None
         self._hook: Callable[..., Any] | None = None
         self._arguments: Callable[..., dict[str, Any]]
-        hook = inspect.getattr_static(model, "for_subscription", None)
-        if hook is not None:
-            if not inspect.isfunction(hook):
+        hook = inspect.getattr_static(model, "filter_event", None)
+        self._hook_name = "filter_event"
+        # `filter_event` was called `for_subscription` through 4.2.11.
+        old_hook = inspect.getattr_static(model, "for_subscription", None)
+        if old_hook is not None:
+            if hook is not None:
                 raise TypeError(
-                    f"{model.__name__}.for_subscription must be a plain instance method"
+                    f"{model.__name__} has both filter_event and for_subscription, "
+                    "its old name; keep only filter_event"
                 )
+            hook = old_hook
+            self._hook_name = "for_subscription"
+            if fastmcp.settings.deprecation_warnings:
+                warnings.warn(
+                    f"{model.__name__}.for_subscription is deprecated; "
+                    "rename it to filter_event.",
+                    FastMCPDeprecationWarning,
+                    stacklevel=3,
+                )
+        if hook is not None:
+            where = f"{model.__name__}.{self._hook_name}"
+            if not inspect.isfunction(hook):
+                raise TypeError(f"{where} must be a plain instance method")
             if inspect.iscoroutinefunction(hook):
-                raise TypeError(f"{model.__name__}.for_subscription must not be async")
+                raise TypeError(f"{where} must not be async")
             parameters = _without_self(hook, model)
             self.input_schema = ParsedFunction.from_function(parameters).input_schema
             reason = find_invalid_x_mcp_header(self.input_schema)
@@ -96,7 +116,7 @@ class EventRegistration:
                 )
             self._arguments = validate_call(parameters)
             self._hook = hook
-        self._check = _subscription_check(model, hook)
+        self._validate = _subscription_validator(model, hook)
 
     def descriptor(self, *, push: bool, webhook: bool) -> EventType:
         delivery: list[Literal["poll", "push", "webhook"]] = ["poll"]
@@ -171,9 +191,9 @@ class EventRegistration:
                 message=f"Invalid arguments for {self.name}: "
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
-        if self._check is not None:
+        if self._validate is not None:
             try:
-                self._check(**validated)
+                self._validate(**validated)
             except ValueError as error:
                 raise MCPError(
                     code=INVALID_PARAMS,
@@ -212,7 +232,7 @@ class EventRegistration:
             return None
         if not isinstance(result, self.model):
             raise TypeError(
-                f"{self.model.__name__}.for_subscription must return a "
+                f"{self.model.__name__}.{self._hook_name} must return a "
                 f"{self.model.__name__} or None, not {type(result).__name__}"
             )
         return replace(event, data=self._serialize_payload(result))
@@ -278,29 +298,29 @@ class EventRegistration:
         return replace(batch, events=[e for e in delivered if e is not None])
 
 
-def _subscription_check(
+def _subscription_validator(
     model: type[BaseModel], hook: Callable[..., Any] | None
 ) -> Callable[..., None] | None:
-    """The model's `check_subscription`, if it has one that can be called."""
-    declared = inspect.getattr_static(model, "check_subscription", None)
+    """The model's `validate_subscription`, if it has one that can be called."""
+    declared = inspect.getattr_static(model, "validate_subscription", None)
     if declared is None:
         return None
-    where = f"{model.__name__}.check_subscription"
+    where = f"{model.__name__}.validate_subscription"
     if not isinstance(declared, classmethod | staticmethod):
         raise TypeError(f"{where} must be a class method or static method")
     if inspect.iscoroutinefunction(declared.__func__):
         raise TypeError(f"{where} must not be async")
     names = list(inspect.signature(hook).parameters)[1:] if hook else []
     if not names:
-        raise TypeError(f"{where} needs a for_subscription that declares arguments")
-    check = getattr(model, "check_subscription")
+        raise TypeError(f"{where} needs a filter_event that declares arguments")
+    validate = getattr(model, "validate_subscription")
     try:
-        inspect.signature(check).bind(**dict.fromkeys(names))
+        inspect.signature(validate).bind(**dict.fromkeys(names))
     except TypeError as error:
         raise TypeError(
-            f"{where} must accept every for_subscription argument by name: {error}"
+            f"{where} must accept every filter_event argument by name: {error}"
         ) from None
-    return check
+    return validate
 
 
 def _without_self(
@@ -323,7 +343,7 @@ def _without_self(
     parameters_only.__signature__ = signature.replace(  # ty: ignore[missing-attribute]
         parameters=parameters, return_annotation=inspect.Signature.empty
     )
-    parameters_only.__name__ = getattr(method, "__name__", "for_subscription")
+    parameters_only.__name__ = getattr(method, "__name__", "filter_event")
     parameters_only.__doc__ = method.__doc__
     parameters_only.__annotations__ = {
         parameter.name: parameter.annotation for parameter in parameters

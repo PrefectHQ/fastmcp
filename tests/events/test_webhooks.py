@@ -49,7 +49,7 @@ class AlertFired(BaseModel):
     key: str
     severity: str
 
-    def for_subscription(self, severity: str | None = None) -> AlertFired | None:
+    def filter_event(self, severity: str | None = None) -> AlertFired | None:
         return self if severity is None or self.severity == severity else None
 
 
@@ -347,7 +347,7 @@ async def test_delivers_signed_events_to_the_pinned_address(receiver):
     assert sum("type" in m for _, m in receiver.messages) == 1
 
 
-async def test_check_subscription_refuses_a_webhook_before_contacting_it(receiver):
+async def test_validate_subscription_refuses_a_webhook_before_contacting_it(receiver):
     server = FastMCP("clocks", auth=tokens())
     events = EventsExtension(webhooks=MockedDelivery(receiver))
     server.add_extension(events)
@@ -357,11 +357,11 @@ async def test_check_subscription_refuses_a_webhook_before_contacting_it(receive
         clock: str
 
         @classmethod
-        def check_subscription(cls, clocks: list[str] | None) -> None:
+        def validate_subscription(cls, clocks: list[str] | None) -> None:
             if not clocks:
                 raise ValueError("List clocks by name.")
 
-        def for_subscription(self, clocks: list[str] | None = None) -> ClockFired:
+        def filter_event(self, clocks: list[str] | None = None) -> ClockFired:
             return self
 
     async with connect(server) as client:

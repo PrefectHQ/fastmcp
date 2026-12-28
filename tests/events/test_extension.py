@@ -49,7 +49,7 @@ class AlertFired(BaseModel):
     key: str
     severity: str
 
-    def for_subscription(self, severity: str | None = None) -> AlertFired | None:
+    def filter_event(self, severity: str | None = None) -> AlertFired | None:
         return self if severity is None or self.severity == severity else None
 
 

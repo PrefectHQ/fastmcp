@@ -146,7 +146,7 @@ class AtprotoCommit(BaseModel):
     operation: Literal["create", "update", "delete"]
     record: dict[str, Any] | None = None
 
-    def for_subscription(
+    def filter_event(
         self,
         collections: Annotated[
             list[str],
@@ -227,7 +227,7 @@ class BskyMention(BaseModel):
     text: str = ""
     createdAt: str = ""
 
-    def for_subscription(
+    def filter_event(
         self,
         subject: Annotated[
             str, Field(description="The account: a handle (bsky.app) or a DID")

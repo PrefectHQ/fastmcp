@@ -1,4 +1,4 @@
-"""Refusing a subscription after looking at all of its arguments together."""
+"""`validate_subscription`, and the names of the two subscription hooks."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from mcp_types import INVALID_PARAMS
 from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import FastMCPDeprecationWarning
 from fastmcp_events import (
     EventBatch,
     EventPoll,
@@ -28,13 +29,13 @@ class ClockFired(BaseModel):
     clock: str
 
     @classmethod
-    def check_subscription(cls, clocks: list[str] | None, all: bool) -> None:
+    def validate_subscription(cls, clocks: list[str] | None, all: bool) -> None:
         if not clocks and not all:
             raise ValueError("List clocks by name, or set all=true.")
         if clocks == ["private"]:
             raise MCPError(FORBIDDEN, "That clock is private.")
 
-    def for_subscription(
+    def filter_event(
         self, clocks: list[str] | None = None, all: bool = False
     ) -> ClockFired | None:
         return self if all or self.clock in (clocks or []) else None
@@ -127,37 +128,77 @@ async def test_a_reader_is_not_called_for_a_refused_subscription():
 
 
 class InstanceMethod(ClockFired):
-    def check_subscription(self, clocks: list[str] | None, all: bool) -> None: ...
+    def validate_subscription(self, clocks: list[str] | None, all: bool) -> None: ...
 
 
-class AsyncCheck(ClockFired):
+class AsyncValidator(ClockFired):
     @classmethod
-    async def check_subscription(cls, clocks: list[str] | None, all: bool) -> None: ...  # ty: ignore[incompatible-method-override]
+    async def validate_subscription(
+        cls, clocks: list[str] | None, all: bool
+    ) -> None: ...  # ty: ignore[incompatible-method-override]
 
 
 class MissingArgument(ClockFired):
     @classmethod
-    def check_subscription(cls, clocks: list[str] | None) -> None: ...  # ty: ignore[incompatible-method-override]
+    def validate_subscription(cls, clocks: list[str] | None) -> None: ...  # ty: ignore[incompatible-method-override]
 
 
 class NoArguments(BaseModel):
     clock: str
 
     @classmethod
-    def check_subscription(cls) -> None: ...
+    def validate_subscription(cls) -> None: ...
 
 
 @pytest.mark.parametrize(
     ("model", "message"),
     [
         (InstanceMethod, "must be a class method or static method"),
-        (AsyncCheck, "must not be async"),
-        (MissingArgument, "must accept every for_subscription argument.*'all'"),
-        (NoArguments, "needs a for_subscription that declares arguments"),
+        (AsyncValidator, "must not be async"),
+        (MissingArgument, "must accept every filter_event argument.*'all'"),
+        (NoArguments, "needs a filter_event that declares arguments"),
     ],
 )
-def test_a_check_that_cannot_run_is_refused_at_registration(
+def test_a_validator_that_cannot_run_is_refused_at_registration(
     model: type[BaseModel], message: str
 ):
     with pytest.raises(TypeError, match=message):
         make_server(model)
+
+
+async def test_the_old_name_of_filter_event_still_works():
+    class LunchOnly(BaseModel):
+        clock: str
+
+        @classmethod
+        def validate_subscription(cls, clocks: list[str]) -> None:
+            if not clocks:
+                raise ValueError("List clocks by name.")
+
+        def for_subscription(self, clocks: list[str]) -> LunchOnly | None:
+            return self if self.clock in clocks else None
+
+    with pytest.warns(
+        FastMCPDeprecationWarning, match="rename it to filter_event"
+    ) as w:
+        server, events = make_server(LunchOnly)
+    assert w[0].filename == __file__
+    async with client(server) as c:
+        start = await poll_events_mcp(c, "clock.fired", {"clocks": ["lunch"]})
+        await events.emit(LunchOnly(clock="standup"), event_id="s1")
+        await events.emit(LunchOnly(clock="lunch"), event_id="l1")
+        result = await poll_events_mcp(
+            c, "clock.fired", {"clocks": ["lunch"]}, cursor=start.cursor
+        )
+        with pytest.raises(MCPError, match="List clocks by name"):
+            await poll_events_mcp(c, "clock.fired", {"clocks": []})
+    assert [e.event_id for e in result.events] == ["l1"]
+
+
+def test_a_model_cannot_use_both_names():
+    class Both(ClockFired):
+        def for_subscription(self) -> Both:
+            return self
+
+    with pytest.raises(TypeError, match="keep only filter_event"):
+        make_server(Both)

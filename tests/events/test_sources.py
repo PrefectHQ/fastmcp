@@ -29,7 +29,7 @@ class Commit(BaseModel):
     collection: str
     operation: Literal["create", "delete"] = "create"
 
-    def for_subscription(
+    def filter_event(
         self, collection: str | None = None, did: str | None = None
     ) -> Commit | None:
         if collection is not None and self.collection != collection:

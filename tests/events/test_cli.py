@@ -31,7 +31,7 @@ class AlertFired(BaseModel):
     key: str
     level: int
 
-    def for_subscription(self, min_level: int = 0) -> AlertFired | None:
+    def filter_event(self, min_level: int = 0) -> AlertFired | None:
         return self if self.level >= min_level else None
 
 

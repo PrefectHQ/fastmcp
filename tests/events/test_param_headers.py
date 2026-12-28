@@ -35,7 +35,7 @@ class IncidentCreated(BaseModel):
 
     region: str
 
-    def for_subscription(
+    def filter_event(
         self, region: Region = "", severity: str | None = None
     ) -> IncidentCreated:
         return self
@@ -178,7 +178,7 @@ def test_server_accepts_a_matching_param_header() -> None:
 class Bad(BaseModel):
     """Routed on an object, which no header can carry."""
 
-    def for_subscription(
+    def filter_event(
         self,
         r: Annotated[dict[str, Any], Field(json_schema_extra={"x-mcp-header": "R"})],
     ) -> Bad:

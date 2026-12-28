@@ -26,7 +26,7 @@ class AlertFired(BaseModel):
 
     project: str
 
-    def for_subscription(self, project: str | None = None) -> AlertFired | None:
+    def filter_event(self, project: str | None = None) -> AlertFired | None:
         return self if project is None or self.project == project else None
 
 
