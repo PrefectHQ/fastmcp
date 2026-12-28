@@ -4,6 +4,7 @@ import { buildProxyFromClient } from '../../src/server/proxy'
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { z } from 'zod'
 import type { Logger } from '../../src/server/logger'
+import { connectEra, ERA_COMBOS } from '../helpers/eras'
 
 /** Local collecting sink — mirrors logger.test.ts's collectingLogger but returns
  * the plain Logger (not a ResolvedLogger), since buildProxyFromClient's options
@@ -487,6 +488,114 @@ describe('Proxy — buildProxyFromClient', () => {
     const { tools } = await consumer.listTools()
     const tool = tools.find((t) => t.name === 'versioned')
     expect(tool?.description).toBe('v2')
+  })
+
+  it('preserves and refreshes tool outputSchema and annotations', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    backend.tool(
+      {
+        name: 'inspect',
+        description: 'inspect item',
+        annotations: { readOnlyHint: true, idempotentHint: true },
+        output: z.object({ count: z.number() }),
+      },
+      () => ({ count: 1 }),
+    )
+
+    const proxyClient = trackClient(await connectBackendToClient(backend))
+    const proxy = trackFastMCP(await buildProxyFromClient(proxyClient, { cacheTtl: 0 }))
+    const consumer = trackClient(await connectConsumerToProxy(proxy))
+
+    const initial = (await consumer.listTools()).tools.find((t) => t.name === 'inspect')
+    expect(initial?.annotations).toEqual({ readOnlyHint: true, idempotentHint: true })
+    expect(initial?.outputSchema).toMatchObject({
+      type: 'object',
+      properties: { count: { type: 'number' } },
+      required: ['count'],
+    })
+
+    const nextListChanged = () =>
+      new Promise<void>((resolve) => {
+        consumer.setNotificationHandler('notifications/tools/list_changed', () => resolve())
+      })
+
+    let notified = nextListChanged()
+    backend.tool(
+      {
+        name: 'inspect',
+        description: 'inspect item',
+        annotations: { readOnlyHint: false, destructiveHint: true },
+        output: z.object({ count: z.number(), label: z.string() }),
+      },
+      () => ({ count: 2, label: 'updated' }),
+    )
+    await notified
+
+    const updated = (await consumer.listTools()).tools.find((t) => t.name === 'inspect')
+    expect(updated?.annotations).toEqual({ readOnlyHint: false, destructiveHint: true })
+    expect(updated?.outputSchema).toMatchObject({
+      type: 'object',
+      properties: {
+        count: { type: 'number' },
+        label: { type: 'string' },
+      },
+      required: ['count', 'label'],
+    })
+
+    notified = nextListChanged()
+    backend.tool({ name: 'inspect', description: 'inspect item' }, () => 'plain')
+    await notified
+
+    const cleared = (await consumer.listTools()).tools.find((t) => t.name === 'inspect')
+    expect(cleared?.annotations).toBeUndefined()
+    expect(cleared?.outputSchema).toBeUndefined()
+  })
+
+  it('projects non-object structured output from a 2026-07-28 backend to a 2025-11-25 consumer', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    backend.tool(
+      {
+        name: 'sizes',
+        description: 'list sizes',
+        annotations: { readOnlyHint: true },
+        output: z.array(z.number()),
+      },
+      () => [1, 2],
+    )
+
+    const modernBackendConn = await connectEra(
+      backend,
+      ERA_COMBOS.find((c) => c.name === 'stdio-modern')!,
+    )
+    toClose.push({ close: () => modernBackendConn.close() })
+    expect(modernBackendConn.client.getProtocolEra()).toBe('modern')
+
+    const proxy = trackFastMCP(
+      await buildProxyFromClient(modernBackendConn.client, { cacheTtl: 0 }),
+    )
+    const legacyConsumerConn = await connectEra(
+      proxy,
+      ERA_COMBOS.find((c) => c.name === 'stdio-legacy')!,
+    )
+    toClose.push({ close: () => legacyConsumerConn.close() })
+    expect(legacyConsumerConn.client.getProtocolEra()).toBe('legacy')
+
+    const { tools } = await legacyConsumerConn.client.listTools()
+    const tool = tools.find((t) => t.name === 'sizes')
+    expect(tool?.annotations).toEqual({ readOnlyHint: true })
+    expect(tool?.outputSchema).toMatchObject({
+      type: 'object',
+      properties: {
+        result: {
+          type: 'array',
+          items: { type: 'number' },
+        },
+      },
+      required: ['result'],
+    })
+
+    const result = await legacyConsumerConn.client.callTool({ name: 'sizes', arguments: {} })
+    expect(result.structuredContent).toEqual({ result: [1, 2] })
   })
 
   // ─── probe-failure logging ───────────────────────────────────────────────

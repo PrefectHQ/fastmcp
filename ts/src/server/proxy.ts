@@ -133,6 +133,10 @@ export async function buildProxyFromClient(
         ...(tool.title !== undefined ? { title: tool.title } : {}),
         description: tool.description ?? tool.name,
         inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
+        ...(tool.outputSchema !== undefined
+          ? { outputSchema: tool.outputSchema as Record<string, unknown> }
+          : {}),
+        ...(tool.annotations !== undefined ? { annotations: tool.annotations } : {}),
       }
       // Every registration sends list_changed to clients, so skip tools that did not change.
       if (isDeepStrictEqual(proxiedTools.get(tool.name), config)) continue
