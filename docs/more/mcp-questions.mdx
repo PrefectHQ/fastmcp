@@ -1,0 +1,50 @@
+---
+title: Do You Need MCP?
+sidebarTitle: Do you need MCP?
+description: When MCP is worth using, and how it handles context, auth, sessions, and uneven client support
+icon: scale-balanced
+---
+
+MCP is useful when the people who run a tool and the people who run the agent are different. You host a server, and anyone with a compatible client can connect to it. They don't install your code or its dependencies, and you control access and updates in one place.
+
+If you own both sides, you may not need it.
+
+## Why not use a skill or a native tool?
+
+Use a native tool when it only has to work in an agent you control. A function call has fewer moving parts than a server.
+
+A skill tells an agent how to do something. The agent still needs a way to do it, which often means a CLI and credentials on the user's machine. An MCP server provides that access without a local install.
+
+You can use both. A server can [publish skills](/servers/skills) next to its tools, so the instructions change when the tools do. Not every client reads skills from a server yet, so there is a [fallback for clients that only call tools](/servers/skills#clients-that-only-call-tools).
+
+## Does MCP fill the context window with tools?
+
+That depends on the client. MCP lets a client list a server's tools, and the client decides what the model sees. [Claude Code](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search) and [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/tool-search) can search for tools and load their definitions when they're needed. Both do this by default on supported models. Other clients may still load every tool up front.
+
+Server design matters too. A few tools built around real tasks are easier to choose from than a hundred narrow ones. If you need a large catalog, [tool search](/servers/transforms/tool-search) and [code mode](/servers/transforms/code-mode) keep it out of the initial tool list for every client.
+
+## Should I add MCP to my existing API?
+
+Not by turning every endpoint into a tool. REST APIs give developers small operations to combine in code. An agent usually spends a model call on each step, so it does better with tools that finish a task. Jeremiah Lowin, who created FastMCP, makes the full case in [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp).
+
+This applies to any API, including one built with [FastAPI](/integrations/fastapi). Sharing an app or a deployment is fine. Design the tools separately. Many useful MCP servers have no REST API behind them at all.
+
+## Do I have to adopt OAuth 2.1?
+
+No. [Authorization is optional in MCP](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization), and a local stdio server reads credentials from its environment. If you control the clients of an HTTP server, it can [verify tokens](/servers/auth/token-verification) that your systems already issue.
+
+OAuth is for clients you don't control. It lets someone connect an app you've never seen and sign in as themselves. If your identity provider doesn't support the client registration MCP clients expect, an [OAuth proxy](/servers/auth/oauth-proxy) can bridge the gap.
+
+None of this decides how your server reaches the systems behind it. A tool can fetch a secret from OpenBao or Vault, or call a service over mTLS, just as it would outside MCP. Those credentials stay on the server.
+
+## Does MCP need long-lived sessions?
+
+Not since the `2026-07-28` version of the protocol, which [removed sessions and the opening handshake](https://modelcontextprotocol.io/specification/2026-07-28/changelog). Each request stands on its own, so any replica can answer it.
+
+Older clients still open a session. FastMCP serves both kinds from the same URL. If you run several replicas, turn on [stateless HTTP](/deployment/http#enabling-stateless-mode) so older clients work with them too.
+
+## Do clients and servers keep up with the spec?
+
+Unevenly. Many support only part of it, and new features take time to reach the clients people use. Test with the clients you care about, and start with tools, which have the widest support.
+
+FastMCP handles the version differences it can. It [speaks the older and newer protocol versions](/more/faq#can-fastmcp-4-talk-to-older-clients-and-servers) and runs the [official conformance suite](/more/faq#how-does-fastmcp-verify-protocol-conformance) in CI. It can't add a feature that a client hasn't built.
