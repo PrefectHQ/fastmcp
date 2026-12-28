@@ -896,6 +896,7 @@ test "a schema given to an argument may point at another argument" {
         const tool = (try h.client.listTools(a, null)).result.get("tools").?.array.items[0].object;
         try testing.expectEqual(1, tool.get("inputSchema").?.object.get("$defs").?.object.count());
         try testing.expectEqualStrings("1032", try h.callText(a, "add", .{ .a = 1, .b = 3, .c = 1 }));
+        try testing.expectEqualStrings("1032", try h.callText(a, "add", .{ .a = 1, .b = "3", .c = 1 }));
         const high = (try h.call(a, "add", .{ .a = 1, .b = 4 })).result;
         try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(high).?, "Input validation error: Invalid arguments for tool add: /b: "));
     }

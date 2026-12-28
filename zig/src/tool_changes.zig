@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
+const arguments_mod = @import("arguments.zig");
 const components = @import("components.zig");
 const Version = @import("Version.zig");
 const Context = @import("Context.zig");
@@ -375,29 +376,23 @@ const Reached = struct {
             .object => |object| for (object.keys(), object.values()) |key, v| {
                 if (v != .string or !eql(u8, key, "$ref")) {
                     try r.follow(arena, defs, properties, v);
-                } else if (std.mem.cutPrefix(u8, v.string, "#/$defs/")) |rest| {
-                    const name = try firstName(arena, rest);
-                    const def = defs.get(name) orelse continue;
-                    if (r.defs.contains(name)) continue;
-                    try r.defs.put(arena, name, def);
-                    try r.follow(arena, defs, properties, def);
-                } else if (std.mem.cutPrefix(u8, v.string, "#/properties/")) |rest| {
-                    const name = try firstName(arena, rest);
-                    const property = properties.get(name) orelse continue;
-                    if (r.properties.contains(name)) continue;
-                    try r.properties.put(arena, name, property);
-                    try r.follow(arena, defs, properties, property);
+                    continue;
                 }
+                const names = try arguments_mod.pointer(arena, v.string) orelse continue;
+                if (names.len < 2) continue;
+                const from, const to = if (eql(u8, names[0], "$defs"))
+                    .{ defs, &r.defs }
+                else if (eql(u8, names[0], "properties"))
+                    .{ properties, &r.properties }
+                else
+                    continue;
+                const target = from.get(names[1]) orelse continue;
+                if (to.contains(names[1])) continue;
+                try to.put(arena, names[1], target);
+                try r.follow(arena, defs, properties, target);
             },
             else => {},
         }
-    }
-
-    /// The first name in the rest of a `$ref`, which is a JSON pointer in a URI.
-    fn firstName(arena: Allocator, rest: []const u8) Allocator.Error![]const u8 {
-        const end = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
-        const name = std.Uri.percentDecodeInPlace(try arena.dupe(u8, rest[0..end]));
-        return std.mem.replaceOwned(u8, arena, try std.mem.replaceOwned(u8, arena, name, "~1", "/"), "~0", "~");
     }
 };
 
