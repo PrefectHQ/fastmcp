@@ -19,11 +19,11 @@ You can use both. A server can [publish skills](/servers/skills) next to its too
 
 ## Does MCP fill the context window with tools?
 
-That depends on the client. MCP lets a client list a server's tools, and the client decides what the model sees. [Claude Code](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search) and [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/tool-search) can search for tools and load definitions on demand. Both do this by default on supported models. Other clients may still load every tool up front.
+That depends on the client. MCP lets a client list a server's tools, and the client decides what the model sees. [Claude Code](https://code.claude.com/docs/en/mcp#scale-with-mcp-tool-search) and [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/tool-search) search for tools and load definitions on demand, by default on supported models. Other clients may still load every tool up front.
 
 As a server author, publish a few tools built around real tasks. They're easier to choose from than a hundred narrow ones. If you need a large catalog, [tool search](/servers/transforms/tool-search) and [code mode](/servers/transforms/code-mode) keep it out of the initial tool list for every client.
 
-Round trips cost tokens as well. When every tool call goes back through the model, a chain of small tools is slower and uses more tokens than a shell pipeline that does the same work. Code mode lets the model write one script that calls several tools and returns only the result.
+Round trips cost tokens and time. When every tool call goes back through the model, a chain of small tools is slower and uses more tokens than a shell pipeline that does the same work. Code mode lets the model write one script that calls several tools and returns only the result.
 
 ## Should I add MCP to my existing API?
 
@@ -41,7 +41,7 @@ None of this affects how your server reaches the systems behind it. A tool can f
 
 ## Is MCP a security boundary?
 
-Not on its own. If an agent can also reach your API directly, limiting the MCP server doesn't limit the agent. Enforce permissions and rate limits in the system that owns the data, where they cover both paths. On the server, [check what each caller is allowed to do](/servers/authorization), and don't run every request through one powerful shared token.
+Not on its own. If an agent can also reach your API directly, limiting the MCP server doesn't limit the agent. Enforce permissions and rate limits in the system that owns the data, where they cover both paths. On the MCP server, [check what each caller is allowed to do](/servers/authorization), and don't run every request through one powerful shared token.
 
 A remote MCP server is an HTTP service, so your existing proxies and firewalls still apply. In the `2026-07-28` protocol, clients [name the method and tool in HTTP headers](/deployment/http#gateway-routing-headers), so a proxy can route or rate-limit a tool without parsing the body. Older clients don't send those headers, so a proxy that blocks tools has to handle requests without them.
 
@@ -49,7 +49,7 @@ A remote MCP server is an HTTP service, so your existing proxies and firewalls s
 
 Not since the `2026-07-28` version of the protocol, which [removed sessions and the opening handshake](https://modelcontextprotocol.io/specification/2026-07-28/changelog). Each request stands on its own, so any replica can answer it.
 
-Build new servers this way. Pass what a tool needs as arguments, and keep anything that has to last between calls in [stored state](/servers/sessions) instead of the connection.
+Build new servers this way. Pass what a tool needs as arguments, and keep anything that has to last between calls in [stored state](/servers/sessions) instead of on the connection.
 
 FastMCP uses the current protocol whenever the client supports it. Older clients can still open a session at the same URL. If you run several replicas, turn on [stateless HTTP](/deployment/http#enabling-stateless-mode) so those clients work with any of them.
 
@@ -57,4 +57,4 @@ FastMCP uses the current protocol whenever the client supports it. Older clients
 
 Unevenly. Plenty of servers still depend on sessions, and new features take time to reach the clients people use. That's a reason to choose implementations carefully, and to update the ones you run. Test with the clients you care about, and start with tools, which have the widest support.
 
-FastMCP [speaks the older and newer protocol versions](/more/faq#can-fastmcp-4-talk-to-older-clients-and-servers) and runs the [official conformance suite](/more/faq#how-does-fastmcp-verify-protocol-conformance) in CI. It can't add a feature that a client hasn't built.
+FastMCP [speaks the older and newer protocol versions](/more/faq#can-fastmcp-4-talk-to-older-clients-and-servers) and runs the [official conformance suite](/more/faq#how-does-fastmcp-verify-protocol-conformance) in CI, but it can't add a feature that a client hasn't built.
