@@ -873,6 +873,54 @@ test "an argument has to fit the schema given in place of its own" {
     try testing.expectEqualStrings("Got unexpected keyword argument(s): b", fastmcp.testing.firstText(unknown).?);
 }
 
+test "a schema given to an argument may point at another argument" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // In each, `b` is an integer up to 3.
+    for ([_][]const fastmcp.transforms.ArgumentChange{
+        &.{
+            .{ .argument = "b", .schema = .{ .raw = "{\"$ref\":\"#/properties/c\"}" } },
+            .{ .argument = "c", .schema = .{ .raw = "{\"$ref\":\"#/$defs/C\",\"$defs\":{\"C\":{\"type\":\"integer\",\"maximum\":3}}}" } },
+        },
+        &.{.{ .argument = "b", .schema = .{ .raw = "{\"$ref\":\"#/$defs/C/properties/k\",\"$defs\":{\"C\":{\"properties\":{\"k\":{\"type\":\"integer\",\"maximum\":3}}}}}" } }},
+        &.{.{ .argument = "b", .schema = .{ .raw = "{\"$ref\":\"#/$defs/a~1b%20c\",\"$defs\":{\"a/b c\":{\"type\":\"integer\",\"maximum\":3}}}" } }},
+    }) |arguments| {
+        const changes: fastmcp.transforms.ToolChanges = .{ .changes = &.{.{ .tool = "add", .arguments = arguments }} };
+        var app: Sums = .{};
+        var h: Harness(Sums.Server) = undefined;
+        try h.start(testing.io, testing.allocator, &app);
+        defer h.stop();
+        try h.server.addTransform(.of(&changes));
+
+        const tool = (try h.client.listTools(a, null)).result.get("tools").?.array.items[0].object;
+        try testing.expectEqual(1, tool.get("inputSchema").?.object.get("$defs").?.object.count());
+        try testing.expectEqualStrings("1032", try h.callText(a, "add", .{ .a = 1, .b = 3, .c = 1 }));
+        try testing.expectEqualStrings("1032", try h.callText(a, "add", .{ .a = 1, .b = "3", .c = 1 }));
+        const high = (try h.call(a, "add", .{ .a = 1, .b = 4 })).result;
+        try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(high).?, "Input validation error: Invalid arguments for tool add: /b: "));
+    }
+}
+
+test "an argument pointed at is left to the tool to check" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const changes: fastmcp.transforms.ToolChanges = .{ .changes = &.{.{ .tool = "add", .name = "sum", .arguments = &.{
+        .{ .argument = "b", .schema = .{ .raw = "{\"$ref\":\"#/properties/a\"}" } },
+    } }} };
+    var app: Sums = .{};
+    var h: Harness(Sums.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    try h.server.addTransform(.of(&changes));
+
+    try testing.expectEqualStrings("1011", try h.callText(a, "sum", .{ .a = 1, .b = 1, .c = 0 }));
+    // The tool's own check is the one that names it `add`.
+    const own = (try h.call(a, "sum", .{ .a = -1, .b = 1 })).result;
+    try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(own).?, "Input validation error: Invalid arguments for tool add: /a: "));
+}
+
 test "components come and go while the server runs" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

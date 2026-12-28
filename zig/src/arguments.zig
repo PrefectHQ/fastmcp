@@ -85,7 +85,7 @@ fn forItems(comptime T: type, arena: Allocator, value: json.Value) Allocator.Err
 /// `$ref`s point. A value that the schema also allows as a string stays one.
 pub fn forSchema(arena: Allocator, root: json.Value, schema: json.Value, value: json.Value) Allocator.Error!json.Value {
     var allowed: Allowed = .{};
-    allowed.add(root, schema, 0);
+    try allowed.add(arena, root, schema, 0);
     switch (value) {
         .string => |text| {
             if (allowed.string or allowed.anything) return value;
@@ -112,6 +112,19 @@ pub fn forSchema(arena: Allocator, root: json.Value, schema: json.Value, value: 
     }
 }
 
+/// The names on the way from the root of a schema to what a `$ref` in it
+/// refers to: `#/$defs/a~1b` is `$defs`, then `a/b`. Null for any other `$ref`.
+pub fn pointer(arena: Allocator, ref: []const u8) Allocator.Error!?[]const []const u8 {
+    const rest = std.mem.cutPrefix(u8, ref, "#/") orelse return null;
+    var names: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.splitScalar(u8, std.Uri.percentDecodeInPlace(try arena.dupe(u8, rest)), '/');
+    while (parts.next()) |part| {
+        const name = try std.mem.replaceOwned(u8, arena, part, "~1", "/");
+        try names.append(arena, try std.mem.replaceOwned(u8, arena, name, "~0", "~"));
+    }
+    return names.items;
+}
+
 /// What a schema lets a value be, across its alternatives.
 const Allowed = struct {
     anything: bool = false,
@@ -125,18 +138,23 @@ const Allowed = struct {
 
     const max_depth = 32;
 
-    fn add(a: *Allowed, root: json.Value, schema: json.Value, depth: usize) void {
+    fn add(a: *Allowed, arena: Allocator, root: json.Value, schema: json.Value, depth: usize) Allocator.Error!void {
         if (schema != .object or depth == max_depth) {
             a.anything = true;
             return;
         }
         if (schema.object.get("$ref")) |ref| {
-            const name = if (ref == .string) std.mem.cutPrefix(u8, ref.string, "#/$defs/") else null;
-            const defs = propertyOf(root, "$defs") orelse json.Value{ .null = {} };
-            return a.add(root, if (name) |n| propertyOf(defs, n) orelse .null else .null, depth + 1);
+            const names = if (ref == .string) try pointer(arena, ref.string) else null;
+            var target = if (names != null) root else .null;
+            for (names orelse &.{}) |name| target = switch (target) {
+                .object => propertyOf(target, name) orelse .null,
+                .array => |list| if (std.fmt.parseInt(usize, name, 10) catch null) |i| (if (i < list.items.len) list.items[i] else .null) else .null,
+                else => .null,
+            };
+            return a.add(arena, root, target, depth + 1);
         }
         for ([_][]const u8{ "anyOf", "oneOf" }) |key| if (schema.object.get(key)) |branches| if (branches == .array) {
-            for (branches.array.items) |branch| a.add(root, branch, depth + 1);
+            for (branches.array.items) |branch| try a.add(arena, root, branch, depth + 1);
             return;
         };
         switch (schema.object.get("type") orelse .null) {

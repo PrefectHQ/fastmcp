@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 const mcp = @import("mcp");
 const schema = mcp.schema;
+const arguments_mod = @import("arguments.zig");
 const components = @import("components.zig");
 const Version = @import("Version.zig");
 const Context = @import("Context.zig");
@@ -129,7 +130,7 @@ const Changed = struct {
     /// The schema clients see.
     input: json.Value,
     /// The part of it the tool does not check itself: the arguments with a
-    /// schema in place of their own.
+    /// schema in place of their own, and what those schemas refer to.
     replaced: ?json.Value = null,
 
     pub fn run(c: *const Changed, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
@@ -139,7 +140,14 @@ const Changed = struct {
         const name = c.change.name orelse c.name;
         const call = c.change.call orelse {
             // Only checked: the tool reads what the client sent its own way.
-            if (c.replaced) |replaced| _ = try ctx.checkArguments(name, replaced, given);
+            if (c.replaced) |replaced| {
+                var arguments: json.ObjectMap = .empty;
+                for (c.change.arguments) |a| if (a.schema != null) {
+                    const new = a.name orelse a.argument;
+                    if (given.object.get(new)) |value| try arguments.put(ctx.arena, new, value);
+                };
+                _ = try ctx.checkArguments(name, replaced, .{ .object = arguments });
+            }
             return c.forward(ctx, params, given.object, c.visible);
         };
         const read = try ctx.checkArguments(name, c.input, given);
@@ -325,16 +333,16 @@ fn inputSchema(change: *const ToolChange, arena: Allocator, tool: *const compone
     try out.put(arena, "properties", .{ .object = kept });
     try out.put(arena, "required", .{ .array = required });
     try out.put(arena, "additionalProperties", .{ .bool = false });
-    if (defs.count() > 0) {
-        var used: json.ObjectMap = .empty;
-        try reach(arena, defs, &used, .{ .object = kept });
-        if (used.count() > 0) try out.put(arena, "$defs", .{ .object = used });
-    }
+    var used: Reached = .{ .properties = try kept.clone(arena) };
+    try used.follow(arena, defs, kept, .{ .object = kept });
+    if (used.defs.count() > 0) try out.put(arena, "$defs", .{ .object = used.defs });
     if (replaced_properties.count() > 0) {
+        var needed: Reached = .{ .properties = try replaced_properties.clone(arena) };
+        try needed.follow(arena, defs, kept, .{ .object = replaced_properties });
         var replaced: json.ObjectMap = .empty;
         try replaced.put(arena, "type", .{ .string = "object" });
-        try replaced.put(arena, "properties", .{ .object = replaced_properties });
-        if (out.get("$defs")) |used| try replaced.put(arena, "$defs", used);
+        try replaced.put(arena, "properties", .{ .object = needed.properties });
+        try replaced.put(arena, "$defs", .{ .object = needed.defs });
         changed.replaced = .{ .object = replaced };
     }
     return out;
@@ -357,22 +365,36 @@ fn same(arena: Allocator, a: json.Value, b: json.Value) Allocator.Error!bool {
     return eql(u8, try mcp.json_text.valueAlloc(arena, a, .{}), try mcp.json_text.valueAlloc(arena, b, .{}));
 }
 
-/// Copies to `used` the definitions `value` refers to, and those they do.
-fn reach(arena: Allocator, defs: json.ObjectMap, used: *json.ObjectMap, value: json.Value) Allocator.Error!void {
-    switch (value) {
-        .array => |array| for (array.items) |item| try reach(arena, defs, used, item),
-        .object => |object| for (object.keys(), object.values()) |key, v| {
-            if (v == .string and eql(u8, key, "$ref")) {
-                const name = std.mem.cutPrefix(u8, v.string, "#/$defs/") orelse continue;
-                const def = defs.get(name) orelse continue;
-                if (used.contains(name)) continue;
-                try used.put(arena, name, def);
-                try reach(arena, defs, used, def);
-            } else try reach(arena, defs, used, v);
-        },
-        else => {},
+/// The definitions and properties that schemas refer to, and those they do.
+const Reached = struct {
+    defs: json.ObjectMap = .empty,
+    properties: json.ObjectMap,
+
+    fn follow(r: *Reached, arena: Allocator, defs: json.ObjectMap, properties: json.ObjectMap, value: json.Value) Allocator.Error!void {
+        switch (value) {
+            .array => |array| for (array.items) |item| try r.follow(arena, defs, properties, item),
+            .object => |object| for (object.keys(), object.values()) |key, v| {
+                if (v != .string or !eql(u8, key, "$ref")) {
+                    try r.follow(arena, defs, properties, v);
+                    continue;
+                }
+                const names = try arguments_mod.pointer(arena, v.string) orelse continue;
+                if (names.len < 2) continue;
+                const from, const to = if (eql(u8, names[0], "$defs"))
+                    .{ defs, &r.defs }
+                else if (eql(u8, names[0], "properties"))
+                    .{ properties, &r.properties }
+                else
+                    continue;
+                const target = from.get(names[1]) orelse continue;
+                if (to.contains(names[1])) continue;
+                try to.put(arena, names[1], target);
+                try r.follow(arena, defs, properties, target);
+            },
+            else => {},
+        }
     }
-}
+};
 
 /// Whether `key` tells about a property rather than constraining it.
 fn isNote(key: []const u8) bool {
