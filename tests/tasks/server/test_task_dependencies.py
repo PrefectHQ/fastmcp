@@ -145,6 +145,43 @@ async def test_exhausted_task_retry_preserves_tool_error(error_type, expected):
     assert final.result["content"][0]["text"] == expected
 
 
+@pytest.mark.parametrize(
+    "policy",
+    [Retry(attempts=2), ExponentialRetry(attempts=3)],
+    ids=["retry", "exponential"],
+)
+async def test_retry_policy_tool_runs_in_the_foreground(policy: Retry):
+    server = FastMCP("retry")
+    server.add_extension(TasksExtension())
+
+    @server.tool(task=True)
+    async def deliver(retry: Retry = policy) -> str:
+        return f"{type(retry).__name__} attempt {retry.attempt} of {retry.attempts}"
+
+    async with running_task_server(server):
+        result = await call_tool_without_optin(server, "deliver", {})
+
+    assert result.structured_content == {
+        "result": f"{type(policy).__name__} attempt 1 of {policy.attempts}"
+    }
+
+
+async def test_foreground_retry_request_leaves_the_declared_policy_unchanged():
+    policy = Retry(attempts=2)
+    server = FastMCP("retry")
+    server.add_extension(TasksExtension())
+
+    @server.tool(task=True)
+    async def later(retry: Retry = policy) -> str:
+        retry.after(timedelta(hours=1))
+
+    async with running_task_server(server):
+        with pytest.raises(ToolError):
+            await call_tool_without_optin(server, "later", {})
+
+    assert policy.delay == timedelta(0)
+
+
 async def test_custom_retry_can_decline_without_exposing_tool_error():
     class NoRetry(Retry):
         async def __aenter__(self):
