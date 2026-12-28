@@ -766,11 +766,12 @@ def get_access_token() -> AccessToken | None:
 
 
 def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
-    """Raise if a component's parameter relies on FastAPI's `Depends()`.
+    """Raise if FastAPI's `Depends(function)` is all that provides a parameter.
 
     FastMCP doesn't run FastAPI's dependencies, so the parameter would be an
     ordinary argument for the client to fill in, even when it holds the current
-    user.
+    user. `Annotated[Filters, Depends()]` names no function: it groups request
+    parameters, which the client is meant to supply, so it is left alone.
     """
     # A function can only carry FastAPI's marker if FastAPI is imported.
     fastapi_params = sys.modules.get("fastapi.params")
@@ -793,7 +794,10 @@ def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
             continue
 
         markers = (param.default, *_metadata(hints.get(name, param.annotation)))
-        if any(isinstance(marker, fastapi_params.Depends) for marker in markers):
+        if any(
+            isinstance(marker, fastapi_params.Depends) and marker.dependency is not None
+            for marker in markers
+        ):
             raise TypeError(
                 f"Parameter {name!r} of {fn_name}() uses FastAPI's Depends(), "
                 "which FastMCP does not run. Use Depends() from "
@@ -869,7 +873,7 @@ def without_injected_parameters(
         Async wrapper function without injected parameters
 
     Raises:
-        TypeError: If a parameter, or a dependency's default, is FastAPI's `Depends()`
+        TypeError: If FastAPI's `Depends(function)` is all that provides a parameter
     """
     from fastmcp.server.context import Context
     from fastmcp.server.sessions import UserSession

@@ -6,6 +6,7 @@ from typing import Annotated
 import pytest
 from fastapi import Depends as FastAPIDepends
 from fastapi import Header, Security
+from pydantic import BaseModel
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
@@ -180,6 +181,23 @@ async def test_shared_dependency_still_resolves():
 
     async with Client(mcp) as client:
         assert (await client.call_tool("whoami")).data == "real-user"
+
+
+async def test_grouped_request_parameters_are_still_an_argument():
+    """`Depends()` without a function groups values that the client supplies."""
+
+    class Filters(BaseModel):
+        limit: int = 10
+
+    mcp = FastMCP()
+
+    @mcp.tool
+    def search(filters: Annotated[Filters, FastAPIDepends()]) -> int:
+        return filters.limit
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("search", {"filters": {"limit": 3}})
+        assert result.data == 3
 
 
 async def test_other_fastapi_markers_are_still_arguments():
