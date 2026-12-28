@@ -323,11 +323,13 @@ Without `expose_headers=["mcp-session-id"]`, browsers will receive the session I
 
 <VersionBadge version="2.14.0" />
 
-<Note>
-This feature only applies to the **StreamableHTTP transport** (the default for `http_app()`). It does not apply to the legacy SSE transport (`transport="sse"`).
-</Note>
+A load balancer or proxy may close a connection that stays idle too long, which can interrupt a slow tool. For new servers, run slow tools as [background tasks](/servers/tasks). A client that supports them gets a task ID right away and polls for the result, so no connection has to stay open.
 
-When running tools that take a long time to complete, you may encounter issues with load balancers or proxies terminating connections that stay idle too long. [SEP-1699](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/1699) introduces SSE polling to solve this by allowing the server to gracefully close connections and have clients automatically reconnect.
+SSE polling helps clients that can't use background tasks because they're on protocol version `2025-11-25` or earlier. The server closes the stream partway through a call, and the client reconnects and picks up where it left off ([SEP-1699](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/1699)). It works over Streamable HTTP, not the legacy SSE transport.
+
+<Note>
+The `2026-07-28` protocol [removed resumable streams](https://modelcontextprotocol.io/specification/2026-07-28/changelog), so SSE polling does nothing for clients that use it.
+</Note>
 
 To enable SSE polling, configure an `EventStore` when creating your HTTP application:
 
@@ -377,7 +379,7 @@ app = mcp.http_app(
 The `retry_interval` parameter (in milliseconds) controls how long clients wait before reconnecting. Choose a value that balances responsiveness with server load.
 
 <Note>
-`close_sse_stream()` is a no-op if called without an `EventStore` configured, so you can safely include it in tools that may run in different deployment configurations.
+`close_sse_stream()` does nothing when there's no `EventStore` or the client uses the `2026-07-28` protocol, so a tool that calls it still works in both cases.
 </Note>
 
 #### Custom Storage Backends
@@ -797,7 +799,7 @@ When deploying to production, you'll want to optimize your server for performanc
 # Run with basic configuration
 uvicorn app:app --host 0.0.0.0 --port 8000
 
-# Run with multiple workers for production (requires stateless mode - see below)
+# Run with multiple workers (enable stateless mode for older clients - see below)
 uvicorn app:app --host 0.0.0.0 --port 8000 --workers 4
 ```
 
@@ -805,30 +807,26 @@ uvicorn app:app --host 0.0.0.0 --port 8000 --workers 4
 
 <VersionBadge version="2.10.2" />
 
-When deploying FastMCP behind a load balancer or running multiple server instances, you need to understand how the HTTP transport handles sessions and configure your server appropriately.
+You can run several instances of a FastMCP server behind an ordinary load balancer. In the `2026-07-28` protocol, each request carries everything the server needs to answer it, so any instance can handle any request.
+
+Turn on [stateless mode](#enabling-stateless-mode) as well, so that older clients work with any instance. Keep anything that must last between requests in a [shared store](/servers/sessions#storage-and-lifetime), not in the memory of one instance.
 
 #### Understanding Sessions
 
-By default, FastMCP's Streamable HTTP transport maintains server-side sessions. A session holds the context a server keeps across multiple requests from the same client, and it carries the handshake-era back-channel that server-initiated requests like [elicitation](/servers/elicitation) push down.
-
-This works perfectly for single-instance deployments. However, sessions are stored in memory on each server instance, which creates challenges when scaling horizontally.
-
-#### Without Stateless Mode
-
-When running multiple server instances behind a load balancer (Traefik, nginx, HAProxy, Kubernetes, etc.), requests from the same client may be routed to different instances:
+Clients on protocol version `2025-11-25` or earlier start by opening a session. By default, FastMCP keeps that session in the memory of the instance that created it:
 
 1. Client connects to Instance A → session created on Instance A
 2. Next request routes to Instance B → session doesn't exist → **request fails**
 
-You might expect sticky sessions (session affinity) to solve this, but they don't work reliably with MCP clients.
-
 <Warning>
-**Why sticky sessions don't work:** Most MCP clients—including Cursor and Claude Code—use `fetch()` internally and don't properly forward `Set-Cookie` headers. Without cookies, load balancers can't identify which instance should handle subsequent requests. This is a limitation in how these clients implement HTTP, not something you can fix with load balancer configuration.
+Sticky sessions (session affinity) don't reliably fix this. Most MCP clients, including Cursor and Claude Code, use `fetch()` internally and don't forward `Set-Cookie` headers, so a load balancer that relies on cookies can't tell which instance should get the next request.
 </Warning>
 
 #### Enabling Stateless Mode
 
-For horizontally scaled deployments, enable stateless HTTP mode. In stateless mode, each request creates a fresh transport context, eliminating the need for session affinity entirely.
+In stateless mode, FastMCP doesn't keep sessions for older clients either. It handles each of their requests on its own, so any instance can answer. Clients on `2026-07-28` behave the same with or without it.
+
+Without a session, the server can't push a request to an older client in the middle of a call, so `ctx.elicit()` doesn't work. See [Elicitation](/servers/elicitation) for how to ask the user for input in this case.
 
 **Option 1: Via `http_app()`**
 
@@ -1043,7 +1041,7 @@ Your FastMCP server is now accessible at `https://mcp.example.com/mcp`.
 When deploying FastMCP behind a reverse proxy, keep these points in mind:
 
 - **Disable buffering**: SSE requires `proxy_buffering off` so events reach clients immediately. This is the single most important setting.
-- **Increase timeouts**: The default nginx `proxy_read_timeout` is 60 seconds. Long-running MCP tools will cause the connection to drop. Set timeouts to at least 300 seconds, or higher if your tools run longer. For tools that may exceed any timeout, use [SSE Polling](#sse-polling-for-long-running-operations) to gracefully handle proxy disconnections.
+- **Increase timeouts**: The default nginx `proxy_read_timeout` is 60 seconds. Long-running MCP tools will cause the connection to drop. Set timeouts to at least 300 seconds, or higher if your tools run longer. For tools that may exceed any timeout, use [background tasks](/servers/tasks).
 - **Use HTTP/1.1**: Set `proxy_http_version 1.1` and `proxy_set_header Connection ''` to enable keep-alive connections between nginx and your server. Clearing the `Connection` header prevents clients from sending `Connection: close` to your upstream, which would break SSE streams. Both settings are required for proper SSE support.
 - **Forward headers**: Pass `X-Forwarded-For` and `X-Forwarded-Proto` so your FastMCP server can determine the real client IP and protocol. This is important for logging and for OAuth redirect URLs.
 - **TLS termination**: Let nginx handle TLS certificates (e.g., via Let's Encrypt with Certbot). Your FastMCP server can then run on plain HTTP internally.
