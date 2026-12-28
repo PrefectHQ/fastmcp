@@ -326,6 +326,22 @@ class TestRegexSearch:
 
 
 class TestBM25Search:
+    @pytest.mark.parametrize("name", ["r", "x_y", "a.b"])
+    async def test_exact_name_without_indexable_tokens(self, name: str) -> None:
+        mcp = FastMCP("test")
+
+        @mcp.tool(name=name)
+        def run() -> str:
+            return "ok"
+
+        mcp.add_transform(BM25SearchTransform())
+        result = await mcp.call_tool("search_tools", {"query": name})
+        assert [t["name"] for t in _parse_tool_result(result)] == [name]
+
+        for query in ("x", name.upper(), f"{name} "):
+            unrelated = await mcp.call_tool("search_tools", {"query": query})
+            assert _parse_tool_result(unrelated) == []
+
     @pytest.mark.parametrize("version", ["1", "2"], ids=["replacement", "new-version"])
     async def test_search_returns_current_schema(self, version: str) -> None:
         mcp = FastMCP("test", on_duplicate="replace")

@@ -145,6 +145,10 @@ class BM25SearchTransform(BaseSearchTransform):
         return Tool.from_function(fn=search_tools, name=self._search_tool_name)
 
     async def _search(self, tools: Sequence[Tool], query: str) -> Sequence[Tool]:
+        # A valid name such as "x_y" can contain no indexable words.
+        if query and not _tokenize(query):
+            return [tool for tool in tools if tool.name == query][: self._max_results]
+
         current_hash = _catalog_hash(tools)
         if current_hash != self._last_hash:
             documents = [_extract_searchable_text(t) for t in tools]
