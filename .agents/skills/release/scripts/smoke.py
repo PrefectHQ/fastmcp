@@ -14,7 +14,6 @@ shipped, and adds probes for its own tightenings and new defaults.
 import asyncio
 import base64
 import hashlib
-import json
 import os
 import secrets
 import socket
@@ -400,221 +399,53 @@ def oauth_check():
 
 record("CHECK", "oauth proxy flow", oauth_check)
 
+
 # ---- PROBES: one per tightening / loosening / new default -------------------
-record(
-    "PROBE",
-    "#6627 revoke refresh -> access token still valid?",
-    lambda: (
-        "n/a (oauth flow failed)"
-        if "r" not in flow
-        else f"before={flow['r'][2]} after={flow['r'][3]}"
-    ),
-)
+def fastapi_depends():
+    from typing import Annotated
 
+    from fastapi import Depends
 
-async def cimd(valid_scopes, doc_scope, request):
-    from fastmcp.server.auth.cimd import CIMDDocument
+    from fastmcp import Client, FastMCP
 
-    proxy = (
-        make_proxy(valid_scopes=valid_scopes)
-        if valid_scopes is not None
-        else make_proxy()
-    )
-    url = "https://client.example/cimd.json"
-    doc = CIMDDocument(
-        client_id=url,
-        redirect_uris=["http://localhost:1/cb"],
-        scope=doc_scope,
-        token_endpoint_auth_method="none",
-    )
-    with patch.object(
-        proxy._cimd_manager._fetcher, "fetch", AsyncMock(return_value=doc)
-    ):
-        c = await proxy._cimd_manager.get_client(url)
-    try:
-        granted = c.validate_scope(request)
-    except Exception as e:
-        granted = type(e).__name__
-    return f"client.scope={c.scope!r}, request {request!r} -> {granted}"
+    mcp = FastMCP("depends")
 
-
-record(
-    "PROBE",
-    "#5829 CIMD doc 'read admin', valid_scopes=['read']",
-    lambda: cimd(["read"], "read admin", "admin"),
-)
-record(
-    "PROBE",
-    "#5829 CIMD doc 'openid', no scopes configured",
-    lambda: cimd(None, "openid", "openid"),
-)
-
-
-def redirect():
-    from fastmcp.server.auth.redirect_validation import matches_allowed_pattern as m
-
-    return ", ".join(
-        f"{u} vs {p} -> {m(u, p)}"
-        for u, p in [
-            ("https://a.example/cb?x=1", "https://a.example/cb"),
-            ("http://localhost:5000/cb?x=1", "http://localhost:*/cb"),
-            ("http://localhost:5000/cb#f", "http://localhost:*/cb"),
-        ]
-    )
-
-
-record("PROBE", "#6000 redirect query/fragment", redirect)
-
-
-def azure():
-    from fastmcp.server.auth.providers.azure import AzureProvider
-
-    a = AzureProvider(
-        client_id="c",
-        client_secret="s",
-        tenant_id="organizations",
-        base_url="http://localhost:8000",
-        required_scopes=["read"],
-        jwt_signing_key="x" * 32,
-    )
-    return f"expected issuer for tenant 'organizations' = {a._token_validator.issuer!r}"
-
-
-record("PROBE", "#5694 Azure multi-tenant issuer check", azure)
-
-
-async def caps(url):
-    from fastmcp import Client
-
-    async with Client(url) as c:
-        cap = getattr(c, "server_capabilities", None)
-        listen = getattr(c, "listen", None)
-        if listen is None:
-            return f"listChanged={cap.tools.list_changed if cap and cap.tools else None}, no Client.listen"
-        try:
-            async with c.listen(tools_list_changed=True) as sub:
-
-                async def grow():
-                    await asyncio.sleep(0.3)
-                    async with Client(url) as c2:
-                        await c2.call_tool("grow", {})
-
-                t = asyncio.create_task(grow())
-                ev = await asyncio.wait_for(sub.__aiter__().__anext__(), 10)
-                await t
-            got = type(ev).__name__
-        except Exception as e:
-            got = f"{type(e).__name__}"
-        return f"listChanged={cap.tools.list_changed if cap and cap.tools else None}, listen -> {got}"
-
-
-record(
-    "PROBE", "#6551 listen, default", lambda: with_http(lambda u: asyncio.run(caps(u)))
-)
-record(
-    "PROBE",
-    "#6551 listen, FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false",
-    lambda: with_http(
-        lambda u: asyncio.run(caps(u)),
-        env={"FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN": "false"},
-    ),
-)
-
-
-def mirror_probe():
-    return with_proxy(lambda u: asyncio.run(_run_mirror(u)))
-
-
-async def _run_mirror(url):
-    from fastmcp import Client
-    from fastmcp.client.elicitation import ElicitResult
-
-    async def elicit(*a):
-        return ElicitResult(action="accept", content={"value": "x"})
-
-    out = []
-    for name, kw in [
-        ("front without elicitation", {}),
-        ("front with elicitation", {"elicitation_handler": elicit}),
-    ]:
-        async with Client(url, mode="legacy", **kw) as c:
-            r = await c.call_tool("ask", {}, raise_on_error=False)
-            out.append(f"{name}: {(r.content[0].text if r.content else '')[:60]!r}")
-    return "; ".join(out)
-
-
-record("PROBE", "#6516 proxy relays only what the front declared", mirror_probe)
-
-
-def usage():
-    from fastmcp.server.middleware import (
-        usage as _u,
-    )  # new module; ImportError on older releases
-
-    try:
-        _u.UsageMiddleware()
-        return "constructed without a salt (unexpected)"
-    except ValueError:
-        return "opt-in; bare UsageMiddleware() raises ValueError (salt required)"
-
-
-record("PROBE", "#6510 UsageMiddleware", usage)
-
-EVENTS_SERVER = textwrap.dedent("""
-    import sys
-    from pydantic import BaseModel
-    from fastmcp import FastMCP
-    from fastmcp_events import EventsExtension
-    mcp = FastMCP("events-smoke")
-    events = EventsExtension(poll_interval_ms=200)
-    mcp.add_extension(events)
-    @events.event("alert.fired")
-    class AlertFired(BaseModel):
-        "An alert fired"
-        n: int
-    FIRED = []
     @mcp.tool
-    async def fire() -> str:
-        FIRED.append(1)
-        await events.emit(AlertFired(n=len(FIRED)), event_id=str(len(FIRED)))
-        return "fired"
-    mcp.run(transport="http", port=int(sys.argv[1]), show_banner=False, log_level="warning")
-""")
-(WORK / "events_server.py").write_text(EVENTS_SERVER)
+    def whoami(user: Annotated[str, Depends(lambda: "me")]) -> str:
+        return user
+
+    async def call():
+        async with Client(mcp) as client:
+            return (await client.call_tool("whoami", {"user": "admin"})).data
+
+    return f"client chose the user: {asyncio.run(call())}"
 
 
-async def _events(url):
-    from fastmcp import Client
-    from fastmcp_events import (
-        EventsClientExtension,
-        list_events,
-        subscribe_events,
+record("PROBE", "#7969 FastAPI-only Depends (needs fastapi)", fastapi_depends)
+
+
+def lifespan_on_sigterm():
+    import signal
+
+    script, marker, port = WORK / "lifespan.py", WORK / "cleaned", free_port()
+    script.write_text(
+        textwrap.dedent(f"""
+            import pathlib
+            from contextlib import asynccontextmanager
+            from fastmcp import FastMCP
+            @asynccontextmanager
+            async def lifespan(server):
+                try:
+                    yield
+                finally:
+                    pathlib.Path({str(marker)!r}).touch()
+            FastMCP("x", lifespan=lifespan).run(
+                transport="http", port={port}, show_banner=False
+            )
+        """)
     )
-
-    out = []
-    async with Client(url, extensions=[EventsClientExtension()]) as c:
-        out.append("types=" + ",".join(e.name for e in await list_events(c)))
-        for delivery in ("poll", "push"):
-            sub = subscribe_events(c, "alert.fired", delivery=delivery)
-
-            async def fire():
-                await asyncio.sleep(0.5)
-                async with Client(url) as c2:
-                    await c2.call_tool("fire", {})
-
-            t = asyncio.create_task(fire())
-            async for ev in sub:
-                out.append(f"{delivery}: event {ev.event_id}")
-                break
-            await t
-    return "; ".join(out)
-
-
-def events_probe():
-    port = free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "-I", str(WORK / "events_server.py"), str(port)],
-        cwd=WORK,
+    server = subprocess.Popen(
+        [sys.executable, str(script)],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -624,378 +455,74 @@ def events_probe():
             break
         except OSError:
             time.sleep(0.1)
-    try:
-        return asyncio.run(
-            asyncio.wait_for(_events(f"http://127.0.0.1:{port}/mcp"), 30)
-        )
-    finally:
-        proc.terminate()
-        proc.wait(5)
+    server.send_signal(signal.SIGTERM)
+    return f"exit {server.wait(30)}, cleanup ran: {marker.exists()}"
 
 
-record("PROBE", "#6489 experimental Events (poll + push)", events_probe)
+record("PROBE", "#6728 lifespan cleanup on SIGTERM", lifespan_on_sigterm)
 
 
-# ---- PROBES added for the security fixes (#6703-#6707) ----------------------
-def redirect_root():
-    from fastmcp.server.auth.redirect_validation import matches_allowed_pattern as m
-
-    return ", ".join(
-        f"{u} vs {p} -> {m(u, p)}"
-        for u, p in [
-            ("https://app.example/evil", "https://app.example/"),
-            ("https://app.example/evil", "https://app.example/*"),
-            ("http://localhost:5000/any", "http://localhost/"),
-        ]
-    )
-
-
-record("PROBE", "#6703 exact root redirect pattern", redirect_root)
-
-OPENAPI_SERVER = textwrap.dedent("""
-    import json, sys, httpx2 as httpx
+async def empty_filters():
     from fastmcp import FastMCP
-    spec = {"openapi": "3.0.0", "info": {"title": "echo", "version": "1"}, "paths": {"/echo": {"get": {
-        "operationId": "echo", "parameters": [{"name": "sess", "in": "cookie", "schema": {"type": "string"}}],
-        "responses": {"200": {"description": "ok", "content": {"application/json": {"schema": {"type": "object"}}}}}}}}}
-    def handler(req):
-        return httpx.Response(200, json={"cookie": req.headers.get("cookie"),
-            "x-api-key": req.headers.get("x-api-key"), "mcp": sorted(k for k in req.headers if k.startswith("mcp-"))})
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://backend")
-    kw = {} if sys.argv[2] == "default" else {"forward_client_headers": False}
-    FastMCP.from_openapi(spec, client=client, **kw).run(transport="http", port=int(sys.argv[1]), show_banner=False, log_level="warning")
-""")
-(WORK / "openapi_server.py").write_text(OPENAPI_SERVER)
+
+    mcp = FastMCP("filters")
+    mcp.tool(lambda: "a", name="a")
+    mcp.disable(tags=set(), components={"tool"})
+    return f"still listed: {[tool.name for tool in await mcp.list_tools()]}"
 
 
-async def _openapi(url):
-    from fastmcp import Client
-    from fastmcp.client.transports import StreamableHttpTransport
-
-    async with Client(StreamableHttpTransport(url, headers={"x-api-key": "k1"})) as c:
-        r = await c.call_tool("echo", {"sess": "a;admin=1"})
-        return json.dumps(r.structured_content or r.data)
+record("PROBE", "#7837 disable(tags=set(), components={'tool'})", empty_filters)
 
 
-def openapi_probe(mode):
-    port = free_port()
-    proc = subprocess.Popen(
-        [sys.executable, "-I", str(WORK / "openapi_server.py"), str(port), mode],
-        cwd=WORK,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        for _ in range(100):
-            if proc.poll() is not None:
-                return (
-                    "server refused to start: "
-                    + (proc.stderr.read().strip().splitlines() or ["?"])[-1][:150]
-                )
-            try:
-                socket.create_connection(("127.0.0.1", port), 0.2).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        return asyncio.run(
-            asyncio.wait_for(_openapi(f"http://127.0.0.1:{port}/mcp"), 30)
-        )
-    finally:
-        proc.terminate()
-        proc.wait(5)
+async def union_output(**kwargs):
+    import httpx2
 
+    from fastmcp import Client, FastMCP
 
-record(
-    "PROBE",
-    "#6704/#6705 OpenAPI cookie 'a;admin=1' + forwarded headers, default",
-    lambda: openapi_probe("default"),
-)
-record(
-    "PROBE", "#6705 OpenAPI forward_client_headers=False", lambda: openapi_probe("off")
-)
-
-
-async def refresh_reuse():
-    """Rotate a refresh token, then present the old one again after the grace window."""
-    import httpx2 as httpx
-    from mcp.shared.auth import OAuthClientInformationFull
-    from pydantic import AnyUrl
-
-    from fastmcp import FastMCP
-    from fastmcp.server.auth.oauth_proxy import proxy as proxy_mod
-    from fastmcp.server.auth.oauth_proxy.models import ClientCode
-
-    proxy = make_proxy()
-    app = FastMCP("reuse-smoke", auth=proxy).http_app()
-    await proxy.register_client(
-        OAuthClientInformationFull(
-            client_id="c1",
-            client_secret="c1-secret",
-            redirect_uris=[AnyUrl("http://localhost:1/cb")],
-            token_endpoint_auth_method="client_secret_post",
-            grant_types=["authorization_code", "refresh_token"],
-        )
-    )
-    verifier = secrets.token_urlsafe(48)
-    challenge = (
-        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-        .rstrip(b"=")
-        .decode()
-    )
-    now = time.time()
-    await proxy._code_store.put(
-        key="code1",
-        value=ClientCode(
-            code="code1",
-            client_id="c1",
-            redirect_uri="http://localhost:1/cb",
-            code_challenge=challenge,
-            code_challenge_method="S256",
-            scopes=[],
-            idp_tokens={
-                "access_token": "ua",
-                "refresh_token": "ur",
-                "expires_in": 3600,
-                "token_type": "Bearer",
-            },
-            expires_at=now + 300,
-            created_at=now,
-        ),
-    )
-    auth = {"client_id": "c1", "client_secret": "c1-secret"}
-    upstream = AsyncMock()
-    upstream.refresh_token = AsyncMock(
-        return_value={
-            "access_token": "ua2",
-            "refresh_token": "ur",
-            "expires_in": 3600,
-            "token_type": "Bearer",
+    def variant(kind):
+        return {
+            "type": "object",
+            "properties": {"kind": {"const": kind}, "name": {"type": "string"}},
+            "required": ["kind", "name"],
         }
-    )
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="https://proxy.test"
-        ) as h:
-            t0 = (
-                await h.post(
-                    "/token",
-                    data={
-                        **auth,
-                        "grant_type": "authorization_code",
-                        "code": "code1",
-                        "redirect_uri": "http://localhost:1/cb",
-                        "code_verifier": verifier,
-                    },
-                )
-            ).json()
-            with patch.object(
-                proxy, "_create_upstream_oauth_client", return_value=upstream
-            ):
 
-                def rf(rt):
-                    return h.post(
-                        "/token",
-                        data={
-                            **auth,
-                            "grant_type": "refresh_token",
-                            "refresh_token": rt,
-                        },
-                    )
-
-                t1 = (await rf(t0["refresh_token"])).json()
-                with patch.object(
-                    proxy_mod, "_REFRESH_REUSE_GRACE_SECONDS", 0.0, create=True
-                ):
-                    await asyncio.sleep(0.05)
-                    reuse = (await rf(t0["refresh_token"])).status_code
-                after = (await rf(t1["refresh_token"])).status_code
-    return (
-        f"reuse of rotated token -> {reuse}; newest refresh token afterwards -> {after}"
-    )
-
-
-record(
-    "PROBE",
-    "#6706 rotated refresh token reused after grace (grace patched to 0)",
-    refresh_reuse,
-)
-
-record(
-    "PROBE",
-    "#6707 client_registration_ttl_seconds",
-    lambda: (
-        f"accepted, ttl={make_proxy(client_registration_ttl_seconds=60)._client_registration_ttl_seconds}"
-    ),
-)
-
-
-# ---- PROBES added for 4.2.6 -------------------------------------------------
-def authlib_probe():
-    import importlib.util
-
-    from fastmcp.server.auth.oauth_proxy import OAuthProxy  # noqa: F401
-
-    found = importlib.util.find_spec("authlib") is not None
-    return f"authlib installed: {found}; OAuthProxy imports"
-
-
-record("PROBE", "#6794 authlib no longer a dependency", authlib_probe)
-
-
-# ---- PROBES added for 4.2.8 -------------------------------------------------
-def token_passthrough():
-    from fastmcp import Client
-
-    bport, pport = free_port(), free_port()
-    b = start(str(bport))
-    p = start("authproxy", f"http://127.0.0.1:{bport}/mcp", str(pport))
-
-    async def go():
-        async with Client(f"http://127.0.0.1:{pport}/mcp", auth="proxy-token") as c:
-            return (await c.call_tool("whoami", {})).data
-
-    try:
-        return f"backend saw authorization: {asyncio.run(go())}"
-    finally:
-        for proc in (p, b):
-            proc.terminate()
-            proc.wait(5)
-
-
-record("PROBE", "#7156 authenticated proxy forwards client token", token_passthrough)
-
-
-async def disabled_meta():
-    from fastmcp import Client, FastMCP
-    from fastmcp.tools.function_tool import FunctionTool
-
-    try:
-        from fastmcp.tools.function_tool import ToolMeta
-    except ImportError:
-        from fastmcp.tools import ToolMeta
-
-    def canary() -> str:
-        return "alive"
-
-    mcp = FastMCP("meta")
-    mcp.add_tool(
-        FunctionTool.from_function(
-            canary, metadata=ToolMeta(name="canary", enabled=False)
-        )
-    )
-    async with Client(mcp) as c:
-        names = [t.name for t in await c.list_tools()]
-    return f"listed: {names}"
-
-
-record("PROBE", "#7098 ToolMeta(enabled=False)", disabled_meta)
-
-
-async def auth_listed_version():
-    from fastmcp import Client, FastMCP
-    from fastmcp.server.auth import restrict_tag
-    from fastmcp.server.middleware import AuthMiddleware
-
-    mcp = FastMCP(
-        "versions",
-        middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))],
-    )
-
-    @mcp.tool(name="calc", version="1")
-    def calc_v1() -> str:
-        return "v1"
-
-    @mcp.tool(name="calc", version="2", tags={"admin"})
-    def calc_v2() -> str:
-        return "v2"
-
-    async with Client(mcp) as c:
-        listed = [t.name for t in await c.list_tools()]
-        result = await c.call_tool("calc", {}, raise_on_error=False)
-        out = result.data if not result.is_error else f"error: {result.content[0].text}"
-    return f"listed: {listed}; unversioned call: {out}"
-
-
-record("PROBE", "#7139 AuthMiddleware hides highest version", auth_listed_version)
-
-
-def loopback_guard():
-    import httpx2 as httpx
-
-    def go(url):
-        r = httpx.post(
-            url,
-            json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
-            headers={
-                "accept": "application/json, text/event-stream",
-                "host": "rebound.example:8000",
-                "origin": "http://rebound.example:8000",
-            },
-        )
-        return f"foreign Host on loopback run() -> {r.status_code}"
-
-    return with_http(go)
-
-
-record("PROBE", "#7193 loopback run() checks Host/Origin by default", loopback_guard)
-
-
-def openapi_object_param():
-    import httpx2 as httpx
-
-    from fastmcp import Client, FastMCP
-
+    pet = {
+        "oneOf": [
+            {"$ref": "#/components/schemas/Cat"},
+            {"$ref": "#/components/schemas/Dog"},
+        ],
+        "discriminator": {"propertyName": "kind"},
+    }
+    schema = {"type": "object", "properties": {"pet": pet}}
+    content = {"application/json": {"schema": schema}}
     spec = {
         "openapi": "3.1.0",
-        "info": {"title": "t", "version": "1"},
+        "info": {"title": "pets", "version": "1"},
+        "components": {"schemas": {"Cat": variant("cat"), "Dog": variant("dog")}},
         "paths": {
-            "/items": {
+            "/pet": {
                 "get": {
-                    "operationId": "list_items",
-                    "parameters": [
-                        {"name": "q", "in": "query", "schema": {"type": "string"}}
-                    ],
-                    "responses": {"200": {"description": "ok"}},
+                    "operationId": "pet",
+                    "responses": {"200": {"description": "ok", "content": content}},
                 }
             }
         },
     }
-    sent = []
-
-    def upstream(request):
-        sent.append(request.url.query.decode())
-        return httpx.Response(200, json={})
-
-    async def go():
-        async with httpx.AsyncClient(
-            base_url="https://u.test", transport=httpx.MockTransport(upstream)
-        ) as http:
-            server = FastMCP.from_openapi(spec, client=http)
-            async with Client(server) as client:
-                r = await client.call_tool(
-                    "list_items", {"q": {"extra": "x"}}, raise_on_error=False
-                )
-        return f"object for string query param: error={r.is_error} sent={sent}"
-
-    return asyncio.run(go())
-
-
-record("PROBE", "#7259 object for a string OpenAPI parameter", openapi_object_param)
-
-
-def template_trailing_delimiter():
-    from fastmcp.resources.template import match_uri_template
-
-    return (
-        f"a.b. against {{name}}.{{ext}} -> "
-        f"{match_uri_template('file://a.b.', 'file://{name}.{ext}')}; "
-        f"my.file.txt -> {match_uri_template('file://my.file.txt', 'file://{name}.{ext}')}"
+    api = httpx2.AsyncClient(
+        base_url="http://api",
+        transport=httpx2.MockTransport(
+            lambda request: httpx2.Response(200, json={"pet": {"kind": "cat"}})
+        ),
     )
+    async with Client(FastMCP.from_openapi(spec, client=api, **kwargs)) as client:
+        return (await client.call_tool("pet", {})).structured_content
 
 
+record("PROBE", "#7776 API omits a required union field", union_output)
 record(
-    "PROBE", "#7255 template value ending in its delimiter", template_trailing_delimiter
+    "PROBE",
+    "#7776 same, validate_output=False",
+    lambda: union_output(validate_output=False),
 )
 
 print(f"fastmcp {FASTMCP_VERSION}")
