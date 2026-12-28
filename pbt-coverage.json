@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-28T06:43:41+00:00",
- "source_commit": "9dd020bddc813023f0c290600dd3195d621777e7",
+ "generated_at": "2026-12-28T06:48:23+00:00",
+ "source_commit": "3b5c5fef66a82deb077c8840b71aada56bcca3ae",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -2722,10 +2722,10 @@
    "module": "fastmcp.server.dependencies",
    "path": "fastmcp_slim/fastmcp/server/dependencies.py",
    "public": true,
-   "statements": 375,
-   "hit": 180,
-   "functions": 62,
-   "functions_hit": 20,
+   "statements": 413,
+   "hit": 184,
+   "functions": 64,
+   "functions_hit": 21,
    "symbols": [
     {
      "name": "CurrentAccessToken",
@@ -4875,7 +4875,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 471,
+   "hit": 475,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
