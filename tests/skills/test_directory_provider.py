@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -230,3 +231,86 @@ async def test_reload_keeps_the_last_valid_skills_when_a_folder_breaks(tmp_path:
 
     assert uris == ["skill://review/SKILL.md"]
     assert skill.name == "review"
+
+
+async def test_reload_refreshes_healthy_skills_while_another_is_invalid(
+    tmp_path: Path,
+):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    red = write_skill(local / "red", body="# Red v1\n")
+    write_skill(local / "common", body="# Local common\n")
+    blue = write_skill(shared / "blue", body="# Blue\n")
+    write_skill(shared / "common", body="# Shared common\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://blue/SKILL.md",
+            "skill://common/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+
+        bad = local / "bad"
+        bad.mkdir()
+        (bad / "SKILL.md").write_bytes(b"---\nname: bad\n---\nNo description\n")
+        write_skill(red, body="# Red v2\n")
+        write_skill(shared / "green", body="# Green\n")
+        shutil.rmtree(blue)
+
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+        red_skill = await client.read_skill("skill://red/SKILL.md")
+        common_skill = await client.read_skill("skill://common/SKILL.md")
+        assert red_skill.files["SKILL.md"].endswith(b"# Red v2\n")
+        assert common_skill.files["SKILL.md"].endswith(b"# Local common\n")
+
+        write_skill(bad, body="# Fixed\n")
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://bad/SKILL.md",
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+
+
+async def test_reload_keeps_overriding_root_when_override_breaks(tmp_path: Path):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    local_common = write_skill(local / "common", body="# Local v1\n")
+    write_skill(shared / "common", body="# Shared\n")
+    shared_blue = write_skill(shared / "blue", body="# Blue v1\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        (local_common / "SKILL.md").write_bytes(b"---\nname: common\n---\nBroken\n")
+        write_skill(shared_blue, body="# Blue v2\n")
+
+        common_skill = await client.read_skill("skill://common/SKILL.md")
+        blue_skill = await client.read_skill("skill://blue/SKILL.md")
+
+    assert common_skill.files["SKILL.md"].endswith(b"# Local v1\n")
+    assert blue_skill.files["SKILL.md"].endswith(b"# Blue v2\n")
+
+
+async def test_reload_keeps_override_when_broken_override_nests_shared_skill(
+    tmp_path: Path,
+):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    local_ops = write_skill(local / "ops", body="# Local ops\n")
+    write_skill(shared / "ops" / "deploy", body="# Shared deploy\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        (local_ops / "SKILL.md").write_bytes(b"---\nname: ops\n---\nBroken\n")
+        write_skill(shared / "green", body="# Green\n")
+
+        uris = [entry.uri for entry in await client.list_skills()]
+        ops_skill = await client.read_skill("skill://ops/SKILL.md")
+
+    assert uris == ["skill://green/SKILL.md", "skill://ops/SKILL.md"]
+    assert ops_skill.files["SKILL.md"].endswith(b"# Local ops\n")

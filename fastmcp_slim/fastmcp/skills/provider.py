@@ -307,7 +307,9 @@ class SkillsDirectoryProvider(SkillCatalogProvider):
 
     Skills are read once, at construction. Pass `reload=True` to re-read the
     folders on every request while you're editing them; if a re-read finds an
-    invalid folder, the error is logged and the last valid skills keep serving.
+    invalid folder, the error is logged, that folder keeps its last valid skill
+    if one exists (preserving first-root precedence), and other valid skills
+    still refresh.
 
     Example:
         ```python
@@ -338,11 +340,17 @@ class SkillsDirectoryProvider(SkillCatalogProvider):
     async def load_skills(self) -> SkillCatalog:
         if not self._reload:
             return self._static
-        try:
-            self._last_good = await anyio.to_thread.run_sync(self._scan)
-        except ValueError as exc:
-            # A folder broke mid-edit: keep serving the last good scan.
-            logger.error("Keeping the last valid skills; %s", exc)
+        skills, invalid = await anyio.to_thread.run_sync(
+            _scan_skill_roots, self._roots, self._last_good
+        )
+        if invalid:
+            # Keep the last valid version of broken folders while letting
+            # healthy skills refresh and preserving first-root precedence.
+            logger.error(
+                "Keeping the last valid version for invalid skills; %s",
+                _invalid_skills_message(invalid),
+            )
+        self._last_good = skills
         return self._last_good
 
     def _owns_skill_resource(self, uri: str) -> bool:
@@ -353,10 +361,7 @@ class SkillsDirectoryProvider(SkillCatalogProvider):
     def _scan(self) -> dict[str, Skill]:
         skills, invalid = _scan_skill_roots(self._roots)
         if invalid:
-            raise ValueError(
-                f"{len(invalid)} skill folder(s) are not valid Agent Skills "
-                "(https://agentskills.io/specification):\n" + "\n".join(invalid)
-            )
+            raise ValueError(_invalid_skills_message(invalid))
         return skills
 
     def __repr__(self) -> str:
@@ -365,11 +370,24 @@ class SkillsDirectoryProvider(SkillCatalogProvider):
         )
 
 
-def _scan_skill_roots(roots: Sequence[Path]) -> tuple[dict[str, Skill], list[str]]:
+def _invalid_skills_message(invalid: Sequence[str]) -> str:
+    return (
+        f"{len(invalid)} skill folder(s) are not valid Agent Skills "
+        "(https://agentskills.io/specification):\n" + "\n".join(invalid)
+    )
+
+
+def _scan_skill_roots(
+    roots: Sequence[Path],
+    fallback: Mapping[str, Skill] | None = None,
+) -> tuple[dict[str, Skill], list[str]]:
     """Load every skill folder below `roots`.
 
     Returns the valid skills by relative path, plus one line per invalid folder
     saying what is wrong and how to fix it. The first root wins a duplicate path.
+    When `fallback` is given, an invalid folder keeps its previous valid skill
+    (if any) so lower-priority roots cannot replace it and healthy siblings can
+    still refresh.
     """
     skills: dict[str, Skill] = {}
     invalid: list[str] = []
@@ -390,6 +408,8 @@ def _scan_skill_roots(roots: Sequence[Path]) -> tuple[dict[str, Skill], list[str
                     )
             except (OSError, ValueError) as exc:
                 invalid.append(_invalid_folder(root / path, folder_name, exc))
+                if fallback is not None and path in fallback:
+                    skills[path] = fallback[path]
                 continue
             skills[path] = skill
     return skills, invalid
