@@ -187,7 +187,7 @@ The proxy declares roots, sampling, and elicitation to its backend only when you
 
 Protocol extensions are not forwarded automatically, because the proxy doesn't know which ones its backend supports. To forward a backend's Skills discovery, pass `skills=True` to `create_proxy` or `ProxyProvider`; see [Proxied servers](/servers/skills#proxied-servers).
 
-On `2026-07-28` connections, subscribing to a proxy doesn't open a `subscriptions/listen` stream to its backend. Because the proxy opens upstream sessions per request, clients can miss tool list changes published between requests. Call `list_tools(cache_mode="refresh")` to fetch the current tool list.
+With MCP protocol version `2026-07-28`, subscribing to a proxy doesn't open a `subscriptions/listen` stream to its backend. Clients can therefore miss tool list changes published between requests. Call `list_tools(cache_mode="refresh")` to fetch the current tool list.
 
 ### Disabling Features
 
