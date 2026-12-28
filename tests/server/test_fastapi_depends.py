@@ -30,8 +30,16 @@ def user_from_annotation(token: Annotated[str, FastAPIDepends(get_token)]) -> st
 
 
 class UserFromInit:
-    def __init__(self, token: Annotated[str, FastAPIDepends(get_token)]):
+    def __init__(self, token: str = FastAPIDepends(get_token)):
         self.token = token
+
+
+def supplies_token(fn):
+    @functools.wraps(fn)
+    async def wrapper():
+        return fn(token="supplied")
+
+    return wrapper
 
 
 def annotated(user: Annotated[str, FastAPIDepends(get_user)]) -> str:
@@ -72,9 +80,7 @@ def test_other_components_are_refused():
 
 
 @pytest.mark.parametrize("marker", [Depends, Shared])
-@pytest.mark.parametrize(
-    "factory", [user_from_default, user_from_annotation, UserFromInit]
-)
+@pytest.mark.parametrize("factory", [user_from_default, UserFromInit])
 def test_fastapi_depends_inside_a_dependency_is_refused(marker, factory):
     mcp = FastMCP()
 
@@ -127,7 +133,7 @@ async def test_both_markers_resolve_and_stay_out_of_the_schema():
     "dependency",
     [
         Depends(user_from_default, token="bound"),
-        Depends(functools.partial(user_from_annotation, token="bound")),
+        Depends(functools.partial(user_from_default, token="bound")),
     ],
 )
 async def test_supplied_parameters_are_allowed(dependency):
@@ -140,6 +146,29 @@ async def test_supplied_parameters_are_allowed(dependency):
 
     async with Client(mcp) as client:
         assert (await client.call_tool("whoami")).data == "user:bound"
+
+
+async def test_annotated_marker_inside_a_dependency_is_allowed():
+    """The function gets its real default or its decorator's value, not the marker."""
+    mcp = FastMCP()
+
+    def with_fallback(
+        token: Annotated[str, FastAPIDepends(get_token)] = "fallback",
+    ) -> str:
+        return f"user:{token}"
+
+    @mcp.tool
+    def whoami(
+        fallback: Annotated[str, Depends(with_fallback)],
+        supplied: Annotated[str, Depends(supplies_token(user_from_annotation))],
+    ) -> list[str]:
+        return [fallback, supplied]
+
+    async with Client(mcp) as client:
+        [tool] = await client.list_tools()
+        assert not tool.input_schema.get("properties")
+        result = await client.call_tool("whoami")
+        assert result.data == ["user:fallback", "user:supplied"]
 
 
 async def test_shared_dependency_still_resolves():

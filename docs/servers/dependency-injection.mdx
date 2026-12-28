@@ -419,7 +419,7 @@ def get_stock(item: str, inventory: Inventory) -> int:
     return inventory.get(item, 0)
 ```
 
-Registering a tool, resource, or prompt raises `TypeError` if a parameter has only FastAPI's `Depends()`. Otherwise the client would supply that value, even for a parameter that holds the current user. The same check covers the functions your dependencies call, so `get_inventory` would need both markers on any dependency of its own.
+Registering a tool, resource, or prompt raises `TypeError` if a parameter has only FastAPI's `Depends()`. Otherwise the client would supply that value, even for a parameter that holds the current user. A dependency's own function is refused too if FastAPI's `Depends()` is a parameter's default, because the inner dependency would never run. If `get_inventory` had dependencies of its own, it would need both markers on each.
 
 If the client should supply the value, as with a model that groups query parameters, remove FastAPI's `Depends()` from the function you register.
 

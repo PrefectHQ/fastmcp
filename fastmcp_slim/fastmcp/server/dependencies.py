@@ -12,18 +12,11 @@ import importlib.metadata
 import inspect
 import sys
 import weakref
-from collections.abc import (
-    AsyncGenerator,
-    Awaitable,
-    Callable,
-    Collection,
-    Generator,
-    Mapping,
-)
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import lru_cache, partial
+from functools import lru_cache
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
@@ -772,23 +765,12 @@ def get_access_token() -> AccessToken | None:
 # --- Schema generation helper ---
 
 
-def _reject_fastapi_depends(
-    fn: Callable[..., Any],
-    *,
-    bound: Collection[str] = (),
-    dependency_of: str | None = None,
-) -> None:
-    """Raise if a parameter relies on FastAPI's `Depends()` for its value.
+def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
+    """Raise if a component's parameter relies on FastAPI's `Depends()`.
 
-    FastMCP doesn't run FastAPI's dependencies. On a component, such a parameter
-    would be an ordinary argument for the client to fill in, even when it holds
-    the current user. On a function that FastMCP's own `Depends()` calls, the
-    inner dependency would never run. This checks both.
-
-    Args:
-        fn: The component function, or a dependency's factory
-        bound: Parameters of `fn` that the caller already supplies
-        dependency_of: Name of the function that depends on `fn`, if any
+    FastMCP doesn't run FastAPI's dependencies, so the parameter would be an
+    ordinary argument for the client to fill in, even when it holds the current
+    user.
     """
     # A function can only carry FastAPI's marker if FastAPI is imported.
     fastapi_params = sys.modules.get("fastapi.params")
@@ -796,7 +778,7 @@ def _reject_fastapi_depends(
         return
 
     try:
-        hints = get_function_type_hints(fn.__init__ if inspect.isclass(fn) else fn)
+        hints = get_function_type_hints(fn)
     except Exception:
         hints = {}
 
@@ -804,31 +786,33 @@ def _reject_fastapi_depends(
     dependencies = get_dependency_parameters(fn)
 
     for name, param in get_signature(fn).parameters.items():
-        if name in bound:
-            continue
-
         if name in dependencies:
-            _reject_fastapi_depends_in_factory(dependencies[name], fn_name)
+            _reject_fastapi_depends_in_factory(
+                dependencies[name], fn_name, fastapi_params.Depends
+            )
             continue
 
         markers = (param.default, *_metadata(hints.get(name, param.annotation)))
         if any(isinstance(marker, fastapi_params.Depends) for marker in markers):
-            where = f"{fn_name}()"
-            if dependency_of is not None:
-                where += f", a dependency of {dependency_of}(),"
             raise TypeError(
-                f"Parameter {name!r} of {where} uses FastAPI's Depends(), which "
-                "FastMCP does not run. Use Depends() from fastmcp.dependencies, "
-                "or put both in the parameter's Annotated type if FastAPI also "
-                "calls this function. If the client should supply the value, "
-                "remove FastAPI's Depends()."
+                f"Parameter {name!r} of {fn_name}() uses FastAPI's Depends(), "
+                "which FastMCP does not run. Use Depends() from "
+                "fastmcp.dependencies, or put both in the parameter's Annotated "
+                "type if FastAPI also calls this function. If the client should "
+                "supply the value, remove FastAPI's Depends()."
             )
 
 
 def _reject_fastapi_depends_in_factory(
-    dependency: Dependency[Any], dependency_of: str
+    dependency: Dependency[Any], dependency_of: str, marker_type: type
 ) -> None:
-    """Check the factory behind a `Depends()` or `Shared()`, and its bindings."""
+    """Raise if a dependency's function would receive FastAPI's marker as a value.
+
+    FastMCP calls the function with its defaults, so `token=fastapi.Depends(check)`
+    would pass the marker object as `token` and never run `check`. A marker in the
+    annotation is allowed: the function then gets its real default, or whatever a
+    decorator supplies.
+    """
     if not isinstance(dependency, _FunctionalDependency):
         return
 
@@ -836,13 +820,27 @@ def _reject_fastapi_depends_in_factory(
     bindings: dict[str, Any] = getattr(dependency, "bindings", {})
     for binding in bindings.values():
         if isinstance(binding, Dependency):
-            _reject_fastapi_depends_in_factory(binding, dependency_of)
+            _reject_fastapi_depends_in_factory(binding, dependency_of, marker_type)
 
     factory = dependency.factory
-    bound = set(bindings)
-    if isinstance(factory, partial):
-        bound |= factory.keywords.keys()
-    _reject_fastapi_depends(factory, bound=bound, dependency_of=dependency_of)
+    factory_name = getattr(factory, "__name__", repr(factory))
+    dependencies = get_dependency_parameters(factory)
+
+    for name, param in get_signature(factory).parameters.items():
+        if name in bindings:
+            continue
+        if name in dependencies:
+            _reject_fastapi_depends_in_factory(
+                dependencies[name], factory_name, marker_type
+            )
+        elif isinstance(param.default, marker_type):
+            raise TypeError(
+                f"Parameter {name!r} of {factory_name}(), a dependency of "
+                f"{dependency_of}(), uses FastAPI's Depends() as its default, "
+                "which FastMCP does not run. Use Depends() from "
+                "fastmcp.dependencies, or put both in the parameter's Annotated "
+                "type if FastAPI also calls this function."
+            )
 
 
 @lru_cache(maxsize=5000)
@@ -871,7 +869,7 @@ def without_injected_parameters(
         Async wrapper function without injected parameters
 
     Raises:
-        TypeError: If a parameter relies on FastAPI's `Depends()` for its value
+        TypeError: If a parameter, or a dependency's default, is FastAPI's `Depends()`
     """
     from fastmcp.server.context import Context
     from fastmcp.server.sessions import UserSession
