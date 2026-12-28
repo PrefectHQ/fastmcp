@@ -717,10 +717,9 @@ yet. Code posts its text above yours exactly as it is, in either mode, so don't 
 summarize it, and don't post just because it is there. context.goals, when it is there,
 says why more is open than the project's goals allow; code posts it the same way.
 context.asks holds what the backlog pass wants a yes or no on: a pull request to merge, a
-close, or a question with its recommended answer. Nothing else asks him these. Take the
-two or three that matter most, never one in context.recent, and write each as one short
-question with the recommended answer. An item can be in the queue or in
-closed_contributions too: name it once, with the question.
+close, or a question with its recommended answer. Code lists every one of them below your
+text each morning, so don't repeat or summarize them, and don't post just because they are
+there. An item can be in the queue or in closed_contributions too: leave it to that list.
 context.runs summarizes the last day of intake runs, including issues triage gave up
 on and why. context.recent holds the messages already posted, so you don't repeat them.
 context.closed_contributions lists contributors' PRs that the issue-link gate closed
@@ -1717,7 +1716,7 @@ def goals_plan(settings: dict) -> dict:
 
 
 def fix_batch_plan(settings: dict) -> dict:
-    """The weekday fix batch (flows.fix_batch).
+    """The daily fix batch (flows.fix_batch).
 
     gather (code) picks the ready library fixes; judge (agent, one run per PR) decides
     whether we want each one and writes a test of it; sort (code) keeps what it would
@@ -2013,17 +2012,12 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
         "digest": {
             "flow": "fastmcp-stack-digest",
             "schedules": [
-                # 8am Chicago on weekdays: the day's digest, with the audit of
-                # triage's own writes. Monday's reaches back over the weekend.
+                # 8am Chicago every day: the day's digest, with the audit of
+                # triage's own writes and every question that waits on an answer.
                 {
                     "name": "morning",
-                    "schedule": {"cron": "0 8 * * 2-5", "timezone": "America/Chicago"},
+                    "schedule": {"cron": "0 8 * * *", "timezone": "America/Chicago"},
                     "parameters": {"mode": "morning", "hours": 26},
-                },
-                {
-                    "name": "monday",
-                    "schedule": {"cron": "0 8 * * 1", "timezone": "America/Chicago"},
-                    "parameters": {"mode": "morning", "hours": 74},
                 },
                 # Twice in the working day: the agent posts only what is new and
                 # can't wait for the next morning. Never at night or on weekends.
@@ -2084,8 +2078,8 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
             "schedules": [
                 # Early enough to be done before the working day starts in Chicago.
                 {
-                    "name": "weekday",
-                    "schedule": {"cron": "0 7 * * 1-5", "timezone": "America/Chicago"},
+                    "name": "daily",
+                    "schedule": {"cron": "0 7 * * *", "timezone": "America/Chicago"},
                     "parameters": {"limit": 10, "numbers": []},
                 },
             ],

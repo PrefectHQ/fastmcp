@@ -2,9 +2,9 @@
   "flow": "fastmcp-fix-batch",
   "schedules": [
     {
-      "name": "weekday",
+      "name": "daily",
       "schedule": {
-        "cron": "0 7 * * 1-5",
+        "cron": "0 7 * * *",
         "timezone": "America/Chicago"
       },
       "parameters": {

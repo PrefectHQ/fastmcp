@@ -51,7 +51,7 @@ def test_the_floor_shows_the_listed_jobs_with_their_gaps():
         "pr-review": None,
         "follow-through": 60,
         "backlog": 60,
-        "fix-batch": None,
+        "fix-batch": 1440,
         "digest": None,
         "goals": 60,
         "health": 60,

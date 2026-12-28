@@ -61,7 +61,7 @@ elif path.endswith("/activate"):
 elif method == "GET" and path.endswith("/execution-plan/schedules"):
     # Each flow already has one schedule the file keeps and one it dropped.
     print(json.dumps({"schedules": [
-        {"id": "kept", "name": "morning" if "digest" in path else "daily"},
+        {"id": "kept", "name": "morning" if "digest" in path else "previous"},
         {"id": "stale", "name": "retired-schedule"},
     ]}))
 elif "/execution-plan/schedules" in path:
@@ -369,18 +369,17 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning", gains "monday" and "check"; the backlog gains
-    # and the goals check "hourly" and the fix batch "weekday". A schedule its file
+    # The digest keeps "morning" and gains "check"; the backlog gains
+    # and the goals check "hourly" and the fix batch "daily". A schedule its file
     # doesn't name is removed from each flow, so those three and the unscheduled item
     # flow drop both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
-            ("POST", "schedules", "monday"),
             ("POST", "schedules", "check"),
             ("POST", "schedules", "hourly"),
             ("POST", "schedules", "hourly"),
-            ("POST", "schedules", "weekday"),
+            ("POST", "schedules", "daily"),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),

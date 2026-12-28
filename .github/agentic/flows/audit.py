@@ -19,7 +19,7 @@ from flows.github import DUPLICATE_LABEL, MRE_LABEL, GitHub
 from flows.runtime import secret_sync
 from flows.triage import DECISION_TYPE
 
-# A weekday look for mistakes triage made on GitHub. Reports only.
+# A daily look for mistakes triage made on GitHub. Reports only.
 #
 # Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
 # their issue. Each morning the digest collects what automation did on GitHub lately
