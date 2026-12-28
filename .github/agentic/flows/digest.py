@@ -6,6 +6,7 @@ The plan is built in `plans.py`; `gather_context` and `deliver` are its code nod
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -30,6 +31,7 @@ from flows.github import (
     can_write,
     clip,
     directly_addresses,
+    first_sentence,
     followed,
     labels_of,
     mrkdwn,
@@ -79,11 +81,15 @@ GATE_PER_SENDER = 5
 STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 # Every number written as an issue reference, in any form `directly_addresses` reads.
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
+# In the order the list shows them: the quickest to answer first.
 ASK_WORDS = {"MERGE": "Merge?", "CLOSE": "Close?", "DECIDE": "Decide:"}
-# A question and its recommended answer fit in 600 characters (`Disposition.question`).
-ASK_LENGTH = 600
+# "Should X? Recommend yes", without the reasons that follow.
+RECOMMENDED = re.compile(r".*?\?\s+Recommend\w*:?\s+(?:yes|no)\b", re.I | re.S)
+ASK_LENGTH = 300
 # Slack asks for messages under 4,000 characters.
 MESSAGE_LENGTH = 3500
+# Slack gets messages sent together in any order.
+BETWEEN_MESSAGES = 5
 
 
 def next_key(number: int) -> str:
@@ -309,16 +315,25 @@ def intake_runs(since: datetime) -> dict:
     return {"since": since.isoformat(), "states": states, "problems": problems[:20]}
 
 
+def ask_words(ask: dict) -> str:
+    """The question without its reasons, short enough to read a long list on a phone."""
+    if question := ask["question"]:
+        short = RECOMMENDED.match(question)
+        return short.group() if short else question
+    if ask["verdict"] == "CLOSE":
+        return f"{ask['title']}: {first_sentence(ask['why'])}"
+    return ask["title"]
+
+
 def ask_messages(asks: list[dict]) -> list[str]:
     """Every open question, one linked line each, in as many messages as Slack needs."""
     lines = []
-    for ask in asks:
+    for ask in sorted(asks, key=lambda ask: [*ASK_WORDS].index(ask["verdict"])):
         path = "pull" if ask["kind"] == "pr" else "issues"
         link = f"https://github.com/{REPOSITORY}/{path}/{ask['number']}"
-        words = ask["question"] or f"{ask['title']}. {ask['why']}"
         lines.append(
             f"• <{link}|#{ask['number']}> *{ASK_WORDS[ask['verdict']]}* "
-            f"{mrkdwn(clip(words, ASK_LENGTH))}"
+            f"{mrkdwn(clip(ask_words(ask), ASK_LENGTH))}"
         )
     chunks: list[list[str]] = []
     for line in lines:
@@ -337,9 +352,10 @@ def ask_messages(asks: list[dict]) -> list[str]:
 
 def post(text: str, asks: list[dict]) -> None:
     """Send `text`, then the open questions, and keep what was said."""
-    for message in [text, *ask_messages(asks)]:
-        if not message:
-            continue
+    messages = [message for message in (text, *ask_messages(asks)) if message]
+    for index, message in enumerate(messages):
+        if index:
+            time.sleep(BETWEEN_MESSAGES)
         emit_event(
             event="fastmcp.triage.outcome",
             # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
