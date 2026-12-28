@@ -88,6 +88,7 @@ async def test_push_subscription_is_live_while_its_stream_is_open() -> None:
             await closing.wait()
 
     received: list[str] = []
+    seen: list[SubscriptionInfo] = []
     closing = anyio.Event()
     async with events_client(server) as client, anyio.create_task_group() as tasks:
         subscription = subscribe_events(
@@ -97,17 +98,18 @@ async def test_push_subscription_is_live_while_its_stream_is_open() -> None:
         with anyio.fail_after(3):
             while not (live := await events.subscriptions()):
                 await anyio.sleep(0.001)
+        seen += live
         await events.emit(Built(repo="web"), event_id="skipped")
         await events.emit(Built(repo="api"), event_id="a")
         await until(lambda: received and sent)
-        [after] = await events.subscriptions()
+        seen += await events.subscriptions()
         closing.set()
         with anyio.fail_after(3):
             while await events.subscriptions():
                 await anyio.sleep(0.001)
 
     assert received == ["a"]
-    [before] = live
+    [before, after] = seen
     assert before.delivery == "push"
     assert (before.event, before.arguments) == ("built", {"repo": "api"})
     assert before.client == "watcher 1.0"
