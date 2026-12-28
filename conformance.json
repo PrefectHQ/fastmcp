@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-conformance/1",
-  "generated_at": "2026-12-28T21:55:47+00:00",
-  "source_commit": "be945bb78b3428cd743a698fb039fa692c150d74",
+  "generated_at": "2026-12-28T22:11:51+00:00",
+  "source_commit": "19e012a3e8e568a062f57dc738da18309a875ce2",
   "reference": "python",
   "groups": {
     "tools": "Tools",
@@ -1166,7 +1166,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+be945bb"
+                  "version": "0.0.1.dev1+19e012a"
                 }
               }
             }
@@ -1226,7 +1226,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+be945bb"
+                  "version": "0.0.1.dev1+19e012a"
                 }
               }
             }
@@ -5314,7 +5314,7 @@
               "_meta": {
                 "io.modelcontextprotocol/serverInfo": {
                   "name": "conformance-fixture",
-                  "version": "0.0.1.dev1+be945bb"
+                  "version": "0.0.1.dev1+19e012a"
                 }
               }
             }
