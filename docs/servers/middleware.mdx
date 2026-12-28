@@ -611,7 +611,7 @@ mcp.add_middleware(RetryMiddleware(
 from fastmcp.server.middleware import PingMiddleware
 ```
 
-Keeps an older client's session alive by sending periodic pings. The `2026-07-28` protocol removed sessions and `ping`, so clients that use it don't need this middleware.
+Keeps an older client's session alive by sending periodic pings. The `2026-07-28` protocol removed sessions and `ping`, so clients on that version don't need this middleware.
 
 ```python
 from fastmcp import FastMCP

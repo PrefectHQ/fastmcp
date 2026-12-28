@@ -328,7 +328,7 @@ A load balancer or proxy may close a connection that stays idle too long, which 
 SSE polling helps clients that can't use background tasks because they're on protocol version `2025-11-25` or earlier. The server closes the stream partway through a call, and the client reconnects and picks up where it left off ([SEP-1699](https://github.com/modelcontextprotocol/modelcontextprotocol/issues/1699)). It works over Streamable HTTP, not the legacy SSE transport.
 
 <Note>
-The `2026-07-28` protocol [removed resumable streams](https://modelcontextprotocol.io/specification/2026-07-28/changelog), so SSE polling does nothing for clients that use it.
+The `2026-07-28` protocol [removed resumable streams](https://modelcontextprotocol.io/specification/2026-07-28/changelog), so SSE polling does nothing for clients on that version.
 </Note>
 
 To enable SSE polling, configure an `EventStore` when creating your HTTP application:
@@ -824,7 +824,7 @@ Sticky sessions (session affinity) don't reliably fix this. Most MCP clients, in
 
 #### Enabling Stateless Mode
 
-In stateless mode, FastMCP doesn't keep sessions for older clients either. It handles each of their requests on its own, so any instance can answer. Clients on `2026-07-28` behave the same with or without it.
+In stateless mode, FastMCP doesn't keep sessions for older clients. It handles each request on its own, so any instance can answer. Clients on `2026-07-28` behave the same with or without stateless mode.
 
 Without a session, the server can't push a request to an older client in the middle of a call, so `ctx.elicit()` doesn't work. See [Elicitation](/servers/elicitation) for how to ask the user for input in this case.
 

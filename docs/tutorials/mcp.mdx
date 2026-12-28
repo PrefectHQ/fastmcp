@@ -32,7 +32,7 @@ An MCP server exposes its capabilities through three primary components: Tools, 
 
 Tools are functions that the LLM can ask the server to execute. They are the action-oriented part of MCP.
 
-A tool can look something up, make a calculation, or change something, like sending an email. The LLM decides when to call it, so design each tool around a task a user would ask for. A tool doesn't need to match an endpoint in an existing API.
+A tool can look up data, run a calculation, or take an action like sending an email. The LLM decides when to call it, so design each tool around a task a user would ask for. A tool doesn't need to match an endpoint in an existing API.
 
 With FastMCP, creating a tool is as simple as decorating a Python function.
 

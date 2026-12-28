@@ -7,7 +7,7 @@ icon: "plug"
 
 A REST API gives developers small operations to combine in code. An LLM usually spends a model call on each operation, and every tool definition it can see takes up context. It does better with a few tools that each finish a task than with a copy of the API.
 
-This guide builds one such tool on a public API. It then shows how to generate tools from an OpenAPI spec, which is useful for trying out an API before you design anything. [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp) makes the longer argument for working in this order.
+[Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp) makes the longer argument for this.
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ The examples call [JSONPlaceholder](https://jsonplaceholder.typicode.com/), a fr
 
 ## Start from a task
 
-Suppose people will ask, "What does Bret still have to do?" The API needs two requests to answer that: one to find the user's ID from their username, and one to list that user's to-do items.
+Suppose someone asks, "What does Bret still have to do?" The API needs two requests to answer that: one to find the user's ID from their username, and one to list that user's to-do items.
 
 If each endpoint were a tool, the model would have to find both, call them in order, and carry the ID between them. Put those steps in one tool instead:
 
@@ -150,7 +150,7 @@ if __name__ == "__main__":
     mcp.run(transport="http", port=8000)
 ```
 
-FastMCP uses the first route map that matches, so the last one excludes every route the first one didn't pick. The [OpenAPI guide](/integrations/openapi) covers route maps and the other options.
+FastMCP uses the first matching route map, so the second one excludes every route the first didn't match. The [OpenAPI guide](/integrations/openapi) covers route maps and the other options.
 
 Watch which generated tools the model calls together. Those sequences are good candidates for a single tool like `list_open_todos`.
 
