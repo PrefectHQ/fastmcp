@@ -844,6 +844,35 @@ test "a changed tool may run code around the call, with arguments of its own" {
     try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(wrong).?, "Input validation error: Invalid arguments for tool add: /times: "));
 }
 
+test "an argument has to fit the schema given in place of its own" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const changes: fastmcp.transforms.ToolChanges = .{ .changes = &.{.{ .tool = "add", .name = "sum", .arguments = &.{
+        .{ .argument = "b", .name = "tens", .schema = .{ .raw = "{\"type\":\"integer\",\"minimum\":1}" } },
+        .{ .argument = "c", .schema = .{ .raw = "{\"$ref\":\"#/$defs/C\",\"$defs\":{\"C\":{\"type\":\"integer\",\"maximum\":3}}}" } },
+    } }} };
+    var app: Sums = .{};
+    var h: Harness(Sums.Server) = undefined;
+    try h.start(testing.io, testing.allocator, &app);
+    defer h.stop();
+    try h.server.addTransform(.of(&changes));
+
+    try testing.expectEqualStrings("1014", try h.callText(a, "sum", .{ .a = 1, .tens = 1, .c = 3 }));
+    // Left out, `c` gets the tool's default; a string is read as before.
+    try testing.expectEqualStrings("1021", try h.callText(a, "sum", .{ .a = "1", .tens = "2" }));
+
+    const low = (try h.call(a, "sum", .{ .a = 1, .tens = 0 })).result;
+    try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(low).?, "Input validation error: Invalid arguments for tool sum: /tens: "));
+    const high = (try h.call(a, "sum", .{ .a = 1, .tens = "1", .c = "4" })).result;
+    try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(high).?, "Input validation error: Invalid arguments for tool sum: /c: "));
+    // The tool's own limits hold too, and a wrong name is told first.
+    const own = (try h.call(a, "sum", .{ .a = -1, .tens = 1 })).result;
+    try testing.expect(std.mem.startsWith(u8, fastmcp.testing.firstText(own).?, "Input validation error: Invalid arguments for tool add: /a: "));
+    const unknown = (try h.call(a, "sum", .{ .a = 1, .tens = 0, .b = 1 })).result;
+    try testing.expectEqualStrings("Got unexpected keyword argument(s): b", fastmcp.testing.firstText(unknown).?);
+}
+
 test "components come and go while the server runs" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();

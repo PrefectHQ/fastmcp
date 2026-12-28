@@ -90,7 +90,8 @@ pub const ArgumentChange = struct {
     /// Takes away the argument's default.
     required: bool = false,
     /// A schema in place of the argument's own. Its description, default and
-    /// examples stay.
+    /// examples stay. What a client sends has to fit it, and then what the
+    /// tool itself takes.
     schema: ?schema.Json = null,
     examples: ?[]const json.Value = null,
 };
@@ -127,13 +128,21 @@ const Changed = struct {
     all: []const Argument,
     /// The schema clients see.
     input: json.Value,
+    /// The part of it the tool does not check itself: the arguments with a
+    /// schema in place of their own.
+    replaced: ?json.Value = null,
 
     pub fn run(c: *const Changed, ctx: *Context, params: schema.CallToolParams) anyerror!mcp.ToolOutcome {
         const given = params.arguments orelse json.Value{ .object = .empty };
         if (given != .object) return c.inner.run(ctx, params);
-        const call = c.change.call orelse return c.forward(ctx, params, given.object, c.visible);
         try check(ctx, given.object, c.all);
-        const read = try ctx.checkArguments(c.change.name orelse c.name, c.input, given);
+        const name = c.change.name orelse c.name;
+        const call = c.change.call orelse {
+            // Only checked: the tool reads what the client sent its own way.
+            if (c.replaced) |replaced| _ = try ctx.checkArguments(name, replaced, given);
+            return c.forward(ctx, params, given.object, c.visible);
+        };
+        const read = try ctx.checkArguments(name, c.input, given);
         var arguments = try read.object.clone(ctx.arena);
         for (c.all) |a| if (a.default) |value| if (!arguments.contains(a.new)) try arguments.put(ctx.arena, a.new, value);
         return call(ctx, arguments, .{ .changed = c, .params = params });
@@ -248,6 +257,7 @@ fn inputSchema(change: *const ToolChange, arena: Allocator, tool: *const compone
     var visible: std.ArrayList(Argument) = .empty;
     var all: std.ArrayList(Argument) = .empty;
     var kept: json.ObjectMap = .empty;
+    var replaced_properties: json.ObjectMap = .empty;
     if (change.extra_arguments) |extra| {
         const given = try objectOf(arena, extra);
         if (change.call == null) return misfit(arena, problem, "there are extra arguments but no .call to take them", .{});
@@ -303,6 +313,7 @@ fn inputSchema(change: *const ToolChange, arena: Allocator, tool: *const compone
             break;
         } else try all.append(arena, argument);
         try kept.put(arena, new, .{ .object = property });
+        if (a.schema != null) try replaced_properties.put(arena, new, .{ .object = property });
     }
     changed.visible = visible.items;
     changed.all = all.items;
@@ -318,6 +329,13 @@ fn inputSchema(change: *const ToolChange, arena: Allocator, tool: *const compone
         var used: json.ObjectMap = .empty;
         try reach(arena, defs, &used, .{ .object = kept });
         if (used.count() > 0) try out.put(arena, "$defs", .{ .object = used });
+    }
+    if (replaced_properties.count() > 0) {
+        var replaced: json.ObjectMap = .empty;
+        try replaced.put(arena, "type", .{ .string = "object" });
+        try replaced.put(arena, "properties", .{ .object = replaced_properties });
+        if (out.get("$defs")) |used| try replaced.put(arena, "$defs", used);
+        changed.replaced = .{ .object = replaced };
     }
     return out;
 }
