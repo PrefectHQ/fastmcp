@@ -523,6 +523,28 @@ The server refuses private and loopback addresses unless you pass `allow_private
 
 A client that hits either limit gets a `ResourceExhausted` error (`-32025`) whose `data.limit` is `"subscriptions"` or `"verifications"`. The second limit keeps a client from using your server to flood a URL by subscribing it over and over: a URL that never answers the challenge gets at most that many POSTs a minute. Set either limit to `None` to turn it off.
 
+### Choosing which URLs are allowed
+
+By default, any signed-in client can subscribe any public `https` URL. To send only to receivers you know, subclass `WebhookDelivery` and override `allows_url()`:
+
+```python
+from urllib.parse import urlsplit
+
+from fastmcp_events import EventsExtension, WebhookDelivery
+
+RECEIVERS = {"hooks.example.com", "hooks.example.org"}
+
+
+class KnownReceivers(WebhookDelivery):
+    async def allows_url(self, url: str) -> bool:
+        return urlsplit(url).hostname in RECEIVERS
+
+
+events = EventsExtension(webhooks=KnownReceivers())
+```
+
+The server calls it on every subscribe, renewals included, and a refused URL fails with an `InvalidParams` error (`-32602`). It calls it again before each POST, because a saved subscription can outlive a change to your rule. Events for a URL you no longer allow are skipped, and the subscription lapses when its lease ends. Private and loopback addresses are still refused, even for a URL that `allows_url()` accepts.
+
 ### Running more than one replica
 
 Give every replica the same `store`, which can be any [py-key-value](https://github.com/strawgate/py-key-value) store, and the same [Redis event log](#keeping-the-log-in-redis):

@@ -186,6 +186,8 @@ class WebhookDelivery:
     enough to run the sender, set `sender=False` and call
     `EventsExtension.deliver_webhooks()` on a schedule.
 
+    Override `allows_url()` to choose which callback URLs the server sends to.
+
     Args:
         store: Where subscriptions and their progress are kept. Defaults to
             memory, which only one process can see.
@@ -250,6 +252,18 @@ class WebhookDelivery:
         # process they take a lock per key (sharded, so the set stays small),
         # so concurrent subscribes on the same replica never drop each other.
         self._index_locks = [anyio.Lock() for _ in range(_INDEX_LOCKS)]
+
+    async def allows_url(self, url: str) -> bool:
+        """Whether this server may send to a client's callback `url`.
+
+        Override it to limit webhooks to receivers you know. It is asked on
+        every subscribe, refreshes included, and again before every POST, so
+        a subscription saved under an older rule stops being sent to. Compare
+        the parts of `urlsplit(url)`, since a prefix of the string can match
+        another host. The check for private addresses still applies to a URL
+        this allows.
+        """
+        return True
 
     # Storage ---------------------------------------------------------------
 
@@ -398,6 +412,8 @@ class WebhookDelivery:
             )
         target = params.delivery
         self._check_target(target.url, target.secret)
+        if not await self.allows_url(target.url):
+            raise MCPError(INVALID_PARAMS, "This server does not allow delivery.url")
         arguments = params.arguments or {}
         registration.arguments(arguments)
         subscription_id = (
@@ -689,6 +705,9 @@ class WebhookDelivery:
     ) -> bytes | None:
         """POST one signed body to the address `url` resolves to now.
 
+        A URL that `allows_url` refuses is never contacted, and is reported
+        like an unreachable host with no retry.
+
         Returns the decoded answer, or `None` once it runs past
         `_MAX_RESPONSE_BYTES`; the rest is never read or decompressed.
 
@@ -698,6 +717,8 @@ class WebhookDelivery:
         hold the sender pass, and every other subscription, indefinitely.
         """
         with anyio.move_on_after(self.timeout) as deadline:
+            if not await self.allows_url(url):
+                raise _Failure("connection_refused", retry=False)
             return await self._post_once(
                 client, url, secret, message_id, subscription_id, payload
             )

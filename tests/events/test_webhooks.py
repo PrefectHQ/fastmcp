@@ -249,6 +249,68 @@ async def test_private_addresses_are_refused_by_default(receiver):
     assert receiver.messages == []
 
 
+class LimitedDelivery(MockedDelivery):
+    allowed = frozenset({HOOK})
+
+    async def allows_url(self, url: str) -> bool:
+        return url in self.allowed
+
+
+async def test_a_url_the_server_does_not_allow_is_refused(receiver):
+    server, _ = make_server(LimitedDelivery(receiver))
+    async with connect(server) as client:
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK + "/b", secret=receiver.secrets[0]
+            )
+        assert caught.value.error.code == INVALID_PARAMS
+        assert receiver.messages == []
+        await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    assert len(receiver.messages) == 1
+
+
+async def test_an_allowed_url_must_still_be_a_public_address(receiver):
+    server, _ = make_server(LimitedDelivery(receiver, allow_private_addresses=False))
+    async with connect(server) as client:
+        with pytest.raises(MCPError) as caught:
+            await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+    assert caught.value.error.code == CALLBACK_ENDPOINT_ERROR
+    assert receiver.messages == []
+
+
+async def test_a_saved_subscription_is_not_sent_to_once_its_url_is_refused(receiver):
+    delivery = LimitedDelivery(receiver)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+
+        async def subscribe():
+            return await subscribe_webhook(
+                client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+
+        await subscribe()
+        delivery.allowed = frozenset()
+        await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+        await events.deliver_webhooks()
+        assert receiver.events == []
+        with pytest.raises(MCPError) as caught:
+            await subscribe()  # a refresh is checked too
+        assert caught.value.error.code == INVALID_PARAMS
+
+        # The refused event was given up, not kept for a retry.
+        delivery.allowed = frozenset({HOOK})
+        refreshed = await subscribe()
+        assert refreshed.delivery_status is not None
+        assert refreshed.delivery_status.last_error == "connection_refused"
+        await events.emit(AlertFired(key="b", severity="P1"), event_id="b")
+        await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["b"]
+
+
 async def test_endpoint_must_echo_the_challenge(receiver):
     receiver.echo = False
     server, _ = make_server(MockedDelivery(receiver))
