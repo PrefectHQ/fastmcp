@@ -2,6 +2,7 @@
 
 import base64
 
+import httpx2
 import pytest
 from fastapi import FastAPI, Response
 from mcp_types import BlobResourceContents, TextResourceContents
@@ -58,8 +59,72 @@ async def test_resource_read_uses_only_declared_alternatives(
         assert base64.b64decode(content.blob) == b"total\n42\n"
 
 
-@pytest.mark.parametrize("override", [None, "application/json", "image/x-thumbnail"])
+@pytest.mark.parametrize(
+    ("formats", "content_type", "expected"),
+    [
+        ({"default": "text/csv"}, "text/csv", "text/csv"),
+        ({"201": "text/plain", "default": "text/csv"}, "text/csv", "text/csv"),
+        ({"2xx": "text/csv"}, "text/csv", "text/csv"),
+        ({"2XX": "text/*"}, "text/csv", "text/csv"),
+        ({"200": "*/*"}, "text/csv", "text/csv"),
+        ({"200": "Text/*"}, "text/csv; charset=utf-8", "text/csv"),
+        ({"200": "image/*"}, "text/csv", "application/json"),
+        ({"200": "text/plain", "2XX": "text/*"}, "text/csv", "application/json"),
+        ({"2XX": "text/plain", "default": "*/*"}, "text/csv", "application/json"),
+        ({"200": "*/*"}, "text/*", "application/json"),
+    ],
+)
+async def test_resource_matches_status_before_media_range(
+    formats: dict[str, str], content_type: str, expected: str
+) -> None:
+    responses = {
+        status: {
+            "description": "Report",
+            "content": {"application/json": {}, media_type: {}},
+        }
+        for status, media_type in formats.items()
+    }
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Reports", "version": "1"},
+        "paths": {
+            "/report": {"get": {"operationId": "report", "responses": responses}}
+        },
+    }
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/report"
+        return httpx2.Response(
+            200, text="total\n42\n", headers={"Content-Type": content_type}
+        )
+
+    async with httpx2.AsyncClient(
+        base_url="https://api.example.test", transport=httpx2.MockTransport(respond)
+    ) as upstream:
+        server = FastMCP.from_openapi(
+            spec, client=upstream, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)]
+        )
+        async with Client(server) as client:
+            [content] = await client.read_resource("resource://report")
+
+    assert isinstance(content, TextResourceContents)
+    assert content.mime_type == expected
+    assert content.text == "total\n42\n"
+
+
+@pytest.mark.parametrize(
+    ("declared_status", "declared_type", "override"),
+    [
+        (200, "image/png", None),
+        (200, "image/*", None),
+        ("default", "*/*", None),
+        ("default", "image/*", "application/json"),
+        (200, "image/png", "image/x-thumbnail"),
+    ],
+)
 async def test_resource_template_uses_response_mime_type_unless_overridden(
+    declared_status: int | str,
+    declared_type: str,
     override: str | None,
 ) -> None:
     app = FastAPI()
@@ -69,10 +134,11 @@ async def test_resource_template_uses_response_mime_type_unless_overridden(
         "/items/{item_id}",
         operation_id="item",
         response_model=dict,
-        responses={200: {"content": {"image/png": {}}}},
+        responses={declared_status: {"content": {declared_type: {}}}},
     )
     def item(item_id: str) -> Response:
-        return Response(image, media_type="image/png")
+        status = 206 if declared_status == "default" else 200
+        return Response(image, status_code=status, media_type="image/png")
 
     def customize(
         route: HTTPRoute,

@@ -486,6 +486,31 @@ def _binary_content(
     )
 
 
+def _declares_response_media_type(
+    route: HTTPRoute, status_code: int, media_type: str
+) -> bool:
+    """Match a concrete Content-Type against the applicable success response."""
+    responses = route.responses
+    response = responses.get(str(status_code))
+    if response is None:
+        response = next(
+            (info for code, info in responses.items() if code.lower() == "2xx"),
+            responses.get("default"),
+        )
+    if response is None:
+        return False
+
+    # A range in the spec can only match a concrete type/subtype.
+    if not re.fullmatch(r"[^\s/*,]+/[^\s/*,]+", media_type):
+        return False
+    major_type = media_type.partition("/")[0]
+    matches = (media_type, f"{major_type}/*", "*/*")
+    return any(
+        key.partition(";")[0].strip().lower() in matches
+        for key in response.content_schema
+    )
+
+
 class _OpenAPIResourceMimeType(BaseModel):
     """Track whether the provider inferred the listing's MIME type."""
 
@@ -579,16 +604,11 @@ class OpenAPIResource(_OpenAPIResourceMimeType, Resource):
             media_type
             and self.mime_type == self._inferred_mime_type
             and media_type != self.mime_type.partition(";")[0].strip().lower()
+            and _declares_response_media_type(
+                self._route, response.status_code, media_type
+            )
         ):
-            # The listing has one preferred type. This response can select
-            # another representation declared for its status.
-            responses = self._route.responses
-            info = responses.get(str(response.status_code)) or responses.get("2XX")
-            if info and any(
-                key.partition(";")[0].strip().lower() == media_type
-                for key in info.content_schema
-            ):
-                mime_type = media_type
+            mime_type = media_type
 
         if any(ct in content_type for ct in ["text/", "application/xml"]):
             return ResourceResult(
