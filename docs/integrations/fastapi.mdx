@@ -1,498 +1,326 @@
 ---
 title: FastAPI 🤝 FastMCP
 sidebarTitle: FastAPI
-description: Integrate FastMCP with FastAPI applications
+description: Add an MCP server to a FastAPI app, or generate one from its endpoints
 icon: bolt
 ---
 
 import { VersionBadge } from '/snippets/version-badge.mdx'
 
-FastMCP provides two powerful ways to integrate with FastAPI applications:
+FastAPI has MCP support built on FastMCP. Call `app.mcp()` to add a FastMCP server to your app, then write tools for it the way you would for any other server.
 
-1. **[Generate an MCP server FROM your FastAPI app](#generating-an-mcp-server)** - Convert existing API endpoints into MCP tools
-2. **[Mount an MCP server INTO your FastAPI app](#mounting-an-mcp-server)** - Add MCP functionality to your web application
+You can also [mount a server you already have](#mounting-an-mcp-server), or [generate tools from your existing endpoints](#generating-an-mcp-server).
 
-<Note>
-When generating an MCP server from FastAPI, FastMCP uses OpenAPIProvider (v3.0.0+) under the hood to source tools from your FastAPI app's OpenAPI spec. See [Providers](/servers/providers/overview) to understand how FastMCP sources components.
-</Note>
+## Adding an MCP Server
 
+`app.mcp()` needs FastAPI 0.169.0 or later. Install FastAPI with its `mcp` extra, which includes FastMCP:
 
-<Tip>
-Generating MCP servers from OpenAPI is a great way to get started with FastMCP, but in practice LLMs achieve **significantly better performance** with well-designed and curated MCP servers than with auto-converted OpenAPI servers. This is especially true for complex APIs with many endpoints and parameters.
-
-We recommend using the FastAPI integration for bootstrapping and prototyping, not for mirroring your API to LLM clients. See the post [Stop Converting Your REST APIs to MCP](https://www.jlowin.dev/blog/stop-converting-rest-apis-to-mcp) for more details.
-</Tip>
-
-
-<Note>
-FastMCP does *not* include FastAPI as a dependency; you must install it separately to use this integration.
-</Note>
-
-## Example FastAPI Application
-
-Throughout this guide, we'll use this e-commerce API as our example (click the `Copy` button to copy it for use with other code blocks):
-
-```python [expandable]
-# Copy this FastAPI server into other code blocks in this guide
-
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-
-# Models
-class Product(BaseModel):
-    name: str
-    price: float
-    category: str
-    description: str | None = None
-
-class ProductResponse(BaseModel):
-    id: int
-    name: str
-    price: float
-    category: str
-    description: str | None = None
-
-# Create FastAPI app
-app = FastAPI(title="E-commerce API", version="1.0.0")
-
-# In-memory database
-products_db = {
-    1: ProductResponse(
-        id=1, name="Laptop", price=999.99, category="Electronics"
-    ),
-    2: ProductResponse(
-        id=2, name="Mouse", price=29.99, category="Electronics"
-    ),
-    3: ProductResponse(
-        id=3, name="Desk Chair", price=299.99, category="Furniture"
-    ),
-}
-next_id = 4
-
-@app.get("/products", response_model=list[ProductResponse])
-def list_products(
-    category: str | None = None,
-    max_price: float | None = None,
-) -> list[ProductResponse]:
-    """List all products with optional filtering."""
-    products = list(products_db.values())
-    if category:
-        products = [p for p in products if p.category == category]
-    if max_price:
-        products = [p for p in products if p.price <= max_price]
-    return products
-
-@app.get("/products/{product_id}", response_model=ProductResponse)
-def get_product(product_id: int):
-    """Get a specific product by ID."""
-    if product_id not in products_db:
-        raise HTTPException(status_code=404, detail="Product not found")
-    return products_db[product_id]
-
-@app.post("/products", response_model=ProductResponse)
-def create_product(product: Product):
-    """Create a new product."""
-    global next_id
-    product_response = ProductResponse(id=next_id, **product.model_dump())
-    products_db[next_id] = product_response
-    next_id += 1
-    return product_response
-
-@app.put("/products/{product_id}", response_model=ProductResponse)
-def update_product(product_id: int, product: Product):
-    """Update an existing product."""
-    if product_id not in products_db:
-        raise HTTPException(status_code=404, detail="Product not found")
-    products_db[product_id] = ProductResponse(
-        id=product_id,
-        **product.model_dump(),
-    )
-    return products_db[product_id]
-
-@app.delete("/products/{product_id}")
-def delete_product(product_id: int):
-    """Delete a product."""
-    if product_id not in products_db:
-        raise HTTPException(status_code=404, detail="Product not found")
-    del products_db[product_id]
-    return {"message": "Product deleted"}
+```bash
+pip install "fastapi[standard,mcp]"
 ```
 
-<Tip>
-All subsequent code examples in this guide assume you have the above FastAPI application code already defined. Each example builds upon this base application, `app`.
-</Tip>
+`app.mcp()` returns a `FastMCP` server and serves it at `/mcp`. FastAPI runs the server's lifespan along with your app's own.
 
-## Generating an MCP Server
+```python main.py
+from fastapi import FastAPI
 
-<VersionBadge version="2.0.0" />
+app = FastAPI(title="Store")
+mcp = app.mcp()
 
-One of the most common ways to bootstrap an MCP server is to generate it from an existing FastAPI application. FastMCP will expose your FastAPI endpoints as MCP components (tools, by default) in order to expose your API to LLM clients.
+stock = {"laptop": 5, "mouse": 12}
 
 
+@app.get("/items/{item}")
+def read_item(item: str) -> dict[str, int]:
+    return {"stock": stock.get(item, 0)}
 
-### Basic Conversion
 
-Convert the FastAPI app to an MCP server with a single line:
-
-```python {5}
-# Assumes the FastAPI app from above is already defined
-from fastmcp import FastMCP
-
-# Convert to MCP server
-mcp = FastMCP.from_fastapi(app=app)
-
-if __name__ == "__main__":
-    mcp.run()
-```
-
-### Adding Components
-
-Your converted MCP server is a full FastMCP instance, meaning you can add new tools, resources, and other components to it just like you would with any other FastMCP instance.
-
-```python {8-11}
-# Assumes the FastAPI app from above is already defined
-from fastmcp import FastMCP
-
-# Convert to MCP server
-mcp = FastMCP.from_fastapi(app=app)
-
-# Add a new tool
 @mcp.tool
-def get_product(product_id: int) -> ProductResponse:
-    """Get a product by ID."""
-    return products_db[product_id]
-
-# Run the MCP server
-if __name__ == "__main__":
-    mcp.run()
+def check_stock(item: str) -> int:
+    """Get the number of units of an item in stock."""
+    return stock.get(item, 0)
 ```
 
+Start the app with `fastapi dev`, then call the tool from another terminal:
 
-
-
-
-### Interacting with the MCP Server
-
-Once you've converted your FastAPI app to an MCP server, you can interact with it using the FastMCP client to test functionality before deploying it to an LLM-based application.
-
-```python {3}
-# Assumes the FastAPI app from above is already defined
-from fastmcp import FastMCP
-from fastmcp.client import Client
-import asyncio
-
-# Convert to MCP server
-mcp = FastMCP.from_fastapi(app=app)
-
-async def demo():
-    async with Client(mcp) as client:
-        # List available tools
-        tools = await client.list_tools()
-        print(f"Available tools: {[t.name for t in tools]}")
-        
-        # Create a product
-        result = await client.call_tool(
-            "create_product_products_post",
-            {
-                "name": "Wireless Keyboard",
-                "price": 79.99,
-                "category": "Electronics",
-                "description": "Bluetooth mechanical keyboard"
-            }
-        )
-        print(f"Created product: {result.data}")
-        
-        # List electronics under $100
-        result = await client.call_tool(
-            "list_products_products_get",
-            {"category": "Electronics", "max_price": 100}
-        )
-        print(f"Affordable electronics: {result.data}")
-
-if __name__ == "__main__":
-    asyncio.run(demo())
+```bash
+fastmcp call http://127.0.0.1:8000/mcp check_stock item=mouse
 ```
 
-### Custom Route Mapping
+To serve MCP somewhere else, pass a path, such as `app.mcp("/assistant")`. Other arguments go to the [`FastMCP` constructor](/servers/server). The server uses stateless HTTP and hides the details of unexpected errors from clients. See [FastAPI's MCP tutorial](https://fastapi.tiangolo.com/tutorial/mcp/) for more.
 
-Because FastMCP's FastAPI integration is based on its [OpenAPI integration](/integrations/openapi), you can customize how endpoints are converted to MCP components in exactly the same way. For example, here we use a `RouteMap` to map all GET requests to MCP resources, and all POST/PUT/DELETE requests to MCP tools:
+### Authentication
+
+FastAPI dependencies don't run for MCP requests, even ones you set on the whole app. An endpoint can require a login while a tool on the same app is open to anyone. To protect the MCP server, pass a [FastMCP auth provider](/servers/auth/authentication) to `app.mcp()`:
 
 ```python
-# Assumes the FastAPI app from above is already defined
-from fastmcp import FastMCP
-from fastmcp.server.providers.openapi import RouteMap, MCPType
+import os
 
-# Custom mapping rules
-mcp = FastMCP.from_fastapi(
-    app=app,
-    route_maps=[
-        # GET with path params → ResourceTemplates
-        RouteMap(
-            methods=["GET"], 
-            pattern=r".*\{.*\}.*", 
-            mcp_type=MCPType.RESOURCE_TEMPLATE
-        ),
-        # Other GETs → Resources
-        RouteMap(
-            methods=["GET"], 
-            pattern=r".*", 
-            mcp_type=MCPType.RESOURCE
-        ),
-        # POST/PUT/DELETE → Tools (default)
-    ],
+from fastapi import FastAPI
+from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+
+auth = StaticTokenVerifier(
+    tokens={os.environ["MCP_TOKEN"]: {"client_id": "my-client", "scopes": []}}
 )
 
-# Now:
-# - GET /products → Resource
-# - GET /products/{id} → ResourceTemplate
-# - POST/PUT/DELETE → Tools
+app = FastAPI()
+mcp = app.mcp(auth=auth)
 ```
 
-<Tip>
-To learn more about customizing the conversion process, see the [OpenAPI Integration guide](/integrations/openapi).
-</Tip>
+`StaticTokenVerifier` is for development. Use a [token verifier](/servers/auth/token-verification) or an [OAuth provider](/servers/auth/oauth-proxy) in production.
 
-### Authentication and Headers
+### Dependencies
 
-You can configure headers and other client options via the `httpx_client_kwargs` parameter. For example, to add authentication to your FastAPI app, you can pass a `headers` dictionary to the `httpx_client_kwargs` parameter:
+Use FastMCP's [`Depends`](/servers/dependency-injection) in tools. To share one dependency between an endpoint and a tool, put both markers in the annotation:
 
-```python {26-30}
-# Assumes the FastAPI app from above is already defined
-from fastmcp import FastMCP
+```python
+from typing import Annotated
 
-# Add authentication to your FastAPI app
-from fastapi import Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import Depends, FastAPI
+from fastmcp.dependencies import Depends as MCPDepends
 
-security = HTTPBearer()
+app = FastAPI()
+mcp = app.mcp()
 
-def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    if credentials.credentials != "secret-token":
-        raise HTTPException(status_code=401, detail="Invalid authentication")
-    return credentials.credentials
 
-# Add a protected endpoint
-@app.get("/admin/stats", dependencies=[Depends(verify_token)])
-def get_admin_stats():
-    return {
-        "total_products": len(products_db),
-        "categories": list(set(p.category for p in products_db.values()))
-    }
+def get_stock() -> dict[str, int]:
+    return {"laptop": 5, "mouse": 12}
 
-# Create MCP server with authentication headers
-mcp = FastMCP.from_fastapi(
-    app=app,
-    httpx_client_kwargs={
-        "headers": {
-            "Authorization": "Bearer secret-token",
-        }
-    }
-)
+
+Stock = Annotated[dict[str, int], Depends(get_stock), MCPDepends(get_stock)]
+
+
+@app.get("/items/{item}")
+def read_item(item: str, stock: Stock) -> int:
+    return stock.get(item, 0)
+
+
+@mcp.tool
+def check_stock(item: str, stock: Stock) -> int:
+    """Get the number of units of an item in stock."""
+    return stock.get(item, 0)
 ```
+
+<Warning>
+A tool parameter with only FastAPI's `Depends()` becomes an argument that the client fills in. If that parameter is the current user, a client can claim to be anyone.
+</Warning>
+
+### Deploying
+
+The server checks the `Host` header of incoming requests. Set `FASTAPI_PUBLIC_URL` to your app's public URL, such as `https://api.example.com`, so it accepts requests for that host. If clients get a `421` response, the host is missing from this setting. You can also list hosts in [`FASTMCP_HTTP_ALLOWED_HOSTS`](/deployment/http#host-and-origin-protection).
 
 ## Mounting an MCP Server
 
 <VersionBadge version="2.3.1" />
 
-In addition to generating servers, FastMCP can facilitate adding MCP servers to your existing FastAPI application. You can do this by mounting the MCP ASGI application.
+Mount the server yourself when it's defined outside your FastAPI app, or when you need an `http_app()` option that `app.mcp()` doesn't expose, such as stateful sessions. Create its ASGI app, give FastAPI its lifespan, and mount it:
 
-### Basic Mounting
-
-To mount an MCP server, you can use the `http_app` method on your FastMCP instance. This will return an ASGI application that can be mounted to your FastAPI application.
-
-```python {24-30}
-# Assumes products_db from the example app above is already defined
-from fastmcp import FastMCP
+```python
 from fastapi import FastAPI
+from fastmcp import FastMCP
 
-# Create MCP server
-mcp = FastMCP("Analytics Tools")
+mcp = FastMCP("Store Tools")
+
 
 @mcp.tool
-def analyze_pricing(category: str) -> dict:
-    """Analyze pricing for a category."""
-    products = [p for p in products_db.values() if p.category == category]
-    if not products:
-        return {"error": f"No products in {category}"}
-    
-    prices = [p.price for p in products]
-    return {
-        "category": category,
-        "avg_price": round(sum(prices) / len(prices), 2),
-        "min": min(prices),
-        "max": max(prices),
-    }
+def check_stock(item: str) -> int:
+    """Get the number of units of an item in stock."""
+    return {"laptop": 5, "mouse": 12}.get(item, 0)
 
-# Create ASGI app from MCP server
-mcp_app = mcp.http_app(path='/mcp')
 
-# Key: Pass lifespan to FastAPI
-app = FastAPI(title="E-commerce API", lifespan=mcp_app.lifespan)
+mcp_app = mcp.http_app(path="/mcp")
+app = FastAPI(lifespan=mcp_app.lifespan)
 
-# Mount the MCP server
-app.mount("/analytics", mcp_app)
 
-# Now: MCP at /analytics/mcp
+@app.get("/status")
+def status() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+app.mount("/", mcp_app)
 ```
 
-### Testing a Mounted Server
+The MCP endpoint is at `/mcp`. Mount the server after you define your endpoints, because a mount at `/` receives every request that no earlier route matched. Mounting at `/` also keeps OAuth discovery routes at the root of your domain, where clients look for them. To mount an authenticated server under a prefix, see [Mounting Authenticated Servers](/deployment/http#mounting-authenticated-servers).
 
-To test the mounted HTTP endpoint, connect the FastMCP client through `StreamingASGITransport`. This sends requests through your FastAPI application in the same process, including its middleware, routing, and authentication, without starting a separate HTTP server. Use `run_asgi_lifespan` to run the parent application's startup and shutdown.
+<Warning>
+Mount `mcp_app` itself. If you copy `mcp_app.routes` into your FastAPI app, you leave its middleware behind: authentication rejects valid tokens, and the `Host` check doesn't run.
+</Warning>
 
-The following standalone test uses a test-only bearer token. Configure `pytest-asyncio` in `auto` mode as described in the [testing guide](/servers/testing):
+### Combining Lifespans
+
+FastAPI doesn't run the lifespan of a mounted app, and the MCP server can't handle requests until its lifespan has started. If your app has a lifespan of its own, run both with `combine_lifespans`:
+
+```python
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastmcp import FastMCP
+from fastmcp.utilities.lifespan import combine_lifespans
+
+
+@asynccontextmanager
+async def app_lifespan(app: FastAPI):
+    print("Starting up")
+    yield
+    print("Shutting down")
+
+
+mcp = FastMCP("Store Tools")
+mcp_app = mcp.http_app(path="/mcp")
+
+app = FastAPI(lifespan=combine_lifespans(app_lifespan, mcp_app.lifespan))
+app.mount("/", mcp_app)
+```
+
+Lifespans start in the order you pass them and stop in reverse.
+
+### CORS
+
+FastMCP handles CORS for its OAuth routes. Adding `CORSMiddleware` to the whole FastAPI app can conflict with that and break discovery or `OPTIONS` requests. If your endpoints need CORS, put them in a separate sub-app with its own middleware.
+
+## Testing
+
+To test MCP requests through your whole app, including its middleware and authentication, connect a [`Client`](/clients/client) with `StreamingASGITransport`. It calls the app in the same process, so you don't need to start a server. `run_asgi_lifespan` runs the app's startup and shutdown.
 
 ```python
 import httpx2
-from fastapi import FastAPI
 
-from fastmcp import Client, FastMCP
+from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
-from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
 from fastmcp.utilities.asgi_transport import (
     StreamingASGITransport,
     run_asgi_lifespan,
 )
+from main import app
 
 
-async def test_mounted_mcp():
-    auth = StaticTokenVerifier(
-        tokens={"test-token": {"client_id": "test-client", "scopes": []}}
-    )
-    mcp = FastMCP("Test Tools", auth=auth)
+def http_client_factory(**kwargs):
+    return httpx2.AsyncClient(transport=StreamingASGITransport(app), **kwargs)
 
-    @mcp.tool
-    def add(a: int, b: int) -> int:
-        return a + b
 
-    mcp_app = mcp.http_app(path="/mcp")
-    app = FastAPI(lifespan=mcp_app.lifespan)
-    app.mount("/analytics", mcp_app)
-
-    def http_client_factory(**kwargs):
-        return httpx2.AsyncClient(
-            transport=StreamingASGITransport(app),
-            **kwargs,
-        )
-
+async def test_check_stock():
     transport = StreamableHttpTransport(
-        url="http://testserver/analytics/mcp",
-        auth="test-token",
+        "http://localhost/mcp",
         httpx_client_factory=http_client_factory,
     )
-    async with run_asgi_lifespan(app):
-        async with Client(transport) as client:
-            result = await client.call_tool("add", {"a": 1, "b": 2})
-            assert result.data == 3
+    async with run_asgi_lifespan(app), Client(transport) as client:
+        result = await client.call_tool("check_stock", {"item": "mouse"})
+    assert result.data == 12
 ```
 
-The client URL includes both the mount prefix (`/analytics`) and the MCP application's path (`/mcp`). `StreamingASGITransport` streams responses as they arrive; the standard `httpx2.ASGITransport` buffers responses and cannot complete a long-lived SSE response. Passing `**kwargs` through the HTTP client factory preserves the transport's headers, authentication, and timeout settings.
+This tests the `main.py` app from the [first example](#adding-an-mcp-server). It needs `pytest-asyncio` in `auto` mode, as described in the [testing guide](/servers/testing). If the server requires a token, pass `auth="your-token"` to the transport.
 
-## Offering an LLM-Friendly API
+## Generating an MCP Server
 
-A common pattern is to generate an MCP server from your FastAPI app and serve both interfaces from the same application. This provides an LLM-optimized interface alongside your regular API:
+<VersionBadge version="2.0.0" />
+
+`FastMCP.from_fastapi()` turns each endpoint of an app into a tool. It's a quick way to try an API with an LLM. For anything longer-lived, write tools for the tasks your users have: LLMs do [much better with a few well-designed tools](https://www.jlowin.dev/blog/stop-converting-rest-apis-to-mcp) than with a copy of a REST API.
+
+The remaining examples use this app:
+
+```python store.py
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+
+class Product(BaseModel):
+    name: str
+    price: float
+
+
+app = FastAPI(title="Store")
+products = {1: Product(name="Laptop", price=999.99)}
+
+
+@app.get("/products", operation_id="list_products")
+def list_products(max_price: float | None = None) -> list[Product]:
+    """List products, optionally below a price."""
+    return [
+        product
+        for product in products.values()
+        if max_price is None or product.price <= max_price
+    ]
+
+
+@app.get("/products/{product_id}", operation_id="get_product")
+def get_product(product_id: int) -> Product:
+    """Get a product by ID."""
+    return products[product_id]
+
+
+@app.post("/products", operation_id="create_product")
+def create_product(product: Product) -> Product:
+    """Add a product to the store."""
+    products[len(products) + 1] = product
+    return product
+```
+
+Generate the server after the endpoints are defined, since `from_fastapi()` reads them once:
+
+```python server.py
+from fastmcp import FastMCP
+from store import app
+
+mcp = FastMCP.from_fastapi(app)
+
+if __name__ == "__main__":
+    mcp.run()
+```
+
+The result is a regular `FastMCP` server, so you can add your own tools to it and test it with a [`Client`](/clients/client).
+
+Tools are named after each endpoint's `operation_id`, cut at the first double underscore. Without one, FastAPI generates a name such as `get_product_products__product_id__get`, which becomes `get_product_products`. Set `operation_id` to choose the name.
+
+### Serving the API and MCP Together
+
+To serve the generated tools from the same app as the API, mount the generated server into the one from `app.mcp()`:
+
+```python main.py
+from fastmcp import FastMCP
+from store import app
+
+mcp = app.mcp()
+mcp.mount(FastMCP.from_fastapi(app, mask_error_details=True))
+```
+
+The API keeps its paths, and MCP is at `/mcp`. `mask_error_details=True` hides error details from clients, as `app.mcp()` does.
+
+### Choosing What to Expose
+
+`from_fastapi()` accepts the same options as the [OpenAPI integration](/integrations/openapi). This example leaves out every endpoint that changes data:
 
 ```python
-# Assumes the FastAPI app from above is already defined
 from fastmcp import FastMCP
-from fastapi import FastAPI
+from fastmcp.server.providers.openapi import MCPType, RouteMap
+from store import app
 
-# 1. Generate MCP server from your API
-mcp = FastMCP.from_fastapi(app=app, name="E-commerce MCP")
-
-# 2. Create the MCP's ASGI app
-mcp_app = mcp.http_app(path='/mcp')
-
-# 3. Create a new FastAPI app that combines both sets of routes
-combined_app = FastAPI(
-    title="E-commerce API with MCP",
-    routes=[
-        *mcp_app.routes,  # MCP routes
-        *app.routes,      # Original API routes
+mcp = FastMCP.from_fastapi(
+    app,
+    route_maps=[
+        RouteMap(
+            methods=["POST", "PUT", "PATCH", "DELETE"],
+            mcp_type=MCPType.EXCLUDE,
+        ),
     ],
-    lifespan=mcp_app.lifespan,
 )
-
-# Now you have:
-# - Regular API: http://localhost:8000/products
-# - LLM-friendly MCP: http://localhost:8000/mcp
-# Both served from the same FastAPI application!
 ```
 
-This approach lets you maintain a single codebase while offering both traditional REST endpoints and MCP-compatible endpoints for LLM clients.
+### Calling Protected Endpoints
 
-## Key Considerations
-
-### Operation IDs
-
-FastAPI operation IDs become MCP component names, cut at the first double underscore (`__`). Without an explicit `operation_id`, FastAPI generates one such as `get_user_users__user_id__get`, which becomes the tool name `get_user_users`. Specify meaningful operation IDs:
+Generated tools call your endpoints without the MCP client's `Authorization` header. If the endpoints need credentials, set them with `httpx_client_kwargs`:
 
 ```python
-# Good - explicit operation_id
-@app.get("/users/{user_id}", operation_id="get_user_by_id")
-def get_user(user_id: int):
-    return {"id": user_id}
+import os
 
-# Less ideal - auto-generated name
-@app.get("/users/{user_id}")
-def get_user(user_id: int):
-    return {"id": user_id}
-```
-
-### Lifespan Management
-
-When mounting MCP servers, always pass the lifespan context:
-
-```python
-# Correct - lifespan passed, path="/" since we mount at /mcp
-mcp_app = mcp.http_app(path="/")
-app = FastAPI(lifespan=mcp_app.lifespan)
-app.mount("/mcp", mcp_app)  # MCP endpoint at /mcp
-
-# Incorrect - missing lifespan
-app = FastAPI()
-app.mount("/mcp", mcp.http_app(path="/"))  # Session manager won't initialize
-```
-
-If you're mounting an authenticated MCP server under a path prefix, see [Mounting Authenticated Servers](/deployment/http#mounting-authenticated-servers) for important OAuth routing considerations.
-
-### CORS Middleware
-
-If your FastAPI app uses `CORSMiddleware` and you're mounting an OAuth-protected FastMCP server, avoid adding application-wide CORS middleware. FastMCP and the MCP SDK already handle CORS for OAuth routes, and layering CORS middleware can cause conflicts (such as 404 errors on `.well-known` routes or OPTIONS requests).
-
-If you need CORS on your own FastAPI routes, use the sub-app pattern: mount your API and FastMCP as separate apps, each with their own middleware, rather than adding top-level `CORSMiddleware` to the combined application.
-
-### Combining Lifespans
-
-If your FastAPI app already has a lifespan (for database connections, startup tasks, etc.), you can't simply replace it with the MCP lifespan. Use `combine_lifespans` to run both:
-
-```python
-from fastapi import FastAPI
 from fastmcp import FastMCP
-from fastmcp.utilities.lifespan import combine_lifespans
-from contextlib import asynccontextmanager
+from store import app
 
-# Your existing lifespan
-@asynccontextmanager
-async def app_lifespan(app: FastAPI):
-    print("Starting up the app...")
-    yield
-    print("Shutting down the app...")
+api_token = os.environ["API_TOKEN"]
 
-# Create MCP server
-mcp = FastMCP("Tools")
-mcp_app = mcp.http_app(path="/")
-
-# Combine both lifespans
-app = FastAPI(lifespan=combine_lifespans(app_lifespan, mcp_app.lifespan))
-app.mount("/mcp", mcp_app)  # MCP endpoint at /mcp
+mcp = FastMCP.from_fastapi(
+    app,
+    httpx_client_kwargs={"headers": {"Authorization": f"Bearer {api_token}"}},
+)
 ```
 
-`combine_lifespans` enters lifespans in order and exits in reverse order.
-
-### Performance Tips
-
-1. **Use in-memory transport for testing** - Pass MCP servers directly to clients
-2. **Design purpose-built MCP tools** - Better than auto-converting complex APIs
-3. **Keep tool parameters simple** - LLMs perform better with focused interfaces
-
-For more details on configuration options, see the [OpenAPI Integration guide](/integrations/openapi).
+Every MCP client then acts with this token, so give the server its own [authentication](/servers/auth/authentication).
