@@ -19,6 +19,35 @@ Believe it or not, that dashboard is a FastMCP tool. The chart has tooltips. The
 
 The pattern behind every example on this page is the same: add `app=True` to your tool, build a UI with [Prefab](https://prefab.prefect.io) components, and return it as a `PrefabApp`. Prefab has [100+ components](https://prefab.prefect.io/docs/components), from data tables and charts to forms and progress bars. You compose them in Python; the host renders them as a live, interactive application.
 
+## Configure the app's initial display
+
+Use `PrefabAppConfig` when a view needs specific display modes or a label in a host pane. The host loads the renderer before the tool returns, so set these options when registering the tool. These options require `prefab-ui` 0.22.0 or later.
+
+```python
+from fastmcp import FastMCP
+from fastmcp.apps import PrefabAppConfig
+from prefab_ui import PrefabApp
+from prefab_ui.components import Text
+
+mcp = FastMCP("Sales")
+sales_view = PrefabAppConfig(
+    display_modes=["inline", "fullscreen"],
+    title="Sales dashboard",
+    icon=(
+        "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'"
+        "%20viewBox='0%200%2016%2016'%3E"
+        "%3Crect%20width='16'%20height='16'%20fill='green'/%3E%3C/svg%3E"
+    ),
+)
+
+
+@mcp.tool(app=sales_view)
+def sales_dashboard() -> PrefabApp:
+    return PrefabApp(view=Text("Sales dashboard"))
+```
+
+`display_modes` accepts `inline`, `fullscreen`, and `pip`. Omit it to leave the renderer's display mode capability unset. Hosts choose which supported modes they offer. Hosts that use the renderer's HTML to label panes can read `title` and `icon`, which takes an image data URI.
+
 ## Start with a table
 
 Most tools return data the user wants to explore. A `DataTable` is often the smallest useful upgrade — your data goes from a JSON blob to a searchable, sortable table:

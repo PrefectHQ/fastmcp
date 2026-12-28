@@ -372,7 +372,7 @@ describe('extractOutputSchemaFromResponses', () => {
     expect(schema).toEqual({ type: 'object', properties: { ok: { type: 'boolean' } } })
   })
 
-  it('prefers JSON-compatible content types, then falls back to the first', () => {
+  it('prefers a JSON schema when plain text is also available', () => {
     expect(
       extractOutputSchemaFromResponses({
         '200': {
@@ -383,17 +383,14 @@ describe('extractOutputSchemaFromResponses', () => {
         },
       }),
     ).toEqual({ type: 'object', properties: {} })
+  })
 
+  it.each(['text/plain', 'Text/Plain; charset=utf-8'])('omits the schema for %s strings', (type) => {
     expect(
       extractOutputSchemaFromResponses({
-        '200': { contentSchema: { 'text/plain': { type: 'string' } } },
+        '200': { contentSchema: { [type]: { type: 'string' } } },
       }),
-    ).toEqual({
-      type: 'object',
-      properties: { result: { type: 'string' } },
-      required: ['result'],
-      'x-fastmcp-wrap-result': true,
-    })
+    ).toBeNull()
   })
 
   it('wraps non-object schemas and carries $defs on the wrapper', () => {

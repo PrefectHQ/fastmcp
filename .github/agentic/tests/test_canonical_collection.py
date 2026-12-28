@@ -9,8 +9,8 @@ from tests.test_evidence_collection import pr, run_collector
 def collector():
     routes, calls = {}, []
 
-    def run(mode="route"):
-        return run_collector(routes, mode, calls)
+    def run():
+        return run_collector(routes, calls)
 
     repo = "repos/PrefectHQ/fastmcp"
     routes.update(
@@ -79,9 +79,8 @@ def comment(body, association="MEMBER", kind="User", ident=1):
     }
 
 
-@pytest.mark.parametrize("mode", ["route", "publication"])
 def test_real_collector_follows_historical_canonical_once_with_full_discussion(
-    collector, mode
+    collector,
 ):
     run, add, _, calls = collector
     add(
@@ -103,7 +102,7 @@ def test_real_collector_follows_historical_canonical_once_with_full_discussion(
         state="closed",
         merged=False,
     )
-    result = run(mode)
+    result = run()
     assert result.returncode == 0, result.stderr
     snapshot = json.loads(result.stdout)
     assert [value["number"] for value in snapshot["prs"]] == [5588, 9001]

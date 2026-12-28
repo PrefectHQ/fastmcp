@@ -1,12 +1,19 @@
 """Tests for OAuth proxy UI and error page rendering."""
 
+import time
 from unittest.mock import Mock
 
+import httpx2
+import pytest
 from key_value.aio.stores.memory import MemoryStore
+from mcp_types import Icon
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
+from fastmcp import FastMCP
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
+from fastmcp.server.auth.oauth_proxy.models import OAuthTransaction
 from fastmcp.server.auth.oauth_proxy.ui import create_consent_html, create_error_html
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 
@@ -117,3 +124,116 @@ class TestConsentPageRendering:
 
         assert 'evil<img src=x onerror=alert("xss")>' not in html
         assert "evil&lt;img src=x onerror=alert(&quot;xss&quot;)&gt;" in html
+
+    def test_consent_tooltip_uses_default_branding_without_server_name(self):
+        """Without a server name, the tooltip keeps FastMCP branding."""
+
+        html = create_consent_html(
+            client_id="client-123",
+            redirect_uri="https://example.com/callback",
+            scopes=["read"],
+            txn_id="txn",
+            csrf_token="csrf",
+        )
+
+        assert "FastMCP requires your consent" in html
+        assert "Learn more about\n                    FastMCP security" in html
+
+    def test_consent_tooltip_uses_server_name_when_provided(self):
+        """With a server name, the tooltip refers to the server by name and
+        omits the FastMCP-branded documentation link."""
+
+        html = create_consent_html(
+            client_id="client-123",
+            redirect_uri="https://example.com/callback",
+            scopes=["read"],
+            txn_id="txn",
+            csrf_token="csrf",
+            server_name="Acme Cloud",
+            server_icon_url="https://acme.example.com/logo.png",
+        )
+
+        assert "Acme Cloud requires your consent" in html
+        # No residual FastMCP branding anywhere on a fully-branded page
+        assert "FastMCP" not in html
+        assert "gofastmcp.com" not in html
+
+    def test_consent_tooltip_escapes_server_name(self):
+        """Server name is HTML-escaped in the tooltip."""
+
+        html = create_consent_html(
+            client_id="client-123",
+            redirect_uri="https://example.com/callback",
+            scopes=["read"],
+            txn_id="txn",
+            csrf_token="csrf",
+            server_name="<script>alert('xss')</script>",
+        )
+
+        assert "<script>alert('xss')</script>" not in html
+        assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt; requires" in html
+
+
+class TestConsentPageBrandingThroughServer:
+    """The consent page rendered for a real FastMCP server keeps the FastMCP
+    help link under default branding and drops it under a custom icon."""
+
+    @pytest.mark.parametrize(
+        ("server", "expect_fastmcp_link"),
+        [
+            (FastMCP(), True),
+            (FastMCP("Acme Cloud"), True),
+            (
+                FastMCP(
+                    "Acme Cloud",
+                    icons=[Icon(src="https://acme.example.com/logo.png")],
+                ),
+                False,
+            ),
+        ],
+    )
+    async def test_consent_page_fastmcp_link(
+        self, server: FastMCP, expect_fastmcp_link: bool
+    ):
+        provider = OAuthProxy(
+            upstream_authorization_endpoint="https://idp.example.com/authorize",
+            upstream_token_endpoint="https://idp.example.com/token",
+            upstream_client_id="test-client",
+            upstream_client_secret="test-secret",
+            token_verifier=JWTVerifier(
+                jwks_uri="https://idp.example.com/.well-known/jwks.json",
+                issuer="https://idp.example.com",
+                audience="test-client",
+            ),
+            base_url="http://localhost:8000",
+            jwt_signing_key="test-signing-key",
+            client_storage=MemoryStore(),
+        )
+        txn_id = "txn-branding"
+        await provider._transaction_store.put(
+            key=txn_id,
+            value=OAuthTransaction(
+                txn_id=txn_id,
+                client_id="test-client",
+                client_redirect_uri="http://localhost:12345/callback",
+                client_state="state",
+                code_challenge=None,
+                code_challenge_method="S256",
+                scopes=["read"],
+                created_at=time.time(),
+            ),
+        )
+
+        app = Starlette(routes=provider.get_routes())
+        app.state.fastmcp_server = server
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url="http://localhost:8000",
+        ) as client:
+            response = await client.get(f"/consent?txn_id={txn_id}")
+
+        assert response.status_code == 200
+        html = response.text
+        assert f"{server.name} requires your consent" in html
+        assert "modelcontextprotocol.io/specification" in html
+        assert ("gofastmcp.com/servers/auth/oauth-proxy" in html) is expect_fastmcp_link

@@ -15,10 +15,13 @@ from typing import cast
 import pytest
 from fastmcp_tasks.models import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp.shared.exceptions import MCPError
+from mcp_types import CallToolRequestParams, ContentBlock, ImageContent
 
 from fastmcp import Context, FastMCP
 from fastmcp.client import Client
 from fastmcp.exceptions import ToolError
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension, ToolTask, call_tool_task
 
@@ -188,6 +191,58 @@ async def test_background_task_returns_error_when_not_raising(
         result = await task.result()
         assert result.is_error
         assert "background task failure" in str(result)
+
+
+@pytest.mark.parametrize("raise_on_error", [True, False])
+async def test_call_tool_task_reports_why_the_server_rejected_the_call(
+    tool_task_server: FastMCP, raise_on_error: bool
+):
+    """A rejected call has no task to return, so it always raises."""
+    arguments = {"a": "six", "b": 7}
+    async with Client(tool_task_server, mode="auto") as client:
+        with pytest.raises(ToolError, match="valid integer") as direct_error:
+            await client.call_tool("multiply", arguments)
+        with pytest.raises(ToolError) as task_error:
+            await call_tool_task(
+                client, "multiply", arguments, raise_on_error=raise_on_error
+            )
+
+    assert str(task_error.value) == str(direct_error.value)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [[], [ImageContent(type="image", data="aGk=", mime_type="image/png")]],
+    ids=["empty", "image"],
+)
+async def test_call_tool_task_reports_a_rejection_without_text(
+    tool_task_server: FastMCP, content: list[ContentBlock]
+):
+    class Reject(Middleware):
+        async def on_call_tool(
+            self,
+            context: MiddlewareContext[CallToolRequestParams],
+            call_next: CallNext[CallToolRequestParams, ToolResult],
+        ) -> ToolResult:
+            return ToolResult(content=content, is_error=True)
+
+    tool_task_server.add_middleware(Reject())
+    async with Client(tool_task_server, mode="auto") as client:
+        with pytest.raises(ToolError, match="Tool 'echo' returned an error"):
+            await call_tool_task(client, "echo", {"message": "hello"})
+
+
+async def test_call_tool_task_on_a_synchronous_tool_says_no_task_was_created():
+    mcp = FastMCP("sync-tool")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool
+    async def plain() -> str:
+        return "done"
+
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises(ToolError, match="did not run as a task"):
+            await call_tool_task(client, "plain", {})
 
 
 async def test_multiple_concurrent_tool_tasks(tool_task_server: FastMCP):

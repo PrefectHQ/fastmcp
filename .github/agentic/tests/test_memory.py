@@ -4,10 +4,9 @@ import pytest
 
 from flows import runtime
 from flows.memory import (
-    MemoryConfig,
     best_per_item,
     documents,
-    memory_config,
+    join_windows,
     related,
     render,
     sync,
@@ -96,6 +95,13 @@ def test_windows_overlap_and_cover_the_text():
     assert parts[-1].endswith("word1999")
 
 
+def test_windows_join_back_into_the_text():
+    text = " ".join(f"word{i}" for i in range(2000))
+    assert len(windows(text)) > 5
+    assert join_windows(windows(text)) == text
+    assert join_windows(windows("short")) == "short"
+
+
 def test_documents_have_stable_ids_and_hash():
     first = documents(issue(body="x " * 2000), COMMENTS)
     again = documents(issue(body="x " * 2000), COMMENTS)
@@ -130,13 +136,6 @@ def test_related_ranks_kinds_separately_and_excludes_itself():
     assert "leads, not findings" in found["policy"]
 
 
-def test_config_defaults_to_off():
-    assert memory_config(None).mode == "off"
-    assert memory_config({"memory": {"mode": "on"}}).mode == "on"
-    assert memory_config({"memory": {"mode": "maybe"}}) == MemoryConfig()
-    assert memory_config({"memory": {"top_k": 50}}) == MemoryConfig()
-
-
 def test_sync_reads_comments_only_when_there_are_some():
     asked, written = [], []
     items = [issue(1), issue(2, comments=0), issue(3)]
@@ -152,7 +151,7 @@ def test_sync_reads_comments_only_when_there_are_some():
 def config(monkeypatch):
     def use(value):
         monkeypatch.setattr(
-            runtime.Variable, "get", staticmethod(lambda *a, **k: value)
+            runtime.settings, "load", lambda: runtime.settings.read(value)
         )
 
     return use
@@ -200,8 +199,6 @@ def test_assess_plan_gets_memory_tools_only_when_a_server_is_configured(tmp_path
     assert server["tools"] == ["search", "read"]
     assert "triage_memory search" in plans["assess"]["nodes"]["assess"]["objective"]
     assert "mcp" not in plans["reproduce"]["nodes"]["reproduce"]
-    haiku = build_plans(tmp_path, "haiku")["assess"]["nodes"]["assess"]
-    assert haiku["mcp"] == plans["assess"]["nodes"]["assess"]["mcp"]
 
 
 def test_memory_server_search_and_read(monkeypatch):
@@ -267,27 +264,83 @@ def test_memory_server_search_and_read(monkeypatch):
     asyncio.run(calls())
 
 
-def test_committed_plans_match_the_generator():
+@pytest.mark.parametrize("status", [403, 429])
+def test_read_uses_the_index_when_github_is_rate_limited(monkeypatch, status):
+    import asyncio
+
+    import httpx
+    from fastmcp import Client
+    from fastmcp.exceptions import ToolError
+
+    import memory_server
+
+    item = issue(body=" ".join(f"word{i}" for i in range(1500)))
+    rows = [
+        {key: doc[key] for key in ("id", "text", "kind", "state")}
+        for doc in documents(item, COMMENTS)
+    ]
+
+    class Row:
+        def __init__(self, value):
+            self.value = value
+
+        def to_dict(self):
+            return self.value
+
+    class Namespace:
+        def query(self, *, filters, include_attributes, **_):
+            class Response:
+                pass
+
+            response = Response()
+            # Ids sort as strings, so "7:10" comes before "7:2".
+            found = sorted(rows, key=lambda row: row["id"]) if filters[2] == 7 else []
+            response.rows = [Row({**row, "outcome": "settled"}) for row in found]
+            return response
+
+    index = object.__new__(memory_server.Index)
+    index.namespace = Namespace()
+    monkeypatch.setattr(memory_server, "_index", index)
+    real = httpx.Client
+    monkeypatch.setattr(
+        memory_server.httpx,
+        "Client",
+        lambda **kw: real(
+            transport=httpx.MockTransport(lambda request: httpx.Response(status)), **kw
+        ),
+    )
+
+    async def calls():
+        async with Client(memory_server.mcp) as client:
+            found = (await client.call_tool("read", {"number": 7})).structured_content
+            assert found["text"] == render(item, COMMENTS)
+            assert found["state"] == "closed (completed)"
+            assert found["url"].endswith("/issues/7")
+            assert found["triage_outcome"] == "settled"
+            assert "rate limit" in found["note"]
+            with pytest.raises(ToolError):
+                await client.call_tool("read", {"number": 8})
+
+    asyncio.run(calls())
+    assert len(rows) > 10
+
+
+def test_the_committed_review_plan_matches_the_generator():
     import json
     from pathlib import Path
 
-    from flows.plans import CODE_PLAN_ROLES, TRIAGE_PLAN_ROLES, build_plans
+    from flows.plans import build_plans
 
     directory = Path(__file__).resolve().parents[1] / "workflows"
-    for role, plan in build_plans(directory).items():
-        if role in CODE_PLAN_ROLES | TRIAGE_PLAN_ROLES:
-            assert not (directory / f"fastmcp-stack-{role}.plan.json").exists()
-            continue
-        committed = directory / f"fastmcp-stack-{role}.plan.json"
-        assert json.loads(committed.read_text()) == plan, role
+    (committed,) = directory.glob("*.plan.json")
+    assert json.loads(committed.read_text()) == build_plans(directory)["pr_review"]
 
 
 def test_triage_reviewer_checks_outcomes_against_memory():
     import json
     from pathlib import Path
 
-    directory = Path(__file__).resolve().parents[1] / "workflows"
-    plan = json.loads((directory / "fastmcp-stack-triage_review.plan.json").read_text())
-    (node,) = plan["nodes"].values()
+    path = Path(__file__).resolve().parents[1] / "code-plans/item.json"
+    node = json.loads(path.read_text())["plan"]["nodes"]["review"]
     assert node["mcp"]["mcpServers"]["triage_memory"]["tools"] == ["search", "read"]
     assert "maintainer decision it contradicts" in node["objective"]

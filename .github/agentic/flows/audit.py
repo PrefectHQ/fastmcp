@@ -1,4 +1,4 @@
-"""The audit half of the morning digest: what triage did on GitHub, judged daily.
+"""The audit half of the morning digest: what triage did on GitHub, judged.
 
 The digest plan gathers this in the morning (`gather_context`), its agent judges it
 alongside the queue, and its deliver step keeps the report (`keep`).
@@ -15,12 +15,11 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 
-from flows.followup import SWEEP_LABEL
 from flows.github import DUPLICATE_LABEL, MRE_LABEL, GitHub
 from flows.runtime import secret_sync
 from flows.triage import DECISION_TYPE
 
-# A daily look for mistakes the triage automation made on GitHub. Reports only.
+# A daily look for mistakes triage made on GitHub. Reports only.
 #
 # Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
 # their issue. Each morning the digest collects what automation did on GitHub lately
@@ -32,7 +31,7 @@ from flows.triage import DECISION_TYPE
 
 REPOSITORY = "PrefectHQ/fastmcp"
 # Labels that close an item on a timer unless someone steps in.
-CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL, SWEEP_LABEL)
+CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL)
 REPORT_KEY = "fastmcp-triage-audit"
 MAX_ITEMS = 30
 MAX_EVENT_PAGES = 10

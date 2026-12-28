@@ -31,6 +31,7 @@ import inspect
 from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
+from weakref import WeakKeyDictionary
 
 from mcp_types import Icon, ToolAnnotations
 
@@ -51,6 +52,12 @@ F = TypeVar("F", bound=Callable[..., Any])
 # ---------------------------------------------------------------------------
 # CallTool resolver
 # ---------------------------------------------------------------------------
+
+# The tool names each function is registered under, by app name.
+# `@app.tool("name")` leaves the function itself unaware of that name.
+_registered_names: WeakKeyDictionary[Callable[..., Any], dict[str, list[str]]] = (
+    WeakKeyDictionary()
+)
 
 
 def _make_resolver(app_name: str | None = None) -> Any:
@@ -88,24 +95,25 @@ def _make_resolver(app_name: str | None = None) -> Any:
         if isinstance(fn, str):
             return ResolvedTool(name=_prefix(fn))
 
-        fmeta: Any = None
+        name: str | None = None
         try:
             from fastmcp.decorators import get_fastmcp_meta
 
-            fmeta = get_fastmcp_meta(fn)
+            name = getattr(get_fastmcp_meta(fn), "name", None)
         except Exception:
             logger.debug("Failed to resolve FastMCP metadata for %r", fn, exc_info=True)
 
-        if fmeta is not None:
-            name: str | None = getattr(fmeta, "name", None)
-            if name is not None:
-                return ResolvedTool(name=_prefix(name))
+        if name is None:
+            name = getattr(fn, "__name__", None)
+        if name is None:
+            raise ValueError(f"Cannot resolve tool reference: {fn!r}")
 
-        fn_name = getattr(fn, "__name__", None)
-        if fn_name is not None:
-            return ResolvedTool(name=_prefix(fn_name))
-
-        raise ValueError(f"Cannot resolve tool reference: {fn!r}")
+        # The function's own name wins if this app has it registered that way.
+        if app_name:
+            registered = _registered_names.get(fn, {}).get(app_name)
+            if registered and name not in registered:
+                name = registered[-1]
+        return ResolvedTool(name=_prefix(name))
 
     return _resolve_tool_ref
 
@@ -174,6 +182,17 @@ class FastMCPApp(Provider):
 
     def __repr__(self) -> str:
         return f"FastMCPApp({self.name!r})"
+
+    def _add_tool_component(self, tool: Tool) -> None:
+        """Register a tool, recording its name for `CallTool(fn)`."""
+        from fastmcp.tools.function_tool import FunctionTool
+
+        self._local._add_component(tool)
+        if isinstance(tool, FunctionTool) and inspect.isfunction(tool.fn):
+            by_app = _registered_names.setdefault(tool.fn, {})
+            names = by_app.setdefault(self.name, [])
+            if tool.name not in names:
+                names.append(tool.name)
 
     # ------------------------------------------------------------------
     # @app.tool() — backend tools called by the UI
@@ -267,7 +286,7 @@ class FastMCPApp(Provider):
                 timeout=timeout,
                 auth=auth,
             )
-            self._local._add_component(tool_obj)
+            self._add_tool_component(tool_obj)
             return fn
 
         return _dispatch_decorator(name_or_fn, name, _register, "tool")
@@ -378,7 +397,7 @@ class FastMCPApp(Provider):
                 timeout=timeout,
                 auth=auth,
             )
-            self._local._add_component(tool_obj)
+            self._add_tool_component(tool_obj)
 
             return fn
 
@@ -418,7 +437,7 @@ class FastMCPApp(Provider):
             ui["visibility"] = ["app"]
         tool.meta = meta
 
-        self._local._add_component(tool)
+        self._add_tool_component(tool)
         return tool
 
     # ------------------------------------------------------------------

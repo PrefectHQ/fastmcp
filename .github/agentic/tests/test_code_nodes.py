@@ -8,9 +8,11 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from flows.plans import SOURCE_SHA, build_code_plans, pin
+from flows.plans import SOURCE_SHA, build_code_plans
 
 ROOT = Path(__file__).resolve().parents[1]
+# The steps that run contributor code, which get no credentials.
+CONTRIBUTOR_CODE = {"Verify contribution", "Prove each fix", "Test them together"}
 
 
 def test_committed_code_plans_match_the_generator():
@@ -37,7 +39,7 @@ def test_each_code_node_calls_a_function_with_its_inputs():
             # The key is a Secret reference, never a literal, and the step that
             # runs contributor code gets none.
             env = node["runtime"]["env"]
-            if node["label"] == "Verify contribution":
+            if node["label"] in CONTRIBUTOR_CODE:
                 assert env == {}
             else:
                 assert set(env["PREFECT_API_KEY"]) == {"$ref"}
@@ -54,14 +56,6 @@ def test_code_node_entry_points_exist():
             module = node["script"].split('import_module("', 1)[1].split('")', 1)[0]
             function = call.split("(", 1)[0]
             assert callable(getattr(importlib.import_module(module), function))
-
-
-def test_pin_loads_the_deployed_commit():
-    sha = "a" * 40
-    for entry in build_code_plans(ROOT / "workflows").values():
-        pinned = json.dumps(pin(entry["plan"], sha))
-        assert SOURCE_SHA not in pinned
-        assert f'SOURCE_SHA = \\"{sha}\\"' in pinned
 
 
 def test_schedules_match_their_plan_inputs():

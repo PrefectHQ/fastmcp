@@ -101,7 +101,7 @@ Now the LLM knows the parameters for the tools it found, and can write code that
 
 </Step>
 <Step title="Write and execute code that chains the tool calls">
-Finally, the LLM writes and executes code that chains the tool calls in a Python sandbox. Inside the sandbox, `call_tool(name, params)` is the only function available. The LLM uses this to compose tools into a workflow and return a final result.
+Finally, the LLM writes and executes code that chains the tool calls in a Python sandbox. Inside the sandbox, `call_tool(name, params)` calls a tool. The LLM uses it to compose tools into a workflow and return a final result. The sandbox also has [`read_resource` and `get_prompt`](#resources-and-prompts) for the server's resources and prompts.
 
 For example, it might write the following code and call the `execute` tool with it:
 
@@ -116,6 +116,41 @@ return b["result"]
 </Steps>
 
 This three-stage flow works well for most servers — each step pulls in only the information needed for the next one, keeping context usage minimal. But CodeMode's discovery surface is fully configurable. The sections below explain each built-in discovery tool and how to combine them into different patterns.
+
+### Resources and Prompts
+
+<VersionBadge version="unreleased" />
+
+Code in the sandbox can also read the server's resources and render its prompts, so you don't need a tool that only wraps a resource:
+
+- `read_resource(uri)` returns the resource's text. A resource with several text parts returns them joined by newlines. URIs that match a resource template work too.
+- `get_prompt(name, arguments=None)` returns the rendered messages as a string, one `role: text` block per message, separated by blank lines.
+
+```python
+from fastmcp import FastMCP
+from fastmcp.experimental.transforms.code_mode import CodeMode
+
+mcp = FastMCP("Server", transforms=[CodeMode()])
+
+@mcp.resource("resource://db/schema")
+def schema() -> str:
+    return "orders(id, customer, total)"
+
+@mcp.tool
+def run_query(sql: str) -> list[dict]:
+    """Run a read-only SQL query."""
+    ...
+```
+
+The LLM can then read the schema and use it in the same block:
+
+```python
+schema = await read_resource("resource://db/schema")
+columns = schema.split("(")[1].rstrip(")")
+return await call_tool("run_query", {"sql": f"SELECT {columns} FROM orders"})
+```
+
+Both functions use the same visibility and authorization checks as a normal `resources/read` or `prompts/get` request. A missing or hidden resource or prompt, binary content, and a resource or prompt that asks the client for input all raise an error inside the sandbox.
 
 ## Discovery Tools
 
@@ -301,7 +336,7 @@ Custom names matter when one of your own tools shares a name with a CodeMode too
 
 ## Sandbox Configuration
 
-The sandbox controls the Python environment used by the code submitted to `execute`. Calls to `call_tool()` dispatch registered tools through FastMCP in the current request context, with the same authorization checks as a normal tool call. Those tool functions run in the server environment and retain their configured access to files, networks, and other resources.
+The sandbox controls the Python environment used by the code submitted to `execute`. Calls to `call_tool()`, `read_resource()` and `get_prompt()` dispatch through FastMCP in the current request context, with the same authorization checks as a normal request. Those tool functions run in the server environment and retain their configured access to files, networks, and other resources.
 
 ### Resource Limits
 
@@ -345,7 +380,7 @@ Unsupported keys raise `ValueError` rather than being silently ignored. Replace 
 
 ### Tool Call Limits
 
-A single `execute` block can issue many `call_tool()` invocations — a loop in LLM-generated code can fan out into a large number of backend operations from one request. `CodeMode` caps this at `max_tool_calls` (default `50`); exceeding it raises a `ToolError`. Pass `None` for no cap:
+A single `execute` block can issue many `call_tool()` invocations — a loop in LLM-generated code can fan out into a large number of backend operations from one request. `CodeMode` caps this at `max_tool_calls` (default `50`); exceeding it raises a `ToolError`. Calls to `read_resource()` and `get_prompt()` count toward the same cap. Pass `None` for no cap:
 
 ```python
 from fastmcp.experimental.transforms.code_mode import CodeMode

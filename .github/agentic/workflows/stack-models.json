@@ -1,11 +1,7 @@
 {
   "connection_id": "7d556f44-6880-5d80-90c5-7b273a13afbd",
   "roles": {
-    "match": {
-      "id": "gpt-6-luna",
-      "effort": "low"
-    },
-    "triage": {
+    "assess": {
       "id": "gpt-6-luna",
       "effort": "low"
     },
@@ -13,31 +9,9 @@
       "id": "gpt-6-luna",
       "effort": "medium"
     },
-    "triage_review": {
+    "review": {
       "id": "gpt-6.1-sol",
       "effort": "medium"
-    }
-  },
-  "comparison": {
-    "id": "claude-haiku-5-5",
-    "effort": "medium"
-  },
-  "tiers": {
-    "haiku": {
-      "roles": {
-        "match": {
-          "id": "claude-haiku-5-5",
-          "effort": "low"
-        },
-        "triage": {
-          "id": "claude-haiku-5-5",
-          "effort": "low"
-        },
-        "reproduce": {
-          "id": "claude-haiku-5-5",
-          "effort": "medium"
-        }
-      }
     }
   },
   "memory_server": {

@@ -33,7 +33,6 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
-from prefect.variables import Variable
 
 from flows import evidence as gather
 from flows import instructions
@@ -53,10 +52,8 @@ from flows.assessment import (
     verification_specs,
 )
 from flows.github import (
-    CONFIG_VARIABLE,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
     before_delivery,
     held,
     policy_outcome,
@@ -65,7 +62,7 @@ from flows.github import (
     review_client,
     route_intake,
 )
-from flows.memory import work_claims
+from flows.memory import WorkClaims, work_claims
 from flows.plans import (
     REPAIR_PREFIX,
     Assessment,
@@ -76,6 +73,8 @@ from flows.plans import (
     requires_review,
 )
 from flows.runtime import assessment_context, secret_sync
+from flows.settings import ReviewApp
+from flows.settings import load as load_settings
 
 POLICY_ROUTES = {
     "closed": "unchanged",
@@ -253,9 +252,7 @@ def prepare(item: dict, settings: dict) -> dict:
         verification_probes=item.get("probes") or {},
     )
     branch = item.get("branch") or "main"
-    claims = work_claims(
-        Variable.get(CONFIG_VARIABLE, default={}), f"item-{number}-{item['key']}"
-    )
+    claims = work_claims(load_settings(), f"item-{number}-{item['key']}")
     if (held_by := claims.claim(number)) is not None:
         route = {
             "route": "claimed",
@@ -263,6 +260,24 @@ def prepare(item: dict, settings: dict) -> dict:
             "held_by": held_by,
         }
         return finished(number, "decisions", policy_outcome(number, route), None)
+    try:
+        return routed(number, requested, branch, item, settings, claims)
+    except Exception:
+        # A claim left behind turns the intake retries into "another agent holds
+        # a live claim" records until it expires.
+        claims.release(number, "operational")
+        raise
+
+
+def routed(
+    number: int,
+    requested: Item,
+    branch: str,
+    item: dict,
+    settings: dict,
+    claims: WorkClaims,
+) -> dict:
+    """Prepare's work once this run holds the issue's claim."""
     github = _github()
     evidence = gather.collect(github.request, number, branch)
     route = route_intake(evidence)
@@ -486,7 +501,7 @@ def settle(
     destination = "operational"
     result: dict = {
         "issue_number": number,
-        "reason": "Assessment did not produce a usable decision",
+        "reason": "A step before this one failed, so there was no outcome to settle",
     }
     try:
         if checked is not None:
@@ -711,7 +726,7 @@ def deliver(pending: dict, review: dict | None = None) -> dict:
     keep_settled(
         number, pending["revision"], destination, result, evidence["base_sha"], run
     )
-    claims = work_claims(Variable.get(CONFIG_VARIABLE, default={}), pending["worker"])
+    claims = work_claims(load_settings(), pending["worker"])
     if pending.get("fence"):
         claims.fences[number] = pending["fence"]
     claims.release(number, destination)

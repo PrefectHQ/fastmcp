@@ -230,6 +230,28 @@ async def test_oauth_callback_handler_propagates_iss_to_authorization_code_resul
         assert result.iss == "https://issuer.example.com"
 
 
+async def test_oauth_callback_handler_fails_when_server_stops_early():
+    """If the callback server stops (e.g. it took Ctrl+C) before a callback
+    arrives, `callback_handler()` must raise instead of waiting out the timeout."""
+
+    class StoppedServer:
+        should_exit = False
+
+        async def serve(self) -> None:
+            return None
+
+    oauth = OAuth(mcp_url="http://127.0.0.1:9999", callback_timeout=30)
+
+    with patch.object(
+        oauth_module, "create_oauth_callback_server", return_value=StoppedServer()
+    ):
+        with anyio.fail_after(5):
+            with pytest.raises(ExceptionGroup) as exc_info:
+                await oauth.callback_handler()
+
+    assert exc_info.group_contains(RuntimeError, match="stopped before the callback")
+
+
 async def test_oauth_callback_port_in_use_fails_the_connection(
     streamable_http_server: str,
 ):

@@ -1,8 +1,7 @@
-# Python FastMCP behaviors, one row each. Python is the reference: a
-# behavior is what fastmcp_slim/fastmcp/<python> does. The parity table in
-# RESULTS.md has one row per feature here, and its marks come only from
-# scenarios.toml runs, never from hand edits. A feature no scenario covers
-# yet shows as not checked.
+# Python FastMCP behaviors, one entry each. Python is the reference: a
+# behavior is what fastmcp_slim/fastmcp/<python> does. The status page has one
+# row per feature, and its marks come only from running cases, never from hand
+# edits. A feature no case covers yet shows as not checked.
 
 # ------------------------------------------------------------ Core components
 
@@ -15,7 +14,7 @@ python = "tools/"
 [[feature]]
 id = "result-wrapping"
 area = "Core components"
-name = "Non-object returns wrapped as `{\"result\": ...}` with `x-fastmcp-wrap-result`"
+name = "Strings, numbers and lists returned as structured content"
 python = "tools/function_tool.py"
 
 [[feature]]
@@ -339,3 +338,9 @@ id = "client-sampling"
 area = "Client"
 name = "Sampling handler adapters (OpenAI, Anthropic, ...)"
 python = "client/sampling/"
+
+[[feature]]
+id = "client-group"
+area = "Client"
+name = "Client groups (tools and skills from several servers, each on its own connection)"
+python = "client/group.py"

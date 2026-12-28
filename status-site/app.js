@@ -1,10 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const DATA_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/backlog.json"
     : new URL("backlog.json", window.location.href).href;
 const TRIAGE_URL =
-  window.location.origin === "https://prefecthq.github.io"
+  window.location.hostname !== "localhost"
     ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/triage.json"
     : new URL("triage.json", window.location.href).href;
 const TZ = "America/Chicago";
@@ -68,7 +68,7 @@ function color(key) {
 function selectedDaily() {
   return days === "all" ? data.daily : data.daily.slice(-days);
 }
-function chartFrame(id, label, height = 250) {
+function chartFrame(id, label, height = 250, marginRight = 12) {
   const host = $(id);
   host.replaceChildren();
   const width = Math.max(280, host.clientWidth);
@@ -85,7 +85,7 @@ function chartFrame(id, label, height = 250) {
     width,
     height,
     left: 42,
-    right: width - 12,
+    right: width - marginRight,
     top: 16,
     bottom: height - 30,
   };
@@ -168,10 +168,12 @@ function backlog() {
     "backlog-chart",
     "Open issues and pull requests over time. Use left and right arrow keys to inspect snapshots.",
     270,
+    64,
   );
   const max = Math.max(
     10,
     ...rows.flatMap((row) => [row.issues.open, row.prs.open]),
+    ...Object.values(data.goals || {}).map(({ goal }) => goal),
   );
   const step =
     [5, 10, 25, 50, 100, 250, 500].find((size) => max / size <= 4) || 1000;
@@ -183,6 +185,24 @@ function backlog() {
   const y = (value) => bottom - (value / ceiling) * (bottom - top);
   for (let value = 0; value <= ceiling; value += step)
     horizontal(graph, left, right, y(value), value);
+  for (const [key, stroke] of [
+    ["issues", "var(--issue)"],
+    ["prs", "var(--pr)"],
+  ]) {
+    const goal = data.goals?.[key]?.goal;
+    if (goal == null) continue;
+    const at = y(goal);
+    graph.append(
+      svg("line", {
+        x1: left,
+        x2: right,
+        y1: at,
+        y2: at,
+        class: "goal",
+        stroke,
+      }),
+    );
+  }
   for (const [key, stroke] of [
     ["issues", "var(--issue)"],
     ["prs", "var(--pr)"],
@@ -216,6 +236,26 @@ function backlog() {
       );
     }
   }
+  // each line is named where it ends, nudged apart when the two are close
+  const ends = [
+    ["issues", y(rows.at(-1).issues.open), "var(--issue)"],
+    ["PRs", y(rows.at(-1).prs.open), "var(--pr)"],
+  ].sort((a, b) => a[1] - b[1]);
+  const nudge = Math.max(0, 16 - (ends[1][1] - ends[0][1])) / 2;
+  ends.forEach(([name, at, fill], i) =>
+    graph.append(
+      svg(
+        "text",
+        {
+          x: right + 10,
+          y: at + 4 + (i ? nudge : -nudge),
+          class: "series-label",
+          style: `fill: ${fill}`,
+        },
+        name,
+      ),
+    ),
+  );
   const tickCount = width < 500 ? 3 : 5;
   const ticks = Array.from({ length: tickCount }, (_, i) => ({
     at: new Date(start + ((end - start) * i) / (tickCount - 1)).toISOString(),
@@ -266,22 +306,20 @@ function backlog() {
     ["prs", "open PRs"],
   ]) {
     const delta = latest[key].open - first[key].open;
+    const goal = data.goals?.[key]?.goal;
     tile($("totals"), label, number(latest[key].open), {
-      note: `${delta > 0 ? "↑" : delta < 0 ? "↓" : ""}${number(Math.abs(delta))} ${span}`,
+      note: `${delta > 0 ? "↑" : delta < 0 ? "↓" : ""}${number(Math.abs(delta))} ${span}${goal == null ? "" : ` · goal ${number(goal)}`}`,
       // Fewer open items is the good direction.
       trend: delta < 0 ? "up" : delta > 0 ? "down" : "",
       tip: key === "prs" ? "Includes draft PRs." : undefined,
     });
   }
   $("backlog-legend").replaceChildren();
-  for (const [label, colorVar] of [
-    ["issues", "--issue"],
-    ["pull requests", "--pr"],
-  ]) {
-    const item = node("span"),
-      chip = node("span", null, "key");
-    chip.style.background = `var(${colorVar})`;
-    item.append(chip, label);
+  if (data.goals) {
+    const item = node("span");
+    item.append(node("span", null, "key line goal"), "goal");
+    item.title =
+      "How many open issues and PRs are okay with the SDKs this repository has today. It goes up when an SDK is added.";
     $("backlog-legend").append(item);
   }
   if (rows.some((row) => row.source !== "live")) {
@@ -547,9 +585,7 @@ async function refreshTriage(generation) {
           facts.push(
             lead.activity.triage_app_review_on_snapshot_revision
               ? "triage review is on the current commit"
-              : lead.activity.triage_app_review_on_snapshot_revision === null
-                ? "triage review seen, commit unknown"
-                : "triage review is on an older commit",
+              : "triage review is on an older commit",
           );
       } else facts.push("discussion not read");
       for (const gap of lead.collection_diagnostics || [])

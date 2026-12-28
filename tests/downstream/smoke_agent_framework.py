@@ -16,7 +16,6 @@ from importlib.metadata import version
 from typing import Any
 
 from _harness import (
-    PROXY_GAPS,
     TOOLS,
     Report,
     serve,
@@ -77,10 +76,7 @@ def texts(contents: Any) -> list[str]:
     return [c.text for c in contents if c.type == "text"]
 
 
-async def exercise(
-    report: Report, make_tool: Any, gaps: dict[str, str] | None = None
-) -> None:
-    gaps = gaps or {}
+async def exercise(report: Report, make_tool: Any) -> None:
     async with make_tool() as mcp:
 
         async def lists_tools() -> None:
@@ -151,7 +147,7 @@ async def exercise(
             call_after_timeout,
         ):
             name = check.__name__.replace("_", " ")
-            await report.check(name, check, known_gap=gaps.get(name))
+            await report.check(name, check)
 
 
 async def main() -> None:
@@ -205,7 +201,6 @@ async def main() -> None:
                 lambda **kw: MCPStreamableHTTPTool(
                     name="smoke", url=server.url, static_headers=server.headers, **kw
                 ),
-                gaps=PROXY_GAPS if transport == "proxy" else None,
             )
 
     report.finish()

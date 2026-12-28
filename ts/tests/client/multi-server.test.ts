@@ -150,6 +150,39 @@ describe('Client — Multi-server', () => {
       await expect(client.connect()).rejects.toThrow()
       expect(client.isConnected()).toBe(false)
     })
+
+    it('closes a server whose connection succeeds after connect() has already failed', async () => {
+      const good = makeServerA()
+      const serverSideClose: Array<ReturnType<typeof vi.fn>> = []
+      let releaseGood!: () => void
+      const gate = new Promise<void>((resolve) => (releaseGood = resolve))
+      // In-process server whose handshake is held until the test releases it.
+      const lateGood = {
+        connect: async (transport: { close: () => Promise<void> }) => {
+          serverSideClose.push(vi.spyOn(transport, 'close'))
+          await gate
+          await good.connect(transport as never)
+        },
+      }
+      const client = new MultiServerClient(
+        {
+          mcpServers: {
+            good: lateGood as never,
+            bad: { url: 'http://127.0.0.1:1' } as never,
+          },
+        },
+        { versionNegotiation: { mode: 'legacy' } },
+      )
+      await expect(client.connect()).rejects.toThrow()
+
+      releaseGood()
+      // Closing the late client's transport closes its in-memory peer.
+      await vi.waitFor(() => {
+        expect(serverSideClose).toHaveLength(1)
+        expect(serverSideClose[0]).toHaveBeenCalled()
+      })
+      expect(client.isConnected()).toBe(false)
+    })
   })
 
   // -------------------------------------------------------------------------
@@ -542,6 +575,97 @@ describe('Client — Multi-server', () => {
 
       const resultAB = await client.callTool('a_b_c')
       expect(resultAB.content[0]).toMatchObject({ type: 'text', text: 'from-a_b' })
+    })
+
+    describe('when one server name starts with another', () => {
+      function makeServer(name: string, ...items: string[]) {
+        const mcp = new FastMCP({ name })
+        for (const item of items) {
+          mcp.tool({ name: item, description: item }, () => `${name}:${item}`)
+          mcp.prompt(
+            {
+              name: item,
+              description: item,
+              arguments: [{ name: 'arg', complete: () => [`${name}:${item}`] }],
+            },
+            () => `${name}:${item}`,
+          )
+        }
+        return mcp
+      }
+
+      const text = (result: { content: unknown[] }) => (result.content[0] as { text: string }).text
+
+      async function reach(client: MultiServerClient, name: string) {
+        const prompt = await client.getPrompt(name)
+        const completion = await client.complete(
+          { type: 'ref/prompt', name },
+          { name: 'arg', value: '' },
+        )
+        return [
+          text(await client.callTool(name)),
+          (prompt.messages[0]!.content as { text: string }).text,
+          completion.values[0],
+        ]
+      }
+
+      it.each([
+        { listed: 'after listing', list: true },
+        { listed: 'without listing first', list: false },
+      ])('reaches the server that has the item, $listed', async ({ list }) => {
+        await using client = await MultiServerClient.connect({
+          mcpServers: {
+            team: makeServer('team', 'ping', 'docs_index'),
+            team_docs: makeServer('team_docs', 'search'),
+          },
+        })
+        if (list) {
+          await client.listTools()
+          await client.listPrompts()
+        }
+        for (const [name, owner] of [
+          ['team_ping', 'team:ping'],
+          ['team_docs_index', 'team:docs_index'],
+          ['team_docs_search', 'team_docs:search'],
+        ] as const) {
+          expect(await reach(client, name)).toEqual([owner, owner, owner])
+        }
+      })
+
+      it('lists a shared name once, as the item a call reaches, and warns', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          await using client = await MultiServerClient.connect({
+            mcpServers: {
+              team: makeServer('team', 'docs_search'),
+              team_docs: makeServer('team_docs', 'search'),
+            },
+          })
+          const tools = await client.listTools()
+          const prompts = await client.listPrompts()
+          expect(tools.map((t) => [t.name, t.description])).toEqual([['team_docs_search', 'search']])
+          expect(prompts.map((p) => [p.name, p.description])).toEqual([
+            ['team_docs_search', 'search'],
+          ])
+          expect(await reach(client, 'team_docs_search')).toEqual(
+            Array(3).fill('team_docs:search'),
+          )
+          expect(warn).toHaveBeenCalledTimes(2)
+          expect(warn.mock.calls[0]![0]).toContain('"team_docs_search"')
+        } finally {
+          warn.mockRestore()
+        }
+      })
+
+      it('sends a name no server lists to the longest matching server name', async () => {
+        await using client = await MultiServerClient.connect({
+          mcpServers: {
+            team: makeServer('team', 'ping'),
+            team_docs: makeServer('team_docs', 'search'),
+          },
+        })
+        await expect(client.callTool('team_docs_missing')).rejects.toThrow('Unknown tool: "missing"')
+      })
     })
   })
 })

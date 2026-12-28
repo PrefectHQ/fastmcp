@@ -36,11 +36,12 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import MCP_NAME_HEADER, decode_header_value
 from mcp_types.jsonrpc import HEADER_MISMATCH
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from packaging.version import Version
 from pydantic.json_schema import SkipJsonSchema
 
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import (
-    _is_client_tool_call,
+    _task_dispatch,
     extract_version_spec,
     get_http_request,
 )
@@ -84,6 +85,27 @@ logger = get_logger(__name__)
 _TASK_METHOD_VERSIONS = frozenset(MODERN_PROTOCOL_VERSIONS)
 
 
+def _check_streaming_support(provider: CredentialProvider) -> None:
+    """Refuse streaming providers on redis-py versions that share busy connections.
+
+    Before 8.2.1, redis-py returned a connection to the pool and then
+    re-authenticated it, so a token refresh could hand one connection to two
+    commands at once (redis/redis-py#4433).
+    """
+    import redis
+    from redis.credentials import StreamingCredentialProvider
+
+    if isinstance(provider, StreamingCredentialProvider) and (
+        Version(redis.__version__) < Version("8.2.1")
+    ):
+        raise ValueError(
+            "Streaming credential providers need redis 8.2.1 or later, but redis "
+            f"{redis.__version__} is installed. Upgrade redis, or use a "
+            "CredentialProvider that returns current credentials for each new "
+            "connection."
+        )
+
+
 class TasksExtension(ServerExtension):
     """FastMCP server extension implementing SEP-2663 background tasks.
 
@@ -94,8 +116,7 @@ class TasksExtension(ServerExtension):
     Pass a redis-py `credential_provider` for rotating backend credentials,
     with no credentials in the URL. The provider is runtime configuration,
     not an environment setting; Docket manages its connections. Streaming
-    providers are rejected until Docket re-authenticates in-use connections
-    without racing other commands for their sockets.
+    providers, which refresh tokens on open connections, need redis-py 8.2.1.
     """
 
     identifier = TASKS_EXTENSION_ID
@@ -115,15 +136,7 @@ class TasksExtension(ServerExtension):
         parent_task_spans: bool | None = None,
     ) -> None:
         if credential_provider is not None:
-            from redis.credentials import StreamingCredentialProvider
-
-            if isinstance(credential_provider, StreamingCredentialProvider):
-                raise ValueError(
-                    "Streaming credential providers are not supported yet: a token "
-                    "refresh can hand one Redis connection to two commands at once "
-                    "(redis/redis-py#4433). Use a CredentialProvider that returns "
-                    "current credentials for each new connection."
-                )
+            _check_streaming_support(credential_provider)
         self._credential_provider = credential_provider
         overrides: dict[str, Any] = {
             "url": url,
@@ -267,11 +280,6 @@ class TasksExtension(ServerExtension):
         opt in), ``optional`` tasks only when the client opted in, ``forbidden``
         never tasks. A non-task call passes straight through to the tool body.
         """
-        # The client's opt-in covers the tool it named. A tool that middleware,
-        # a tool body (a search proxy, CodeMode's execute), a resource, or a
-        # prompt calls in turn runs in the foreground and returns inline.
-        from_client = _is_client_tool_call()
-
         # Resolve the same version core would dispatch: a versioned tools/call
         # carries its VersionSpec in the request _meta, so omitting it here would
         # task the highest version even when the client targeted an older one
@@ -282,50 +290,28 @@ class TasksExtension(ServerExtension):
             tool = await context.fastmcp.get_tool(params.name, version)
         except NotFoundError:
             tool = None
-        if tool is None or not tool.task_config.supports_tasks():
+        if tool is None:
             return await call_next()
 
-        # Extension negotiation exists only on the modern era: the SDK strips
-        # `capabilities.extensions` from pre-2026 handshakes, so a legacy client
-        # cannot have negotiated this extension — a `_meta` opt-in arriving on a
-        # handshake-era connection is treated as absent. This also keeps a
-        # `CreateTaskResult` off legacy connections, whose result validation
-        # does not admit it.
-        rc = context.request_context
-        on_modern_era = (
-            rc is not None and rc.protocol_version in MODERN_PROTOCOL_VERSIONS
-        )
-        opted_in = (
-            on_modern_era
-            and context.client_extension_settings(TASKS_EXTENSION_ID) is not None
-        )
-        mode = tool.task_config.mode
-
-        if not from_client:
-            if mode == "required":
-                raise ToolError(
-                    f"Tool {tool.name!r} only runs as a background task, which "
-                    "the client has to request by calling it directly."
-                )
+        dispatch = _task_dispatch(tool.task_config.mode, context)
+        if dispatch == "inline":
             return await call_next()
-
-        if mode == "required":
-            if not opted_in:
-                raise MCPError(
-                    code=MISSING_REQUIRED_CLIENT_CAPABILITY,
-                    message=(
-                        f"Tool {tool.name!r} requires the tasks extension "
-                        f"({TASKS_EXTENSION_ID}); the client did not declare it "
-                        "for this request."
-                    ),
-                    data=missing_capability_error_data(),
-                )
-            return await _submit_through_mounts(tool, params, context)
-
-        if mode == "optional" and opted_in:
-            return await _submit_through_mounts(tool, params, context)
-
-        return await call_next()
+        if dispatch == "nested_required":
+            raise ToolError(
+                f"Tool {tool.name!r} only runs as a background task, which "
+                "the client has to request by calling it directly."
+            )
+        if dispatch == "missing_capability":
+            raise MCPError(
+                code=MISSING_REQUIRED_CLIENT_CAPABILITY,
+                message=(
+                    f"Tool {tool.name!r} requires the tasks extension "
+                    f"({TASKS_EXTENSION_ID}); the client did not declare it "
+                    "for this request."
+                ),
+                data=missing_capability_error_data(),
+            )
+        return await _submit_through_mounts(tool, params, context)
 
     @asynccontextmanager
     async def lifespan(self) -> AsyncGenerator[None, None]:

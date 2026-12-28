@@ -12,6 +12,8 @@ FastMCP 1.0 speaks both MCP protocol generations: the 2025 legacy era and the 20
 npm install @prefecthq/fastmcp-ts
 ```
 
+The examples below use a top-level `await`, so your project needs to be ES modules. Run `npm pkg set type=module` if your `package.json` has no `"type": "module"`.
+
 ---
 
 ## Servers

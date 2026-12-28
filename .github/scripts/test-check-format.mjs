@@ -126,6 +126,24 @@ test("fixing the description clears the label and the comment", async () => {
   assert.deepEqual(github.calls.map(([name]) => name), ["removeLabel", "deleteComment"]);
 });
 
+test("fixing a gate-closed PR clears its flag; merged and unflagged PRs are left alone", async () => {
+  const flagged = {
+    number: 7, state: "closed", user: { type: "User", login: "c" }, labels: [{ name: FORMAT_LABEL }],
+    body: TEMPLATE_PR, draft: false, created_at: OLD, pull_request: { merged_at: null },
+  };
+  const old = [{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }];
+  const names = async (pull, action = "edited") => {
+    const github = fakeGithub(pull, old);
+    await checkFormat(github, event("pull", action, pull), core);
+    return github.calls.map(([name]) => name);
+  };
+  assert.deepEqual(await names(flagged), ["removeLabel", "deleteComment"]);
+  assert.deepEqual(await names({ ...flagged, pull_request: { merged_at: OLD } }), []);
+  const unflagged = { ...flagged, labels: [], body: EMPTY_TEMPLATE_PR, created_at: new Date().toISOString() };
+  assert.deepEqual(await names(unflagged), []);
+  assert.deepEqual(await names(unflagged, "opened"), []);
+});
+
 test("a still-incomplete edit updates the comment instead of adding another", async () => {
   const issue = { number: 7, state: "open", user: person, labels: [{ name: FORMAT_LABEL }], body: NO_LIBRARY, created_at: OLD };
   const github = fakeGithub(issue, [{ id: 9, user: { type: "Bot" }, body: `${MARKER}\nold` }]);

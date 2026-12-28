@@ -197,24 +197,20 @@ export class CachingMiddleware implements Middleware {
   private readonly _cache = new Map<string, { value: unknown; expiresAt: number }>()
 
   /**
-   * Side-effectful control RPCs that must never be cached. The cache keys on method
-   * + params, but these methods MUTATE per-session state (the resource subscription
-   * set) instead of computing a pure function of their params. A repeated
-   * `resources/subscribe` sends byte-identical params, so serving the cached `{}`
-   * would skip the handler: after subscribe → unsubscribe → subscribe within the
-   * TTL the client believes it re-subscribed, but the server never re-added the URI
-   * and `notifyResourceUpdated` delivers nothing. Same class as the inputRequired
-   * exclusion in `onRequest`.
-   *
-   * `completion/complete` is deliberately NOT here: it is read-only — a pure
-   * function of `ref` + `argument` with no state mutation — so caching it is correct,
-   * exactly like `tools/list` or `resources/read`. (Its auth-per-identity concern is
-   * the same one every read method has and is handled by the default key's auth
-   * partitioning — see _authPartition — not by excluding it here.)
+   * The methods whose result depends only on their params and the caller. Anything else
+   * goes to its handler every time: `resources/subscribe` and `unsubscribe` change session
+   * state, `skills/*` must match the files on disk, and FastMCP can't know what a method
+   * from `addExtension()` does. A cached `events/poll` would hide new events.
    */
-  private static readonly _nonCacheableMethods = new Set<string>([
-    'resources/subscribe',
-    'resources/unsubscribe',
+  private static readonly _cacheableMethods = new Set<string>([
+    'tools/list',
+    'tools/call',
+    'resources/list',
+    'resources/templates/list',
+    'resources/read',
+    'prompts/list',
+    'prompts/get',
+    'completion/complete',
   ])
 
   constructor(
@@ -241,11 +237,18 @@ export class CachingMiddleware implements Middleware {
     return createHash('sha256').update(token).digest('hex')
   }
 
+  // A client with a progress handler stamps a fresh `_meta.progressToken` on every
+  // request. Leave it out of the default key so identical calls still match.
+  private static _withoutProgressToken(request: unknown): unknown {
+    if (typeof request !== 'object' || request === null) return request
+    const meta = (request as { _meta?: unknown })._meta
+    if (typeof meta !== 'object' || meta === null || !('progressToken' in meta)) return request
+    const { progressToken: _progressToken, ...rest } = meta as Record<string, unknown>
+    return { ...request, _meta: rest }
+  }
+
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
-    // Side-effectful control RPC exclusion: never serve or store a method that
-    // mutates per-session state (see _nonCacheableMethods).
-    if (CachingMiddleware._nonCacheableMethods.has(ctx.method)) return next()
-    if (ctx.method.startsWith('skills/')) return next()
+    if (!CachingMiddleware._cacheableMethods.has(ctx.method)) return next()
     if (ctx.method === 'resources/read' && typeof ctx.request === 'object' && ctx.request !== null
       && 'uri' in ctx.request && typeof ctx.request.uri === 'string' && ctx.request.uri.startsWith('skill://')) return next()
 
@@ -264,12 +267,21 @@ export class CachingMiddleware implements Middleware {
     // owner is then responsible for any identity partitioning (see CacheKeyFn docs).
     const key = this._keyFn
       ? this._keyFn(ctx as MiddlewareContext)
-      : `${ctx.method}:${CachingMiddleware._authPartition(ctx)}:${JSON.stringify(ctx.request)}`
+      : `${ctx.method}:${CachingMiddleware._authPartition(ctx)}:${JSON.stringify(CachingMiddleware._withoutProgressToken(ctx.request))}`
     const entry = this._cache.get(key)
     if (entry && entry.expiresAt > Date.now()) return entry.value
     const result = await next()
     if (!isInputRequiredResultValue(result)) {
-      this._cache.set(key, { value: result, expiresAt: Date.now() + this.ttl })
+      const now = Date.now()
+      // Every entry has the same TTL, so insertion order is expiry order. Drop the
+      // expired ones here, or a server with ever-changing arguments keeps them all.
+      for (const [oldKey, { expiresAt }] of this._cache) {
+        if (expiresAt > now) break
+        this._cache.delete(oldKey)
+      }
+      // Delete first: an overwrite would keep the entry's old place in the order.
+      this._cache.delete(key)
+      this._cache.set(key, { value: result, expiresAt: now + this.ttl })
     }
     return result
   }
@@ -317,6 +329,8 @@ export class SizeLimitingMiddleware implements Middleware {
 
   async onRequest(ctx: MiddlewareContext, next: Next): Promise<unknown> {
     const result = await next()
+    // The tool call inside a task was measured already, and this adds the task's own fields to it.
+    if (ctx.method === 'tasks/get') return result
     const size = Buffer.byteLength(JSON.stringify(result), 'utf8')
     if (size > this.maxBytes) {
       throw new ProtocolError(

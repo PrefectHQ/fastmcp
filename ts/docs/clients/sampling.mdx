@@ -4,7 +4,7 @@ description: "Answer server sampling requests with Anthropic, OpenAI, or Google"
 icon: "sparkles"
 ---
 
-Sampling is how a server borrows the client's LLM. When a tool calls [`ctx.sample()`](/servers/context#sampling-and-elicitation), it asks the connected client to run an inference and return the result — the server never holds an API key or talks to a provider itself. The client answers that request, and a sampling adapter is what turns the answer into a real model call. The adapter sits between MCP's provider-neutral request format and a specific provider's SDK, translating the messages, tools, and options in both directions.
+Sampling is how a server borrows the client's LLM. When a tool calls [`ctx.sample()`](/servers/context#asking-the-client-for-input), it asks the connected client to run an inference and return the result — the server never holds an API key or talks to a provider itself. The client answers that request, and a sampling adapter is what turns the answer into a real model call. The adapter sits between MCP's provider-neutral request format and a specific provider's SDK, translating the messages, tools, and options in both directions.
 
 ## How sampling works
 

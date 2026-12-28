@@ -1,0 +1,30 @@
+---
+title: fastmcp.client.auth.jwt_bearer
+sidebarTitle: jwt_bearer
+description: "JWT bearer grant (RFC 7523 §2.1) client authentication for FastMCP."
+---
+
+
+JWT bearer grant (RFC 7523 §2.1) client authentication for FastMCP.
+
+`JWTBearerOAuthProvider` lets a workload call a protected MCP server with a
+JWT its platform signed for it, such as a workload authorization grant. The
+client presents the JWT at the authorization server's token endpoint with the
+`urn:ietf:params:oauth:grant-type:jwt-bearer` grant and no client
+authentication: the JWT is the credential, and no client registration is
+needed.
+
+
+## Classes
+
+### `JWTBearerOAuthProvider` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/client/auth/jwt_bearer.py#L30" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+OAuth provider for the JWT bearer grant (RFC 7523 §2.1).
+
+The ``assertion_provider`` callback receives the authorization server's
+issuer identifier, which is the JWT's required audience, and returns the
+signed JWT. Fetch it from your agent platform or workload identity
+provider each time: grants are short-lived and single-use, so a fresh one
+is requested whenever the access token runs out. No refresh token is used.
+

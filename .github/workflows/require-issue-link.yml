@@ -4,8 +4,8 @@
 # assignment requirement for everyone (the link itself is still required,
 # since that's how the check finds the issue to read the label from).
 # Otherwise the PR is labeled "missing-issue-link", commented on, and
-# closed. CONTRIBUTING.md requires external contributors to be assigned to
-# an issue before opening a PR; this enforces that.
+# closed. docs/development/contributing.mdx ("Issues and assignment") states
+# the rule; this enforces it.
 #
 # Adapted from langchain-ai/langchain's require_issue_link.yml. Differences:
 #   - Self-contained: it does NOT depend on a separate labeler workflow
@@ -28,6 +28,7 @@
 # label — either applies a sticky "bypass-issue-check" label and reopens.
 # Maintainers can also vouch for a person, for good or for a while, on the
 # contributor graph page; their PRs are then exempt like a collaborator's.
+# Triage vouches there on its own for 90 days after a clean merge.
 # PRs from someone a maintainer denounces there are closed quietly with the
 # "ignored" label; reopening one as a maintainer overrides that.
 
@@ -514,9 +515,8 @@ jobs:
               }
 
               // The author must be assigned to at least one linked issue.
-              // CONTRIBUTING.md requires external contributors to be assigned
-              // before opening a PR (so maintainers can deconflict / steer
-              // approach first). The issue stays open as the report, and
+              // The contributing guide states the rule (so maintainers can
+              // deconflict / steer approach first). The issue stays open as the report, and
               // assignment reopens the PR automatically.
               //
               // Exception: an issue labeled OPEN_LABEL waives that requirement
@@ -598,16 +598,16 @@ jobs:
                       "2. Add `Fixes #<issue>`, `Closes #<issue>`, or `Resolves #<issue>` to **this** PR's description — edit it in place, don't open a new PR.",
                     ]
                   : [
-                      "1. If you opened the linked issue, a maintainer will assign you when they pick it up and this PR reopens automatically. If someone else opened it, the PR reopens only if a maintainer chooses to assign it to you — please don't comment to ask.",
+                      "1. If you opened the linked issue, this PR reopens automatically once you are assigned, by a maintainer or by triage when it has checked your fix. If someone else opened it, the PR reopens only if it is assigned to you — please don't comment to ask.",
                     ];
 
                 const commentBody = [
                   MARKER,
                   '**This pull request was closed because it must link to an issue assigned to you.** ' +
-                    'Once this PR links to an issue and a maintainer assigns that issue to you, it will ' +
+                    'Once this PR links to an issue and that issue is assigned to you, it will ' +
                     'reopen automatically. Please update this PR rather than opening a new one.',
                   '',
-                  `Per [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md), an external PR must reference an issue that's assigned to its author. To get there:`,
+                  `Per the [contributing guide](https://gofastmcp.com/development/contributing#issues-and-assignment), an external PR must reference an issue that's assigned to its author. To get there:`,
                   '',
                   ...steps,
                   '',

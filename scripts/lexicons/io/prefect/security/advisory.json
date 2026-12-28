@@ -1,0 +1,92 @@
+{
+  "lexicon": 1,
+  "id": "io.prefect.security.advisory",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One published security advisory for a repository. Key: the advisory's GHSA id.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["ghsaId", "repo", "summary", "url", "publishedAt"],
+        "properties": {
+          "ghsaId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "GitHub repository, owner/name."
+          },
+          "summary": {
+            "type": "string",
+            "maxGraphemes": 1024,
+            "maxLength": 10240
+          },
+          "severity": {
+            "type": "string",
+            "knownValues": ["critical", "high", "medium", "low"],
+            "maxLength": 40
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The advisory's page, which holds its full text and credits."
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "withdrawnAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "cveId": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "cwes": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 40 }
+          },
+          "cvssVectors": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 400 }
+          },
+          "packages": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#package" }
+          }
+        }
+      }
+    },
+    "package": {
+      "type": "object",
+      "description": "A package the advisory names, as the advisory wrote it. Older advisories leave some fields blank.",
+      "properties": {
+        "ecosystem": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "GitHub's ecosystem name, such as pip or npm."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "vulnerableRange": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "patchedVersions": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      }
+    }
+  }
+}

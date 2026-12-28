@@ -49,13 +49,18 @@ settings.register_profile(
 PROFILE = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 settings.load_profile(PROFILE)
 
-# Under the campaign profile, `PBT_BUDGET_SECONDS` turns each test into a
-# time-boxed hunt: the test reruns with a fresh seed until the budget is spent,
-# so a run costs the same wall-clock time however fast or slow each property is.
-# Every rerun replays the example database first, so a failure found once is
-# tried again first on every later run.
+# Under the campaign profile, each test becomes a time-boxed hunt: it reruns
+# with a fresh seed until its budget is spent, so a run costs the same
+# wall-clock time however fast or slow each property is. Every rerun replays
+# the example database first, so a failure found once is tried again first on
+# every later run. `PBT_CAMPAIGN_SECONDS` is the whole run's hunting time,
+# shared out at collection so adding properties never pushes a run past its
+# job timeout; `PBT_BUDGET_SECONDS` sets a fixed budget per property instead.
 BUDGET = (
     float(os.environ.get("PBT_BUDGET_SECONDS", "0")) if PROFILE == "campaign" else 0.0
+)
+CAMPAIGN = (
+    float(os.environ.get("PBT_CAMPAIGN_SECONDS", "0")) if PROFILE == "campaign" else 0.0
 )
 
 
@@ -75,6 +80,28 @@ def pytest_collection_modifyitems(items):
                 item.add_marker(pytest.mark.timeout(0))
             else:
                 item.add_marker(pytest.mark.timeout(120))
+    if CAMPAIGN and not BUDGET:
+        _share_campaign(items)
+
+
+def _share_campaign(items: list[pytest.Item]) -> None:
+    """Split the run's hunting time evenly across the budgeted properties.
+
+    Every xdist worker collects the whole suite, so each one computes the same
+    share; the workers run their shares side by side.
+    """
+    global BUDGET
+    hunts = sum(
+        1
+        for item in items
+        if HERE in item.path.parents
+        and _budgeted(item)
+        and not item.get_closest_marker("pbt_smoke")
+    )
+    # Idle workers add no hunting, so a share never exceeds one property each.
+    workers = min(int(os.environ.get("PYTEST_XDIST_WORKER_COUNT", "1")), hunts)
+    if hunts:
+        BUDGET = CAMPAIGN * workers / hunts
 
 
 _ORIGINAL = pytest.StashKey[settings]()

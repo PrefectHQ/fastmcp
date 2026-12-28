@@ -27,7 +27,7 @@ clientCapabilities:
   | undefined;
 ```
 
-Defined in: [server/context.ts:103](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L103)
+Defined in: [server/context.ts:105](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L105)
 
 The capabilities the client declared: per request on the modern era (2026-07-28),
 or at `initialize` on a legacy (2025-era) session. Check it before asking for
@@ -44,7 +44,7 @@ that declared them.
 http: HttpRequestContext | undefined;
 ```
 
-Defined in: [server/context.ts:114](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L114)
+Defined in: [server/context.ts:116](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L116)
 
 The HTTP request carrying the current MCP message, when serving over an
 HTTP transport; `undefined` on stdio. Fresh per request: on a sessionful
@@ -62,7 +62,7 @@ authorization from it.
 inputResponses: InputResponses | undefined;
 ```
 
-Defined in: [server/context.ts:190](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L190)
+Defined in: [server/context.ts:192](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L192)
 
 The current round's embedded input responses, when this request is a retry of an
 earlier `inputRequired(...)` return. `undefined` on the flow's first call (no
@@ -83,6 +83,18 @@ Defined in: [server/context.ts:93](https://github.com/PrefectHQ/fastmcp/blob/mai
 
 The MCP request ID for the current call.
 
+***
+
+### signal
+
+```ts
+signal: AbortSignal;
+```
+
+Defined in: [server/context.ts:95](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L95)
+
+Aborts when the client cancels the request, or the task that is running it. Pass it to `fetch()` and other work that can stop early.
+
 ## Methods
 
 ### alert()
@@ -91,7 +103,7 @@ The MCP request ID for the current call.
 alert(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:126](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L126)
+Defined in: [server/context.ts:128](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L128)
 
 #### Parameters
 
@@ -115,7 +127,7 @@ Defined in: [server/context.ts:126](https://github.com/PrefectHQ/fastmcp/blob/ma
 critical(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:125](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L125)
+Defined in: [server/context.ts:127](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L127)
 
 #### Parameters
 
@@ -139,7 +151,7 @@ Defined in: [server/context.ts:125](https://github.com/PrefectHQ/fastmcp/blob/ma
 debug(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:120](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L120)
+Defined in: [server/context.ts:122](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L122)
 
 #### Parameters
 
@@ -163,7 +175,7 @@ Defined in: [server/context.ts:120](https://github.com/PrefectHQ/fastmcp/blob/ma
 deleteState(key): void;
 ```
 
-Defined in: [server/context.ts:217](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L217)
+Defined in: [server/context.ts:219](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L219)
 
 Remove a value from session-scoped state.
 
@@ -185,7 +197,7 @@ Remove a value from session-scoped state.
 elicit(message, schema): Promise<ElicitationResult>;
 ```
 
-Defined in: [server/context.ts:165](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L165)
+Defined in: [server/context.ts:167](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L167)
 
 Ask the client to collect input from the user via a form dialog.
 Throws if the client has not advertised the `elicitation` capability.
@@ -219,7 +231,7 @@ write-once, serve-both-eras guidance applies).
 emergency(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:127](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L127)
+Defined in: [server/context.ts:129](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L129)
 
 #### Parameters
 
@@ -243,7 +255,7 @@ Defined in: [server/context.ts:127](https://github.com/PrefectHQ/fastmcp/blob/ma
 error(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:124](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L124)
+Defined in: [server/context.ts:126](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L126)
 
 #### Parameters
 
@@ -267,7 +279,7 @@ Defined in: [server/context.ts:124](https://github.com/PrefectHQ/fastmcp/blob/ma
 getState(key): unknown;
 ```
 
-Defined in: [server/context.ts:213](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L213)
+Defined in: [server/context.ts:215](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L215)
 
 Retrieve a value from session-scoped state. Returns undefined if not set.
 
@@ -289,7 +301,7 @@ Retrieve a value from session-scoped state. Returns undefined if not set.
 info(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:121](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L121)
+Defined in: [server/context.ts:123](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L123)
 
 #### Parameters
 
@@ -313,7 +325,7 @@ Defined in: [server/context.ts:121](https://github.com/PrefectHQ/fastmcp/blob/ma
 listRoots(): Promise<Root[]>;
 ```
 
-Defined in: [server/context.ts:178](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L178)
+Defined in: [server/context.ts:180](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L180)
 
 Request the list of filesystem roots the client has declared.
 Throws if the client has not advertised the `roots` capability.
@@ -341,7 +353,7 @@ log(
 ): Promise<void>;
 ```
 
-Defined in: [server/context.ts:119](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L119)
+Defined in: [server/context.ts:121](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L121)
 
 Send a log message to the client at the specified RFC 5424 severity level.
 
@@ -371,7 +383,7 @@ Send a log message to the client at the specified RFC 5424 severity level.
 mintRequestState<T>(payload): Promise<string>;
 ```
 
-Defined in: [server/context.ts:208](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L208)
+Defined in: [server/context.ts:210](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L210)
 
 Seals `payload` into the opaque `requestState` string to return from
 `inputRequired({ requestState })`. HMAC-signed via `FastMCPOptions.requestState`
@@ -404,7 +416,7 @@ client can read and tamper with it) unless `FastMCPOptions.requestState` is set.
 notice(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:122](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L122)
+Defined in: [server/context.ts:124](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L124)
 
 #### Parameters
 
@@ -428,7 +440,7 @@ Defined in: [server/context.ts:122](https://github.com/PrefectHQ/fastmcp/blob/ma
 onClose(callback): void;
 ```
 
-Defined in: [server/context.ts:235](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L235)
+Defined in: [server/context.ts:237](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L237)
 
 Register a callback that runs when the current session closes.
 Useful for releasing per-session resources (e.g. uploaded files).
@@ -456,7 +468,7 @@ reportProgress(
 ): Promise<void>;
 ```
 
-Defined in: [server/context.ts:135](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L135)
+Defined in: [server/context.ts:137](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L137)
 
 Send a progress notification to the client.
 No-op if the request did not include a `progressToken` in its `_meta`.
@@ -487,7 +499,7 @@ No-op if the request did not include a `progressToken` in its `_meta`.
 requestState<T>(): T | undefined;
 ```
 
-Defined in: [server/context.ts:198](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L198)
+Defined in: [server/context.ts:200](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L200)
 
 Reads the current round's `requestState`, already verified and decoded when
 `FastMCPOptions.requestState` is configured (the payload `verify` resolved with);
@@ -512,7 +524,7 @@ attacker-controlled input. `undefined` when the round carried no state.
 resolveToolName(name): string;
 ```
 
-Defined in: [server/context.ts:226](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L226)
+Defined in: [server/context.ts:228](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L228)
 
 Resolve a logical tool name to its current external name, accounting for
 any namespace prefix applied when the owning FastMCPApp was mounted.
@@ -536,7 +548,7 @@ Returns the name unchanged when called outside a mounted context.
 sample(params): Promise<SamplingResult>;
 ```
 
-Defined in: [server/context.ts:152](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L152)
+Defined in: [server/context.ts:154](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L154)
 
 Ask the client to perform an LLM inference call and return the result.
 Throws if the client has not advertised the `sampling` capability.
@@ -570,7 +582,7 @@ there is rarely a reason to keep calling `ctx.sample()` directly in new code.
 setState(key, value): void;
 ```
 
-Defined in: [server/context.ts:215](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L215)
+Defined in: [server/context.ts:217](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L217)
 
 Store a value in session-scoped state. Persists for the lifetime of the session.
 
@@ -596,7 +608,7 @@ Store a value in session-scoped state. Persists for the lifetime of the session.
 warning(message, loggerName?): Promise<void>;
 ```
 
-Defined in: [server/context.ts:123](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L123)
+Defined in: [server/context.ts:125](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/context.ts#L125)
 
 #### Parameters
 

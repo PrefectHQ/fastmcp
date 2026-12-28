@@ -8,15 +8,24 @@ acknowledgement through untouched rather than crash after the task is enqueued.
 
 from __future__ import annotations
 
-from fastmcp_tasks.models import CreateTaskResult
+import pytest
+from fastmcp_tasks.client import call_tool_task
+from fastmcp_tasks.models import MISSING_REQUIRED_CLIENT_CAPABILITY, CreateTaskResult
+from mcp.shared.exceptions import MCPError
 
-from fastmcp import FastMCP
+from fastmcp import Client, Context, FastMCP
 from fastmcp.server.middleware.caching import ResponseCachingMiddleware
 from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
 from fastmcp.server.middleware.tool_injection import ToolInjectionMiddleware
 from fastmcp.tools.base import Tool
+from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
-from tests.tasks.task_helpers import running_task_server, submit_task, wait_for_task
+from tests.tasks.task_helpers import (
+    call_tool_without_optin,
+    running_task_server,
+    submit_task,
+    wait_for_task,
+)
 
 
 async def test_tasked_call_survives_result_inspecting_middleware():
@@ -37,6 +46,67 @@ async def test_tasked_call_survives_result_inspecting_middleware():
     assert final.status == "completed"
     assert final.result is not None
     assert final.result["structuredContent"] == {"result": 81}
+
+
+@pytest.mark.parametrize("mounted", [False, True])
+async def test_cached_inline_result_does_not_bypass_task_creation(
+    mounted: bool,
+) -> None:
+    app = FastMCP("tasks-cache")
+    app.add_extension(TasksExtension(url="memory://"))
+    tools = FastMCP("child") if mounted else app
+    tools.add_middleware(ResponseCachingMiddleware())
+    calls = 0
+
+    @tools.tool(task=True)
+    async def report(n: int) -> int:
+        nonlocal calls
+        calls += 1
+        return n + 1
+
+    @tools.tool
+    async def preview(ctx: Context) -> int:
+        result = await ctx.fastmcp.call_tool("report", {"n": 2})
+        assert result.structured_content is not None
+        return result.structured_content["result"]
+
+    if mounted:
+        app.mount(tools)
+
+    async with Client(app, mode="2026-07-28") as client:
+        assert (await client.call_tool("preview")).data == 3
+        task = await call_tool_task(client, "report", {"n": 2})
+        assert task.task_id
+        assert (await task.result()).data == 3
+
+    assert calls == 2
+
+
+async def test_cached_result_cannot_bypass_required_task_capability() -> None:
+    cache = ResponseCachingMiddleware()
+    calls = 0
+
+    async def report() -> int:
+        nonlocal calls
+        calls += 1
+        return calls
+
+    # The cache survives a change from optional to required under the same key.
+    app = FastMCP(middleware=[cache])
+    app.add_extension(TasksExtension(url="memory://"))
+    app.tool(report, task=True)
+    async with running_task_server(app):
+        for _ in range(2):
+            result = await call_tool_without_optin(app, "report")
+            assert result.structured_content == {"result": 1}
+
+    updated = FastMCP(middleware=[cache])
+    updated.add_extension(TasksExtension(url="memory://"))
+    updated.tool(report, task=TaskConfig(mode="required"))
+    async with running_task_server(updated):
+        with pytest.raises(MCPError) as exc:
+            await call_tool_without_optin(updated, "report")
+        assert exc.value.error.code == MISSING_REQUIRED_CLIENT_CAPABILITY
 
 
 async def square(n: int) -> int:

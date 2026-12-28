@@ -50,6 +50,6 @@ When we receive a valid report:
 
 1. We triage the report and determine whether it affects FastMCP directly.
 2. We develop and test a fix on a private branch.
-3. We coordinate CVE assignment through GitHub's advisory process when warranted.
-4. We publish the advisory and release a patched version.
+3. If it gives an attacker a realistic way past a protection FastMCP promises, we prepare an advisory and request a CVE through GitHub. Otherwise, we treat it as an ordinary fix and describe it in the release notes.
+4. We release a patched version and publish the advisory, if there is one.
 5. We credit the reporter in the advisory (unless they prefer otherwise).

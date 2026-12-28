@@ -364,6 +364,87 @@ async def test_tool_transform_that_cannot_apply_frees_its_new_name():
         assert result.data == "own y"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("missing", "real"), ("filtered", "real"), ("present", "legacy")],
+)
+async def test_rename_resolves_the_listed_tool(source: str, expected: str) -> None:
+    mcp = FastMCP()
+
+    @mcp.tool
+    def search() -> str:
+        return "real"
+
+    def legacy_search() -> str:
+        return "legacy"
+
+    if source != "missing":
+        mcp.tool(legacy_search, version="1")
+    if source == "filtered":
+        mcp.add_transform(VersionFilter(version_gte="2"))
+    mcp.add_transform(
+        ToolTransform({"legacy_search": ToolTransformConfig(name="search")})
+    )
+
+    async with Client(mcp) as client:
+        assert [t.name for t in await client.list_tools()] == ["search"]
+        assert (await client.call_tool("search", {})).data == expected
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool("legacy_search", {})
+
+
+@pytest.mark.parametrize(
+    ("source_version", "rename"),
+    [
+        ("1", ToolTransformConfig(name="search")),
+        ("2", ToolTransformConfig(name="search", version="1")),
+    ],
+)
+async def test_rename_only_claims_its_public_version(
+    source_version: str, rename: ToolTransformConfig
+) -> None:
+    mcp = FastMCP()
+
+    @mcp.tool(version=source_version)
+    def legacy_search() -> str:
+        return "legacy"
+
+    @mcp.tool(version="2")
+    def search() -> str:
+        return "real"
+
+    mcp.add_transform(ToolTransform({"legacy_search": rename}))
+
+    async with Client(mcp) as client:
+        assert (await client.call_tool("search", {}, version="1")).data == "legacy"
+        assert (await client.call_tool("search", {}, version="2")).data == "real"
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool("search", {}, version="3")
+
+
+async def test_rename_fallback_does_not_restore_a_renamed_target() -> None:
+    mcp = FastMCP()
+
+    @mcp.tool
+    def search() -> str:
+        return "real"
+
+    mcp.add_transform(
+        ToolTransform(
+            {
+                "legacy_search": ToolTransformConfig(name="search"),
+                "search": ToolTransformConfig(name="published"),
+            }
+        )
+    )
+
+    async with Client(mcp) as client:
+        assert [t.name for t in await client.list_tools()] == ["published"]
+        assert (await client.call_tool("published", {})).data == "real"
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool("search", {})
+
+
 async def test_openapi_path_params_not_duplicated_in_description():
     """Path parameter details should live in inputSchema, not the description.
 

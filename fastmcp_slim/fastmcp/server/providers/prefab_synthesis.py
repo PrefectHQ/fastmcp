@@ -2,8 +2,8 @@
 
 Tools carry a placeholder UI resource URI. Listings rewrite it to a stable
 renderer URI derived from the Prefab version, delivery mode, and effective
-resource metadata. Matching tools share a resource; different CSP, permissions,
-domains, and border preferences stay distinct. HTML is loaded only on read.
+resource metadata and renderer options. Matching tools share a resource.
+Different configurations get distinct resources. HTML is loaded only on read.
 Legacy per-tool URIs remain readable independently of backend tool identity.
 """
 
@@ -15,6 +15,7 @@ import os
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
+from fastmcp.apps.config import _PREFAB_RENDERER_OPTIONS
 from fastmcp.server.providers.addressing import (
     HASH_LENGTH,
     TOOL_HASH_META_KEY,
@@ -96,11 +97,12 @@ def _build_resource_for_tool(tool: Tool) -> Resource | None:
 
     # Merge user CSP with renderer defaults — all four domain fields.
     defaults: dict[str, Any] = get_renderer_csp(mode=mode) or {}
-    user_csp: dict[str, Any] = {}
-    if tool.meta and isinstance(tool.meta.get("ui"), dict):
-        raw = tool.meta["ui"].get("csp")
-        if isinstance(raw, dict):
-            user_csp = raw
+    tool_ui = (tool.meta or {}).get("ui")
+    if not isinstance(tool_ui, dict):
+        return None
+
+    raw_csp = tool_ui.get("csp")
+    user_csp = raw_csp if isinstance(raw_csp, dict) else {}
 
     def _get(d: dict[str, Any], snake: str, camel: str) -> list[str] | None:
         val = d.get(snake)
@@ -139,19 +141,17 @@ def _build_resource_for_tool(tool: Tool) -> Resource | None:
     user_permissions = None
     domain = None
     prefers_border = None
-    if tool.meta and isinstance(tool.meta.get("ui"), dict):
-        tool_ui = tool.meta["ui"]
-        raw_perms = tool_ui.get("permissions")
-        if isinstance(raw_perms, dict):
-            from fastmcp.apps.config import ResourcePermissions
+    raw_perms = tool_ui.get("permissions")
+    if isinstance(raw_perms, dict):
+        from fastmcp.apps.config import ResourcePermissions
 
-            user_permissions = ResourcePermissions(**raw_perms)
-        raw_domain = tool_ui.get("domain")
-        if isinstance(raw_domain, str):
-            domain = raw_domain
-        raw_border = tool_ui.get("prefersBorder")
-        if isinstance(raw_border, bool):
-            prefers_border = raw_border
+        user_permissions = ResourcePermissions(**raw_perms)
+    raw_domain = tool_ui.get("domain")
+    if isinstance(raw_domain, str):
+        domain = raw_domain
+    raw_border = tool_ui.get("prefersBorder")
+    if isinstance(raw_border, bool):
+        prefers_border = raw_border
 
     resource_app = AppConfig(
         csp=resource_csp,
@@ -160,8 +160,23 @@ def _build_resource_for_tool(tool: Tool) -> Resource | None:
         prefers_border=prefers_border,
     )
     meta = {"ui": app_config_to_meta_dict(resource_app)}
+    options = {
+        name: tool_ui[key]
+        for key, name in _PREFAB_RENDERER_OPTIONS.items()
+        if tool_ui.get(key) is not None
+    }
+    if "display_modes" in options:
+        options["display_modes"] = list(dict.fromkeys(options["display_modes"]))
+    identity_fields = {
+        "version": __version__,
+        "mode": mode,
+        "mime_type": UI_MIME_TYPE,
+        "meta": meta,
+    }
+    if options:
+        identity_fields["renderer"] = options
     identity = json.dumps(
-        {"version": __version__, "mode": mode, "mime_type": UI_MIME_TYPE, "meta": meta},
+        identity_fields,
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -171,7 +186,7 @@ def _build_resource_for_tool(tool: Tool) -> Resource | None:
     return FunctionResource(
         uri=cast(Any, uri),
         name="Prefab Renderer",
-        fn=partial(get_renderer_html, mode=mode),
+        fn=partial(get_renderer_html, mode=mode, **options),
         mime_type=UI_MIME_TYPE,
         meta=meta,
     )
@@ -326,6 +341,8 @@ def rewrite_tool_meta_for_wire(tool: Tool) -> Tool:
     new_ui.pop("permissions", None)
     new_ui.pop("domain", None)
     new_ui.pop("prefersBorder", None)
+    for key in _PREFAB_RENDERER_OPTIONS:
+        new_ui.pop(key, None)
     new_meta = dict(tool.meta)
     new_meta["ui"] = new_ui
     return tool.model_copy(update={"meta": new_meta})

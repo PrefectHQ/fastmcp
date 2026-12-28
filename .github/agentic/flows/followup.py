@@ -1,14 +1,14 @@
-"""The hourly jobs that keep anything from dropping out of view, and the weekly sweep.
+"""The hourly jobs that keep anything from dropping out of view.
 
-Follow-through restarts intake and reviews that were missed, the health check reports anything
-that stopped, and the sweep closes items a maintainer labeled `sweep:close`.
+Follow-through restarts intake and reviews that were missed, and the health check reports
+anything that stopped.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -32,33 +32,29 @@ from prefect.events import emit_event
 from prefect.events.actions import RunDeployment
 from prefect.states import Crashed
 from prefect.variables import Variable
-from pydantic import BaseModel, ConfigDict, Field
 
+from flows import settings
 from flows.digest import record_next_step
 from flows.github import (
-    CONFIG_VARIABLE,
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
     GitHub,
-    ReviewApp,
     addressed,
-    can_write,
     gated_pulls,
     handled_key,
     handoff_revision,
     hold_reason,
-    mode,
     open_pulls,
-    review_client,
 )
-from flows.plans import REPAIR_PREFIX, digest
-from flows.pr_review import review_config, skip_reason
+from flows.jobs import jobs
+from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
+from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
 # Health check: is every open item somewhere, and did every job run? No model runs.
 #
 # Triage is a dozen moving parts: event automations, an hourly follow-through, a
-# daily sweep, a morning digest, GitHub Actions that gate and label PRs. When one of
+# backlog pass, a fix batch, a morning digest, GitHub Actions that gate and label PRs. When one of
 # them stops, nothing fails loudly. Issues skipped by the burst guard sat unlabeled
 # for a day, the issue-link gate stopped starting when GitHub blocked its trigger, and
 # a quarter of triage batches ended "Degraded" without anyone hearing about it.
@@ -66,10 +62,9 @@ from flows.runtime import secret_sync
 # This pass runs every hour and checks the repository and the runs against what
 # should be true:
 #
-# - every scheduled triage job ran recently;
+# - every scheduled job in jobs.toml ran recently;
 # - no triage run ended failed, crashed, timed out or degraded in the last two hours;
-# - the GitHub Actions that gate, label and feed the floor started, and the gate's
-#   scheduled runs of the gate and the floor feed keep coming;
+# - the GitHub Actions in jobs.toml start, and the ones with a limit there keep running;
 # - every open issue from outside the maintainers opened in the last 30 days either
 #   carries `needs:triage` or has a triage record;
 # - every issue waiting on a person has a readable next step, and none says triage's
@@ -93,41 +88,14 @@ REPOSITORY = "PrefectHQ/fastmcp"
 HEALTH_KEY = "fastmcp-triage-health"
 NEXT_KEY = "fastmcp-triage-next-{number}"
 
-# Scheduled deployments and the longest gap between finished runs that is normal.
-SCHEDULED_DEPLOYMENTS = {
-    "cloud-triage-follow-through": timedelta(hours=2),
-    "cloud-triage-memory-sync": timedelta(hours=1),
-    "cloud-triage-sweep": timedelta(hours=26),
-}
-# Scheduled code-node plans (plans.py), by the flow they run under.
-# The scheduled plans run on weekdays only, so their gaps leave weekends out
-# (`weekday_time`): the digest's longest is 2:30pm to 8am.
-SCHEDULED_PLANS = {
-    "fastmcp-stack-digest": timedelta(hours=18),
-}
-SCHEDULED = SCHEDULED_DEPLOYMENTS | SCHEDULED_PLANS
+# What should run, and the longest gap between finished runs that is normal (jobs.toml).
+SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
 
-# GitHub Actions that must start on every event they listen to.
-WATCHED_WORKFLOWS = (
-    "require-issue-link.yml",
-    "label-pr-type.yml",
-    "label-issue-type.yml",
-    "triage-floor-feed.yml",
-)
-# Scheduled Actions, the longest normal gap between started runs (at most
-# RUN_WINDOW, the span of runs read), and what stops when they do.
-SCHEDULED_WORKFLOWS = {
-    "require-issue-link.yml": (
-        timedelta(hours=2),
-        "PRs the gate missed stay ungated",
-    ),
-    "triage-floor-feed.yml": (
-        timedelta(hours=1),
-        "the triage floor stops updating",
-    ),
-}
+# GitHub Actions, by file name. A scheduled one can only be late by up to RUN_WINDOW,
+# the span of runs read.
+WATCHED_WORKFLOWS = {job.workflow: job for job in jobs().values() if job.workflow}
 
 ISSUE_WINDOW = timedelta(days=30)
 ISSUE_GRACE = timedelta(hours=1)
@@ -168,45 +136,33 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
-def weekday_time(start: datetime, end: datetime) -> timedelta:
-    """Time between `start` and `end` that falls on a Chicago weekday."""
-    total = end - start
-    day = start.astimezone(OFFICE).replace(hour=0, minute=0, second=0, microsecond=0)
-    while day < end:
-        following = day + timedelta(days=1)
-        if day.weekday() >= 5:
-            total -= max(min(end, following) - max(start, day), timedelta(0))
-        day = following
-    return total
-
-
 def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
     """Each scheduled job that hasn't finished a run within its normal gap."""
     problems = []
-    for name, gap in SCHEDULED.items():
+    for name, job in SCHEDULED.items():
         last = last_finished.get(name)
-        elapsed = None
-        if last is not None:
-            elapsed = weekday_time(last, now) if name in SCHEDULED_PLANS else now - last
-        if elapsed is None or elapsed > gap:
+        elapsed = now - last if last else None
+        assert job.late_after is not None
+        if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
             problems.append(
                 {
                     "key": f"job-late:{name}",
-                    "what": f"{name} should run at least every {gap}, but has {seen}.",
+                    "what": f"{name} should finish a run at least every "
+                    f"{job.late_after}, but has {seen}.",
                 }
             )
     return problems
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per deployment whose recent runs failed or degraded."""
-    by_deployment: dict[str, list[dict]] = {}
+    """One problem per job whose recent runs failed or degraded."""
+    by_job: dict[str, list[dict]] = {}
     for run in runs:
         if run.get("state") in BAD_STATES:
-            by_deployment.setdefault(run.get("deployment") or "unknown", []).append(run)
+            by_job.setdefault(run["job"], []).append(run)
     problems = []
-    for name, found in sorted(by_deployment.items()):
+    for name, found in sorted(by_job.items()):
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
         problems.append(
@@ -224,7 +180,7 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """Watched Actions that failed to start, and a gate whose hourly sweep stopped."""
+    """GitHub Actions that failed to start, and scheduled ones that stopped running."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -248,10 +204,10 @@ def workflow_starts(
                     "link": blocked[0].get("html_url", ""),
                 }
             )
-    for workflow, (gap, why) in SCHEDULED_WORKFLOWS.items():
+    for workflow, job in WATCHED_WORKFLOWS.items():
         runs = runs_by_workflow.get(workflow)
-        if runs is None:
-            continue  # already reported as unreadable
+        if runs is None or job.late_after is None:
+            continue  # an unreadable one is already reported
         started = [
             when(run.get("created_at"))
             for run in runs
@@ -259,17 +215,25 @@ def workflow_starts(
             and run.get("conclusion") != "startup_failure"
         ]
         latest = max((time for time in started if time), default=None)
-        if latest is None or now - latest > gap:
+        if latest is None or now - latest > job.late_after:
             problems.append(
                 {
                     "key": f"schedule-late:{workflow}",
                     "what": (
                         f"{workflow}'s scheduled run hasn't started in the last "
-                        f"{gap}, so {why}."
+                        f"{job.late_after}. It {job.does[0].lower()}{job.does[1:]}"
                     ),
                 }
             )
     return problems
+
+
+def setting_problems(raw: object) -> list[Problem]:
+    """Mistakes in the settings, which would otherwise quietly run on the defaults."""
+    return [
+        {"key": f"setting:{path}", "what": f"The triage setting {path} {why}."}
+        for path, why in sorted(settings.problems(raw).items())
+    ]
 
 
 def from_outside(item: dict) -> bool:
@@ -521,13 +485,9 @@ def latest(key: str) -> dict | None:
 def last_finished() -> dict[str, datetime | None]:
     found: dict[str, datetime | None] = {}
     with get_client(sync_client=True) as client:
-        for name in SCHEDULED:
-            plan = name in SCHEDULED_PLANS
+        for name, job in SCHEDULED.items():
             runs = client.read_flow_runs(
-                flow_filter=FlowFilter(name={"any_": [name]}) if plan else None,
-                deployment_filter=None
-                if plan
-                else DeploymentFilter(name={"any_": [name]}),
+                flow_filter=FlowFilter(name={"any_": [job.flow]}),
                 flow_run_filter=FlowRunFilter(state={"type": {"any_": ["COMPLETED"]}}),
                 sort=FlowRunSort.END_TIME_DESC,
                 limit=1,
@@ -542,16 +502,12 @@ def recent_runs(since: datetime) -> list[dict]:
         runs = client.read_flow_runs(
             flow_run_filter=FlowRunFilter(end_time={"after_": since}), limit=200
         )
-        names = {
-            deployment.id: deployment.name
-            for deployment in client.read_deployments(limit=100)
-        }
+        flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
+    names = {job.flow: name for name, job in jobs().items() if job.flow}
     return [
         {
-            # Runs with no deployment are the agent plans triage starts by API.
-            "deployment": names.get(run.deployment_id, "agent plan")
-            if run.deployment_id
-            else "agent plan",
+            # A flow that isn't a job (someone's experiment) goes by its own name.
+            "job": names.get(flow := flows.get(run.flow_id, "unknown"), flow),
             "state": run.state.name if run.state else None,
             "message": (run.state.message or "") if run.state else "",
         }
@@ -633,11 +589,6 @@ def ready_at(
     return latest_ready
 
 
-def reviewer_login() -> str:
-    config = review_config(Variable.get(CONFIG_VARIABLE, default={}))
-    return (config.app.slug if config else "fastmcp-triage-reviewer") + "[bot]"
-
-
 def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
     """The head the reviewer's latest review of this PR judged."""
     try:
@@ -672,7 +623,7 @@ def health_check() -> dict:
         f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
     )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
-    reviewer = reviewer_login()
+    reviewer = settings.load().reviewer
     previous = latest(HEALTH_KEY) or {}
     # When each unreviewed head was first seen, since a commit's own date says
     # nothing about when it was pushed. The first run after this was added seeds
@@ -692,6 +643,7 @@ def health_check() -> dict:
         return seen
 
     problems = [
+        *setting_problems(Variable.get(settings.VARIABLE, default={})),
         *scheduled_jobs(last_finished(), now),
         *bad_runs(recent_runs(now - RUN_WINDOW)),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
@@ -745,230 +697,6 @@ def health_check() -> dict:
             )
         )
     return summary
-
-
-# Weekly backlog sweep. No model runs.
-#
-# `propose` lists inactive external issues and PRs in Slack and writes nothing: a
-# maintainer adds `sweep:close` to the ones that should go. `close` (daily) closes
-# items whose label has been on for 48 hours with no comment from a person since.
-# Triage never applies the label itself, because idleness alone can't tell an
-# abandoned report from a confirmed bug nobody has gotten to yet.
-#
-# Thresholds live in the Prefect Variable `fastmcp_triage_config` under `sweep`, and
-# `github_writes` ("off", "dry_run", "on"; default "dry_run") gates every write, so
-# neither needs a deploy to change. Writes go out as the triage GitHub App.
-
-SWEEP_LABEL = "sweep:close"
-MAINTAINERS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-SWEEP_PERMISSIONS = {"issues": "write", "pull_requests": "write"}
-ISSUE_URL = f"https://github.com/{REPOSITORY}/issues/"
-
-CLOSE_COMMENT = (
-    "Closing this since it has been inactive for a while. If it still matters, "
-    "comment here with what's changed and a maintainer can reopen it."
-)
-
-
-class SweepConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    issue_idle_days: int = Field(default=30, ge=7)
-    pr_idle_days: int = Field(default=21, ge=7)
-    max_items: int = Field(default=25, ge=1, le=100)
-    veto_hours: int = Field(default=48, ge=24)
-    protected_labels: list[str] = Field(
-        default_factory=lambda: [
-            "security",
-            "high-priority",
-            "proposal",
-            "breaking change",
-            "DON'T MERGE",
-            "bypass-issue-check",
-            "prs welcome",
-        ]
-    )
-
-
-def parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def candidates(
-    items: list[dict],
-    config: SweepConfig,
-    now: datetime,
-    maintainer: Callable[[str], bool] = lambda login: False,
-) -> list[dict]:
-    """Open items from outside contributors that nobody has touched in a while.
-
-    `author_association` misses maintainers whose org membership is private, so
-    `maintainer` checks effective repository permission for the survivors.
-    """
-    protected = set(config.protected_labels) | {SWEEP_LABEL}
-    picked = []
-    for item in items:
-        labels = {label.get("name") for label in item.get("labels") or []}
-        is_pr = "pull_request" in item
-        idle = config.pr_idle_days if is_pr else config.issue_idle_days
-        if (
-            item.get("state") != "open"
-            or (item.get("user") or {}).get("type") != "User"
-            or item.get("author_association") in MAINTAINERS
-            or item.get("assignees")
-            or labels & protected
-            or parse_time(item["updated_at"]) > now - timedelta(days=idle)
-        ):
-            continue
-        picked.append(item)
-    picked.sort(key=lambda item: item["updated_at"])
-    kept = []
-    for item in picked:
-        if len(kept) == config.max_items:
-            break
-        if not maintainer((item.get("user") or {}).get("login") or ""):
-            kept.append(item)
-    return kept
-
-
-def labeled_at(timeline: list[dict]) -> datetime | None:
-    times = [
-        parse_time(event["created_at"])
-        for event in timeline
-        if event.get("event") == "labeled"
-        and (event.get("label") or {}).get("name") == SWEEP_LABEL
-    ]
-    return max(times) if times else None
-
-
-def vetoed_by_activity(timeline: list[dict], since: datetime) -> bool:
-    """A comment from a person after labeling keeps the item open."""
-    return any(
-        event.get("event") == "commented"
-        and (event.get("user") or {}).get("type") == "User"
-        and parse_time(event["created_at"]) > since
-        for event in timeline
-    )
-
-
-def due(item: dict, timeline: list[dict], config: SweepConfig, now: datetime) -> bool:
-    since = labeled_at(timeline)
-    return (
-        since is not None
-        and since <= now - timedelta(hours=config.veto_hours)
-        and not vetoed_by_activity(timeline, since)
-    )
-
-
-def line(item: dict) -> str:
-    kind = "PR" if "pull_request" in item else "issue"
-    title = " ".join(str(item.get("title") or "").split())[:60]
-    title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    who = (item.get("user") or {}).get("login") or "?"
-    idle = item["updated_at"][:10]
-    return f"<{ISSUE_URL}{item['number']}|#{item['number']}> {kind} · {title} · @{who} · idle since {idle}"
-
-
-def slack(text: str) -> None:
-    context = FlowRunContext.get()
-    owner = context.flow_run.id if context and context.flow_run else "local"
-    emit_event(
-        event="fastmcp.triage.outcome",
-        # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
-        resource={"prefect.resource.id": f"fastmcp.triage.intake.sweep-{owner}"},
-        payload={"text": text},
-    )
-
-
-def is_maintainer(read: GitHub, login: str) -> bool:
-    """Unknown or unreadable permission counts as a maintainer, so it is never swept."""
-    try:
-        return can_write(read.request, login)
-    except (ValueError, OSError):
-        return True
-
-
-def propose(read: GitHub, config: SweepConfig, now: datetime) -> list[dict]:
-    """Candidates for a maintainer to label; nothing is written."""
-    items = read.pages(
-        f"repos/{REPOSITORY}/issues?state=open&sort=updated&direction=asc"
-    )
-    return candidates(items, config, now, lambda login: is_maintainer(read, login))
-
-
-def close(
-    read: GitHub,
-    write: Callable[..., object] | None,
-    config: SweepConfig,
-    now: datetime,
-) -> list[dict]:
-    items = read.pages(
-        f"repos/{REPOSITORY}/issues?state=open&labels={SWEEP_LABEL.replace(':', '%3A')}"
-    )
-    closed = []
-    for item in items:
-        timeline = read.pages(f"repos/{REPOSITORY}/issues/{item['number']}/timeline")
-        if not due(item, timeline, config, now):
-            continue
-        if write is not None:
-            write(
-                f"repos/{REPOSITORY}/issues/{item['number']}/comments",
-                {"body": CLOSE_COMMENT},
-            )
-            write(
-                f"repos/{REPOSITORY}/issues/{item['number']}",
-                {"state": "closed", "state_reason": "not_planned"}
-                if "pull_request" not in item
-                else {"state": "closed"},
-                method="PATCH",
-            )
-        closed.append(item)
-    return closed
-
-
-@flow(name="fastmcp-triage-sweep", timeout_seconds=1200)
-def sweep(phase: Literal["propose", "close"], reviewer_app: ReviewApp) -> dict:
-    logger = get_run_logger()
-    raw = Variable.get(CONFIG_VARIABLE, default={})
-    config = (
-        SweepConfig.model_validate((raw or {}).get("sweep") or {})
-        if isinstance(raw, dict)
-        else SweepConfig()
-    )
-    current_mode = mode(raw, "sweep")
-    if current_mode == "off":
-        return {"phase": phase, "mode": current_mode, "items": []}
-    now = datetime.now(UTC)
-    read = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    prefix = "" if current_mode == "on" else "(dry run) "
-
-    def run(write: Callable[..., object] | None) -> list[dict]:
-        if phase == "propose":
-            return propose(read, config, now)
-        return close(read, write, config, now)
-
-    if current_mode == "on":
-        with review_client(
-            reviewer_app,
-            secret_sync(reviewer_app.private_key_block),
-            permissions=SWEEP_PERMISSIONS,
-        ) as client:
-            items = run(client.request)
-    else:
-        items = run(None)
-    numbers = [item["number"] for item in items]
-    logger.info("%s%s: %s", prefix, phase, numbers)
-    if phase == "propose" and items:
-        header = (
-            f"*Weekly sweep:* {len(items)} inactive items. Nothing is labeled: add "
-            f"`{SWEEP_LABEL}` to any that should go, and they close {config.veto_hours}h later."
-        )
-        slack("\n".join([header, *map(line, items)]))
-    if phase == "close" and items:
-        slack(
-            f"{prefix}*Sweep closed* "
-            + ", ".join(f"<{ISSUE_URL}{n}|#{n}>" for n in numbers)
-        )
-    return {"phase": phase, "mode": current_mode, "items": numbers}
 
 
 # Follow-through: triage keeps an item until a person clears it. No model runs.
@@ -1136,23 +864,22 @@ def spent_repairs(held: list[dict]) -> list[int]:
     return [item["issue_number"] for item in held if item["held"] == REPAIR_TRIED]
 
 
-def verdict_code(runtime: dict) -> str:
-    """The code that produces triage's verdicts: plan versions, not flow code."""
-    plans = {
-        role: (plan or {}).get("version_id")
-        for role, plan in (runtime.get("plans") or {}).items()
-    }
-    plans["triage_plan"] = (runtime.get("triage_plan") or {}).get("version_id")
-    return digest(plans)
+def verdict_code() -> str:
+    """The prompts, models and steps that produce triage's verdicts.
+
+    The committed item plan holds a placeholder for the commit, so it changes only
+    when one of those does, not on every deploy.
+    """
+    return digest(json.loads((AGENTIC_DIR / "code-plans/item.json").read_text()))
 
 
 def attempt_code(runtime: dict, repair: bool) -> str:
-    """What resets the tries: any deploy for failures, a new plan for repairs.
+    """What resets the tries: any deploy for failures, a changed plan for repairs.
 
     A failed run can be fixed by any flow change. A repair verdict comes from the
-    plans, so only a new plan version is worth another repair attempt.
+    item plan, so only a change to that plan is worth another repair attempt.
     """
-    return verdict_code(runtime) if repair else runtime["source_sha"]
+    return verdict_code() if repair else runtime["source_sha"]
 
 
 def run_name(number: int, revision: str, code: str, repair: bool = False) -> str:
@@ -1377,12 +1104,9 @@ def intake_target() -> tuple[UUID, dict]:
     if not isinstance(action, RunDeployment) or action.deployment_id is None:
         raise ValueError(f"{ISSUE_AUTOMATION} no longer runs one deployment")
     parameters = action.parameters or {}
-    if not {"controller_id", "runtime"} <= set(parameters):
+    if "runtime" not in parameters:
         raise ValueError(f"{ISSUE_AUTOMATION} lost its pinned intake parameters")
-    return action.deployment_id, {
-        "controller_id": parameters["controller_id"],
-        "runtime": parameters["runtime"],
-    }
+    return action.deployment_id, {"runtime": parameters["runtime"]}
 
 
 def unfinished(deployment_id: UUID) -> list[dict]:
@@ -1550,7 +1274,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     with get_client(sync_client=True) as client:
         review_id = client.read_deployment_by_name(REVIEW_DEPLOYMENT).id
     running, tries = review_runs(review_id)
-    reviewer = reviewer_login()
+    reviewer = settings.load().reviewer
     reviews = plan_reviews(
         unreviewed(
             pulls,
