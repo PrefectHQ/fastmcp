@@ -127,17 +127,17 @@ async def test_a_reader_is_not_called_for_a_refused_subscription():
 
 
 class InstanceMethod(ClockFired):
-    def check_subscription(self, clocks: list[str] | None, all: bool) -> None: ...  # ty: ignore[invalid-method-override]
+    def check_subscription(self, clocks: list[str] | None, all: bool) -> None: ...
 
 
 class AsyncCheck(ClockFired):
     @classmethod
-    async def check_subscription(cls, clocks: list[str] | None, all: bool) -> None: ...  # ty: ignore[invalid-method-override]
+    async def check_subscription(cls, clocks: list[str] | None, all: bool) -> None: ...  # ty: ignore[incompatible-method-override]
 
 
 class MissingArgument(ClockFired):
     @classmethod
-    def check_subscription(cls, clocks: list[str] | None) -> None: ...  # ty: ignore[invalid-method-override]
+    def check_subscription(cls, clocks: list[str] | None) -> None: ...  # ty: ignore[incompatible-method-override]
 
 
 class NoArguments(BaseModel):
