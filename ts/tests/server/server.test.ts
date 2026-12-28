@@ -370,6 +370,45 @@ describe('Server', () => {
       expect(got.ttlMs).toBe(0)
       expect(got.cacheScope).toBe('private')
     })
+
+    it('a skills/get cache hint applies to skills/get only', async () => {
+      const mcp = new FastMCP({
+        name: 'skills-get-cache-hint-test',
+        cacheHints: { 'skills/get': { ttlMs: 30_000, cacheScope: 'public' } },
+      })
+      mcp.skills([await Skill.create({ name: 'review', description: 'Review code.', instructions: 'Use tests.' })])
+      await mcp.run({ transport: 'http', port: 0, host: '127.0.0.1' })
+      close = () => mcp.close()
+
+      const { port } = mcp.address!
+      const send = async (method: string, params: Record<string, unknown> = {}) => {
+        const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': method },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {
+              ...params,
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+                'io.modelcontextprotocol/clientCapabilities': {},
+              },
+            },
+          }),
+        })
+        return (await res.json()).result
+      }
+
+      const listed = await send('skills/list')
+      expect(listed.ttlMs).toBe(0)
+      expect(listed.cacheScope).toBe('private')
+      const got = await send('skills/get', { uri: listed.skills[0].uri })
+      expect(got.skill.uri).toBe(listed.skills[0].uri)
+      expect(got.ttlMs).toBe(30_000)
+      expect(got.cacheScope).toBe('public')
+    })
   })
 
   describe('CORS', () => {
