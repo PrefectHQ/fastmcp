@@ -21,6 +21,10 @@ from fastmcp.tools.base import Tool
 _CAMEL_CASE_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2})")
 
 
+_WORD_PATTERN = re.compile(r"[^\W_]{2,}")
+_HANGUL_SPLIT_PATTERN = re.compile(r"([\uac00-\ud7af]+)|([^\uac00-\ud7af]+)")
+
+
 def _add_camel_case_words(text: str) -> str:
     """Append the words inside each camelCase name to the text."""
     for name in re.findall(r"[^\W_]+", text):
@@ -30,10 +34,30 @@ def _add_camel_case_words(text: str) -> str:
     return text
 
 
+def _tokenize_with_length(text: str) -> tuple[list[str], int]:
+    """Normalize text, returning BM25 tokens and the logical word count."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    tokens: list[str] = []
+    word_count = 0
+    for word in _WORD_PATTERN.findall(normalized):
+        word_count += 1
+        if not any("\uac00" <= ch <= "\ud7af" for ch in word):
+            tokens.append(word)
+            continue
+        for match in _HANGUL_SPLIT_PATTERN.finditer(word):
+            if hangul := match[1]:
+                if len(hangul) >= 2:
+                    tokens.extend(hangul[i : i + 2] for i in range(len(hangul) - 1))
+                elif len(word) - len(hangul) == 1:
+                    tokens.append(word)
+            else:
+                tokens.append(match[2])
+    return tokens, word_count
+
+
 def _tokenize(text: str) -> list[str]:
     """Normalize and extract Unicode alphanumeric tokens."""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
-    return re.findall(r"[^\W_]{2,}", normalized)
+    return _tokenize_with_length(text)[0]
 
 
 class _BM25Index:
@@ -50,8 +74,11 @@ class _BM25Index:
         self._n: int = 0
 
     def build(self, documents: list[str]) -> None:
-        self._doc_tokens = [_tokenize(_add_camel_case_words(doc)) for doc in documents]
-        self._doc_lengths = [len(tokens) for tokens in self._doc_tokens]
+        tokenized = [
+            _tokenize_with_length(_add_camel_case_words(doc)) for doc in documents
+        ]
+        self._doc_tokens = [tokens for tokens, _ in tokenized]
+        self._doc_lengths = [length for _, length in tokenized]
         self._n = len(documents)
         self._avg_dl = sum(self._doc_lengths) / self._n if self._n else 0.0
 

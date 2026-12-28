@@ -485,6 +485,28 @@ class TestBM25Search:
         assert "inputSchema" in add_tool
         assert "properties" in add_tool["inputSchema"]
 
+    @pytest.mark.parametrize(
+        "query",
+        ["날씨를 조회합니다", "날씨", "서울 날씨 알려줘"],
+    )
+    async def test_search_korean_with_attached_particles(self, query: str) -> None:
+        mcp = FastMCP("korean-demo", transforms=[BM25SearchTransform()])
+
+        @mcp.tool(description="지정한 도시의 날씨를 조회합니다")
+        def get_weather(city: str) -> str:
+            return city
+
+        @mcp.tool(description="이메일을 전송합니다")
+        def send_email(recipient: str) -> str:
+            return recipient
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("search_tools", {"query": query})
+            tools = _parse_tool_result(result)
+            assert tools[0]["name"] == "get_weather"
+            if query in ("날씨", "서울 날씨 알려줘"):
+                assert [t["name"] for t in tools] == ["get_weather"]
+
 
 # ---------------------------------------------------------------------------
 # BM25 index unit tests
@@ -542,6 +564,37 @@ class TestBM25Index:
         assert index.query("ids", 5) == [3]
         # An exact name still ranks first when another tool shares its words.
         assert index.query("sendEmail", 5)[0] == 0
+
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            pytest.param("날씨", 0, id="korean-bare-noun"),
+            pytest.param("서울 날씨 알려줘", 0, id="korean-phrase-query"),
+            pytest.param("날씨를 조회합니다", 0, id="korean-exact-inflection"),
+            pytest.param("pdf", 1, id="latin-before-korean-suffix"),
+            pytest.param("파일", 1, id="korean-noun-inside-mixed-word"),
+            pytest.param("서버9", 2, id="hangul-with-trailing-digit"),
+            pytest.param("1번", 3, id="leading-digit-with-hangul-classifier"),
+        ],
+    )
+    def test_korean_particles_and_mixed_words(self, query: str, expected: int):
+        index = _BM25Index()
+        index.build(
+            [
+                "지정한 도시의 날씨를 조회합니다",
+                "PDF파일을 변환합니다",
+                "서버9 상태를 확인합니다",
+                "1번 도구를 실행합니다",
+                "1월 리포트를 생성합니다",
+                "서버1 상태를 확인합니다",
+            ]
+        )
+        assert index.query(query, 5)[0] == expected
+
+    def test_korean_unrelated_query_returns_empty(self):
+        index = _BM25Index()
+        index.build(["지정한 도시의 날씨를 조회합니다"])
+        assert index.query("이메일 전송", 5) == []
 
 
 # ---------------------------------------------------------------------------
