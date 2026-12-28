@@ -9,8 +9,7 @@ Triage writes three kinds of record, and an item's group comes from the one that
 decides it. A fix PR's comes from the fix batch, when the batch judged its latest
 commit. Other PRs go by their author, labels and the triage reviewer's latest review. An
 issue goes by its triage next-step record (`fastmcp-triage-next-<n>`). Between those, a
-question or a close the backlog pass settled on wins, because it is what a maintainer
-has to answer first. What the maintainer put on hold waits on nobody. An open issue with
+verdict the backlog pass settled on wins, because it read the whole item. What the maintainer put on hold waits on nobody. An open issue with
 no record and no `needs:triage` label lands in "no next step recorded", which is itself
 a problem the floor shows.
 
@@ -117,6 +116,11 @@ GROUPS = {
         "contributor fixes closed by the issue-link gate",
         "assign the author so the PR reopens, or decline it",
     ),
+    "guide": (
+        "maintainer",
+        "issues whose contributor fix needs changes first",
+        "tell the author what to change",
+    ),
     "decision": (
         "maintainer",
         "questions only a maintainer can answer",
@@ -208,6 +212,11 @@ GROUPS = {
         "issues and PRs a maintainer put on hold",
         "nothing until the hold is lifted",
     ),
+    "waiting": (
+        "follows",
+        "issues waiting on a reporter, an author or a dependency",
+        "nothing until what they wait for arrives",
+    ),
     "has-pr": (
         "follows",
         "issues with an open fix PR",
@@ -276,13 +285,23 @@ VERDICT_GROUPS = {
     "DEFER": "on-hold",
     "TAKEOVER": "takeover",
 }
+# On an issue the other verdicts say who acts next too. A PR's own state does that better.
+ISSUE_VERDICT_GROUPS = {
+    **VERDICT_GROUPS,
+    "FIX": "reproduced",
+    "ASSIGN": "gate-assign",
+    "GUIDE": "guide",
+    "WAIT": "waiting",
+}
 
 
-def verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
+def verdict_group(
+    verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
+) -> tuple[str, str | None] | None:
     """The group an upheld backlog verdict puts an item in, if it decides one."""
     if not verdict or not verdict.get("upheld") or verdict.get("done"):
         return None
-    group = VERDICT_GROUPS.get(verdict.get("verdict") or "")
+    group = groups.get(verdict.get("verdict") or "")
     return (group, verdict.get("at")) if group else None
 
 
@@ -502,7 +521,7 @@ def classify(
             out[n] = ("has-pr", None)
         elif set(row.get("asg", ())) - maintainers:
             out[n] = ("assigned", None)
-        elif found := verdict_group(verdicts.get(n)):
+        elif found := verdict_group(verdicts.get(n), ISSUE_VERDICT_GROUPS):
             out[n] = found
         elif (steps.get(n) or {}).get("line"):
             out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))

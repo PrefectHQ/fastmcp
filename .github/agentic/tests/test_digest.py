@@ -17,7 +17,7 @@ from flows.plans import OUTPUTS, Digest
 )
 def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
     sent = []
-    monkeypatch.setattr(digest, "post", sent.append)
+    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
     delivery = digest.deliver(decision)["delivery"]
     assert sent == posted
     assert delivery == {"posted": bool(posted), "mistakes": [], "why": decision["why"]}
@@ -25,7 +25,7 @@ def test_deliver_posts_only_what_the_agent_wrote(monkeypatch, decision, posted):
 
 def test_check_post_that_only_repeats_recent_posts_is_dropped(monkeypatch):
     sent = []
-    monkeypatch.setattr(digest, "post", sent.append)
+    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
     recent = [
         {"text": "Assign <https://github.com/PrefectHQ/fastmcp/issues/7248|#7248>"}
     ]
@@ -41,18 +41,73 @@ def test_check_post_that_only_repeats_recent_posts_is_dropped(monkeypatch):
     assert sent == [fresh["text"], repeat["text"]]
 
 
-def test_digest_runs_only_on_weekdays_in_working_hours():
+def test_digest_posts_every_morning_and_checks_only_on_weekdays():
     from pathlib import Path
 
     from flows.plans import build_code_plans
 
     workflows = Path(__file__).parents[1] / "workflows"
     schedules = build_code_plans(workflows)["digest"]["schedules"]
-    for entry in schedules:
-        minute, hour, _, _, weekdays = entry["schedule"]["cron"].split()
-        assert entry["schedule"]["timezone"] == "America/Chicago"
-        assert weekdays in {"1", "2-5", "1-5"}
-        assert all(8 <= int(h) < 17 for h in hour.split(","))
+    assert {
+        (entry["schedule"]["cron"], entry["schedule"]["timezone"])
+        for entry in schedules
+    } == {
+        ("0 8 * * *", "America/Chicago"),
+        ("30 11,14 * * 1-5", "America/Chicago"),
+    }
+
+
+def _ask(number, verdict="DECIDE", question="Ship it? Yes: users hit this.", **extra):
+    return {
+        "number": number,
+        "kind": "issue",
+        "title": f"Item {number}",
+        "verdict": verdict,
+        "question": question,
+        "why": "it is sound",
+        **extra,
+    }
+
+
+def test_every_open_question_is_listed_with_its_link():
+    asks = [
+        _ask(1),
+        _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
+        _ask(3, "CLOSE", None),
+    ]
+    root = "https://github.com/PrefectHQ/fastmcp"
+    assert digest.ask_messages(asks) == [
+        "*Waiting on your yes or no: 3*\n"
+        f"• <{root}/issues/1|#1> *Decide:* Ship it? Yes: users hit this.\n"
+        f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;. it is sound\n"
+        f"• <{root}/issues/3|#3> *Close?* Item 3. it is sound"
+    ]
+    assert digest.ask_messages([]) == []
+
+
+def test_a_long_list_is_split_between_questions_and_loses_none():
+    messages = digest.ask_messages([_ask(n, question="x" * 600) for n in range(1, 31)])
+    assert len(messages) > 1
+    assert all(len(message) < 4000 for message in messages)
+    assert messages[0].startswith(
+        f"*Waiting on your yes or no: 30* (1 of {len(messages)})\n"
+    )
+    listed = [n for m in messages for n in digest.numbers_in(m)]
+    assert sorted(listed) == list(range(1, 31))
+
+
+def test_the_questions_go_out_on_a_day_the_agent_says_nothing(monkeypatch):
+    sent = []
+    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append((text, asks)))
+    quiet = {"post": False, "text": "", "why": "quiet day"}
+    context = {"context": {"mode": "morning", "asks": [_ask(1)]}}
+    assert digest.deliver(quiet, context)["delivery"]["posted"] is True
+    assert sent == [("", [_ask(1)])]
+
+
+def test_a_check_does_not_repeat_a_question_from_the_morning():
+    assert digest.repeats("Look at #5", [{"text": "", "asks": [5]}])
+    assert not digest.repeats("Look at #5 and #6", [{"text": "", "asks": [5]}])
 
 
 def test_deliver_refuses_a_decision_outside_the_schema():
@@ -69,7 +124,7 @@ def test_waiting_drops_pull_requests_and_the_issues_they_fix():
 
 def test_the_batch_opens_the_morning_post_word_for_word(monkeypatch):
     sent = []
-    monkeypatch.setattr(digest, "post", sent.append)
+    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
     context = {
         "context": {"mode": "morning", "batch": {"text": "*Fix batch: 2 ready*"}}
     }

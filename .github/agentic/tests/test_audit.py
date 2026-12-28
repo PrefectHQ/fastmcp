@@ -36,7 +36,7 @@ def no_earlier_report(monkeypatch):
 
 def test_morning_digest_keeps_the_audit_report_and_posts_once(monkeypatch):
     sent, kept = [], []
-    monkeypatch.setattr(digest, "post", sent.append)
+    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
     monkeypatch.setattr(audit, "retain", kept.append)
     mistake = {
         "number": 7,
@@ -56,7 +56,7 @@ def test_morning_digest_keeps_the_audit_report_and_posts_once(monkeypatch):
 
 def test_check_digest_keeps_no_audit_report(monkeypatch):
     kept = []
-    monkeypatch.setattr(digest, "post", lambda text: None)
+    monkeypatch.setattr(digest, "post", lambda text, asks: None)
     monkeypatch.setattr(audit, "retain", kept.append)
     decision = {"post": False, "text": "", "why": "nothing new"}
 
