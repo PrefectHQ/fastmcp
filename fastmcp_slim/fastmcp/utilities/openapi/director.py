@@ -46,6 +46,33 @@ def _query_scalar_to_str(value: Any) -> str:
     return str(value)
 
 
+def _without_null_members(value: Any, *, flatten_nested_lists: bool = False) -> Any:
+    """Drop null members of an object or array parameter.
+
+    A parameter that is null itself is already left out. A null member was
+    passed to str() and reached the API as the text "None". RFC 6570 treats
+    null as undefined and expands a list from its defined members only.
+
+    Nulls inside a nested object or array are kept when that nested value is
+    sent as JSON, which already writes null. Header and path serialization
+    flatten a nested list one level and stringify its items, so those nulls
+    are dropped when flatten_nested_lists is set.
+    """
+    if isinstance(value, dict):
+        return {key: item for key, item in value.items() if item is not None}
+    if isinstance(value, list | tuple):
+        kept: list[Any] = []
+        for item in value:
+            if item is None:
+                continue
+            if flatten_nested_lists and isinstance(item, list | tuple):
+                kept.append([inner for inner in item if inner is not None])
+            else:
+                kept.append(item)
+        return kept
+    return value
+
+
 def _query_value_to_str(value: Any) -> str:
     """Convert a value nested in a query parameter to its query-string form.
 
@@ -547,7 +574,7 @@ class RequestDirector:
         headers = (
             {
                 k: self._simple_param_to_str(
-                    v,
+                    _without_null_members(v, flatten_nested_lists=True),
                     explode=bool(header_lookup[k].explode)
                     if k in header_lookup
                     else False,
@@ -931,6 +958,7 @@ class RequestDirector:
 
         pairs: list[tuple[str, str]] = []
         for name, value in cookie_params.items():
+            value = _without_null_members(value)
             param_info = param_lookup.get(name)
             explode = (
                 param_info.explode
@@ -1048,6 +1076,7 @@ class RequestDirector:
                 if _is_json_media_type(param_info.content_type):
                     add(key, _json.dumps(value, allow_nan=False))
                     continue
+                value = _without_null_members(value)
                 style = param_info.style or "form"
                 explode = param_info.explode if param_info.explode is not None else True
                 if (
@@ -1249,6 +1278,9 @@ class RequestDirector:
         for param_name, param_value in path_params.items():
             placeholder = f"{{{param_name}}}"
             if placeholder in url_path:
+                param_value = _without_null_members(
+                    param_value, flatten_nested_lists=True
+                )
                 explode = path_explode.get(param_name, False)
                 safe_value = self._simple_param_to_path_segment(
                     param_name, param_value, explode
