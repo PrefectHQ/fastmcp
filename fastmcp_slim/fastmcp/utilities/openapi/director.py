@@ -748,6 +748,11 @@ class RequestDirector:
             for p in route.parameters
             if p.location == "query" and _is_json_media_type(p.content_type)
         }
+        json_path_names = {
+            p.name
+            for p in route.parameters
+            if p.location == "path" and _is_json_media_type(p.content_type)
+        }
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
         null_extra: Any = False
@@ -809,7 +814,16 @@ class RequestDirector:
                 )
 
             if location == "path":
-                path_params[openapi_name] = value
+                # A parameter declared with JSON `content` is serialized as
+                # JSON before it goes into the path, so strings keep their
+                # quotes and arrays/objects stay JSON instead of "simple" form.
+                # ensure_ascii=False keeps non-ASCII raw; `\uXXXX` escapes would
+                # otherwise look like backslashes to the path safety checks.
+                path_params[openapi_name] = (
+                    _json.dumps(value, allow_nan=False, ensure_ascii=False)
+                    if openapi_name in json_path_names
+                    else value
+                )
             elif location == "query":
                 query_params[openapi_name] = value
             elif location == "header":
