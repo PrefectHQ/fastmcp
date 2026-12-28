@@ -9,6 +9,7 @@ picks among them) reads each parameter back:
 - path, `simple` style: arrays join with `,`; objects are `k,v,...`, or
   `k=v,...` when exploded; each item is percent-encoded on its own, so the
   separators stay literal and an item may hold any character
+- path, `application/json` content: a single percent-encoded JSON value
 - header, `simple` style: the same text, without percent-encoding (header
   values cannot hold the separators unambiguously, so items here do not)
 - cookie, `form` style (explode defaults to true): an exploded array repeats
@@ -111,7 +112,11 @@ def parameters(draw) -> tuple[dict[str, Any], Any]:
         items = [*value, *value.values()] if isinstance(value, dict) else value
         for v in items if isinstance(items, list) else [items]:
             assume(not ({".", ".."} & set(str(v).replace("\\", "/").split("/"))))
-    param["schema"] = schema
+    if where == "path" and draw(st.booleans()):
+        param.pop("explode", None)
+        param["content"] = {"application/json": {"schema": schema}}
+    else:
+        param["schema"] = schema
     return param, value
 
 
@@ -259,6 +264,11 @@ def test_each_parameter_reaches_the_backend_as_sent(drawn):
 
         if p["in"] == "path":
             seg = segments[path_params.index(p)]
+            if "content" in p:
+                decoded = json.loads(unquote(seg))
+                assert type(decoded) is type(value)
+                assert decoded == value
+                continue
             if empty:
                 assert seg == "", f"path {name}: empty {kind} sent as {seg!r}"
                 continue

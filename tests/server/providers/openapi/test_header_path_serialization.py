@@ -1,12 +1,16 @@
 """Header and path parameter values follow their OpenAPI serialization style."""
 
+import json
 from typing import Any
+from urllib.parse import quote, unquote
 
 import httpx2
 import pytest
 from jsonschema_path import SchemaPath
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.providers.openapi import MCPType, RouteMap
 from fastmcp.utilities.openapi.director import RequestDirector
 
 
@@ -27,7 +31,7 @@ def make_spec(parameters: list[dict[str, Any]], path: str = "/items") -> dict[st
 
 
 async def call_and_capture(
-    spec: dict[str, Any], args: dict[str, Any]
+    spec: dict[str, Any], args: dict[str, Any], *, allow_path_slashes: bool = False
 ) -> list[httpx2.Request]:
     requests: list[httpx2.Request] = []
 
@@ -38,7 +42,9 @@ async def call_and_capture(
     async with httpx2.AsyncClient(
         base_url="https://example.test", transport=httpx2.MockTransport(capture)
     ) as http_client:
-        server = FastMCP.from_openapi(openapi_spec=spec, client=http_client)
+        server = FastMCP.from_openapi(
+            openapi_spec=spec, client=http_client, allow_path_slashes=allow_path_slashes
+        )
         async with Client(server) as client:
             await client.call_tool("get_items", args)
 
@@ -106,6 +112,142 @@ async def test_header_object_serialization(explode: bool | None, expected: str) 
     spec = make_spec([parameter])
     requests = await call_and_capture(spec, {"X-Color": {"R": 100, "G": 200}})
     assert requests[0].headers["x-color"] == expected
+
+
+def path_content_spec(
+    media_type: str, schema: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    return make_spec(
+        [
+            {
+                "name": "key",
+                "in": "path",
+                "required": True,
+                "content": {media_type: {"schema": schema or {}}},
+            }
+        ],
+        path="/items/{key}",
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"zone": "A", "bin": 3},
+        [2, 3],
+        "42",
+        42,
+        True,
+        {},
+        [],
+        "東京 50% ?#%20",
+        {"values": [False, None, "é"]},
+        None,
+    ],
+)
+async def test_json_path_preserves_value_and_type(value: Any) -> None:
+    spec = path_content_spec("application/json")
+    (request,) = await call_and_capture(spec, {"key": value})
+    segment = request.url.raw_path.removeprefix(b"/items/")
+    decoded = json.loads(unquote(segment))
+    assert type(decoded) is type(value)
+    assert decoded == value
+
+
+@pytest.mark.parametrize(
+    "value,encoded",
+    [
+        ("a/b 50%", b"/items/%22a%2Fb%2050%25%22"),
+        ('a"b', b"/items/%22a%5C%22b%22"),
+    ],
+)
+async def test_json_path_respects_slash_policy_and_encodes_once(
+    value: str, encoded: bytes
+) -> None:
+    spec = path_content_spec("application/vnd.example+json; charset=utf-8")
+    args = {"key": value}
+    with pytest.raises(ToolError, match="cannot contain slashes"):
+        await call_and_capture(spec, args)
+
+    (request,) = await call_and_capture(spec, args, allow_path_slashes=True)
+    assert request.url.raw_path == encoded
+
+
+@pytest.mark.parametrize("value", ["..", ["%2e"], {"..": 1}, {"bin": "a/.."}])
+async def test_json_path_rejects_dot_segments_before_serialization(value: Any) -> None:
+    spec = path_content_spec("application/json")
+    with pytest.raises(ToolError, match="dot segments"):
+        await call_and_capture(spec, {"key": value}, allow_path_slashes=True)
+
+
+@pytest.mark.parametrize(
+    "version,schema",
+    [
+        ("3.0.3", {"type": "string", "nullable": True}),
+        ("3.1.0", {"type": ["string", "null"]}),
+    ],
+)
+async def test_json_path_nullable_ref_still_requires_an_argument(
+    version: str, schema: dict[str, Any]
+) -> None:
+    spec = path_content_spec("application/json", {"$ref": "#/components/schemas/Key"})
+    spec["openapi"] = version
+    spec["components"] = {"schemas": {"Key": schema}}
+    with pytest.raises(ToolError, match="Missing required arguments: key"):
+        await call_and_capture(spec, {})
+    (request,) = await call_and_capture(spec, {"key": None})
+    assert request.url.raw_path == b"/items/null"
+
+
+async def test_json_path_non_nullable_rejects_null() -> None:
+    spec = path_content_spec("application/json", {"type": "string"})
+    with pytest.raises(ToolError, match="Missing required arguments: key"):
+        await call_and_capture(spec, {"key": None})
+
+
+@pytest.mark.parametrize(
+    "schema,capture,expected",
+    [
+        ({"type": "string"}, "42", "42"),
+        ({"type": "integer"}, "42", 42),
+        ({"type": "boolean"}, "true", True),
+        ({"type": "array", "items": {"type": "integer"}}, "[2,3]", [2, 3]),
+        ({"type": "object"}, '{"x":3}', {"x": 3}),
+    ],
+)
+async def test_json_path_resource_template_preserves_type(
+    schema: dict[str, Any], capture: str, expected: Any
+) -> None:
+    paths: list[bytes] = []
+
+    def receive(request: httpx2.Request) -> httpx2.Response:
+        paths.append(request.url.raw_path)
+        return httpx2.Response(200, json={})
+
+    async with httpx2.AsyncClient(
+        base_url="https://example.test", transport=httpx2.MockTransport(receive)
+    ) as http:
+        server = FastMCP.from_openapi(
+            path_content_spec("application/json", schema),
+            client=http,
+            route_maps=[RouteMap(methods=["GET"], mcp_type=MCPType.RESOURCE_TEMPLATE)],
+        )
+        async with Client(server) as client:
+            (template,) = await client.list_resource_templates()
+            await client.read_resource(
+                str(template.uri_template).replace("{key}", quote(capture, safe=""))
+            )
+
+    (path,) = paths
+    decoded = json.loads(unquote(path.removeprefix(b"/items/")))
+    assert type(decoded) is type(expected)
+    assert decoded == expected
+
+
+async def test_non_json_path_content_keeps_simple_encoding() -> None:
+    spec = path_content_spec("text/plain")
+    (request,) = await call_and_capture(spec, {"key": "42"})
+    assert request.url.raw_path == b"/items/42"
 
 
 async def test_path_array_serialization() -> None:

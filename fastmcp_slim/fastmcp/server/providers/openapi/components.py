@@ -636,15 +636,14 @@ class OpenAPIResourceTemplate(ResourceTemplate):
             if parameter.location != "path":
                 continue
             argument_name = _path_argument_name(self._route, parameter.name)
-            if parameter.name in params:
-                arguments[argument_name] = params[parameter.name]
-                continue
-            # The matcher keys params by the sanitized group name; try that
-            # for parameter names the URI grammar allows but Python does not
-            # (e.g. `{$top}` matches as `_top`).
-            normalized_name = template_param_key(parameter.name)
-            if normalized_name in params:
-                arguments[argument_name] = params[normalized_name]
+            # The matcher sanitizes names like `$top` to `_top`.
+            key = parameter.name
+            if key not in params:
+                key = template_param_key(key)
+            if key in params:
+                arguments[argument_name] = self._director._path_from_template(
+                    self._route, parameter, argument_name, params[key]
+                )
 
         return OpenAPIResource(
             client=self._client,

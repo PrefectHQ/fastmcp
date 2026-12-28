@@ -492,9 +492,13 @@ Path parameters are typically required by REST APIs. FastMCP:
 - Validates that all required path parameters are provided
 - Raises clear errors for missing required parameters
 
+For a path parameter declared with `content: {"application/json": ...}` or a media type ending in `+json`, pass the value directly. FastMCP encodes it as one JSON value before URL encoding. For example, the string `"42"` becomes `%2242%22` in the path, while the integer `42` stays `42`. If the JSON schema allows null, an explicit `None` sends the segment `null`. You must still supply the argument.
+
 Path values must not contain `.` or `..` segments, including percent-encoded forms. Ordinary dotted names such as `report.json` are accepted.
 
 They must not contain slashes either, encoded or not. Many servers decode `%2F` before routing, so a `user_id` of `1/admin` could reach `/users/1/admin`, an endpoint your spec doesn't declare. If your API needs slashes in path values, such as GitLab project paths, pass `allow_path_slashes=True` to `FastMCP.from_openapi`, `FastMCP.from_fastapi` or `OpenAPIProvider`.
+
+By default, the slash check also rejects backslashes that JSON uses to escape embedded quotes and newlines.
 
 ```python
 # ✅ This works

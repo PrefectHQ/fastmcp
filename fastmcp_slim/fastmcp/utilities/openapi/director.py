@@ -441,6 +441,17 @@ def _prepare_parameter_map(
     return prepared, parameter_map
 
 
+def _argument_validator(route: HTTPRoute, name: str) -> Validator:
+    """Validate one argument with the tool's normalized schema and local refs."""
+    schema = route.flat_param_schema
+    if not schema:
+        schema, _ = _combine_schemas_and_map_params(route)
+    prop = schema.get("properties", {}).get(
+        name, schema.get("additionalProperties", False)
+    )
+    return Draft202012Validator(schema).evolve(schema=prop)
+
+
 def _missing_path_arguments(
     route: HTTPRoute,
     parameter_map: dict[str, dict[str, str]],
@@ -448,8 +459,8 @@ def _missing_path_arguments(
 ) -> list[str]:
     """Name the arguments for declared path parameters that have no value.
 
-    A path parameter is satisfied when any argument mapped to it is present and
-    not None; `build` drops None path values, so null counts as missing. Only
+    An explicit null supplies a path segment only for a JSON content parameter
+    whose schema accepts it. An omitted argument is always missing. Only
     parameters that appear in the path template and that the caller can supply
     through the parameter map are checked. A template placeholder with no
     declared parameter is a spec fault, which `build` still reports.
@@ -465,6 +476,11 @@ def _missing_path_arguments(
             continue
         names = aliases.get(param.name)
         if names and all(arguments.get(name) is None for name in names):
+            if _is_json_media_type(param.content_type) and any(
+                name in arguments and _argument_validator(route, name).is_valid(None)
+                for name in names
+            ):
+                continue
             missing.append(names[0])
     return missing
 
@@ -520,20 +536,29 @@ class RequestDirector:
         query_params = self._serialize_query_params(route, query_params)
 
         # Step 3: Build base URL with path parameters
+        path_explode: dict[str, bool] = {}
+        path_style: dict[str, str] = {}
+        for param in route.parameters:
+            if param.location != "path" or param.name not in path_params:
+                continue
+            if _is_json_media_type(param.content_type):
+                # Check individual items before JSON quotes hide dot segments.
+                # Keep Unicode literal to avoid introducing backslashes.
+                value = path_params[param.name]
+                self._validate_path_value(param.name, value)
+                path_params[param.name] = _json.dumps(
+                    value, ensure_ascii=False, allow_nan=False
+                )
+            else:
+                path_explode[param.name] = bool(param.explode)
+                if param.style:
+                    path_style[param.name] = param.style
         url = self._build_url(
             route.path,
             path_params,
             base_url,
-            path_explode={
-                p.name: bool(p.explode)
-                for p in route.parameters
-                if p.location == "path"
-            },
-            path_style={
-                p.name: p.style
-                for p in route.parameters
-                if p.location == "path" and p.style
-            },
+            path_explode=path_explode,
+            path_style=path_style,
         )
 
         # Step 4: Prepare request data
@@ -743,10 +768,10 @@ class RequestDirector:
         body_props = {}
 
         route, parameter_map = _prepare_parameter_map(route)
-        json_query_names = {
-            p.name
+        json_params = {
+            (p.name, p.location)
             for p in route.parameters
-            if p.location == "query" and _is_json_media_type(p.content_type)
+            if p.location in {"path", "query"} and _is_json_media_type(p.content_type)
         }
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
@@ -769,10 +794,9 @@ class RequestDirector:
             openapi_name = mapping["openapi_name"]
 
             if value is None:
-                # JSON bodies and content-based JSON query parameters can carry
-                # an explicit null. Consult the normalized input schema and refs
-                # rather than interpreting raw OpenAPI nullability a second time.
-                is_json_query = location == "query" and openapi_name in json_query_names
+                # JSON bodies and JSON path and query parameters can carry an
+                # explicit null when the normalized input schema permits it.
+                is_json_param = (openapi_name, location) in json_params
                 is_json_body = (
                     location == "body"
                     and route.request_body is not None
@@ -780,7 +804,7 @@ class RequestDirector:
                         next(iter(route.request_body.content_schema), "")
                     )
                 )
-                if not (is_json_query or is_json_body):
+                if not (is_json_param or is_json_body):
                     continue
                 if null_validator is None:
                     schema = route.flat_param_schema
@@ -1122,14 +1146,39 @@ class RequestDirector:
             return ",".join(parts)
         return _query_scalar_to_str(value)
 
-    def _encode_path_scalar(self, param_name: str, value: Any) -> str:
-        """Encode one scalar path item.
+    def _path_from_template(
+        self, route: HTTPRoute, param: ParameterInfo, name: str, value: Any
+    ) -> Any:
+        """URI template captures are text, even for non-string JSON parameters."""
+        if not isinstance(value, str) or not _is_json_media_type(param.content_type):
+            return value
+        self._validate_path_value(param.name, value)
+        try:
+            parsed = _json.loads(value)
+        except ValueError:
+            return value
+        # For a string parameter the capture 42 is the string "42".
+        return parsed if _argument_validator(route, name).is_valid(parsed) else value
+
+    def _validate_path_value(self, param_name: str, value: Any) -> None:
+        """Check path data before encoding, including JSON keys and values.
 
         Servers often decode the path before they route it, so anything that could
         move the request to another route is rejected at every encoding layer.
         """
-        serialized = _query_scalar_to_str(value)
-        decoded = serialized
+        if isinstance(value, dict):
+            for key, item in value.items():
+                self._validate_path_value(param_name, key)
+                self._validate_path_value(param_name, item)
+            return
+        if isinstance(value, list | tuple):
+            for item in value:
+                self._validate_path_value(param_name, item)
+            return
+        if not isinstance(value, str):
+            return
+
+        decoded = value
         for _ in range(_MAX_PATH_DECODINGS):
             if any(
                 part in {".", ".."} for part in decoded.replace("\\", "/").split("/")
@@ -1150,6 +1199,11 @@ class RequestDirector:
             raise ValueError(
                 f"Path parameter '{param_name}' has too many encoding layers"
             )
+
+    def _encode_path_scalar(self, param_name: str, value: Any) -> str:
+        """Validate and percent-encode one serialized path item."""
+        serialized = _query_scalar_to_str(value)
+        self._validate_path_value(param_name, serialized)
         # quote() leaves "." unencoded; replace it so a dot segment can never
         # reconstitute after a server decodes the path.
         return quote(serialized, safe="").replace(".", "%2E")
