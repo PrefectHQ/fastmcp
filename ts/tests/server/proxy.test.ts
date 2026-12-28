@@ -598,6 +598,66 @@ describe('Proxy — buildProxyFromClient', () => {
     expect(result.structuredContent).toEqual({ result: [1, 2] })
   })
 
+  it('projects nullable objects with a domain result field from a 2026-07-28 backend to a 2025-11-25 consumer', async () => {
+    const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+    backend.tool(
+      {
+        name: 'maybeResult',
+        description: 'nullable object carrying a domain result property',
+        input: z.object({ empty: z.boolean() }),
+        output: z.object({ result: z.number() }).nullable(),
+      },
+      ({ empty }) => (empty ? null : { result: 7 }),
+    )
+
+    const modernBackendConn = await connectEra(
+      backend,
+      ERA_COMBOS.find((c) => c.name === 'stdio-modern')!,
+    )
+    toClose.push({ close: () => modernBackendConn.close() })
+    expect(modernBackendConn.client.getProtocolEra()).toBe('modern')
+
+    const proxy = trackFastMCP(
+      await buildProxyFromClient(modernBackendConn.client, { cacheTtl: 0 }),
+    )
+    const parent = trackFastMCP(new FastMCP({ name: 'parent' }))
+    parent.mount(proxy, 'up')
+
+    for (const [server, toolName] of [
+      [proxy, 'maybeResult'],
+      [parent, 'up_maybeResult'],
+    ] as const) {
+      const legacyConsumerConn = await connectEra(
+        server,
+        ERA_COMBOS.find((c) => c.name === 'stdio-legacy')!,
+      )
+      toClose.push({ close: () => legacyConsumerConn.close() })
+      expect(legacyConsumerConn.client.getProtocolEra()).toBe('legacy')
+
+      const { tools } = await legacyConsumerConn.client.listTools()
+      const tool = tools.find((t) => t.name === toolName)
+      expect(tool?.outputSchema).toMatchObject({
+        type: 'object',
+        properties: { result: expect.any(Object) },
+        required: ['result'],
+      })
+
+      const nonNull = await legacyConsumerConn.client.callTool({
+        name: toolName,
+        arguments: { empty: false },
+      })
+      expect(nonNull.isError).not.toBe(true)
+      expect(nonNull.structuredContent).toEqual({ result: { result: 7 } })
+
+      const nullVal = await legacyConsumerConn.client.callTool({
+        name: toolName,
+        arguments: { empty: true },
+      })
+      expect(nullVal.isError).not.toBe(true)
+      expect(nullVal.structuredContent).toEqual({ result: null })
+    }
+  })
+
   // ─── probe-failure logging ───────────────────────────────────────────────
 
   it('logs a warn when the resources probe fails with a non-capability error', async () => {

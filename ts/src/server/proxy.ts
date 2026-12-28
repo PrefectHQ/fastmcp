@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import { parseTemplate } from 'url-template'
 import { FastMCP } from './FastMCP'
-import { ToolResult } from './tool'
+import { AUTO_STRUCTURED_OUTPUT, ToolResult } from './tool'
 import { ResourceResult } from './resource'
 import { PromptResult } from './prompt'
 import type { PromptConfig, PromptMessage } from './prompt'
@@ -147,9 +147,18 @@ export async function buildProxyFromClient(
           const result = await client.callTool(
             { name: tool.name, arguments: args as Record<string, unknown> }
           )
-          // Zod infers _meta on content items as Record<string,unknown> but
-          // CallToolResult types it more specifically — identical at runtime.
-          return new ToolResult(result as unknown as CallToolResult)
+          const callResult = result as unknown as CallToolResult
+          // A 2026-07-28 backend sends natural `structuredContent` (never a 2025 `{ result }`
+          // wire envelope), so mark structured outputs with `AUTO_STRUCTURED_OUTPUT` to keep
+          // `FastMCP`'s `authorWrapped` heuristic from mistaking a domain `{ result: ... }`
+          // object under a union/nullable `outputSchema` for an already-wrapped legacy envelope.
+          const markedResult =
+            tool.outputSchema !== undefined &&
+            client.getProtocolEra() === 'modern' &&
+            callResult.structuredContent !== undefined
+              ? ({ ...callResult, [AUTO_STRUCTURED_OUTPUT]: true } as CallToolResult)
+              : callResult
+          return new ToolResult(markedResult)
         },
       )
       proxiedTools.set(tool.name, config)
