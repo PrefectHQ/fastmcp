@@ -64,6 +64,44 @@ A client that subscribes with `{"project": "api"}` receives only that project's 
 
 FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
 
+### Checking arguments together
+
+Each argument is validated by itself, so a subscription can pass validation and still never match an event. The client then waits without knowing anything is wrong. Add a `check_subscription` class method to refuse it when the client subscribes. It takes the same arguments as `for_subscription`, validated and with defaults filled in, and raises `ValueError` when they don't make sense together. Here, a client has to name some clocks or ask for all of them:
+
+```python
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+
+mcp = FastMCP("Clocks")
+events = EventsExtension()
+mcp.add_extension(events)
+
+
+@events.event("clock.fired")
+class ClockFired(BaseModel):
+    """A clock went off. Subscribe with a list of clocks, or with all=true."""
+
+    clock: str
+
+    @classmethod
+    def check_subscription(cls, clocks: list[str] | None, all: bool) -> None:
+        if not clocks and not all:
+            raise ValueError("List clocks by name, or set all=true.")
+
+    def for_subscription(
+        self, clocks: list[str] | None = None, all: bool = False
+    ) -> ClockFired | None:
+        return self if all or self.clock in (clocks or []) else None
+```
+
+The client receives an `InvalidParams` error (`-32602`) with your message, whether it polls, opens a push stream or subscribes a webhook. The input schema that clients list doesn't include the rule, so state it in the event's description as well.
+
+FastMCP keeps no record of which subscriptions it has checked, and calls `check_subscription` again on later polls and reads. Keep it fast and free of I/O, and base the answer only on the arguments. Tightening the rule later also refuses clients that subscribed under the old one.
+
 ## Where events come from
 
 Events happen in some upstream system, and how you get them into your server depends on what that upstream offers.

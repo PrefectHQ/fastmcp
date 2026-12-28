@@ -347,6 +347,40 @@ async def test_delivers_signed_events_to_the_pinned_address(receiver):
     assert sum("type" in m for _, m in receiver.messages) == 1
 
 
+async def test_check_subscription_refuses_a_webhook_before_contacting_it(receiver):
+    server = FastMCP("clocks", auth=tokens())
+    events = EventsExtension(webhooks=MockedDelivery(receiver))
+    server.add_extension(events)
+
+    @events.event("clock.fired")
+    class ClockFired(BaseModel):
+        clock: str
+
+        @classmethod
+        def check_subscription(cls, clocks: list[str] | None) -> None:
+            if not clocks:
+                raise ValueError("List clocks by name.")
+
+        def for_subscription(self, clocks: list[str] | None = None) -> ClockFired:
+            return self
+
+    async with connect(server) as client:
+        with pytest.raises(MCPError, match="List clocks by name") as caught:
+            await subscribe_webhook(
+                client, "clock.fired", url=HOOK, secret=receiver.secrets[0]
+            )
+        assert caught.value.error.code == INVALID_PARAMS
+        assert receiver.messages == []
+        await subscribe_webhook(
+            client,
+            "clock.fired",
+            {"clocks": ["standup"]},
+            url=HOOK,
+            secret=receiver.secrets[0],
+        )
+    assert [m["type"] for _, m in receiver.messages] == ["verification"]
+
+
 async def test_failed_delivery_is_retried_with_the_same_webhook_id(receiver):
     delivery = MockedDelivery(receiver, interval=0)
     server, events = make_server(delivery)

@@ -5,10 +5,12 @@ Experimental: this API may change in any release without a deprecation period.
 The model's fields are the payload schema and its docstring the description.
 Its optional `for_subscription` method takes the subscription arguments as
 keyword parameters and decides, per subscription and per event, what that
-subscription receives: the event as is, a changed copy, or nothing. Events
-come from a reader registered with `EventsExtension.reader` that reads an
-upstream's own history from a cursor, or from an `EventLog` that poll and
-push read from, which sources and `EventsExtension.emit` append to.
+subscription receives: the event as is, a changed copy, or nothing. Its
+optional `check_subscription` class method sees the same arguments together
+and can refuse the subscription. Events come from a reader registered with
+`EventsExtension.reader` that reads an upstream's own history from a cursor,
+or from an `EventLog` that poll and push read from, which sources and
+`EventsExtension.emit` append to.
 """
 
 from __future__ import annotations
@@ -94,6 +96,7 @@ class EventRegistration:
                 )
             self._arguments = validate_call(parameters)
             self._hook = hook
+        self._check = _subscription_check(model, hook)
 
     def descriptor(self, *, push: bool, webhook: bool) -> EventType:
         delivery: list[Literal["poll", "push", "webhook"]] = ["poll"]
@@ -159,7 +162,7 @@ class EventRegistration:
                 )
             return {}
         try:
-            return self._arguments(**arguments)
+            validated = self._arguments(**arguments)
         except ValidationError as error:
             first = error.errors()[0]
             where = ".".join(str(part) for part in first["loc"])
@@ -168,6 +171,15 @@ class EventRegistration:
                 message=f"Invalid arguments for {self.name}: "
                 + (f"{where}: {first['msg']}" if where else first["msg"]),
             ) from None
+        if self._check is not None:
+            try:
+                self._check(**validated)
+            except ValueError as error:
+                raise MCPError(
+                    code=INVALID_PARAMS,
+                    message=f"Invalid arguments for {self.name}: {error}",
+                ) from error
+        return validated
 
     def deliver(
         self, event: Event, arguments: dict[str, Any], *, from_reader: bool
@@ -264,6 +276,31 @@ class EventRegistration:
             self.deliver(event, arguments, from_reader=True) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
+
+
+def _subscription_check(
+    model: type[BaseModel], hook: Callable[..., Any] | None
+) -> Callable[..., None] | None:
+    """The model's `check_subscription`, if it has one that can be called."""
+    declared = inspect.getattr_static(model, "check_subscription", None)
+    if declared is None:
+        return None
+    where = f"{model.__name__}.check_subscription"
+    if not isinstance(declared, classmethod | staticmethod):
+        raise TypeError(f"{where} must be a class method or static method")
+    if inspect.iscoroutinefunction(declared.__func__):
+        raise TypeError(f"{where} must not be async")
+    names = list(inspect.signature(hook).parameters)[1:] if hook else []
+    if not names:
+        raise TypeError(f"{where} needs a for_subscription that declares arguments")
+    check = getattr(model, "check_subscription")
+    try:
+        inspect.signature(check).bind(**dict.fromkeys(names))
+    except TypeError as error:
+        raise TypeError(
+            f"{where} must accept every for_subscription argument by name: {error}"
+        ) from None
+    return check
 
 
 def _without_self(

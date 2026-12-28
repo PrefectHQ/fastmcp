@@ -248,6 +248,11 @@ class EventsExtension(ServerExtension):
         subscription, and returns the event as is, a changed copy, or `None`
         to skip it.
 
+        An optional `check_subscription` class method takes the same
+        arguments, validated and with defaults filled in, before anything is
+        read. It raises `ValueError` to refuse a combination of them, which
+        the client receives as an `InvalidParams` error with that message.
+
         Register a `reader()` to serve the type from an upstream's history,
         or log its events from a `source()` or with `emit()`.
 
