@@ -1,6 +1,7 @@
 """FastAPI's `Depends()` on a component is refused instead of becoming an argument."""
 
 import functools
+from dataclasses import dataclass
 from typing import Annotated
 
 import pytest
@@ -183,21 +184,54 @@ async def test_shared_dependency_still_resolves():
         assert (await client.call_tool("whoami")).data == "real-user"
 
 
-async def test_grouped_request_parameters_are_still_an_argument():
-    """`Depends()` without a function groups values that the client supplies."""
+class Filters(BaseModel):
+    limit: int = 10
 
-    class Filters(BaseModel):
-        limit: int = 10
 
+def bare(filters: Annotated[Filters, FastAPIDepends()]) -> int:
+    return filters.limit
+
+
+def names_the_class(filters: Annotated[Filters, FastAPIDepends(Filters)]) -> int:
+    return filters.limit
+
+
+@pytest.mark.parametrize("fn", [bare, names_the_class])
+async def test_grouped_request_parameters_are_still_an_argument(fn):
+    """FastAPI builds the class from the request, so the client supplies it."""
     mcp = FastMCP()
-
-    @mcp.tool
-    def search(filters: Annotated[Filters, FastAPIDepends()]) -> int:
-        return filters.limit
+    mcp.tool(fn)
 
     async with Client(mcp) as client:
-        result = await client.call_tool("search", {"filters": {"limit": 3}})
+        result = await client.call_tool(fn.__name__, {"filters": {"limit": 3}})
         assert result.data == 3
+
+
+class CommonModel(BaseModel):
+    user: Annotated[str, FastAPIDepends(get_user)]
+    limit: int = 10
+
+
+@dataclass
+class CommonDataclass:
+    user: Annotated[str, FastAPIDepends(get_user)]
+    limit: int = 10
+
+
+@dataclass
+class Outer:
+    common: Annotated[CommonDataclass, FastAPIDepends()]
+
+
+@pytest.mark.parametrize("common_type", [CommonModel, CommonDataclass, Outer])
+def test_dependency_inside_grouped_parameters_is_refused(common_type):
+    mcp = FastMCP()
+
+    def whoami(common: Annotated[common_type, FastAPIDepends()]) -> str:
+        return str(common)
+
+    with pytest.raises(TypeError, match=r"'user' of Common\w+\(\) uses FastAPI"):
+        mcp.tool(whoami)
 
 
 async def test_other_fastapi_markers_are_still_arguments():

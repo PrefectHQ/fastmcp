@@ -419,9 +419,9 @@ def get_stock(item: str, inventory: Inventory) -> int:
     return inventory.get(item, 0)
 ```
 
-If a parameter has only FastAPI's `Depends(get_inventory)`, registering the function raises `TypeError`. FastMCP doesn't run that dependency, so the client would supply the value instead, even for a parameter that holds the current user. If `get_inventory` had dependencies of its own, it would need both markers on each.
+If a parameter has only FastAPI's `Depends(get_inventory)`, registering the function raises `TypeError`. FastMCP doesn't run that dependency, so the client would supply the value instead, even for a parameter that holds the current user. If `get_inventory` had dependencies of its own, it would need both markers on each. A dependency also raises `TypeError` if one of its parameters defaults to FastAPI's `Depends()`.
 
-`Annotated[Filters, Depends()]`, with no function, groups request parameters. In a tool, `Filters` is an argument that the client supplies.
+`Annotated[Filters, Depends()]` groups request parameters. In a tool, `Filters` is an argument that the client supplies, unless one of its own fields uses `Depends(function)`. Then it raises `TypeError` too.
 
 ### Caching
 

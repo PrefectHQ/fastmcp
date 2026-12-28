@@ -20,10 +20,13 @@ from functools import lru_cache
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     Any,
     Literal,
     Protocol,
     cast,
+    get_args,
+    get_origin,
     get_type_hints,
     runtime_checkable,
 )
@@ -770,8 +773,11 @@ def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
 
     FastMCP doesn't run FastAPI's dependencies, so the parameter would be an
     ordinary argument for the client to fill in, even when it holds the current
-    user. `Annotated[Filters, Depends()]` names no function: it groups request
-    parameters, which the client is meant to supply, so it is left alone.
+    user.
+
+    `Annotated[Filters, Depends()]` is different: FastAPI builds `Filters` from
+    the request, so the client is meant to supply it. That is allowed unless a
+    field of `Filters` is itself provided by a dependency.
     """
     # A function can only carry FastAPI's marker if FastAPI is imported.
     fastapi_params = sys.modules.get("fastapi.params")
@@ -779,7 +785,7 @@ def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
         return
 
     try:
-        hints = get_function_type_hints(fn)
+        hints = get_function_type_hints(fn.__init__ if inspect.isclass(fn) else fn)
     except Exception:
         hints = {}
 
@@ -793,11 +799,25 @@ def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
             )
             continue
 
-        markers = (param.default, *_metadata(hints.get(name, param.annotation)))
-        if any(
-            isinstance(marker, fastapi_params.Depends) and marker.dependency is not None
-            for marker in markers
+        annotation = hints.get(name, param.annotation)
+        annotated_type = (
+            get_args(annotation)[0]
+            if get_origin(annotation) is Annotated
+            else annotation
+        )
+        provided_by = [
+            marker.dependency or annotated_type
+            for marker in (param.default, *_metadata(annotation))
+            if isinstance(marker, fastapi_params.Depends)
+        ]
+        if not provided_by:
+            continue
+
+        if inspect.isclass(annotated_type) and all(
+            provider is annotated_type for provider in provided_by
         ):
+            _reject_fastapi_depends(annotated_type)
+        else:
             raise TypeError(
                 f"Parameter {name!r} of {fn_name}() uses FastAPI's Depends(), "
                 "which FastMCP does not run. Use Depends() from "
