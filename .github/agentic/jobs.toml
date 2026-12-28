@@ -8,8 +8,7 @@
 # workflow    its GitHub Actions file
 # starts      what starts it, in words
 # cron        its schedules, when it has any ("<cron> <time zone>")
-# late_after  minutes without a finished run before the health check reports it. A
-#             weekday schedule doesn't count the weekend.
+# late_after  minutes without a finished run before the health check reports it
 # does        what it does
 # changes     what it may change on GitHub, and the setting that turns that off
 # next        who acts on the result
@@ -51,12 +50,12 @@ cron = ["40 * * * * UTC"]
 late_after = 180
 does = "Decides what should happen to the oldest items nothing else is moving, and has a second agent argue against each decision."
 changes = "Closes issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`)."
-next = "The digest asks the maintainer about the rest: merges, takeovers and open questions."
+next = "The digest asks the maintainer about the rest: merges, closes and open questions."
 
 [fix-batch]
 flow = "fastmcp-fix-batch"
-starts = "Weekdays at 7am Chicago time."
-cron = ["0 7 * * 1-5 America/Chicago"]
+starts = "Every day at 7am Chicago time."
+cron = ["0 7 * * * America/Chicago"]
 late_after = 1560
 does = "Asks of each ready library fix whether the project wants it, proves it with a test of its own, and runs the proven ones together."
 changes = "Nothing."
@@ -64,14 +63,13 @@ next = "The digest posts the batch, and the maintainer says yes or no."
 
 [digest]
 flow = "fastmcp-stack-digest"
-starts = "Weekdays at 8am Chicago time, then 11:30am and 2:30pm for anything that can't wait."
+starts = "Every day at 8am Chicago time, and on weekdays at 11:30am and 2:30pm for anything that can't wait."
 cron = [
-  "0 8 * * 2-5 America/Chicago",
-  "0 8 * * 1 America/Chicago",
+  "0 8 * * * America/Chicago",
   "30 11,14 * * 1-5 America/Chicago",
 ]
-late_after = 1080
-does = "Writes the maintainer's Slack message: the fix batch, the few questions that matter most, and any mistake triage made."
+late_after = 1560
+does = "Writes the maintainer's Slack message: the fix batch, any mistake triage made, and every question that waits on an answer."
 changes = "Nothing."
 next = "The maintainer."
 

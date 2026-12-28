@@ -39,10 +39,6 @@ class Job(BaseModel):
             raise ValueError(f"{self.name} can't be late without a schedule")
         return self
 
-    @property
-    def weekdays_only(self) -> bool:
-        return bool(self.cron) and all(cron.split()[4] != "*" for cron in self.cron)
-
 
 @cache
 def jobs() -> dict[str, Job]:

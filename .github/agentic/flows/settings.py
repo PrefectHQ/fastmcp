@@ -117,7 +117,7 @@ class BurstConfig(Section):
 
 
 class FixBatchConfig(Section):
-    """The weekday fix batch."""
+    """The daily fix batch."""
 
     parked: dict[int, str] = Field(
         default_factory=dict,

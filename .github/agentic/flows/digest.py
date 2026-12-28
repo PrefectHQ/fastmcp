@@ -28,9 +28,11 @@ from flows.github import (
     TRIAGE_LABEL,
     GitHub,
     can_write,
+    clip,
     directly_addresses,
     followed,
     labels_of,
+    mrkdwn,
 )
 from flows.plans import Digest
 from flows.runtime import secret_sync
@@ -51,13 +53,13 @@ from flows.vouch import load_standing
 # are, so each one waits on a maintainer to assign the contributor or decline, and
 # nothing else would ever ask him (#6820, #6821).
 #
-# `morning` runs each weekday morning for the digest. `check` runs twice in the working
+# `morning` runs every morning for the digest. `check` runs twice in the working
 # day and posts only something new that shouldn't wait for the next morning. The
 # morning run also carries the audit of triage's own writes and decisions
 # (`audit.py`), the day's fix batch (`fix_batch.py`) and any new finding of the goals
-# check (`goals.py`), which code puts at the top word for word, and the backlog pass's
-# questions (`backlog.asks`), so the maintainer gets one
-# message a day and it holds every yes or no triage wants from him. A check never
+# check (`goals.py`), which code puts at the top word for word, and every open question
+# of the backlog pass (`backlog.asks`), which code lists at the end. So the maintainer
+# gets every yes or no triage wants from him once a day, until he answers it. A check never
 # sees the closed contributions (those wait for the digest), and `deliver` drops a
 # check post that only names items an earlier post already named.
 
@@ -77,6 +79,11 @@ GATE_PER_SENDER = 5
 STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 # Every number written as an issue reference, in any form `directly_addresses` reads.
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
+ASK_WORDS = {"MERGE": "Merge?", "CLOSE": "Close?", "DECIDE": "Decide:"}
+# A question and its recommended answer fit in 600 characters (`Disposition.question`).
+ASK_LENGTH = 600
+# Slack asks for messages under 4,000 characters.
+MESSAGE_LENGTH = 3500
 
 
 def next_key(number: int) -> str:
@@ -302,19 +309,53 @@ def intake_runs(since: datetime) -> dict:
     return {"since": since.isoformat(), "states": states, "problems": problems[:20]}
 
 
-def post(text: str) -> None:
-    emit_event(
-        event="fastmcp.triage.outcome",
-        # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
-        resource={"prefect.resource.id": f"fastmcp.triage.intake.digest-{uuid4()}"},
-        payload={"text": text},
-    )
+def ask_messages(asks: list[dict]) -> list[str]:
+    """Every open question, one linked line each, in as many messages as Slack needs."""
+    lines = []
+    for ask in asks:
+        path = "pull" if ask["kind"] == "pr" else "issues"
+        link = f"https://github.com/{REPOSITORY}/{path}/{ask['number']}"
+        words = ask["question"] or f"{ask['title']}. {ask['why']}"
+        lines.append(
+            f"• <{link}|#{ask['number']}> *{ASK_WORDS[ask['verdict']]}* "
+            f"{mrkdwn(clip(words, ASK_LENGTH))}"
+        )
+    chunks: list[list[str]] = []
+    for line in lines:
+        if not chunks or sum(len(kept) + 1 for kept in chunks[-1]) + len(line) > (
+            MESSAGE_LENGTH
+        ):
+            chunks.append([])
+        chunks[-1].append(line)
+    messages = []
+    for index, chunk in enumerate(chunks, 1):
+        part = f" ({index} of {len(chunks)})" if len(chunks) > 1 else ""
+        title = f"*Waiting on your yes or no: {len(asks)}*{part}"
+        messages.append("\n".join([title, *chunk]))
+    return messages
+
+
+def post(text: str, asks: list[dict]) -> None:
+    """Send `text`, then the open questions, and keep what was said."""
+    for message in [text, *ask_messages(asks)]:
+        if not message:
+            continue
+        emit_event(
+            event="fastmcp.triage.outcome",
+            # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
+            resource={"prefect.resource.id": f"fastmcp.triage.intake.digest-{uuid4()}"},
+            payload={"text": message},
+        )
     with get_client(sync_client=True) as client:
         client.create_artifact(
             ArtifactCreate(
                 key=POSTED_KEY,
                 type="fastmcp-triage-digest",
-                data={"text": text, "at": datetime.now(UTC).isoformat()},
+                data={
+                    "text": text,
+                    "asks": [ask["number"] for ask in asks],
+                    "at": datetime.now(UTC).isoformat(),
+                },
             )
         )
 
@@ -373,7 +414,10 @@ def numbers_in(text: str) -> set[int]:
 def repeats(text: str, recent: list[dict]) -> bool:
     """Whether every item `text` names was already named in a recent post."""
     named = numbers_in(text)
-    said = set().union(*(numbers_in(post.get("text") or "") for post in recent))
+    said = set().union(
+        *(numbers_in(post.get("text") or "") for post in recent),
+        *(post.get("asks") or [] for post in recent),
+    )
     return bool(named) and named <= said
 
 
@@ -408,9 +452,10 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
     goals = (gathered.get("goals") or {}).get("text") or ""
     own = result.text if posted else ""
     said = [part for part in (batch, goals, own) if part.strip()]
-    posted = bool(said)
+    asks = gathered.get("asks") or []
+    posted = bool(said or asks)
     if posted:
-        post("\n\n".join(said))
+        post("\n\n".join(said), asks)
     return {
         "delivery": {
             "posted": posted,

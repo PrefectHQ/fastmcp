@@ -111,7 +111,7 @@ from flows.vouch import (
 #   don't already hold `MAX_OPEN_ASSIGNMENTS` open assignments.
 #
 # Every assignment made is recorded as a `fastmcp-triage-decision` artifact with its
-# evidence, and the weekday digest judges each one and follows its outcome (merged,
+# evidence, and the morning digest judges each one and follows its outcome (merged,
 # abandoned, reverted, or unassigned by a person) so a maintainer can review them.
 #
 # Anything else stays a next step for a maintainer, as before. Writes follow
