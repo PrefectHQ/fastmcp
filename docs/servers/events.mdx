@@ -525,7 +525,7 @@ A client that hits either limit gets a `ResourceExhausted` error (`-32025`) whos
 
 ### Choosing which URLs are allowed
 
-By default, any signed-in client can subscribe any public `https` URL. To send only to receivers you know, subclass `WebhookDelivery` and override `allows_url()`:
+By default, any signed-in client can subscribe any public `https` URL. To send only to receivers you know, subclass `WebhookDelivery` and override `check_url()`. Raise a `ValueError` to refuse a URL:
 
 ```python
 from urllib.parse import urlsplit
@@ -536,14 +536,16 @@ RECEIVERS = {"hooks.example.com", "hooks.example.org"}
 
 
 class KnownReceivers(WebhookDelivery):
-    async def allows_url(self, url: str) -> bool:
-        return urlsplit(url).hostname in RECEIVERS
+    async def check_url(self, url: str) -> None:
+        host = urlsplit(url).hostname
+        if host not in RECEIVERS:
+            raise ValueError(f"{host} is not an approved receiver")
 
 
 events = EventsExtension(webhooks=KnownReceivers())
 ```
 
-The server calls it on every subscribe, renewals included, and a refused URL fails with an `InvalidParams` error (`-32602`). It calls it again before each POST, because a saved subscription can outlive a change to your rule. Events for a URL you no longer allow are skipped, and the subscription lapses when its lease ends. Private and loopback addresses are still refused, even for a URL that `allows_url()` accepts.
+The server calls it on every subscribe, renewals included, and a refused URL fails with an `InvalidParams` error (`-32602`) that carries your message, here `delivery.url: evil.example is not an approved receiver`. It calls it again before each POST, because a saved subscription can outlive a change to your rule. Events for a URL you now refuse are skipped, and the subscription lapses when its lease ends. Private and loopback addresses are still refused, even for a URL that `check_url()` accepts.
 
 ### Running more than one replica
 

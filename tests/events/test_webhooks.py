@@ -252,11 +252,12 @@ async def test_private_addresses_are_refused_by_default(receiver):
 class LimitedDelivery(MockedDelivery):
     allowed = frozenset({HOOK})
 
-    async def allows_url(self, url: str) -> bool:
-        return url in self.allowed
+    async def check_url(self, url: str) -> None:
+        if url not in self.allowed:
+            raise ValueError("use an approved receiver")
 
 
-async def test_a_url_the_server_does_not_allow_is_refused(receiver):
+async def test_a_refused_url_tells_the_client_why(receiver):
     server, _ = make_server(LimitedDelivery(receiver))
     async with connect(server) as client:
         with pytest.raises(MCPError) as caught:
@@ -264,6 +265,7 @@ async def test_a_url_the_server_does_not_allow_is_refused(receiver):
                 client, "alert.fired", url=HOOK + "/b", secret=receiver.secrets[0]
             )
         assert caught.value.error.code == INVALID_PARAMS
+        assert caught.value.error.message == "delivery.url: use an approved receiver"
         assert receiver.messages == []
         await subscribe_webhook(
             client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
