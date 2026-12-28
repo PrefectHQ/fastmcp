@@ -8,6 +8,7 @@ import pytest
 
 from flows import item
 from flows.github import EvidenceChanged
+from flows.settings import Settings
 
 BASE = "c" * 40
 HEAD = "a" * 40
@@ -94,6 +95,12 @@ class Claims:
     def release(self, number: int, destination: str) -> None:
         self.released.append((number, destination, self.fences.get(number)))
 
+    def claim(self, number: int) -> None:
+        self.fences[number] = 3
+
+    def progress(self, number: int, phase: str) -> None:
+        pass
+
 
 @pytest.fixture
 def steps(monkeypatch):
@@ -112,7 +119,7 @@ def steps(monkeypatch):
     )
     monkeypatch.setattr(item, "keep_settled", lambda *a: seen["kept"].append(a))
     monkeypatch.setattr(item, "work_claims", lambda *_: seen["claims"])
-    monkeypatch.setattr(item.Variable, "get", lambda *_, **__: {})
+    monkeypatch.setattr(item, "load_settings", Settings)
     return seen
 
 
@@ -145,7 +152,7 @@ def test_a_contribution_moving_before_review_is_delivered_as_stale(steps, monkey
 def test_no_assessment_at_all_is_operational(steps):
     result = item.settle(state())
     assert result["done"]["destination"] == "operational"
-    assert "usable decision" in result["done"]["result"]["reason"]
+    assert "step before this one failed" in result["done"]["result"]["reason"]
 
 
 def test_reproduction_is_binned_with_its_assessment(steps):
@@ -377,3 +384,13 @@ def test_micromamba_download_retries_and_checks_its_hash(monkeypatch):
     replies.append(b"something else")
     with pytest.raises(RuntimeError, match="pinned hash"):
         item.micromamba()
+
+
+def test_prepare_releases_its_claim_when_collection_fails(steps, monkeypatch):
+    def moved(*_):
+        raise item.gather.EvidenceError("Contribution changed during collection")
+
+    monkeypatch.setattr(item.gather, "collect", moved)
+    with pytest.raises(item.gather.EvidenceError):
+        item.prepare({"issue_number": 7529, "key": "k"}, {})
+    assert steps["claims"].released == [(7529, "operational", 3)]

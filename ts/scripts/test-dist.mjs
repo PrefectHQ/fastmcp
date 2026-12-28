@@ -8,17 +8,18 @@
  * Add new imports here whenever a new public export is introduced.
  */
 
-import { Client, MultiServerClient, BearerAuth, OAuth, StdioTransport } from '../dist/client.js'
+import { Client, ClientGroup, MultiServerClient, BearerAuth, OAuth, StdioTransport } from '../dist/client.js'
 import { FastMCP, createProxy, createOpenAPIServer, forwardableHeaders } from '../dist/server.js'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { Server } from '@modelcontextprotocol/server'
 import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Readable, Writable } from 'node:stream'
 
-const required = { Client, MultiServerClient, BearerAuth, OAuth, StdioTransport, FastMCP, createProxy, createOpenAPIServer, forwardableHeaders }
+const required = { Client, ClientGroup, MultiServerClient, BearerAuth, OAuth, StdioTransport, FastMCP, createProxy, createOpenAPIServer, forwardableHeaders }
 const missing = Object.entries(required).filter(([, v]) => v === undefined).map(([k]) => k)
 
 if (missing.length) {
@@ -26,9 +27,19 @@ if (missing.length) {
   process.exit(1)
 }
 
-const { version: packageVersion } = JSON.parse(
+const { version: packageVersion, peerDependenciesMeta } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 )
+
+// Published types can't import a package the consumer may not have installed:
+// `tsc` would fail for them unless they set skipLibCheck.
+const optionalPeers = Object.keys(peerDependenciesMeta).filter((name) => peerDependenciesMeta[name].optional)
+for (const file of ['server.d.ts', 'client.d.ts']) {
+  const types = readFileSync(new URL(`../dist/${file}`, import.meta.url), 'utf8')
+  const imported = optionalPeers.filter((name) => new RegExp(`['"]${name}(/[^'"]*)?['"]`).test(types))
+  if (imported.length) throw new Error(`dist/${file} imports optional packages: ${imported.join(', ')}`)
+}
+
 const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
 const identityServer = new Server({ name: 'identity-smoke', version: '1.0.0' })
 await identityServer.connect(serverTransport)
@@ -99,6 +110,14 @@ const versionOutput = spawnSync(process.execPath, [fileURLToPath(new URL('../dis
 const reportedSdkVersion = versionOutput.match(/^mcp-sdk\s+(\S+)/m)?.[1]
 if (reportedSdkVersion !== installedSdkVersion) {
   throw new Error(`CLI reports MCP SDK ${reportedSdkVersion}, but ${installedSdkVersion} is installed`)
+}
+
+// A project without `"type": "module"` reaches the package through `require()`,
+// so every entrypoint has to resolve that way as well as through `import`.
+const require = createRequire(import.meta.url)
+for (const entrypoint of ['server', 'client']) {
+  require(`@prefecthq/fastmcp-ts/${entrypoint}`)
+  await import(`@prefecthq/fastmcp-ts/${entrypoint}`)
 }
 
 console.log('✓ dist exports, run transports, and proxy transports resolve')

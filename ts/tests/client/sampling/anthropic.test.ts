@@ -118,15 +118,27 @@ describe('AnthropicSamplingAdapter', () => {
       }))
     })
 
-    it('omits tools entirely when toolChoice.mode is "none"', async () => {
+    it('keeps tools and sends tool_choice { type: "none" } when toolChoice.mode is "none"', async () => {
       const mock = makeMockClient(makeAnthropicMessage())
       const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
       const tools = [{ name: 't', inputSchema: { type: 'object' as const, properties: {} } }]
 
-      await adapter.asHandler()(makeParams({ tools, toolChoice: { mode: 'none' } }))
+      // A follow-up after a tool loop: Anthropic rejects tool_use/tool_result
+      // history unless `tools` is sent too.
+      await adapter.asHandler()(makeParams({
+        tools,
+        toolChoice: { mode: 'none' },
+        messages: [
+          { role: 'user', content: { type: 'text', text: 'run t' } },
+          { role: 'assistant', content: { type: 'tool_use', id: 'tu1', name: 't', input: {} } },
+          { role: 'user', content: { type: 'tool_result', toolUseId: 'tu1', content: [{ type: 'text', text: 'ok' }] } },
+        ],
+      }))
 
-      const call = mock.messages.stream.mock.calls[0][0] as Record<string, unknown>
-      expect(call.tools).toBeUndefined()
+      expect(mock.messages.stream).toHaveBeenCalledWith(expect.objectContaining({
+        tools: [expect.objectContaining({ name: 't' })],
+        tool_choice: { type: 'none' },
+      }))
     })
 
     it('maps toolChoice "required" → Anthropic { type: "any" }', async () => {
@@ -233,6 +245,40 @@ describe('AnthropicSamplingAdapter', () => {
         stopReason: 'toolUse',
         content: [{ type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'test' } }],
       })
+    })
+
+    it('keeps text blocks alongside tool calls, in order', async () => {
+      const mock = makeMockClient(makeAnthropicMessage({
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'a' } },
+          { type: 'tool_use', id: 'tu2', name: 'search', input: { q: 'b' } },
+        ] as Anthropic.ContentBlock[],
+        stop_reason: 'tool_use',
+      }))
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result).toEqual({
+        role: 'assistant',
+        model: 'claude-test',
+        stopReason: 'toolUse',
+        content: [
+          { type: 'text', text: 'Checking both.' },
+          { type: 'tool_use', id: 'tu1', name: 'search', input: { q: 'a' } },
+          { type: 'tool_use', id: 'tu2', name: 'search', input: { q: 'b' } },
+        ],
+      })
+    })
+
+    it('joins every text block of a reply without tool calls', async () => {
+      const mock = makeMockClient(makeAnthropicMessage({
+        content: [{ type: 'text', text: 'one ' }, { type: 'text', text: 'two' }] as Anthropic.ContentBlock[],
+      }))
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+      const result = await adapter.asHandler()(makeParams())
+
+      expect(result.content).toEqual({ type: 'text', text: 'one two' })
     })
 
     it('maps max_tokens → maxTokens stop reason', async () => {

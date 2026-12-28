@@ -12,7 +12,7 @@ A handler returns `inputRequired(...)` with the requests the client must fulfil.
 
 `inputRequired`, `acceptedContent`, and `inputResponse` are exported from `@prefecthq/fastmcp-ts/server`. To ask for input, return `inputRequired({ inputRequests })`. Each entry in `inputRequests` is one embedded request, built with a per-kind helper: `inputRequired.elicit(...)` for a form, `inputRequired.createMessage(...)` for LLM sampling, and `inputRequired.listRoots()` for the client's roots.
 
-A handler that asks for confirmation returns early with an elicitation request, then completes on the retry once the answer arrives.
+A handler that asks for confirmation returns early with an elicitation request, then completes on the retry once the answer arrives. Tool output schemas apply to the final result, not to `inputRequired(...)` rounds, so a handler with an `output` schema can ask for input mid-call.
 
 ```typescript server.ts
 import { FastMCP, inputRequired, acceptedContent } from '@prefecthq/fastmcp-ts/server'

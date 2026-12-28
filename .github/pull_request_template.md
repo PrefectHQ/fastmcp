@@ -16,7 +16,7 @@ it in the final merged commit. See the contributor-credit policy in the guide. -
 
 - [ ] Bug fix (simple, well-scoped fix for a clearly broken behavior)
 - [ ] Documentation improvement
-- [ ] Enhancement (maintainers typically implement enhancements — see [CONTRIBUTING.md](https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md))
+- [ ] Enhancement (needs a design a maintainer approved in the issue first — see the [contributing guide](https://gofastmcp.com/development/contributing#choose-a-contribution))
 
 ## Checklist
 

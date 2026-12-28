@@ -126,6 +126,9 @@ def test_bot_and_author_are_not_maintainer_response(triage, monkeypatch):
         {"title": "[DNM] Fix"},
         {"body": "DO NOT MERGE"},
         {"labels": [{"name": "dont-merge"}]},
+        {"labels": [{"name": "on hold"}]},
+        {"title": "WIP: Fix"},
+        {"body": "[draft] still testing"},
         {"author_association": "MEMBER"},
         {"user": {"login": "bot", "type": "Bot"}},
     ],
@@ -137,6 +140,18 @@ def test_holds_drafts_bots_and_maintainers_are_not_leads(triage, monkeypatch, ch
     report = triage.build([item(**change)], NOW)
     assert not report["review_leads"]
     assert sum(report["open_age_buckets"]["prs"].values()) == 1
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        {"title": "Support JSON Schema draft-07"},
+        {"body": "Set the default at draft time."},
+        {"labels": [{"name": "draft-07"}]},
+    ],
+)
+def test_draft_in_ordinary_prose_is_not_a_hold(triage, words):
+    assert not triage.held(item(**words))
 
 
 def test_hold_after_inventory_prevents_nomination(triage, monkeypatch):
@@ -310,7 +325,8 @@ def marked_review(*, head="a" * 40, baseline="b" * 40, number=1, **overrides):
     "review,expected",
     [
         (marked_review(), True),
-        (marked_review(baseline="c" * 40), False),
+        # main moving on doesn't make a review of the PR's latest commit old
+        (marked_review(baseline="c" * 40), True),
         (marked_review(head="c" * 40), False),
         (marked_review(number=2), False),
         (marked_review(commit_id="c" * 40), False),
@@ -318,9 +334,7 @@ def marked_review(*, head="a" * 40, baseline="b" * 40, number=1, **overrides):
         (marked_review(state="DISMISSED"), False),
     ],
 )
-def test_review_provenance_requires_pr_head_and_current_target_baseline(
-    triage, monkeypatch, review, expected
-):
+def test_review_provenance_requires_pr_head(triage, monkeypatch, review, expected):
     def fetch(path, **kwargs):
         if path.startswith("branches/"):
             return {"commit": {"sha": "b" * 40}}
@@ -338,9 +352,7 @@ def test_review_provenance_requires_pr_head_and_current_target_baseline(
     assert lead["activity"]["triage_app_review_seen"] is True
 
 
-def test_missing_baseline_stays_unknown_while_discussion_is_retained(
-    triage, monkeypatch
-):
+def test_missing_baseline_keeps_the_discussion_and_review_match(triage, monkeypatch):
     def fetch(path, **kwargs):
         if path.startswith("branches/"):
             raise triage.GitHubReadError("http_error", 1, 403)
@@ -353,7 +365,7 @@ def test_missing_baseline_stays_unknown_while_discussion_is_retained(
     assert lead["head_sha"] == "a" * 40
     assert lead["baseline_sha"] is None
     assert lead["activity"]["status"] == "collected"
-    assert lead["activity"]["triage_app_review_on_snapshot_revision"] is None
+    assert lead["activity"]["triage_app_review_on_snapshot_revision"] is True
     assert lead["collection_diagnostics"] == [
         {
             "stage": "target_baseline",

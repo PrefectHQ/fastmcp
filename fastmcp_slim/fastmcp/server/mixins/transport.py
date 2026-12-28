@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import signal
 import socket
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager, nullcontext
+import threading
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -18,6 +20,7 @@ from starlette.middleware import Middleware as ASGIMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Route
+from uvicorn.server import HANDLED_SIGNALS
 
 import fastmcp
 from fastmcp.server.auth import AuthProvider
@@ -116,6 +119,28 @@ async def _born_initialized(
             yield receive
         finally:
             tg.cancel_scope.cancel()
+
+
+@contextmanager
+def _hold_exit_signals(held: list[int]) -> Generator[None, None, None]:
+    """Collect the signals uvicorn raises again as `serve()` returns.
+
+    Uvicorn restores the handlers it found and raises each captured signal again,
+    which by default ends the process before the caller can clean up.
+    """
+    # Handlers can only be set from the main thread, where uvicorn sets its own.
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {
+        sig: signal.signal(sig, lambda signum, _: held.append(signum))
+        for sig in HANDLED_SIGNALS
+    }
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 class TransportMixin:
@@ -409,6 +434,7 @@ class TransportMixin:
         if "log_config" not in config_kwargs and "log_level" not in config_kwargs:
             config_kwargs["log_level"] = default_log_level_to_use
 
+        held_signals: list[int] = []
         with temporary_log_level(log_level):
             async with self._lifespan_manager():
                 config = uvicorn.Config(app, host=host, port=port, **config_kwargs)
@@ -420,10 +446,25 @@ class TransportMixin:
                     f"Starting MCP server {self.name!r} with transport {transport!r}{mode} on http://{display_host}:{port}/{path}"
                 )
 
-                if sockets is not None:
-                    await server.serve(sockets=sockets)
-                else:
-                    await server.serve()
+                try:
+                    with _hold_exit_signals(held_signals):
+                        if sockets is not None:
+                            await server.serve(sockets=sockets)
+                        else:
+                            await server.serve()
+                except anyio.get_cancelled_exc_class():
+                    # Cancelling serve() skips the shutdown that closes uvicorn's listeners.
+                    for listener in getattr(server, "servers", ()):
+                        listener.close()
+                    raise
+
+        # The lifespan is torn down, so let the signals take effect.
+        for sig in held_signals:
+            signal.raise_signal(sig)
+        if held_signals:
+            # asyncio turns SIGINT into a cancellation, which lands on the next
+            # await. Take it here rather than in the caller's cleanup.
+            await anyio.lowlevel.checkpoint()
 
     def http_app(
         self: FastMCP,

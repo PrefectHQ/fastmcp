@@ -564,18 +564,7 @@
         },
         "required": []
       },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "result": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "x-fastmcp-wrap-result": true
-      },
+      "outputSchema": null,
       "tags": []
     },
     {
@@ -796,18 +785,7 @@
           "note_text"
         ]
       },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "result": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "result"
-        ],
-        "x-fastmcp-wrap-result": true
-      },
+      "outputSchema": null,
       "tags": []
     },
     {

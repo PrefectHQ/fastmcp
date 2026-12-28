@@ -85,6 +85,33 @@ def _backfill_boolean_defaults(
     return data
 
 
+def _validate_submission(
+    model: type[pydantic.BaseModel],
+    data: dict[str, Any],
+) -> pydantic.BaseModel:
+    """Validate submitted data, reading rejected blanks as "no value".
+
+    An input the user leaves blank is submitted as ``""``, which types such as
+    ``int | None`` reject. When a field that defaults to ``None`` rejects a
+    blank, it falls back to that default. A blank the field accepts, such as
+    one for ``str | None``, is a valid value and is kept.
+    """
+    try:
+        return model.model_validate(data)
+    except pydantic.ValidationError as exc:
+        rejected = {error["loc"][0] for error in exc.errors() if error["loc"]}
+        blanks = {
+            name
+            for name, field_info in model.model_fields.items()
+            if name in rejected and data.get(name) == "" and field_info.default is None
+        }
+        if not blanks:
+            raise
+    return model.model_validate(
+        {name: value for name, value in data.items() if name not in blanks}
+    )
+
+
 class FormInput(FastMCPApp):
     """A Provider that collects structured input via a Pydantic model.
 
@@ -153,7 +180,7 @@ class FormInput(FastMCPApp):
             if data is None:
                 data = {}
             data = _backfill_boolean_defaults(model, data)
-            validated = model.model_validate(data)
+            validated = _validate_submission(model, data)
             if provider._on_submit is not None:
                 return provider._on_submit(validated)
             return json.dumps(validated.model_dump(mode="json"))
@@ -208,12 +235,12 @@ class FormInput(FastMCPApp):
 
                     from_model_kwargs: dict[str, Any] = {
                         "submit_label": _submit,
-                        "on_submit": [
-                            CallTool(
-                                "submit_form",
-                                on_success=on_success_actions,
-                            ),
-                        ],
+                        # Not a list: from_model only fills in the form's
+                        # field values as arguments for a single CallTool.
+                        "on_submit": CallTool(
+                            "submit_form",
+                            on_success=on_success_actions,
+                        ),
                     }
                     if default and _FORM_SUPPORTS_DEFAULTS:
                         from_model_kwargs["defaults"] = default

@@ -113,6 +113,19 @@ def channel_targets(project: str, versions: list[str]) -> dict[str, str]:
     return out
 
 
+def current_versions(
+    live: list[str], listed: set[str], recorded: set[str]
+) -> list[str]:
+    """Versions a channel may point at.
+
+    PyPI's JSON is cached for up to 15 minutes, so right after a release it can
+    miss a version an earlier run already recorded. Such a version still counts,
+    or the channels would move back to the release before it. A version PyPI
+    lists but that isn't live was yanked, and stays out.
+    """
+    return live + sorted(recorded - listed)
+
+
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 
@@ -312,7 +325,10 @@ class Release:
     notes: dict | None  # the GitHub release, if there is one
 
 
-def python_releases(project: str, commits: dict, notes: dict) -> list[Release]:
+def python_releases(
+    project: str, commits: dict, notes: dict
+) -> tuple[list[Release], set[str]]:
+    """The project's installable releases, and every version PyPI listed."""
     data = http_json(f"https://pypi.org/pypi/{project}/json")
     out = []
     for version, files in data["releases"].items():
@@ -343,7 +359,7 @@ def python_releases(project: str, commits: dict, notes: dict) -> list[Release]:
             "ref": f"refs/tags/{tag}",
         }
         out.append(Release(project, version, revision, artifacts, tag, notes.get(tag)))
-    return out
+    return out, set(data["releases"])
 
 
 def ts_releases(commits: dict, notes: dict, wanted: set[str]) -> list[Release]:
@@ -519,8 +535,11 @@ def main() -> int:
     missing: list[Release] = []
     published: dict[str, list[str]] = {}
     for project in PY_PROJECTS:
-        rel = python_releases(project, commits, notes)
-        published[project] = [r.version for r in rel]
+        rel, listed = python_releases(project, commits, notes)
+        recorded = {k.split(":", 1)[1] for k in versions if k.startswith(f"{project}:")}
+        published[project] = current_versions(
+            [r.version for r in rel], listed, recorded
+        )
         missing += [r for r in rel if f"{project}:{r.version}" not in versions]
     ts_live, ts_latest = npm_versions()
     ts_have = {k.split(":", 1)[1] for k in versions if k.startswith(f"{TS_PROJECT}:")}

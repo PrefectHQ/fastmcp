@@ -36,6 +36,7 @@ from fastmcp.client.transports.http import StreamableHttpTransport
 from fastmcp.client.transports.sse import SSETransport
 from fastmcp.client.transports.stdio import NodeStdioTransport, StdioTransport
 from fastmcp.mcp_config import RemoteMCPServer
+from fastmcp.prompts import Message
 from fastmcp.settings import Settings
 from fastmcp.utilities.tests import temporary_settings
 
@@ -407,11 +408,13 @@ class TestParseToolArguments:
         with pytest.raises(SystemExit):
             parse_tool_arguments((), "[1,2,3]", self.SCHEMA)
 
-    def test_single_json_object_as_positional(self):
+    @pytest.mark.parametrize("prefix", ["", " ", "\t", "\r\n", " \n\t"])
+    def test_single_json_object_as_positional(self, prefix: str) -> None:
         result = parse_tool_arguments(
-            ('{"query": "hello", "limit": 5}',), None, self.SCHEMA
+            (prefix + '{"query": "  hello  ", "limit": 5}',), None, self.SCHEMA
         )
-        assert result == {"query": "hello", "limit": 5}
+        assert result == {"query": "  hello  ", "limit": 5}
+        assert type(result["limit"]) is int
 
     def test_json_positional_ignored_when_input_json_set(self):
         """When --input-json is already provided, a JSON positional arg is not special."""
@@ -520,6 +523,55 @@ class TestFormatToolSignature:
             required=["value"],
         )
         assert format_tool_signature(tool) == "my_tool(value: str | int)"
+
+    def test_oneof_type(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": [{"type": "string"}, {"type": "integer"}]}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: str | int)"
+
+    def test_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+            lives: int = 9
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+            good: bool = True
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")]
+            name: str
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict, name: str)"
+
+    def test_optional_discriminated_union_type(self):
+        class Cat(BaseModel):
+            kind: Literal["cat"]
+
+        class Dog(BaseModel):
+            kind: Literal["dog"]
+
+        class Params(BaseModel):
+            pet: Annotated[Cat | Dog, Field(discriminator="kind")] | None = None
+
+        tool = mcp_types.Tool(
+            name="my_tool",
+            input_schema=Params.model_json_schema(),
+        )
+        assert format_tool_signature(tool) == "my_tool(pet: dict | dict | None = None)"
+
+    def test_empty_oneof_falls_back_to_any(self):
+        tool = self._make_tool(
+            properties={"value": {"oneOf": []}},
+            required=["value"],
+        )
+        assert format_tool_signature(tool) == "my_tool(value: any)"
 
 
 # ---------------------------------------------------------------------------
@@ -1021,6 +1073,11 @@ def _build_test_server() -> FastMCP:
         """Ask about a topic."""
         return f"Tell me about {topic}"
 
+    @server.prompt
+    def listen() -> list[Message]:
+        audio = mcp_types.AudioContent(type="audio", data="YWJj", mime_type="audio/wav")
+        return [Message(audio)]
+
     return server
 
 
@@ -1059,6 +1116,14 @@ class TestListCommandCLI:
         captured = capsys.readouterr()
         assert "greet(name: str) -> str" in captured.out
         assert "add(a: int, b: int) -> int" in captured.out
+
+    @pytest.mark.usefixtures("_patch_client")
+    async def test_list_shows_explicit_none_default(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        await list_command("fake://server")
+
+        assert "total(values: list | None = None) -> int" in capsys.readouterr().out
 
     async def test_list_wrapped_results_with_refs_and_boolean_schemas(
         self, capsys: pytest.CaptureFixture[str]
@@ -1204,6 +1269,13 @@ class TestCallCommandCLI:
         assert "Python" in captured.out
 
     @pytest.mark.usefixtures("_patch_client")
+    async def test_call_audio_prompt(self, capsys: pytest.CaptureFixture[str]):
+        await call_command("fake://server", "listen", prompt=True)
+        assert (
+            capsys.readouterr().out.strip() == "user:\n  [Audio: audio/wav, ~3 bytes]"
+        )
+
+    @pytest.mark.usefixtures("_patch_client")
     async def test_call_prompt_json(self, capsys: pytest.CaptureFixture[str]):
         await call_command(
             "fake://server", "ask", "topic=Python", prompt=True, json_output=True
@@ -1310,6 +1382,25 @@ class TestCallCommandParsing:
     """`fastmcp call` driven through the real argument parser."""
 
     STDIO_COMMAND = "npx -y @mcp/server"
+
+    @pytest.mark.parametrize(
+        "server_arguments",
+        [["http://localhost:9/mcp"], ["--command", STDIO_COMMAND]],
+    )
+    async def test_positional_json_whitespace(
+        self, server_arguments: list[str], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        name = "  World  "
+        await _run_call(
+            *server_arguments,
+            "greet",
+            " \r\n" + json.dumps({"name": name}),
+            "--json",
+        )
+
+        result = json.loads(capsys.readouterr().out)
+        assert result["is_error"] is False
+        assert result["structured_content"] == {"result": f"Hello, {name}!"}
 
     @pytest.mark.parametrize(
         "argv",

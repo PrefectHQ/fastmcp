@@ -21,8 +21,6 @@ from typing import Any
 
 import anyio
 from _harness import (
-    LEGACY_PROXY_GAPS,
-    PROXY_GAPS,
     TOOLS,
     Report,
     quiet,
@@ -112,17 +110,15 @@ class Observed:
 async def run_checks(
     report: Report,
     checks: list[Callable[[], Awaitable[object]]],
-    gaps: dict[str, str] | None = None,
 ) -> None:
     for check in checks:
         name = check.__name__.replace("_", " ")
-        await report.check(name, check, known_gap=(gaps or {}).get(name))
+        await report.check(name, check)
 
 
 async def exercise(
     report: Report,
     target: Any,
-    gaps: dict[str, str] | None = None,
     **client_kwargs: Any,
 ) -> None:
     seen = Observed()
@@ -225,7 +221,6 @@ async def exercise(
                 logging,
                 timed_out_call_leaves_connection_usable,
             ],
-            gaps,
         )
 
 
@@ -339,15 +334,14 @@ async def main() -> None:
 
         await report.check("adapter from MCPConfig", adapter_from_config)
 
-    for transport, label, client_kwargs, gaps in (
-        ("http", "streamable HTTP", {}, None),
-        ("sse", "SSE", {}, None),
-        ("proxy", "FastMCP proxy", {}, PROXY_GAPS),
+    for transport, label, client_kwargs in (
+        ("http", "streamable HTTP", {}),
+        ("sse", "SSE", {}),
+        ("proxy", "FastMCP proxy", {}),
         (
             "proxy",
             "FastMCP proxy, handshake-era client",
             {"mode": "legacy"},
-            LEGACY_PROXY_GAPS,
         ),
     ):
         # The SDK's SSE reader logs a traceback when a check cancels a call on purpose.
@@ -356,9 +350,7 @@ async def main() -> None:
             serve(transport) as server,
             quiet("mcp.client.sse"),
         ):
-            await exercise(
-                report, server.url, gaps=gaps, auth=server.token, **client_kwargs
-            )
+            await exercise(report, server.url, auth=server.token, **client_kwargs)
 
     with (
         report.transport("ClientGroup: legacy HTTP + modern stdio"),

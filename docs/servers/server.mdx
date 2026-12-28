@@ -236,7 +236,7 @@ These parameters tune how the server processes requests and communicates with cl
 </ParamField>
 
 <ParamField body="cache_ttl" type="int | None" default="None">
-  How long, in seconds, a client may treat this server's cacheable responses as fresh (SEP-2549). When set, the hint applies uniformly to `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, and `resources/read`. Clients must opt into caching to honor it — see [Response caching](/clients/client#response-caching). Must be a positive integer
+  How long, in seconds, a client may treat this server's cacheable responses as fresh (SEP-2549). When set, the hint applies uniformly to `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read`, `skills/list`, and `skills/get`. Clients must opt into caching to honor it — see [Response caching](/clients/client#response-caching). Must be a positive integer
 </ParamField>
 
 <ParamField body="cache_scope" type='Literal["public", "private"] | None' default="None">
@@ -257,7 +257,7 @@ These parameters tune how the server processes requests and communicates with cl
 
 <VersionBadge version="4.0.0" />
 
-A server whose listings and resource reads change slowly can tell clients how long they may reuse a response before fetching it again (SEP-2549). Set `cache_ttl` (seconds) on the server, and the hint is attached uniformly to every cacheable response — `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, and `resources/read`.
+A server whose listings and resource reads change slowly can tell clients how long they may reuse a response before fetching it again (SEP-2549). Set `cache_ttl` (seconds) on the server, and the hint is attached uniformly to every cacheable response — `tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`, `resources/read`, `skills/list`, and `skills/get`.
 
 ```python
 from fastmcp import FastMCP

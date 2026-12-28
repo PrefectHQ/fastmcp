@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import inspect
+import sys
 import weakref
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
@@ -17,7 +18,18 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Protocol, cast, get_type_hints, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    Protocol,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    runtime_checkable,
+)
 
 from mcp.server.auth.middleware.auth_context import (
     get_access_token as _sdk_get_access_token,
@@ -37,7 +49,10 @@ from uncalled_for import (
     frame_scope,
     get_call_argument_parameters,
     get_dependency_parameters,
+    get_signature,
 )
+from uncalled_for.annotations import _metadata
+from uncalled_for.functional import _FunctionalDependency
 from uncalled_for.resolution import _Depends
 
 from fastmcp.exceptions import FastMCPError
@@ -48,6 +63,7 @@ from fastmcp.utilities.async_utils import (
     is_coroutine_function,
 )
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.tasks import TASKS_EXTENSION_ID, TaskMode
 from fastmcp.utilities.types import (
     find_kwarg_by_type,
     get_function_type_hints,
@@ -302,6 +318,24 @@ def _dispatching_tool_call() -> Generator[None, None, None]:
 def _is_client_tool_call() -> bool:
     """Whether the tool being dispatched is the one the client's ``tools/call`` named."""
     return _client_dispatch.get()
+
+
+def _task_dispatch(
+    mode: TaskMode, context: Context
+) -> Literal["inline", "submit", "nested_required", "missing_capability"]:
+    """Decide whether a tool call can return an inline result, including a cached one."""
+    if mode == "forbidden":
+        return "inline"
+    # A client's opt-in covers only the tool it named, never nested calls.
+    if not _is_client_tool_call():
+        return "nested_required" if mode == "required" else "inline"
+    # Legacy connections cannot negotiate extensions, even with an opt-in in _meta.
+    if (
+        context._is_modern_protocol()
+        and context.client_extension_settings(TASKS_EXTENSION_ID) is not None
+    ):
+        return "submit"
+    return "missing_capability" if mode == "required" else "inline"
 
 
 # --- Docket availability check ---
@@ -734,6 +768,105 @@ def get_access_token() -> AccessToken | None:
 # --- Schema generation helper ---
 
 
+def _reject_fastapi_depends(fn: Callable[..., Any]) -> None:
+    """Raise if FastAPI's `Depends(function)` is all that provides a parameter.
+
+    FastMCP doesn't run FastAPI's dependencies, so the parameter would be an
+    ordinary argument for the client to fill in, even when it holds the current
+    user.
+
+    `Annotated[Filters, Depends()]` is different: FastAPI builds `Filters` from
+    the request, so the client is meant to supply it. That is allowed unless a
+    field of `Filters` is itself provided by a dependency.
+    """
+    # A function can only carry FastAPI's marker if FastAPI is imported.
+    fastapi_params = sys.modules.get("fastapi.params")
+    if fastapi_params is None:
+        return
+
+    try:
+        hints = get_function_type_hints(fn.__init__ if inspect.isclass(fn) else fn)
+    except Exception:
+        hints = {}
+
+    fn_name = getattr(fn, "__name__", repr(fn))
+    dependencies = get_dependency_parameters(fn)
+
+    for name, param in get_signature(fn).parameters.items():
+        if name in dependencies:
+            _reject_fastapi_depends_in_factory(
+                dependencies[name], fn_name, fastapi_params.Depends
+            )
+            continue
+
+        annotation = hints.get(name, param.annotation)
+        annotated_type = (
+            get_args(annotation)[0]
+            if get_origin(annotation) is Annotated
+            else annotation
+        )
+        provided_by = [
+            marker.dependency or annotated_type
+            for marker in (param.default, *_metadata(annotation))
+            if isinstance(marker, fastapi_params.Depends)
+        ]
+        if not provided_by:
+            continue
+
+        if inspect.isclass(annotated_type) and all(
+            provider is annotated_type for provider in provided_by
+        ):
+            _reject_fastapi_depends(annotated_type)
+        else:
+            raise TypeError(
+                f"Parameter {name!r} of {fn_name}() uses FastAPI's Depends(), "
+                "which FastMCP does not run. Use Depends() from "
+                "fastmcp.dependencies, or put both in the parameter's Annotated "
+                "type if FastAPI also calls this function. If the client should "
+                "supply the value, remove FastAPI's Depends()."
+            )
+
+
+def _reject_fastapi_depends_in_factory(
+    dependency: Dependency[Any], dependency_of: str, marker_type: type
+) -> None:
+    """Raise if a dependency's function would receive FastAPI's marker as a value.
+
+    FastMCP calls the function with its defaults, so `token=fastapi.Depends(check)`
+    would pass the marker object as `token` and never run `check`. A marker in the
+    annotation is allowed: the function then gets its real default, or whatever a
+    decorator supplies.
+    """
+    if not isinstance(dependency, _FunctionalDependency):
+        return
+
+    # Shared() only has bindings as of uncalled-for 0.7.
+    bindings: dict[str, Any] = getattr(dependency, "bindings", {})
+    for binding in bindings.values():
+        if isinstance(binding, Dependency):
+            _reject_fastapi_depends_in_factory(binding, dependency_of, marker_type)
+
+    factory = dependency.factory
+    factory_name = getattr(factory, "__name__", repr(factory))
+    dependencies = get_dependency_parameters(factory)
+
+    for name, param in get_signature(factory).parameters.items():
+        if name in bindings:
+            continue
+        if name in dependencies:
+            _reject_fastapi_depends_in_factory(
+                dependencies[name], factory_name, marker_type
+            )
+        elif isinstance(param.default, marker_type):
+            raise TypeError(
+                f"Parameter {name!r} of {factory_name}(), a dependency of "
+                f"{dependency_of}(), uses FastAPI's Depends() as its default, "
+                "which FastMCP does not run. Use Depends() from "
+                "fastmcp.dependencies, or put both in the parameter's Annotated "
+                "type if FastAPI also calls this function."
+            )
+
+
 @lru_cache(maxsize=5000)
 def without_injected_parameters(
     fn: Callable[..., Any], *, run_in_thread: bool = True
@@ -758,9 +891,14 @@ def without_injected_parameters(
 
     Returns:
         Async wrapper function without injected parameters
+
+    Raises:
+        TypeError: If FastAPI's `Depends(function)` is all that provides a parameter
     """
     from fastmcp.server.context import Context
     from fastmcp.server.sessions import UserSession
+
+    _reject_fastapi_depends(fn)
 
     # Identify parameters to exclude
     context_kwarg = find_kwarg_by_type(fn, Context)

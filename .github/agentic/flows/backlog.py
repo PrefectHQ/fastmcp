@@ -16,17 +16,17 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
-
+from flows import settings
 from flows.github import (
     DUPLICATE_LABEL,
     GATE_LABEL,
-    BurstConfig,
+    followed,
     hold_reason,
     labels_of,
     referenced_issues,
 )
 from flows.plans import Challenges, Disposition, Dispositions
+from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
 from flows.triage import DECISION_TYPE, live_refusal
 
 # Work through the open backlog a few items at a time, to an end state for each.
@@ -35,6 +35,10 @@ from flows.triage import DECISION_TYPE, live_refusal
 # it sits with a next step nobody carries out. This scheduled plan picks a few open
 # issues and pull requests that have no recorded end state yet (the ones waiting
 # longest first), and for each one:
+#
+# (It leaves out what something else already decides: a fix that is ready to merge is
+# judged by the fix batch (`fix_batch.py`), an issue with an open fix PR follows that
+# PR, and a PR the maintainer put on hold has had its answer.)
 #
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
@@ -46,18 +50,20 @@ from flows.triage import DECISION_TYPE, live_refusal
 # - `deliver` (code) records every item's verdict as a `fastmcp-triage-disposition-<n>`
 #   artifact, carries out only upheld closes that point at something checkable
 #   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
-#   for more than 14 days) and upheld assignments (with the same checks intake uses),
+#   for more than 14 days), upheld high-confidence closes of issues that aren't worth
+#   doing and that nobody has taken up, and upheld assignments (with the same checks intake uses),
 #   and hands duplicate issues to the existing duplicate lifecycle (a `possible
 #   duplicate issue` comment plus `potential-duplicate`, which closes after three days
 #   unless a person comments or reacts 👎) instead of closing them,
 #   and keeps everything a maintainer has to say yes or no to in the
-#   `fastmcp-triage-backlog` artifact.
+#   `fastmcp-triage-backlog` artifact. The morning digest asks him the upheld ones
+#   (`asks`), and the floor's queue sorts items by them.
 #
 # Merges, takeovers, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
 # default "dry_run"), at most `MAX_WRITES` a run, each re-checked against GitHub right
 # before it happens. Each write is also a `fastmcp-triage-decision` artifact, so the
-# daily audit follows it and counts a reopen as an overruled decision. The plan is
+# morning audit follows it and counts a reopen as an overruled decision. The plan is
 # built in `plans.py`; `python -m flows.backlog` gathers
 # evidence for chosen items locally without writing anything.
 
@@ -75,13 +81,16 @@ SECURITY_TEXT = re.compile(
 )
 # Never closed or assigned by automation, whatever the verdict.
 PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
-# Closes the executor will carry out; the rest go to the maintainer's batch.
-CHECKABLE_CLOSES = frozenset({"duplicate", "superseded", "already_fixed", "abandoned"})
+# Closes that rest on judgment instead of another item. Only issues nobody has
+# invested in yet are closed this way; see `judgment_refusal`.
+JUDGMENT_CLOSES = frozenset({"not_planned", "low_value"})
+# A duplicate is labeled, not closed here (`flag_duplicate`).
 STATE_REASON = {
-    "duplicate": "duplicate",
     "already_fixed": "completed",
     "superseded": "not_planned",
     "abandoned": "not_planned",
+    "not_planned": "not_planned",
+    "low_value": "not_planned",
 }
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
@@ -97,13 +106,6 @@ POLICY_CHARS = 16000
 
 Read = Callable[[str], object]
 Pages = Callable[[str], list[dict]]
-
-
-class BacklogConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-    per_run: int = Field(default=4, ge=1, le=8)
-    # A recorded verdict is looked at again after this long, even if nothing changed.
-    revisit_days: int = Field(default=14, ge=1)
 
 
 def parse_time(value: str) -> datetime:
@@ -143,17 +145,20 @@ def select(
     config: BacklogConfig,
     now: datetime,
 ) -> list[dict]:
-    """The next batch: open items with no current verdict, longest-waiting first."""
+    """Open items with no current verdict that nothing else decides, longest-waiting
+    first. `held` is what someone claimed or the maintainer put on hold."""
+    following = followed(open_items)
     candidates = [
         item
         for item in open_items
         if not is_bot(item.get("user"))
         and not security_related(item)
         and item["number"] not in held
+        and item["number"] not in following
         and due(item, records.get(item["number"]), config, now)
     ]
     candidates.sort(key=lambda item: item.get("updated_at") or "")
-    return candidates[: config.per_run]
+    return candidates
 
 
 def trim(text: str | None, limit: int) -> str:
@@ -290,12 +295,17 @@ def bundle(
 ) -> dict:
     """Everything the agents read about one item, bounded."""
     number = item["number"]
+    comments = pages(f"{ROOT}/issues/{number}/comments")
     evidence = {
         **item_summary(item),
         "author_association": item.get("author_association"),
         "created_at": item.get("created_at"),
         "body": trim(item.get("body"), 4000),
-        "comments": talk(pages(f"{ROOT}/issues/{number}/comments"), 25, 1200),
+        "comments": talk(comments, 25, 1200),
+        # From every comment, since the agents only get the newest ones.
+        "maintainer_commented": any(
+            comment.get("author_association") in MAINTAINERS for comment in comments
+        ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
         "related": related[:5],
@@ -348,6 +358,7 @@ def gather(
     next_steps: Callable[[int], str | None],
     related: Callable[[dict], list[dict]],
     numbers: list[int] | None = None,
+    ready_fix: Callable[[dict], bool] = lambda item: False,
 ) -> dict:
     if numbers:
         items = [read(f"{ROOT}/issues/{n}") for n in numbers]
@@ -360,7 +371,12 @@ def gather(
         ][:8]
     else:
         open_items = pages(f"{ROOT}/issues?state=open&sort=updated&direction=asc")
-        chosen = select(open_items, records, held, config, now)
+        chosen = []
+        for item in select(open_items, records, held, config, now):
+            if len(chosen) == config.per_run:
+                break
+            if not (is_pr(item) and ready_fix(item)):
+                chosen.append(item)
     return {
         "now": now.isoformat(),
         "items": [
@@ -409,6 +425,26 @@ def assign_protected(item: dict) -> str | None:
     return None
 
 
+def judgment_refusal(
+    disposition: Disposition, item: dict, gathered: dict
+) -> str | None:
+    """Why a not_planned or low_value close is the maintainer's call, or None."""
+    if is_pr(item):
+        return f"a {disposition.close_reason} pull request is the maintainer's call"
+    if disposition.confidence != "high":
+        return "the verdict isn't high confidence"
+    if item.get("assignees"):
+        return "someone is assigned to it"
+    if gathered.get("maintainer_commented"):
+        return "a maintainer has commented on it"
+    if any(
+        other.get("kind") == "pr" and other.get("state") == "open"
+        for other in gathered.get("linked") or []
+    ):
+        return "an open pull request is linked to it"
+    return None
+
+
 def close_refusal(
     read: Read,
     disposition: Disposition,
@@ -418,10 +454,10 @@ def close_refusal(
 ) -> str | None:
     """Why this upheld CLOSE can't be carried out now, or None when it can."""
     reason = disposition.close_reason
-    if reason not in CHECKABLE_CLOSES:
-        return f"a {reason} close is the maintainer's call"
     if why := protected(item):
         return why
+    if reason in JUDGMENT_CLOSES:
+        return judgment_refusal(disposition, item, gathered)
     if is_pr(item):
         pull = read(f"{ROOT}/pulls/{item['number']}")
         if not isinstance(pull, dict):
@@ -587,8 +623,8 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
     if entry["act"] == "flag_duplicate":
-        # The duplicate lifecycle owns the close: scripts/auto_close_duplicates.py
-        # closes after its cooldown unless a person comments or reacts 👎.
+        # scripts/close_unanswered_issues.py closes it after its cooldown unless a
+        # person comments or reacts 👎.
         request(
             f"{ROOT}/issues/{number}/comments",
             {"body": duplicate_notice(disposition)},
@@ -674,6 +710,50 @@ GROUPS = (
 )
 
 
+# Upheld verdicts only the maintainer can carry out.
+ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
+
+
+def asks(
+    records: dict[int, dict],
+    open_items: list[dict],
+    judged: dict[int, str],
+    parked: set[int],
+) -> list[dict]:
+    """What the pass wants a yes or no on, oldest verdict first.
+
+    `judged` is when the fix batch last judged each PR. The pass skips a fix the batch
+    can take, so a verdict of its own after that means the PR has changed since.
+    """
+    following = followed(open_items)
+    found = []
+    for item in open_items:
+        number = item["number"]
+        r = records.get(number)
+        if (
+            r is None
+            or r.get("verdict") not in ASKED
+            or not r.get("upheld")
+            or r.get("done")
+            or number in parked | following
+            or r["at"] <= judged.get(number, "")
+            or security_related(item)
+        ):
+            continue
+        found.append(
+            {
+                "number": number,
+                "kind": "pr" if is_pr(item) else "issue",
+                "title": item.get("title"),
+                "verdict": r["verdict"],
+                "question": r.get("question") or None,
+                "why": trim(r.get("why"), 500),
+                "at": r["at"],
+            }
+        )
+    return sorted(found, key=lambda ask: ask["at"])
+
+
 def summary(records: list[dict]) -> str:
     """The maintainer's batch: every current verdict nothing has carried out yet."""
     lines = ["# Backlog verdicts", ""]
@@ -725,16 +805,6 @@ def deliver_plans(
 # --- code node entry points --------------------------------------------------------
 
 
-def _config() -> tuple[dict, BacklogConfig]:
-    from prefect.variables import Variable
-
-    from flows.github import CONFIG_VARIABLE
-
-    raw = Variable.get(CONFIG_VARIABLE, default={})
-    raw = raw if isinstance(raw, dict) else {}
-    return raw, BacklogConfig.model_validate(raw.get("backlog") or {})
-
-
 def latest_records() -> dict[int, dict]:
     """The latest disposition record per item."""
     from prefect.client.orchestration import get_client
@@ -763,11 +833,11 @@ def latest_records() -> dict[int, dict]:
             offset += 200
 
 
-def claimed(raw: dict) -> set[int]:
+def claimed(config: Settings) -> set[int]:
     """Items someone else holds a work claim on, when claims are on."""
     from flows.memory import work_claims
 
-    claims = work_claims(raw, "backlog")
+    claims = work_claims(config, "backlog")
     result = claims._try("active_work", {})
     rows = result.get("result") if isinstance(result, dict) else None
     held = set()
@@ -778,17 +848,16 @@ def claimed(raw: dict) -> set[int]:
     return held
 
 
-def memory_leads(raw: dict) -> Callable[[dict], list[dict]]:
+def memory_leads(config: Settings) -> Callable[[dict], list[dict]]:
     """Nearest past items from triage memory, or nothing when it's off or down."""
     from flows.memory import work_claims
 
-    settings = raw.get("memory")
-    if not isinstance(settings, dict) or settings.get("mode") != "on":
+    if config.memory.mode != "on":
         return lambda item: []
     # The memory search tools live on the same triage MCP server as claims, behind
     # the same key, so reuse its caller (which turns itself off on a failure).
     claims = work_claims(
-        {"work": {"mode": "on"}, "memory_server": raw.get("memory_server")},
+        config.model_copy(update={"work": WorkConfig(mode="on")}),
         "backlog-memory",
     )
 
@@ -813,28 +882,41 @@ def memory_leads(raw: dict) -> Callable[[dict], list[dict]]:
 
 def gather_context(numbers: list[int]) -> dict:
     """The gather code node. `numbers` picks items by hand; empty picks the batch."""
+    from flows import fix_batch
     from flows.digest import artifacts, next_key
     from flows.github import GitHub
     from flows.runtime import secret_sync
 
-    raw, config = _config()
+    current = settings.load()
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
 
     def next_steps(number: int) -> str | None:
         found = artifacts(next_key(number), 1)
         return found[0].get("line") if found else None
 
+    parked = current.fix_batch
+
+    def ready_fix(item: dict) -> bool:
+        number = item["number"]
+        return (
+            fix_batch.why_not(
+                read.request, read.pages, number, parked, current.reviewer
+            )
+            is None
+        )
+
     return {
         "context": gather(
             read.request,
             read.pages,
             datetime.now(UTC),
-            config,
+            current.backlog,
             latest_records(),
-            claimed(raw),
+            claimed(current) | set(parked.parked),
             next_steps,
-            memory_leads(raw),
+            memory_leads(current),
             numbers,
+            ready_fix,
         )
     }
 
@@ -844,13 +926,12 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import ArtifactCreate
 
-    from flows.github import LABEL_PERMISSIONS, GitHub, ReviewApp, review_client
-    from flows.github import mode as write_mode
+    from flows.github import LABEL_PERMISSIONS, GitHub, review_client
     from flows.runtime import secret_sync
     from flows.vouch import load_standing
 
-    raw, _ = _config()
-    current = write_mode(raw, "backlog")
+    config = settings.load()
+    current = config.github_writes.backlog
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
     lookup = load_standing()
@@ -858,16 +939,13 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
     def standing(login: str) -> str:
         return lookup(login)["standing"] if lookup else "unknown"
 
-    burst_raw = raw.get("burst") if isinstance(raw.get("burst"), dict) else {}
     plans = plan_writes(
         context,
         Dispositions.model_validate(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(
-            read.request, standing, BurstConfig.model_validate(burst_raw), now
-        ),
-        claimed(raw),
+        assign_checker(read.request, standing, config.burst, now),
+        claimed(config),
         now,
     )
     for entry in plans:
@@ -878,7 +956,9 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
         for entry in plans:
             entry["act"] = None
     if current == "on" and any(entry["act"] for entry in plans):
-        app = ReviewApp.model_validate((raw.get("pr_review") or {})["app"])
+        if config.pr_review is None:
+            raise ValueError("The backlog pass writes as the reviewer's GitHub App")
+        app = config.pr_review.app
         with review_client(
             app,
             secret_sync(app.private_key_block),
@@ -908,7 +988,18 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
                     data=data,
                 )
             )
-        everything = {**latest_records(), **{r["number"]: r for r in records}}
+        # A closed item's verdict asks nothing of anyone.
+        still_open = {
+            item["number"] for item in read.pages(f"{ROOT}/issues?state=open")
+        }
+        everything = {
+            number: r
+            for number, r in {
+                **latest_records(),
+                **{r["number"]: r for r in records},
+            }.items()
+            if number in still_open
+        }
         client.create_artifact(
             ArtifactCreate(
                 key=SUMMARY_KEY,

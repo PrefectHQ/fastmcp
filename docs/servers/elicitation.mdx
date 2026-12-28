@@ -545,6 +545,8 @@ on handshake-era connections.
 
 If you need to support both eras, branch on `ctx.request_context.protocol_version`: return an `InputRequiredResult` on modern connections and fall back to [`ctx.elicit()`](#requesting-input-on-handshake-connections) on handshake-era ones.
 
+The client must also declare that it can answer. When a request asks for elicitation, sampling, or roots that the client didn't declare, FastMCP doesn't send the question. The client gets error `-32021` instead, and its `data.requiredCapabilities` lists everything that is missing. A FastMCP client declares elicitation when it has an [`elicitation_handler`](/clients/elicitation).
+
 ### Prompts and resources
 
 `InputRequiredResult` is a **result type**, not a tools feature: any request can resolve to one. Prompts, resources, and resource templates ask for input exactly the way tools do — return an `InputRequiredResult`, read `ctx.input_responses` on the next round, and the client re-issues the same `prompts/get` or `resources/read` with the answer attached.

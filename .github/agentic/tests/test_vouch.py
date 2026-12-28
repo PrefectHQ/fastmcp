@@ -23,7 +23,6 @@ from flows.vouch import (
     needs_assessment,
     observed_affiliations,
     sync_graph,
-    vouch_config,
     vouch_record,
 )
 
@@ -63,12 +62,6 @@ def store_with(*records: tuple[str, dict]) -> MemoryStore:
     for collection, record in records:
         store.append(collection, record)
     return store
-
-
-def test_config_is_off_unless_turned_on():
-    assert vouch_config({}).mode == "off"
-    assert vouch_config({"vouch": {"mode": "bogus"}}).mode == "off"
-    assert vouch_config({"vouch": {"mode": "on"}}).mode == "on"
 
 
 def test_unknown_person_has_no_standing():

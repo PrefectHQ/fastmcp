@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -169,19 +170,31 @@ class EventRegistration:
             ) from None
 
     def deliver(
-        self, event: Event, arguments: dict[str, Any], *, validate: bool
+        self, event: Event, arguments: dict[str, Any], *, from_reader: bool
     ) -> Event | None:
         """What a subscription with these validated arguments receives of `event`.
 
         An emitted event was dumped from the model, so it is only rebuilt when
         there is a hook to run; a reader's event is always checked against it.
         """
-        if self._hook is None and not validate:
+        if self._hook is None and not from_reader:
             return event
-        # A fresh instance from a copy of the data on every call: the hook
-        # sees the event as it came, and a change it makes, even deep inside
-        # a nested value, reaches only this subscription.
-        instance = self.model.model_validate(copy.deepcopy(event.data))
+        try:
+            instance = self.model.model_validate(copy.deepcopy(event.data))
+        except ValidationError:
+            if from_reader:
+                raise
+            # Rebuild dates and enums in Python mode so a string in a union
+            # like datetime | str stays a string. Only accept a lossless
+            # round trip to the emitted JSON, including numeric types.
+            instance = self.model.model_validate(
+                copy.deepcopy(event.data), strict=False
+            )
+            restored = self._serialize_payload(instance)
+            if json.dumps(restored, sort_keys=True) != json.dumps(
+                event.data, sort_keys=True
+            ):
+                raise
         result = instance if self._hook is None else self._hook(instance, **arguments)
         if result is None:
             return None
@@ -219,7 +232,7 @@ class EventRegistration:
                 if floor is not None and event.timestamp and event.timestamp < floor:
                     truncated = True
                     continue
-                delivered = self.deliver(event, arguments, validate=False)
+                delivered = self.deliver(event, arguments, from_reader=False)
                 if delivered is not None:
                     events.append(delivered)
             if not read.more:
@@ -248,7 +261,7 @@ class EventRegistration:
         if inspect.isawaitable(batch):
             batch = await batch
         delivered = [
-            self.deliver(event, arguments, validate=True) for event in batch.events
+            self.deliver(event, arguments, from_reader=True) for event in batch.events
         ]
         return replace(batch, events=[e for e in delivered if e is not None])
 

@@ -552,11 +552,13 @@ class OpenAPIResource(Resource):
 
         # RFC 6839: a "+json" suffix marks a JSON media type
         if media_type == "application/json" or media_type.endswith("+json"):
-            result = response.json()
+            # FastAPI can send a JSON content type on an empty 204 response.
+            if response.status_code == 204 and not response.content:
+                text = ""
+            else:
+                text = json.dumps(response.json())
             return ResourceResult(
-                contents=[
-                    ResourceContent(content=json.dumps(result), mime_type=media_type)
-                ]
+                contents=[ResourceContent(content=text, mime_type=media_type)]
             )
         elif any(ct in content_type for ct in ["text/", "application/xml"]):
             return ResourceResult(
@@ -565,9 +567,17 @@ class OpenAPIResource(Resource):
                 ]
             )
         else:
+            # The other types an OpenAPI tool returns as text. Images stay binary,
+            # including SVG.
+            text = None
+            if _is_text_media_type(media_type) and not media_type.startswith("image/"):
+                text = _decode_text_body(response, media_type)
             return ResourceResult(
                 contents=[
-                    ResourceContent(content=response.content, mime_type=self.mime_type)
+                    ResourceContent(
+                        content=response.content if text is None else text,
+                        mime_type=self.mime_type,
+                    )
                 ]
             )
 

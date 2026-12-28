@@ -8,6 +8,10 @@ build:
 test: build
     uv run --frozen pytest -xvs tests
 
+# Check that every FastMCP implementation behaves the same
+conformance *ARGS:
+    uv run --frozen python conformance/driver.py {{ARGS}}
+
 # Run ty type checker on all files
 typecheck:
     uv run --frozen ty check

@@ -347,15 +347,18 @@ describe('buildRequest', () => {
     },
   )
 
-  it('falls back to suffix and location mapping when the parameter map is empty', () => {
+  it('builds the parameter map of a route that declares parameters without one', () => {
     const route = makeRoute({
       path: '/things/{id}',
-      parameters: [queryParam({ name: 'q' })],
+      parameters: [
+        { name: 'id', location: 'path', required: true, schema: {} },
+        queryParam({ name: 'q' }),
+      ],
       parameterMap: {},
     })
     const request = buildRequest(route, { id__path: 5, q: 'find', extra: 'body' }, BASE)
     expect(request.url).toBe('https://api.example.com/v1/things/5?q=find')
-    expect(JSON.parse(request.body as string)).toEqual({ extra: 'body' })
+    expect(request.body).toBeUndefined()
   })
 
   it('joins base URLs without duplicate slashes', () => {
@@ -365,6 +368,24 @@ describe('buildRequest', () => {
     )
     expect(buildRequest(route, {}, 'https://api.example.com').url).toBe(
       'https://api.example.com/pets',
+    )
+  })
+
+  it('keeps a first path segment that contains a colon', () => {
+    const literal = makeRoute({ path: '/things:batchGet' })
+    expect(buildRequest(literal, {}, BASE).url).toBe('https://api.example.com/v1/things:batchGet')
+
+    const templated = makeRoute({
+      path: '/{job}:cancel',
+      method: 'POST',
+      parameters: [{ name: 'job', location: 'path', required: true, schema: {} }],
+      parameterMap: { job: { location: 'path', openapiName: 'job' } },
+    })
+    expect(buildRequest(templated, { job: 'abc123' }, BASE).url).toBe(
+      'https://api.example.com/v1/abc123:cancel',
+    )
+    expect(buildRequest(templated, { job: 'abc123' }, 'https://api.example.com').url).toBe(
+      'https://api.example.com/abc123:cancel',
     )
   })
 

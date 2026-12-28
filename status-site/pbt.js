@@ -3,7 +3,7 @@
 (() => {
   const el = (id) => document.getElementById(id);
   const PBT_URL =
-    window.location.origin === "https://prefecthq.github.io"
+    window.location.hostname !== "localhost"
       ? "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/pbt-coverage.json"
       : new URL("pbt-coverage.json", window.location.href).href;
   const COMMIT_URL = "https://github.com/PrefectHQ/fastmcp/commit/";

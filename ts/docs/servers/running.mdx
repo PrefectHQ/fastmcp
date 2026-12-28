@@ -61,7 +61,7 @@ Stdio is the default. The server reads MCP messages from standard input and writ
 
 Streamable HTTP is the choice when the server is a long-lived service that clients connect to over the network. The server listens on a host and port and serves MCP over HTTP, so many clients can reach one deployed instance. Reach for it when you're deploying a server rather than handing one to a host to launch. Over HTTP the routing is per request: FastMCP inspects each incoming request and sends a legacy request to a sessionful transport that preserves today's behavior, and a modern request to a stateless handler. One HTTP endpoint answers both eras, so a mixed fleet of clients needs no separate route.
 
-Over HTTP the response for a request is a short Server-Sent Events stream, and a dropped connection does not lose the reply. On a legacy (2025-era) session the server opens each stream with a priming event that carries a resume anchor and a reconnect hint, tags each event with an id, and remembers recent events per session. If the network drops mid-stream, the client reconnects with the last event id it saw and the server replays what it missed; a reconnect from an id the server no longer holds is refused so the client never mistakes a lost gap for nothing missed. This works out of the box with no configuration, so a slow tool call survives a brief connection blip. Modern (2026-07-28) streams have their own resumable channel and need no setup either.
+Over HTTP the response for a request is a short Server-Sent Events stream. On a legacy (2025-era) session, a dropped connection does not lose the reply. The server opens each stream with a priming event that carries a resume anchor and a reconnect hint, tags each event with an id, and remembers recent events per session. If the network drops mid-stream, the client reconnects with the last event id it saw and the server replays what it missed; a reconnect from an id the server no longer holds is refused so the client never mistakes a lost gap for nothing missed. This works out of the box with no configuration, so a slow tool call survives a brief connection blip. The 2026-07-28 protocol [removed resumable streams](https://modelcontextprotocol.io/specification/2026-07-28/changelog), so if a modern stream breaks, the client has to send the request again. Run slow work as a [task](/servers/tasks) instead of relying on one long response.
 
 The memory this uses is bounded but worth understanding for a busy deployment. The server keeps a fixed count of recent events per session (256), not a fixed number of bytes, so a session that streams large tool results can hold up to that many large messages. The buffer is released when the session ends cleanly — the client sends a shutdown request, or the server calls `close()`. A client that simply drops its connection without a clean shutdown leaves its session, and this buffer, in memory until the server process stops. This matches how legacy HTTP sessions already behave; resumability adds the per-session event buffer on top.
 
@@ -146,11 +146,12 @@ When you run over HTTP, the same three settings — `host`, `port`, and `path` �
 await server.run({ transport: 'http', host: '127.0.0.1', port: 8080, path: '/api/mcp' })
 ```
 
-After `run()` resolves, the bound address is available as `server.address`. This matters most when you let the OS choose the port by binding `port: 0`: the actual port isn't known until the socket is open, and `server.address` is how you read it back — useful in tests and in code that needs to advertise its own URL. It is `null` for stdio, which has no address, and `null` before `run()` has resolved.
+After `run()` resolves, the bound address is available as `server.address`, an object with `host`, `port`, and `path`. This matters most when you let the OS choose the port by binding `port: 0`: the actual port isn't known until the socket is open, and `server.address` is how you read it back — useful in tests and in code that needs to advertise its own URL. It is `null` for stdio, which has no address, and `null` before `run()` has resolved.
 
 ```typescript server.ts
 await server.run({ transport: 'http', host: '127.0.0.1', port: 0 }) // OS picks a free port
-console.log(server.address)                                          // e.g. http://127.0.0.1:54123/mcp
+const { host, port, path } = server.address!                         // e.g. 127.0.0.1, 54123, /mcp
+console.log(`http://${host}:${port}${path}`)                         // e.g. http://127.0.0.1:54123/mcp
 ```
 
 ## Health endpoint

@@ -1,11 +1,12 @@
 """Tests for the FormInput provider."""
 
 import json
+from typing import Any
 
 import pydantic
 import pytest
 
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
 from fastmcp.apps.form import (
     _FORM_SUPPORTS_DEFAULTS,
     FormInput,
@@ -147,6 +148,97 @@ class TestFormInputProvider:
         tool_names = [t.name for t in tools]
         assert "collect_contact" in tool_names
         assert "collect_address" in tool_names
+
+
+def _find_submit_action(node: Any) -> dict[str, Any] | None:
+    """Return the tool call that the rendered form's submit button makes."""
+    if isinstance(node, dict):
+        if node.get("action") == "toolCall":
+            return node
+        node = list(node.values())
+    if isinstance(node, list):
+        for item in node:
+            if (action := _find_submit_action(item)) is not None:
+                return action
+    return None
+
+
+class TestRenderedSubmitAction:
+    """The rendered form's own submit action must carry the user's input."""
+
+    class Booking(pydantic.BaseModel):
+        name: str
+        guests: int | None = None
+        note: str | None = None
+        window_seat: bool = False
+
+    async def _submit(self, values: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        """Render the form, then make its submit call the way the renderer does."""
+        server = FastMCP("test", providers=[FormInput(model=self.Booking, **kwargs)])
+        async with Client(server) as client:
+            form = await client.call_tool("collect_booking", {"prompt": "Book"})
+            action = _find_submit_action(form.structured_content)
+            assert action is not None
+            # Each argument is a "{{ field }}" template the renderer replaces
+            # with the value of the input of that name.
+            data = {
+                key: values[template.strip("{} ")]
+                for key, template in action["arguments"]["data"].items()
+            }
+            result = await client.call_tool(action["tool"], {"data": data})
+        return json.loads(result.content[0].text)
+
+    @pytest.mark.parametrize("send_message", [False, True])
+    async def test_submits_field_values(self, send_message: bool):
+        submitted = await self._submit(
+            {"name": "Ada", "guests": "2", "note": "Hi", "window_seat": "on"},
+            send_message=send_message,
+        )
+        assert submitted == {
+            "name": "Ada",
+            "guests": 2,
+            "note": "Hi",
+            "window_seat": True,
+        }
+
+    async def test_blank_optional_number_submits_as_none(self):
+        submitted = await self._submit(
+            {"name": "Ada", "guests": "", "note": "Hi", "window_seat": False}
+        )
+        assert submitted == {
+            "name": "Ada",
+            "guests": None,
+            "note": "Hi",
+            "window_seat": False,
+        }
+
+    async def test_blank_optional_string_reaches_callback_unchanged(self):
+        """An empty string is valid for `str | None`, so it is not read as None."""
+        received: list[Any] = []
+
+        def on_submit(booking: Any) -> str:
+            received.append(booking)
+            return booking.model_dump_json()
+
+        await self._submit(
+            {"name": "Ada", "guests": "", "note": "", "window_seat": False},
+            on_submit=on_submit,
+        )
+        assert received[0].note == ""
+        assert received[0].guests is None
+
+    async def test_blank_optional_does_not_hide_other_errors(self):
+        with pytest.raises(ToolError, match="window_seat"):
+            await self._submit(
+                {"name": "Ada", "guests": "", "note": "", "window_seat": "maybe"}
+            )
+
+    async def test_blank_required_field_is_kept(self):
+        """A blank required string is the user's value, not a missing field."""
+        submitted = await self._submit(
+            {"name": "", "guests": "", "note": "", "window_seat": False}
+        )
+        assert submitted["name"] == ""
 
 
 class TestCollectInputDefault:

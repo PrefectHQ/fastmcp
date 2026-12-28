@@ -73,3 +73,13 @@ def test_reproduction_cannot_modify_library_code(repository):
     )
     assert proof["status"] == "rejected"
     assert "tests only" in proof["reason"]
+
+
+def test_a_typescript_regression_test_is_accepted(repository):
+    directory, base, patch = repository
+    proof = materialize_regression(
+        directory,
+        {"base_sha": base, "regression_patch": patch.replace("tests/", "ts/tests/")},
+    )
+    assert proof["status"] == "materialized"
+    assert proof["paths"] == ["ts/tests/first.txt"]

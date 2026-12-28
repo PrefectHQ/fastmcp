@@ -113,6 +113,55 @@ describe('OpenAISamplingAdapter', () => {
       })
     })
 
+    it('keeps assistant text blocks in order and a single text block as a string', async () => {
+      const mock = makeMockClient(makeCompletion())
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
+      await adapter.asHandler()(makeParams({
+        messages: [
+          { role: 'assistant', content: { type: 'text', text: 'hello' } },
+          { role: 'user', content: { type: 'text', text: 'continue' } },
+          { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
+        ],
+      }))
+
+      const { messages }: OpenAI.Chat.ChatCompletionCreateParams = mock.chat.completions.stream.mock.calls[0][0]
+      expect(messages).toEqual([
+        { role: 'assistant', content: 'hello' },
+        { role: 'user', content: 'continue' },
+        { role: 'assistant', content: [{ type: 'text', text: 'A' }, { type: 'text', text: 'B' }] },
+      ])
+    })
+
+    it('keeps text on the assistant call and links the following tool result', async () => {
+      const mock = makeMockClient(makeCompletion())
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
+      await adapter.asHandler()(makeParams({
+        messages: [
+          {
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'C' },
+              { type: 'tool_use', id: 'call_1', name: 'search', input: { q: 'hi' } },
+            ],
+          },
+          {
+            role: 'user',
+            content: [{ type: 'tool_result', toolUseId: 'call_1', content: [{ type: 'text', text: 'found' }] }],
+          },
+        ],
+      }))
+
+      const { messages }: OpenAI.Chat.ChatCompletionCreateParams = mock.chat.completions.stream.mock.calls[0][0]
+      expect(messages).toEqual([
+        {
+          role: 'assistant',
+          content: 'C',
+          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'search', arguments: '{"q":"hi"}' } }],
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: 'found' },
+      ])
+    })
+
     it('converts tool_use → assistant message with tool_calls', async () => {
       const mock = makeMockClient(makeCompletion())
       const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
@@ -124,7 +173,7 @@ describe('OpenAISamplingAdapter', () => {
       }))
 
       const call = mock.chat.completions.stream.mock.calls[0][0] as { messages: unknown[] }
-      expect(call.messages[0]).toMatchObject({
+      expect(call.messages[0]).toEqual({
         role: 'assistant',
         tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'search', arguments: '{"q":"hi"}' } }],
       })
@@ -234,7 +283,10 @@ describe('OpenAISamplingAdapter', () => {
       })
     })
 
-    it('handles multiple parallel tool calls in one response', async () => {
+    it.each([
+      { text: null, prefix: [] },
+      { text: 'Checking both', prefix: [{ type: 'text', text: 'Checking both' }] },
+    ])('keeps parallel tool calls with assistant content $text', async ({ text, prefix }) => {
       const mock = makeMockClient(makeCompletion({
         choices: [{
           index: 0,
@@ -242,7 +294,7 @@ describe('OpenAISamplingAdapter', () => {
           logprobs: null,
           message: {
             role: 'assistant',
-            content: null,
+            content: text,
             refusal: null,
             tool_calls: [
               { id: 'c1', type: 'function', function: { name: 'a', arguments: '{}' } },
@@ -254,13 +306,12 @@ describe('OpenAISamplingAdapter', () => {
       const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
       const result = await adapter.asHandler()(makeParams())
 
-      expect((result as { content: unknown[] }).content).toHaveLength(2)
-      expect(result).toMatchObject({
-        content: [
-          { type: 'tool_use', id: 'c1', name: 'a' },
-          { type: 'tool_use', id: 'c2', name: 'b', input: { x: 1 } },
-        ],
-      })
+      expect(result.stopReason).toBe('toolUse')
+      expect(result.content).toEqual([
+        ...prefix,
+        { type: 'tool_use', id: 'c1', name: 'a', input: {} },
+        { type: 'tool_use', id: 'c2', name: 'b', input: { x: 1 } },
+      ])
     })
 
     it('maps finish_reason length → maxTokens', async () => {

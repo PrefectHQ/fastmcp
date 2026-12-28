@@ -552,7 +552,7 @@ def coerce_value(
     if (branches is not None and "type" not in unwrapped) or (
         branches is None and isinstance(unwrapped.get("type"), list)
     ):
-        if not _schema_may_be_string(unwrapped) and raw[:1] in ("[", "{"):
+        if not _schema_may_be_string(unwrapped) and raw.lstrip()[:1] in ("[", "{"):
             try:
                 return json.loads(raw)
             except json.JSONDecodeError:
@@ -620,7 +620,11 @@ def parse_tool_arguments(
     """
 
     # A single positional arg that looks like JSON → treat as input-json
-    if len(raw_args) == 1 and raw_args[0].startswith("{") and input_json is None:
+    if (
+        len(raw_args) == 1
+        and raw_args[0].lstrip().startswith("{")
+        and input_json is None
+    ):
         input_json = raw_args[0]
         raw_args = ()
 
@@ -688,8 +692,9 @@ def _json_schema_type_to_str(
     if defs and isinstance(ref, str) and ref.startswith("#/$defs/"):
         return _json_schema_type_to_str(defs.get(ref.removeprefix("#/$defs/"), {}))
 
-    if "anyOf" in schema:
-        parts = [_json_schema_type_to_str(s, defs) for s in schema["anyOf"]]
+    branches = _union_branches(schema)
+    if branches:
+        parts = [_json_schema_type_to_str(s, defs) for s in branches]
         return " | ".join(parts)
 
     schema_type = schema.get("type", "any")
@@ -713,10 +718,11 @@ def format_tool_signature(tool: mcp_types.Tool) -> str:
         if prop_name in required:
             params.append(f"{prop_name}: {type_str}")
         else:
-            default = (
-                prop_schema.get("default") if isinstance(prop_schema, dict) else None
+            default_repr = (
+                repr(prop_schema["default"])
+                if isinstance(prop_schema, dict) and "default" in prop_schema
+                else "..."
             )
-            default_repr = repr(default) if default is not None else "..."
             params.append(f"{prop_name}: {type_str} = {default_repr}")
 
     sig = f"{tool.name}({', '.join(params)})"
@@ -964,10 +970,11 @@ async def _handle_prompt(
         console.print(f"[bold]{_sanitize_untrusted_text(msg.role)}:[/bold]")
         if isinstance(msg.content, mcp_types.TextContent):
             console.print(f"  {_sanitize_untrusted_text(msg.content.text)}")
-        elif isinstance(msg.content, mcp_types.ImageContent):
+        elif isinstance(msg.content, (mcp_types.ImageContent, mcp_types.AudioContent)):
             size = len(msg.content.data) * 3 // 4
+            label = msg.content.type.title()
             console.print(
-                f"  [dim][Image: {msg.content.mime_type}, ~{size} bytes][/dim]"
+                f"  [dim][{label}: {msg.content.mime_type}, ~{size} bytes][/dim]"
             )
         else:
             console.print(f"  {_sanitize_untrusted_text(str(msg.content))}")
@@ -1273,7 +1280,7 @@ async def call_command(
         # argument in `target`. A `target` that is not key=value (or a JSON
         # object) means a server spec was passed as well; leave that to
         # resolve_server_spec to reject.
-        if not target or "=" in target or target.startswith("{"):
+        if not target or "=" in target or target.lstrip().startswith("{"):
             arguments = (target, *arguments) if target else arguments
             server_spec, target = None, server_spec
 

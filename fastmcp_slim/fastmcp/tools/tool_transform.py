@@ -40,6 +40,7 @@ from fastmcp.utilities.types import (
     FastMCPBaseModel,
     NotSet,
     NotSetT,
+    ParameterJsonSchema,
     get_cached_typeadapter,
     issubclass_safe,
 )
@@ -53,6 +54,11 @@ _PROPERTY_PRESERVE_KEYS = _METADATA_KEYS | frozenset({"default", "examples", "ex
 def _is_preserved_property_key(key: str) -> bool:
     # `x-` extension keys are annotations (UI and vendor hints), not validation.
     return key in _PROPERTY_PRESERVE_KEYS or key.startswith("x-")
+
+
+def _without_titles(definition: Any) -> dict[str, Any]:
+    """Wrap a `$defs` entry in a schema with titles pruned, for comparison."""
+    return compress_schema({"items": definition}, prune_titles=True)
 
 
 def _strip_structural_schema_keys(schema: dict[str, Any]) -> dict[str, Any]:
@@ -442,40 +448,22 @@ class TransformedTool(Tool):
         """
 
         # Fill in missing arguments with schema defaults to ensure
-        # ArgTransform defaults take precedence over function defaults
+        # ArgTransform defaults take precedence over function defaults.
+        # Without a transform_fn, the parent applies its own defaults: their
+        # schema form can lose the value (a SecretStr shows as "**********").
         arguments = arguments.copy()
-        properties = self.parameters.get("properties", {})
-
-        for param_name, param_schema in properties.items():
-            if param_name not in arguments and "default" in param_schema:
-                # Check if this parameter has a default_factory from transform_args
-                # We need to call the factory for each run, not use the cached schema value
-                has_factory_default = False
-                if self.transform_args:
-                    # Find the original parameter name that maps to this param_name
-                    for orig_name, transform in self.transform_args.items():
-                        if transform.hide:
-                            # Hidden parameters are not part of the schema and
-                            # their factory defaults are applied when forwarding
-                            # to the parent, so they must not fill visible ones.
-                            continue
-                        transform_name = (
-                            transform.name
-                            if transform.name is not NotSet
-                            else orig_name
-                        )
-                        if (
-                            transform_name == param_name
-                            and transform.default_factory is not NotSet
-                        ):
-                            # Type check to ensure default_factory is callable
-                            if callable(transform.default_factory):
-                                arguments[param_name] = transform.default_factory()
-                                has_factory_default = True
-                                break
-
-                if not has_factory_default:
-                    arguments[param_name] = deepcopy(param_schema["default"])
+        forwards_directly = self.fn is self.forwarding_fn
+        transform_defaults = {
+            transform.name if isinstance(transform.name, str) else old_name
+            for old_name, transform in self.transform_args.items()
+            if not transform.hide and transform.default is not NotSet
+        }
+        for param_name, param_schema in self.parameters.get("properties", {}).items():
+            if param_name in arguments or "default" not in param_schema:
+                continue
+            if forwards_directly and param_name not in transform_defaults:
+                continue
+            arguments[param_name] = deepcopy(param_schema["default"])
 
         token = _current_tool.set(self)
         try:
@@ -855,10 +843,11 @@ class TransformedTool(Tool):
                 # $ref values like "#/$defs/..." resolve at the schema root.
                 # Fail loudly on key collisions whose schemas differ, since
                 # silently overwriting would point earlier $ref values at the
-                # wrong type. Identical re-introductions are a no-op.
+                # wrong type. Function tools prune generated titles from their
+                # definitions, so titles don't count as a difference.
                 for def_name, def_schema in extracted_defs.items():
-                    existing = parent_defs.get(def_name)
-                    if existing is not None and existing != def_schema:
+                    existing = parent_defs.setdefault(def_name, def_schema)
+                    if _without_titles(existing) != _without_titles(def_schema):
                         raise ValueError(
                             f"$defs collision for '{def_name}': an ArgTransform "
                             f"introduces a definition with the same name as an "
@@ -866,7 +855,6 @@ class TransformedTool(Tool):
                             f"Rename one of the colliding types to avoid the "
                             f"conflict."
                         )
-                    parent_defs[def_name] = def_schema
 
         schema = {
             "type": "object",
@@ -994,7 +982,9 @@ class TransformedTool(Tool):
         extracted_defs: dict[str, Any] = {}
         if transform.type is not NotSet:
             # Use TypeAdapter to get proper JSON schema for the type
-            type_schema = get_cached_typeadapter(transform.type).json_schema()
+            type_schema = get_cached_typeadapter(transform.type).json_schema(
+                schema_generator=ParameterJsonSchema
+            )
             # Strip $defs from the type schema so they can be hoisted to the
             # root of the parent schema by the caller. Otherwise they would be
             # nested inside this property while $ref values still point to
