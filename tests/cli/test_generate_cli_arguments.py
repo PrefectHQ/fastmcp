@@ -136,15 +136,16 @@ async def test_optional_json_parameter_distinguishes_null_from_omission(
 
 
 @pytest.mark.parametrize(
-    ("flag", "value"),
+    ("arguments", "name"),
     [
-        ("--scale", "nan"),
-        ("--threshold", "1e400"),
-        ("--metrics", '{"readings": [1, Infinity]}'),
+        (["--scale", "nan"], "scale"),
+        (["--threshold", "1e400"], "threshold"),
+        (["--metrics", '{"readings": [1, Infinity]}'], "metrics"),
+        (["--samples", "1.5", "--samples=-inf"], "samples"),
     ],
 )
 async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
-    flag: str, value: str, capsys: pytest.CaptureFixture[str]
+    arguments: list[str], name: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     server = FastMCP("Monitor")
     called = False
@@ -154,6 +155,7 @@ async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
         scale: float = 1.0,
         threshold: float | None = 10.0,
         metrics: dict[str, list[float | None]] | None = None,
+        samples: list[float] = Field(default_factory=list),
     ) -> None:
         nonlocal called
         called = True
@@ -161,11 +163,11 @@ async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
     namespace = await generated_cli(server)
     with pytest.raises(SystemExit) as exc:
         await namespace["app"].run_async(
-            ["call-tool", "record", flag, value], result_action="return_value"
+            ["call-tool", "record", *arguments], result_action="return_value"
         )
 
     assert exc.value.code == 1
-    assert "JSON cannot represent" in capsys.readouterr().out
+    assert f"Argument {name}: JSON cannot represent" in capsys.readouterr().out
     assert not called
 
 
