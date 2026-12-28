@@ -1,7 +1,7 @@
 ---
 title: Do You Need MCP?
 sidebarTitle: Do you need MCP?
-description: When MCP is worth using, and how it handles context, auth, sessions, and uneven client support
+description: When MCP is worth using, and how it handles context, security, sessions, and uneven client support
 icon: scale-balanced
 ---
 
@@ -23,6 +23,8 @@ That depends on the client. MCP lets a client list a server's tools, and the cli
 
 Server design matters too. A few tools built around real tasks are easier to choose from than a hundred narrow ones. If you need a large catalog, [tool search](/servers/transforms/tool-search) and [code mode](/servers/transforms/code-mode) keep it out of the initial tool list for every client.
 
+Round trips cost tokens as well. When every tool call goes back through the model, a chain of small tools is slower than a shell pipeline that does the same work. Code mode lets the model write one script that calls several tools and returns only the result.
+
 ## Should I add MCP to my existing API?
 
 Not by turning every endpoint into a tool. REST APIs give developers small operations to combine in code. An agent usually spends a model call on each step, so it does better with tools that finish a task. Jeremiah Lowin, who created FastMCP, makes the full case in [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp).
@@ -36,6 +38,12 @@ No. [Authorization is optional in MCP](https://modelcontextprotocol.io/specifica
 OAuth is for clients you don't control. It lets someone connect an app you've never seen and sign in as themselves. If your identity provider doesn't support the client registration MCP clients expect, an [OAuth proxy](/servers/auth/oauth-proxy) can bridge the gap.
 
 None of this decides how your server reaches the systems behind it. A tool can fetch a secret from OpenBao or Vault, or call a service over mTLS, just as it would outside MCP. Those credentials stay on the server.
+
+## Is MCP a security boundary?
+
+Not on its own. If an agent can also reach your API directly, limiting the MCP server doesn't limit the agent. Enforce permissions and rate limits in the system that owns the data, and give the server only the access its tools need.
+
+The tools you already use for HTTP still apply to a remote MCP server. In the `2026-07-28` protocol, each request [names its method and tool in HTTP headers](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#standard-request-headers), so a proxy or firewall can limit or block a tool without parsing the body. Clients on older versions don't send those headers.
 
 ## Does MCP need long-lived sessions?
 
