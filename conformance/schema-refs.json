@@ -1,0 +1,161 @@
+{
+  "about": "What a local $ref in a JSON Schema addresses. Each case resolves `ref` in `document` and gets `target`, or finds nothing when `unresolvable` is true. The rules are RFC 6901, sections 3, 4 and 6, except for `alias` cases, where a pointer continues through a definition that is itself only a $ref.",
+  "cases": [
+    {
+      "name": "definition name",
+      "document": { "$defs": { "Pet": { "title": "pet" } } },
+      "ref": "#/$defs/Pet",
+      "target": { "title": "pet" }
+    },
+    {
+      "name": "whole document",
+      "document": { "title": "root" },
+      "ref": "#",
+      "target": { "title": "root" }
+    },
+    {
+      "name": "empty key is not the whole document",
+      "document": { "title": "root" },
+      "ref": "#/",
+      "unresolvable": true
+    },
+    {
+      "name": "property inside a definition",
+      "document": {
+        "$defs": {
+          "Order": { "properties": { "address": { "title": "order address" } } }
+        }
+      },
+      "ref": "#/$defs/Order/properties/address",
+      "target": { "title": "order address" }
+    },
+    {
+      "name": "property that shares its name with a definition",
+      "document": {
+        "$defs": {
+          "Order": { "properties": { "address": { "title": "order address" } } },
+          "address": { "title": "another address" }
+        }
+      },
+      "ref": "#/$defs/Order/properties/address",
+      "target": { "title": "order address" }
+    },
+    {
+      "name": "array element",
+      "document": {
+        "$defs": { "Pet": { "anyOf": [{ "title": "cat" }, { "title": "dog" }] } }
+      },
+      "ref": "#/$defs/Pet/anyOf/1",
+      "target": { "title": "dog" }
+    },
+    {
+      "name": "numeric definition name",
+      "document": { "$defs": { "01": { "title": "one" } } },
+      "ref": "#/$defs/01",
+      "target": { "title": "one" }
+    },
+    {
+      "name": "escaped slash",
+      "document": { "$defs": { "a/b": { "title": "slash" } } },
+      "ref": "#/$defs/a~1b",
+      "target": { "title": "slash" }
+    },
+    {
+      "name": "escaped tilde",
+      "document": { "$defs": { "a~b": { "title": "tilde" } } },
+      "ref": "#/$defs/a~0b",
+      "target": { "title": "tilde" }
+    },
+    {
+      "name": "escaped tilde before a digit",
+      "document": {
+        "$defs": { "a~1b": { "title": "tilde one" }, "a/b": { "title": "slash" } }
+      },
+      "ref": "#/$defs/a~01b",
+      "target": { "title": "tilde one" }
+    },
+    {
+      "name": "percent-encoded space",
+      "document": { "$defs": { "Alias One": { "title": "space" } } },
+      "ref": "#/$defs/Alias%20One",
+      "target": { "title": "space" }
+    },
+    {
+      "name": "percent-encoded and escaped path",
+      "document": { "paths": { "/pets/{id}": { "title": "path" } } },
+      "ref": "#/paths/~1pets~1%7Bid%7D",
+      "target": { "title": "path" }
+    },
+    {
+      "name": "alias: through a definition that is only a reference",
+      "document": {
+        "$defs": {
+          "Alias": { "$ref": "#/$defs/Pet" },
+          "Pet": { "properties": { "name": { "title": "pet name" } } }
+        }
+      },
+      "ref": "#/$defs/Alias/properties/name",
+      "target": { "title": "pet name" }
+    },
+    {
+      "name": "alias: a keyword next to the reference comes first",
+      "document": {
+        "$defs": {
+          "Dog": {
+            "$ref": "#/$defs/Pet",
+            "properties": { "name": { "title": "dog name" } }
+          },
+          "Pet": { "properties": { "name": { "title": "pet name" } } }
+        }
+      },
+      "ref": "#/$defs/Dog/properties/name",
+      "target": { "title": "dog name" }
+    },
+    {
+      "name": "alias: the target is returned without following it",
+      "document": {
+        "$defs": { "Alias": { "$ref": "#/$defs/Pet" }, "Pet": { "title": "pet" } }
+      },
+      "ref": "#/$defs/Alias",
+      "target": { "$ref": "#/$defs/Pet" }
+    },
+    {
+      "name": "alias: cycle",
+      "document": {
+        "$defs": { "A": { "$ref": "#/$defs/B" }, "B": { "$ref": "#/$defs/A" } }
+      },
+      "ref": "#/$defs/A/properties/name",
+      "unresolvable": true
+    },
+    {
+      "name": "missing definition",
+      "document": { "$defs": {} },
+      "ref": "#/$defs/Pet",
+      "unresolvable": true
+    },
+    {
+      "name": "array index out of range",
+      "document": { "anyOf": [{ "title": "cat" }] },
+      "ref": "#/anyOf/1",
+      "unresolvable": true
+    },
+    {
+      "name": "array index with a leading zero",
+      "document": { "anyOf": [{ "title": "cat" }, { "title": "dog" }] },
+      "ref": "#/anyOf/01",
+      "unresolvable": true
+    },
+    {
+      "name": "negative array index",
+      "document": { "anyOf": [{ "title": "cat" }] },
+      "ref": "#/anyOf/-1",
+      "unresolvable": true
+    },
+    {
+      "name": "another document",
+      "document": { "$defs": { "Pet": { "title": "pet" } } },
+      "ref": "https://example.com/schema.json#/$defs/Pet",
+      "unresolvable": true
+    }
+  ]
+}

@@ -14,6 +14,7 @@ from jsonschema.protocols import Validator
 from jsonschema_path import SchemaPath
 
 from fastmcp.exceptions import ValidationError
+from fastmcp.utilities.json_schema import resolve_definition_ref
 from fastmcp.utilities.logging import get_logger
 
 from .models import HTTPRoute, ParameterInfo
@@ -134,7 +135,7 @@ def _resolve_schema_ref(
         if ref in active_refs:
             return {}, active_refs
         active_refs = active_refs | {ref}
-        target = definitions.get(ref.rsplit("/", 1)[-1])
+        target = resolve_definition_ref(definitions, ref)
         if not isinstance(target, dict):
             return {}, active_refs
         schema = target

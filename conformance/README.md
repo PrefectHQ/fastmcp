@@ -24,6 +24,8 @@ just conformance -v                                  # also explain the known fa
 
 a check is a request and the answer it must get, written once as data. most new checks need no code in any language. a failure that isn't on the known list fails the run, and so does a known failure that starts passing, so the list only gets shorter.
 
+[schema-refs.json](schema-refs.json) is separate from those checks: it lists what a local `$ref` in a JSON Schema points at, for a language's own unit tests to run against its resolver. Python's is `tests/utilities/test_schema_refs.py`.
+
 ## docs
 
 [docs/](docs/) explains how the suite decides who is wrong and what a new language has to provide.

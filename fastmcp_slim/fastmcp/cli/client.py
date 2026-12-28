@@ -37,9 +37,9 @@ from fastmcp.skills.client import SkillsClientExtension
 from fastmcp.skills.models import MCPSkill
 from fastmcp.utilities.json_schema import (
     _MAX_ROOT_REF_HOPS,
-    _CannotInline,
-    _resolve_local_ref,
+    UnresolvableReference,
     dereference_refs,
+    resolve_local_ref,
 )
 from fastmcp.utilities.logging import get_logger
 
@@ -483,8 +483,8 @@ def _resolve_local_refs(
         if not isinstance(ref, str) or not ref.startswith("#"):
             break
         try:
-            target = _resolve_local_ref(root_schema, ref)
-        except _CannotInline:
+            target = resolve_local_ref(root_schema, ref)
+        except UnresolvableReference:
             return schema
         if not isinstance(target, dict):
             return schema
