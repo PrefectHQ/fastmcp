@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -9,6 +11,7 @@ from flows import backlog
 from flows.audit import outcome
 from flows.backlog import (
     MAX_WRITES,
+    POLICY_FILES,
     BacklogConfig,
     asks,
     assign_checker,
@@ -16,6 +19,7 @@ from flows.backlog import (
     deliver_plans,
     gather,
     plan_writes,
+    policy,
     select,
     summary,
 )
@@ -819,6 +823,34 @@ def test_a_huge_pull_request_gives_bounded_evidence():
     assert evidence["files_left_out"] == 1197
 
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+
+
+def repository_files(path: str) -> dict | None:
+    """GitHub's answer for a file in this checkout, and nothing for anything else."""
+    name, found, _ = path.removeprefix(f"{ROOT}/contents/").partition("?ref=")
+    if not found:
+        return None
+    return {"content": base64.b64encode((REPOSITORY_ROOT / name).read_bytes()).decode()}
+
+
+def test_the_judge_reads_every_rule_whole():
+    # The guide outgrew a length limit on 2026-12-24, and its last section, the rules
+    # for deciding whether FastMCP wants a change, stopped reaching the judge.
+    texts = policy(repository_files, "main")
+    assert texts == {
+        name: (REPOSITORY_ROOT / path).read_text()
+        for name, path in POLICY_FILES.items()
+    }
+    # The prompts send both agents to this section by name.
+    assert "### Triage and merge decisions" in texts["contributing"]
+
+
+def test_the_judge_never_runs_without_its_rules():
+    with pytest.raises(RuntimeError, match="contributing.mdx"):
+        policy(lambda path: None, "main")
+
+
 def test_the_pass_leaves_out_what_something_else_decides():
     fix = issue(1, pull_request={}, body="Fixes #2")
     items = [fix, issue(2), issue(3), issue(4, pull_request={}), issue(5)]
@@ -827,7 +859,7 @@ def test_the_pass_leaves_out_what_something_else_decides():
     chosen = select(items, {}, {3}, config, NOW)
     assert [i["number"] for i in chosen] == [1, 4, 5]
     found = gather(
-        lambda path: None,
+        repository_files,
         lambda path: items if "state=open" in path else [],
         NOW,
         config,
