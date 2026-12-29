@@ -96,7 +96,7 @@ Checks that every job here ran and that no open item was dropped.
 - **runs as:** `fastmcp-triage-health`
 - **starts:** Hourly, at :20.
 - **changes:** Nothing.
-- **next:** New problems go to Slack in Chicago office hours.
+- **next:** Problems go to Slack in Chicago office hours, and again each day they are still there.
 
 ### memory-sync
 
