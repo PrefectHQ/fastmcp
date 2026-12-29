@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from flows import backlog
 from flows.audit import outcome
 from flows.backlog import (
+    GATE_BYPASS,
     POLICY_FILES,
     WAY_BACK,
     BacklogConfig,
@@ -17,6 +18,7 @@ from flows.backlog import (
     asks,
     assign_checker,
     bundle,
+    checks,
     deliver_plans,
     gather,
     machines,
@@ -1091,6 +1093,31 @@ def test_pull_requests_of_several_machines_close_or_are_finished_at_once():
         assert machine_pull(close, others)["act"] is None
         plan = machine_pull(take, others)
         assert (plan["act"], plan["at_once"]) == ("takeover", [])
+
+
+def test_an_account_the_second_agent_takes_for_a_person_is_one():
+    target = issue(10, pull_request={}, user={"login": "a", "id": 7, "type": "User"})
+    gathered = context(target)
+    gathered["items"][0].update(author="a", accounts=[account("a"), account("b")])
+    verdict = disposition(
+        verdict="MERGE", close_reason=None, canonical=None, machines=["a", "b"]
+    )
+    doubted = {"number": 10, "upheld": True, "why": "tried", "people": ["a"]}
+    second = Challenges.model_validate({"items": [doubted], "why": "checked"})
+    rest = (reader({}), lambda *_: None, set(), NOW)
+    (plan,) = plan_writes(gathered, batch(verdict), second, *rest)
+    assert plan["upheld"] and plan["disposition"].machines == ["b"]
+
+
+def test_checks_that_say_nothing_about_the_code_are_left_out():
+    failed = [
+        {"name": name, "conclusion": "failure"}
+        for name in ("check-issue-link", "label", "Tests")
+    ]
+    path = f"{ROOT}/commits/abc/check-runs?per_page=100"
+    read = reader({path: {"check_runs": failed}})
+    assert checks(read, "abc", {GATE_BYPASS})["failing"] == ["Tests"]
+    assert checks(read, "abc", set())["failing"] == ["check-issue-link", "Tests"]
 
 
 def test_machines_share_one_clock_on_an_issue():

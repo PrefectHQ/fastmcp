@@ -406,6 +406,8 @@ class Challenge(BaseModel):
     number: int = Field(gt=0)
     upheld: bool
     why: str = Field(min_length=1, max_length=1000)
+    # Accounts the decision calls machines that might be people.
+    people: list[str] = Field(default_factory=list, max_length=10)
 
 
 class Challenges(BaseModel):
@@ -955,7 +957,11 @@ already landed.
 Pick exactly one verdict per item:
 - MERGE: a pull request that is sound, scoped, not breaking, not a draft or marked do not
   merge, with CI green on its head, a triage review of that same head, and every real
-  review finding fixed or answered.
+  review finding fixed or answered. It is about this pull request alone: testing it on
+  the latest main and with the others happens after your decision, so it is never a
+  reason to WAIT, whatever an earlier next step says. Neither a missing heading in the
+  description nor a missing co-author line is a change to ask for: whoever merges it
+  fixes those.
 - TAKEOVER: worth landing but needs changes, and the author has gone quiet for more than
   two days after review, or the change needed is serious. Say exactly what to change.
   On a pull request, triage asks its author whether they still want to finish it, so
@@ -1072,8 +1078,7 @@ pull request whose author is still active, a close that discards a sound contrib
 not_planned or low_value close of something the public API lets an ordinary user hit, an
 assignment that skips an earlier or better pull request or rewards generated filler (that
 nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
-and review test it there), an account in machines that might be a person, a
-merge with an unaddressed finding or red CI, a decision that ignores something a
+and review test it there), a merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said, an ASK for something the report, the code or triage's own runs already
 give. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
@@ -1083,8 +1088,11 @@ you may leave. Closing an item whose state is already closed leaves it closed al
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
 when you tried and couldn't break it, and say in why what you checked. A public note
 that is wrong, rude, or names other products is a reason not to uphold, and so is a
-question or change that judges a person or hints at a security problem: both are public. Return one entry
-per decision in the dispositions input.""",
+question or change that judges a person or hints at a security problem: both are public.
+A MERGE says one pull request is ready by itself, so don't refuse it for lack of tests on
+the latest main or with other pull requests: that comes after. An account in machines
+that might be a person goes in people, and is no reason to refuse the decision: judge the
+rest as if it were a person's. Return one entry per decision in the dispositions input.""",
     "write_fix": """You write the fix for one fastmcp bug, as a pull request a maintainer
 would be glad to merge unchanged. Two agents already agreed that the bug is real, that
 FastMCP should fix it and that nobody has a usable pull request for it.
