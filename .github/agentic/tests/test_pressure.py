@@ -137,14 +137,9 @@ def test_pace_follows_how_far_over_the_goal_each_kind_is():
     assert revisit_after(config, over, "issue") == timedelta(days=12)
 
 
-def test_a_verdict_given_while_there_was_room_is_given_again_once_over():
+def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
     record = {"item_updated_at": OLD, "at": "2026-12-29T00:00:00+00:00"}
-    config = BacklogConfig()
-    assert not due(item(1), record, config, NOW, pressure(100, 50))
-    assert due(item(1), record, config, NOW, pressure(101, 0))
-    assert not due(
-        item(1), {**record, "over_goal": True}, config, NOW, pressure(101, 0)
-    )
+    assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
 
 
 @pytest.mark.parametrize("pr", [False, True])
@@ -154,7 +149,6 @@ def test_not_now_closes_stop_at_the_goal(pr):
     plans = judged(targets, goals)
     assert [plan["act"] for plan in plans] == ["close", "close", None]
     assert "than the goal allows" in plans[2]["held"]
-    assert all(plan["over_goal"] for plan in plans)
 
 
 def test_other_closes_use_up_the_room_first():
@@ -429,7 +423,7 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
 
 def test_a_not_now_close_is_never_the_maintainers_question():
     record = closed_record(1, done=False, upheld=True, held="someone is assigned to it")
-    assert asks({1: record}, [item(1)], {}, set()) == []
+    assert asks({1: record}, [item(1)], set(), {}) == []
 
 
 def test_releases_show_the_newest_of_each_line_and_what_opened_since():

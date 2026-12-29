@@ -54,11 +54,11 @@ Take one item at a time, and check it before you show it. Read the issue or PR a
 
 | Group | What it takes |
 | --- | --- |
-| `decision`, `batch-question` | A maintainer's yes or no |
-| `merge`, `batch-ready`, `pr-clean` | [review-pr](../review-pr/SKILL.md), then a maintainer's yes to that PR |
-| `close`, `batch-unwanted` | A maintainer's yes to the close, with the reason for the author |
+| `decision` | A maintainer's yes or no |
+| `merge`, `pr-clean` | [review-pr](../review-pr/SKILL.md), then a maintainer's yes to that PR |
+| `close` | A maintainer's yes to the close, with the reason for the author |
 | `reproduced`, `takeover` | [fix-issue](../fix-issue/SKILL.md), starting from the change in `needs` |
-| `guide`, `batch-changes` | Telling the author the change in `needs` |
+| `guide` | Telling the author the change in `needs` |
 | `gate-assign` | [review-issue](../review-issue/SKILL.md) |
 
 An answer counts once it is on the item. When the maintainer has answered and asks you to post it, comment on the issue or PR with the answer and its reason in plain words. The hourly backlog pass reads answered questions first and carries the answer to the next step. Without that request, hand the wording back and post nothing: reading this list authorizes no comment, assignment, close or merge.

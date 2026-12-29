@@ -1504,7 +1504,7 @@ const ASK = {
       h ? hbars(segs, { title: "type labels it applied" }) : loading,
       h && segs.length ? examples("latest of each", segs.map((g) => ({ name: g.name, color: g.color, items: by.get(g.name).slice(-3).reverse().map((e) => ex(e.num, titleOf(e), linkOf(e), `${ago(T - e.at)} ago`)) }))) : "",
       `<p class="pg-aside">Open issues now: ${["bug", "enhancement", "documentation"].map((l) => `<span class="pg-chip" style="--c:${TYPE_COLOR[l]}"><i></i>${l} <b>${openBy(l)}</b></span>`).join(" ")} <span class="pg-chip" style="--c:#efe3cf"><i></i>no type <b>${open.filter((x) => !["bug", "enhancement", "feature", "documentation"].some((l) => x.labels.includes(l))).length}</b></span></p>`,
-      foot([`Type labels from the label-issue-type and label-pr-type actions (github-actions), since ${since ? esc(when(since)) : "event records start"}. "ignore in release notes" is a release label, so it's left out.`]),
+      foot([`Type labels from the labeler (github-actions), since ${since ? esc(when(since)) : "event records start"}. "ignore in release notes" is a release label, so it's left out.`]),
     ];
   },
   gate(T) {

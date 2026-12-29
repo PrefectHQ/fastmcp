@@ -25,9 +25,7 @@ import tempfile
 import time
 import urllib.request
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID, uuid4
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
@@ -38,14 +36,11 @@ from prefect.events import emit_event
 from flows import evidence as gather
 from flows import instructions
 from flows.assessment import (
-    FAILED_DELIVERIES,
-    KEPT,
     SETTLED_POLICY,
     UNSETTLED_STATUSES,
     Group,
     Item,
     change_kind,
-    claim_work,
     evidence_revision,
     settled_key,
     summary,
@@ -55,12 +50,7 @@ from flows.assessment import (
 from flows.github import (
     EvidenceChanged,
     GitHub,
-    before_delivery,
-    held,
     policy_outcome,
-    post_review,
-    review_body,
-    review_client,
     route_intake,
 )
 from flows.memory import WorkClaims, work_claims
@@ -75,7 +65,6 @@ from flows.plans import (
 )
 from flows.pr_review import still_stands
 from flows.runtime import assessment_context, secret_sync
-from flows.settings import ReviewApp
 from flows.settings import load as load_settings
 
 POLICY_ROUTES = {
@@ -144,7 +133,6 @@ def keyed(seen: str, route: dict, requested: Item, settings: dict) -> str:
             "policy_version": route.get("policy_version"),
             "settled_policy": SETTLED_POLICY,
             "requested": requested.model_dump(mode="json"),
-            "publish_reviews": bool(settings.get("publish_reviews")),
         }
     )
 
@@ -203,12 +191,7 @@ def is_settled(destination: str, result: dict) -> bool:
         return False
     if isinstance(review, dict) and review.get("decision") == "repair_evidence":
         return False
-    if str(result.get("question") or "").startswith(REPAIR_PREFIX):
-        return False
-    delivery = result.get("review_delivery")
-    return not (
-        isinstance(delivery, dict) and delivery.get("status") in FAILED_DELIVERIES
-    )
+    return not str(result.get("question") or "").startswith(REPAIR_PREFIX)
 
 
 def find_settled(number: int, key: str | None, field: str = "revision") -> dict | None:
@@ -244,12 +227,7 @@ def keep_settled(
 ) -> None:
     if key is None or not is_settled(destination, result):
         return
-    kept = {
-        k: v
-        for k, v in result.items()
-        # Delivery receipts belong to the run that posted them.
-        if k not in {"review_delivery", "published_reviews", "reused_from"}
-    }
+    kept = {k: v for k, v in result.items() if k != "reused_from"}
     with get_client(sync_client=True) as client:
         client.create_artifact(
             ArtifactCreate(
@@ -288,14 +266,6 @@ def announce(number: int, stage: str, outcome: object, destination: str) -> None
 
 def current_run() -> str:
     return os.environ.get("PREFECT__FLOW_RUN_ID") or "item-plan"
-
-
-def holder() -> UUID:
-    """Who holds a concurrency lease: this run when the sandbox says, else a new id."""
-    try:
-        return UUID(current_run())
-    except ValueError:
-        return uuid4()
 
 
 def prepare(item: dict, settings: dict) -> dict:
@@ -676,84 +646,12 @@ def settle(
     }
 
 
-def publish(settings: dict, result: dict, evidence: dict, branch: str) -> dict:
-    """Post the verified review on each open contribution, unless the issue moved."""
-    app = ReviewApp.model_validate(settings["reviewer_app"])
-    login = app.slug + "[bot]"
-    verified = result.get("verification", [])
-    if len({v["pr_number"] for v in verified}) != len(verified):
-        raise ValueError("Review publication needs distinct verified contributions")
-    originals = {pr["number"]: pr for pr in evidence["prs"]}
-    number = result["issue_number"]
-    posted: list[dict] = []
-    skipped: list[dict] = []
-
-    def guard() -> None:
-        # The review names the baseline it was verified against, so main moving on
-        # its own doesn't stop it; any change to the issue or a contribution does.
-        fresh = gather.collect(_github().request, number, branch)
-        kind = change_kind(
-            before_delivery(evidence, posted, login),
-            before_delivery(fresh, posted, login),
-        )
-        if kind not in {"unchanged", "baseline_changed"}:
-            raise EvidenceChanged("Issue or contribution changed after review")
-
-    with review_client(app, secret_sync(app.private_key_block)) as github:
-        for check in verified:
-            pr = originals[check["pr_number"]]
-            if pr["state"] != "open" or pr.get("merged") or held(pr):
-                skipped.append(
-                    {
-                        "pr_number": pr["number"],
-                        "reason": "Closed, merged, draft or held contribution",
-                    }
-                )
-                continue
-            if check["status"] != "verification_recorded":
-                skipped.append(
-                    {
-                        "pr_number": pr["number"],
-                        "reason": "Contribution verification is incomplete",
-                    }
-                )
-                continue
-            if (
-                check["head_sha"] != pr["head_sha"]
-                or check["baseline_sha"] != evidence["base_sha"]
-            ):
-                raise EvidenceChanged("Contribution verification is stale", posted)
-            body = review_body(
-                pr["number"], check["head_sha"], check["baseline_sha"], result
-            )
-            # post_review reads the PR's reviews, then posts and folds older ones;
-            # a run for another issue this PR closes must not interleave.
-            deadline = datetime.now(UTC) + timedelta(minutes=10)
-            try:
-                lease = [f"fastmcp-pr-{pr['number']}-review"]
-                with claim_work(lease, holder(), deadline):
-                    receipt = post_review(
-                        github,
-                        pr["number"],
-                        check["head_sha"],
-                        check["baseline_sha"],
-                        login,
-                        body,
-                        guard,
-                    )
-            except EvidenceChanged as error:
-                raise EvidenceChanged(str(error), posted) from error
-            (skipped if receipt["status"] in KEPT else posted).append(receipt)
-    return {"posted": posted, "skipped": skipped}
-
-
 def deliver(pending: dict, review: dict | None = None) -> dict:
-    """Apply the reviewer's disposition, post the review, keep the settled outcome.
+    """Apply the reviewer's disposition and keep the settled outcome.
 
     The only step that writes. Without a review, an outcome that needed one is
     operational, so it is tried again rather than acted on.
     """
-    settings = pending.get("settings") or {}
     number = pending["issue_number"]
     destination, result = pending["destination"], pending["result"]
     item = pending["item"]
@@ -771,32 +669,6 @@ def deliver(pending: dict, review: dict | None = None) -> dict:
         destination, result = apply_disposition(
             destination, result, checked, run, item["route"]
         )
-        if (
-            settings.get("publish_reviews")
-            and settings.get("reviewer_app")
-            and destination == "existing_review"
-        ):
-            try:
-                delivery = publish(settings, result, evidence, pending["branch"])
-            except EvidenceChanged as error:
-                delivery = {
-                    "status": "superseded",
-                    "reason": str(error)[:1000],
-                    "posted": getattr(error, "posted", []),
-                }
-            except (ValueError, RuntimeError, TimeoutError, OSError) as error:
-                delivery = {
-                    "status": "failed",
-                    "reason": str(error)[:1000],
-                    "posted": [],
-                }
-                # Nothing reached the contributor: retry it, don't call it triaged.
-                destination = "operational"
-            result = {
-                **result,
-                "review_delivery": delivery,
-                "published_reviews": delivery.get("posted", []),
-            }
     keep_settled(
         number,
         pending["revision"],

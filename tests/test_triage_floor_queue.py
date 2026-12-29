@@ -1,3 +1,4 @@
+import importlib
 import importlib.util
 import json
 import sys
@@ -14,6 +15,7 @@ spec = importlib.util.spec_from_file_location(
 assert spec and spec.loader
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
+triage_receipts = importlib.import_module("triage_receipts")
 
 NOW = datetime(2026, 12, 8, 5, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -236,32 +238,11 @@ def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     assert queue.pr_group(row(9, pr=True), detail)[0] == "pr-answered"
 
 
-def test_the_fix_batch_decides_the_group_of_the_commit_it_judged():
-    detail = {"head": HEAD, "review": "no_findings"}
-    fix = {"head_sha": HEAD, "status": "ready", "at": "2026-12-06T00:00:00Z"}
-
-    def group(as_="NONE", **changes):
-        return queue.pr_group(row(1, pr=True, as_=as_), detail, {**fix, **changes})[0]
-
-    assert group() == "batch-ready"
-    assert group(as_="MEMBER") == "batch-ready"
-    assert group(status="needs_decision") == "batch-question"
-    assert group(status="not_worth_it") == "batch-unwanted"
-    assert group(conflicts=True) == "batch-changes"
-    assert group(fails_together=True) == "batch-apart"
-    # Main moved after the batch ran, and the PR conflicts with it now.
-    moved = {**detail, "conflicts": True}
-    assert queue.pr_group(row(1, pr=True), moved, fix)[0] == "batch-changes"
-    # A new commit, or a run that broke, says nothing about the PR as it is.
-    assert group(head_sha="b" * 40) == "pr-clean"
-    assert group(status="unproven", broke=True) == "pr-clean"
-
-
 def test_an_accepted_takeover_stops_waiting_on_its_author():
     verdict = {"verdict": "TAKEOVER", "upheld": True, "at": "2026-12-18T00:00:00Z"}
     pr = row(1, pr=True)
-    assert queue.pr_group(pr, None, None, verdict)[0] == "takeover"
-    assert queue.pr_group(pr, None, None, {**verdict, "upheld": False})[0] != "takeover"
+    assert queue.pr_group(pr, None, verdict)[0] == "takeover"
+    assert queue.pr_group(pr, None, {**verdict, "upheld": False})[0] != "takeover"
 
 
 def test_a_hold_and_a_settled_question_beat_the_next_step():
@@ -274,7 +255,7 @@ def test_a_hold_and_a_settled_question_beat_the_next_step():
         3: {"verdict": "CLOSE", "upheld": False, "at": at},
         5: {"verdict": "WAIT", "upheld": True, "at": at},
     }
-    groups = queue.classify(items, steps, {}, set(), {}, verdicts, {4})
+    groups = queue.classify(items, steps, {}, set(), verdicts, {4})
     assert groups == {
         1: ("decision", at),
         2: ("close", at),
@@ -307,23 +288,26 @@ def test_a_verdict_beats_a_next_step_that_says_to_assign_the_author():
 def test_a_pr_the_pass_would_guide_keeps_the_group_of_its_review():
     verdict = {"verdict": "GUIDE", "upheld": True, "at": "2026-12-06T00:00:00Z"}
     detail = {"head": HEAD, "review": "findings"}
-    assert queue.pr_group(row(1, pr=True), detail, None, verdict)[0] == "pr-findings"
+    assert queue.pr_group(row(1, pr=True), detail, verdict)[0] == "pr-findings"
 
 
 def test_a_pr_triage_would_merge_waits_on_a_yes():
     at = "2026-12-06T00:00:00Z"
-    verdict = {"verdict": "MERGE", "upheld": True, "at": at}
+    verdict = {"verdict": "MERGE", "upheld": True, "at": at, "head_sha": HEAD}
     clean = {"head": HEAD, "review": "no_findings"}
     for pr in (row(1, pr=True), row(1, pr=True, as_="MEMBER")):
-        assert queue.pr_group(pr, clean, None, verdict) == ("merge", at)
+        assert queue.pr_group(pr, clean, verdict) == ("merge", at)
     # Findings or a conflict since then come first.
     found = {"head": HEAD, "review": "findings"}
-    assert queue.pr_group(row(1, pr=True), found, None, verdict)[0] == "pr-findings"
+    assert queue.pr_group(row(1, pr=True), found, verdict)[0] == "pr-findings"
     pushed = {"head": "b" * 40, "review": None}
-    group = queue.pr_group(row(1, pr=True), pushed, None, verdict)[0]
+    group = queue.pr_group(row(1, pr=True), pushed, verdict)[0]
     assert group == "pr-unreviewed"
+    # So does what code found, such as tests that show no bug.
+    unproven = {**verdict, "held": "none of its tests fail on main"}
+    assert queue.pr_group(row(1, pr=True), clean, unproven)[0] == "pr-clean"
     conflicts = {**clean, "conflicts": True}
-    assert queue.pr_group(row(1, pr=True), conflicts, None, verdict)[0] == "pr-clean"
+    assert queue.pr_group(row(1, pr=True), conflicts, verdict)[0] == "pr-clean"
 
 
 def test_items_say_what_they_need():
@@ -334,22 +318,21 @@ def test_items_say_what_they_need():
         2: {"verdict": "FIX", "change": f"Correct the docs, as {link} says."},
         3: {"verdict": "CLOSE", "why": "A burner.", "public_note": "Repeats #9."},
         4: {"verdict": "WAIT", "why": "Needs a reply."},
+        5: {
+            "verdict": "MERGE",
+            "head_sha": HEAD,
+            "case": {
+                "problem": "A mounted tool loses its title.",
+                "behavior_change": "None.",
+                "attacked": "Private.",
+            },
+        },
     }
     verdicts = {n: {**v, "upheld": True, "at": at} for n, v in verdicts.items()}
-    fixes = {
-        5: {
-            "head_sha": HEAD,
-            "status": "needs_decision",
-            "why": "It changes a default.",
-            "verdict": {"question": "Change the default? Recommend no."},
-            "at": at,
-        }
-    }
-    items = [row(n) for n in verdicts] + [row(5, pr=True)]
-    groups = queue.classify(
-        items, {}, {5: {"head": HEAD}}, fixes=fixes, verdicts=verdicts
-    )
-    record = queue.queue_record(items, groups, None, NOW, fixes, verdicts)
+    items = [row(n, pr=n == 5) for n in verdicts]
+    details = {5: {"head": HEAD, "review": "no_findings"}}
+    groups = queue.classify(items, {}, details, verdicts=verdicts)
+    record = queue.queue_record(items, groups, None, NOW, verdicts)
     said = {
         item["n"]: item.get("needs")
         for group in record["groups"]
@@ -360,7 +343,7 @@ def test_items_say_what_they_need():
         2: "Correct the docs, as #7 says.",
         3: "Repeats #9.",
         4: None,
-        5: "Change the default? Recommend no.",
+        5: "A mounted tool loses its title. None.",
     }
 
 
@@ -374,7 +357,7 @@ def test_items_say_what_they_need():
 )
 def test_text_that_must_stay_private_is_left_out(title: str, question: str):
     verdict = {"verdict": "DECIDE", "upheld": True, "question": question}
-    assert queue.needs({"t": title}, "decision", None, verdict) is None
+    assert queue.needs({"t": title}, "decision", verdict) is None
 
 
 @pytest.mark.parametrize("name", ["CLOSE", "MERGE", "DECIDE", "FIX", "GUIDE", "ASK"])
@@ -387,13 +370,13 @@ def test_private_reasoning_is_never_published(name: str):
     }
     items = [row(1, pr=name == "MERGE")]
     group = "merge" if name == "MERGE" else queue.ISSUE_VERDICT_GROUPS[name]
-    record = queue.queue_record(items, {1: (group, None)}, None, NOW, {}, {1: verdict})
+    record = queue.queue_record(items, {1: (group, None)}, None, NOW, {1: verdict})
     assert record["groups"][0]["items"] == [{"n": 1, "since": "2026-12-01T00:00:00Z"}]
 
 
 def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
     verdict = {"verdict": "DECIDE", "upheld": True, "question": "Should X?"}
-    assert queue.needs({"t": ""}, "assigned", None, verdict) is None
+    assert queue.needs({"t": ""}, "assigned", verdict) is None
 
 
 @pytest.mark.parametrize(
@@ -427,7 +410,10 @@ def test_health_names_the_problem_and_never_quotes_it():
     report = {
         "checked_at": "2026-12-08T04:20:00+00:00",
         "problems": [
-            {"key": "runs-bad:goals:Failed", "what": "First message: a private error"},
+            {
+                "key": "runs-bad:backlog:Failed",
+                "what": "First message: a private error",
+            },
             {"key": "actions-failed:backlog-status.yml", "what": "failed"},
             {"key": "pr-unreviewed:3", "what": "not reviewed"},
             {"key": "handoff-missing:9", "what": "an item the floor doesn't show"},
@@ -436,7 +422,7 @@ def test_health_names_the_problem_and_never_quotes_it():
     assert queue.health(report, {3}) == {
         "checkedAt": "2026-12-08T04:20:00Z",
         "problems": [
-            {"kind": "runs-bad", "on": "goals"},
+            {"kind": "runs-bad", "on": "backlog"},
             {"kind": "actions-failed", "on": "backlog-status.yml"},
             {"kind": "pr-unreviewed", "n": 3},
         ],
@@ -477,7 +463,7 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
     record = queue.queue_record(items, groups, previous, NOW)
     record["health"] = {
         "problems": [
-            {"kind": "runs-bad", "on": "fix-batch"},
+            {"kind": "runs-bad", "on": "backlog"},
             {"kind": "actions-failed", "on": "require-issue-link.yml"},
             {"kind": "setting", "on": "github_writes.nope"},
             {"kind": "pr-unreviewed", "n": 3},
@@ -498,7 +484,7 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
     assert [left["n"] for left in record["left"]] == [7, 1, 9]
     assert asked["leftToday"] == 2
     assert sum(s.get("open", 0) for s in record["sections"]) == record["open"]
-    assert decided["problems"] == ["fix-batch"]
+    assert decided["problems"] == ["backlog"]
     assert by_group["gated"]["problems"] == ["issue-link-gate"]
     assert [s["problems"] for s in record["sections"]].count(
         ["github_writes.nope"]
@@ -516,9 +502,9 @@ def test_each_section_says_what_its_jobs_do():
     sections = queue.sections(queue.queue_record([], {}, None, NOW) | {"left": []}, NOW)
     said = {job["id"]: job for section in sections for job in section["jobs"]}
     assert said.keys() == queue.ENTRIES.keys()
-    assert said["goals"] == {
-        "id": "goals",
-        **{key: queue.ENTRIES["goals"][key] for key in ("flow", "starts", "does")},
+    assert said["backlog"] == {
+        "id": "backlog",
+        **{key: queue.ENTRIES["backlog"][key] for key in ("flow", "starts", "does")},
     }
 
 
@@ -545,5 +531,7 @@ def test_the_workflow_checks_out_everything_the_queue_reads():
         ".github/languages.json",
         ".github/agentic/jobs.toml",
         ".github/agentic/sections.toml",
+        "scripts/triage_receipts.py",
+        *(f"docs/development/{name}" for name in triage_receipts.GUIDE),
     ):
         assert f"            {path}\n" in workflow

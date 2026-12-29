@@ -43,12 +43,15 @@ jobs:
             scripts/triage_floor_feed.py
             scripts/triage_floor_queue.py
             scripts/triage_floor_jobs.py
+            scripts/triage_receipts.py
             scripts/backlog_status.py
             .github/goals.json
             .github/languages.json
             .github/agentic/code-plans/item.json
             .github/agentic/jobs.toml
             .github/agentic/sections.toml
+            docs/development/contributing.mdx
+            docs/development/releases.mdx
           sparse-checkout-cone-mode: false
       - name: Restore session
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

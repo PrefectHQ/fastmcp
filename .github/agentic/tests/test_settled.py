@@ -19,7 +19,6 @@ HEAD = "a" * 40
 
 
 SETTINGS = {
-    "publish_reviews": True,
     "reviewer_app": {
         "app_id": 1,
         "slug": "fastmcp-triage-reviewer",
@@ -159,8 +158,6 @@ def test_triage_code_does_not_change_the_settled_revision():
         ),
     ):
         assert revision(value, route, asked, SETTINGS) != key
-    # Publishing or not is part of the ask.
-    assert revision(value, route, requested, {"publish_reviews": False}) != key
 
 
 def test_triage_area_label_does_not_change_the_settled_revision():
@@ -200,27 +197,18 @@ def test_only_actionable_outcomes_settle():
     assert not is_settled("evidence", flagged)
     asked = outcome(question=f"{REPAIR_PREFIX}: recheck the reproduction")
     assert not is_settled("decisions", asked)
-    failed = outcome(review_delivery={"status": "failed"})
-    assert not is_settled("existing_review", failed)
 
 
 def test_settled_outcome_is_found_only_on_its_revision():
     from prefect.testing.utilities import prefect_test_harness
 
     with prefect_test_harness():
-        result = outcome(
-            review_delivery={"posted": [{"review_id": 1}]},
-            published_reviews=[{"review_id": 1}],
-        )
-        keep_settled(6731, "rev-1", "existing_review", result, "c" * 40, "run-1")
+        keep_settled(6731, "rev-1", "existing_review", outcome(), "c" * 40, "run-1")
         assert find_settled(6731, "rev-2") is None
         found = find_settled(6731, "rev-1")
         assert found is not None and found["destination"] == "existing_review"
         assert found["controller_run_id"] == "run-1"
         assert found["baseline_sha"] == "c" * 40
-        # Delivery receipts stay with the run that posted them.
-        assert "review_delivery" not in found["result"]
-        assert "published_reviews" not in found["result"]
         # An outcome that isn't settled is never recorded.
         keep_settled(6732, "rev-1", "operational", outcome(), "c" * 40, "run-2")
         assert find_settled(6732, "rev-1") is None

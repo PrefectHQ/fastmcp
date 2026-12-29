@@ -5,7 +5,8 @@
 Triage reads these from the `fastmcp_triage_config` variable on Prefect Cloud, a JSON
 object with one key per section. Every run reads it again, so a change needs no
 deploy. The health check reports a key that isn't here or a value that isn't
-allowed, and a section with a mistake runs on its defaults.
+allowed, and a section with a mistake runs on its defaults. A deploy removes the
+keys that aren't here.
 
 How many open issues and pull requests are okay is in
 [`.github/goals.json`](../../goals.json), and each job's schedule is in
@@ -13,12 +14,11 @@ How many open issues and pull requests are okay is in
 
 ## github_writes
 
-What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all four. Reviews aren't covered: `pr_review` and the intake automation's `publish_reviews` are.
+What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all three. Reviews aren't covered: `pr_review` is.
 
 | key | default | what it does |
 | --- | --- | --- |
 | `labels` | `"dry_run"` | Labels on issues. |
-| `assign` | `"dry_run"` | Assigning the author of a fix the issue-link check closed, which reopens their pull request. |
 | `ignore` | `"dry_run"` | Closing issues from people maintainers denounced. |
 | `backlog` | `"dry_run"` | The backlog pass's closes, assignments, guidance, questions to reporters and duplicates. |
 
@@ -55,11 +55,11 @@ When one person opens so much at once that triage holds it.
 
 ## fix_batch
 
-The daily fix batch.
+What the maintainer put on hold.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `parked` | `{}` | Pull requests the maintainer said no or not yet to, with why. They are never raised again. |
+| `parked` | `{}` | Issues and pull requests the maintainer said no or not yet to, with why. They are never raised again. |
 
 ## memory
 

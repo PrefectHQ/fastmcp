@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from flows.followup import (
+    GAVE_UP,
     MAX_REVIEW_TRIES,
     busy,
     owed,
     plan,
     plan_reviews,
-    reviewed_with_issue,
     spent_repairs,
     stale,
     unreviewed,
@@ -152,10 +152,8 @@ def test_plan_starts_the_oldest_changes_first_and_bounds_the_pass() -> None:
     settled = handoff_revision(issues[4], [])
     records = {4: {"handoff_revision": settled, "status": "triaged"}}
     found = plan(issues, [], records.get, SHA, 2)
-    assert found["owed"] == 4
-    assert [item["issue_number"] for item in found["due"]] == [1, 3, 5]
-    assert [item["issue_number"] for item in found["dispatch"]] == [1, 3]
-    assert {item["why"] for item in found["due"]} == {"never followed"}
+    assert [item["number"] for item in found["dispatch"]] == [1, 3]
+    assert {item["why"] for item in found["dispatch"]} == {"never followed"}
 
 
 def test_changes_after_a_hand_off_go_before_the_backfill() -> None:
@@ -168,14 +166,13 @@ def test_changes_after_a_hand_off_go_before_the_backfill() -> None:
             "source_sha": OLD_SHA,
         },
     }
-    found = plan(issues, [], records.get, SHA, 2)
-    assert [(item["issue_number"], item["why"]) for item in found["due"]] == [
+    found = plan(issues, [], records.get, SHA, 4)
+    assert [(item["number"], item["why"]) for item in found["dispatch"]] == [
         (9, "changed since triage"),
         (3, "failed on older code"),
         (1, "never followed"),
         (2, "never followed"),
     ]
-    assert [item["issue_number"] for item in found["dispatch"]] == [9, 3]
 
 
 def test_handoffs_snapshot_each_admitted_issue() -> None:
@@ -273,7 +270,7 @@ def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
         target, pinned = intake_target()
         assert target == deployment
         assert pinned == {"runtime": runtime}
-        item = {"issue_number": 6584, "revision": "c" * 64}
+        item = {"number": 6584, "revision": "c" * 64}
         first = dispatch(target, pinned, item)
         assert dispatch(target, pinned, item) == first
         run = client.read_flow_run(first)
@@ -330,12 +327,10 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         running={1},
         tries=lambda number, revision, repair: tries.get(number, 0),
     )
-    assert [(item["issue_number"], item["attempt"]) for item in found["dispatch"]] == [
-        (3, 1)
-    ]
-    assert [(item["issue_number"], item["held"]) for item in found["held"]] == [
+    assert [(item["number"], item["attempt"]) for item in found["dispatch"]] == [(3, 1)]
+    assert [(item["number"], item["held"]) for item in found["held"]] == [
         (1, "intake in flight"),
-        (2, "3 runs on this revision failed"),
+        (2, GAVE_UP),
     ]
 
 
@@ -388,7 +383,7 @@ def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
         return {"handoff_revision": revisions[number], "status": "triaged"}
 
     found = plan(issues, [], records, "sha", 5, repairs=lambda n: n == 6983)
-    assert [(item["issue_number"], item["why"]) for item in found["dispatch"]] == [
+    assert [(item["number"], item["why"]) for item in found["dispatch"]] == [
         (6983, "reviewer asked for repair")
     ]
 
@@ -402,7 +397,7 @@ def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
         repairs=lambda n: n == 6983,
     )
     assert tried["dispatch"] == []
-    assert [item["issue_number"] for item in tried["held"]] == [6983]
+    assert [item["number"] for item in tried["held"]] == [6983]
     # #7479: the spent re-run hands the issue to a maintainer instead of leaving a
     # "broken record" step that nothing will redo.
     assert spent_repairs(tried["held"]) == [6983]
@@ -418,7 +413,7 @@ def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
         tries=lambda number, revision, repair: 0 if repair else 1,
         repairs=lambda n: n == 6983,
     )
-    assert [item["issue_number"] for item in backfilled["dispatch"]] == [6983]
+    assert [item["number"] for item in backfilled["dispatch"]] == [6983]
 
 
 def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
@@ -516,29 +511,13 @@ def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
     found = unreviewed(pulls, reviewed, ages.get, now)
     assert [item["number"] for item in found] == [2, 1]
 
-    # Intake is about to review the contributor's PR with the issue it fixes.
-    due = [{"issue_number": 1, "why": "changed since triage"}]
-    with_issue = reviewed_with_issue(due, set(), pulls)
-    found = unreviewed(pulls, reviewed, ages.get, now, with_issue)
-    assert [item["number"] for item in found] == [2]
-
-
-def test_a_pr_waits_only_for_an_intake_that_will_review_it() -> None:
-    pulls = [pull(11, 1), pull(12, 2), pull(13, 3), pull(14, 4)]
-    due = [
-        {"issue_number": 1, "why": "changed since triage"},
-        {"issue_number": 2, "why": "never followed"},
-    ]
-    assert reviewed_with_issue(due, {3}, pulls) == {11, 13}
-
 
 def test_review_catch_up_holds_in_flight_and_tried_heads() -> None:
     heads = [{"number": n, "head": f"{n}" * 40} for n in (1, 2, 3, 4)]
     tries = {3: MAX_REVIEW_TRIES}.get
     found = plan_reviews(heads, {2}, lambda n, head: tries(n, 0), limit=1)
-    assert [item["pr_number"] for item in found["due"]] == [1, 4]
-    assert [item["pr_number"] for item in found["dispatch"]] == [1]
-    assert [(item["pr_number"], item["held"]) for item in found["held"]] == [
+    assert [item["number"] for item in found["dispatch"]] == [1]
+    assert [(item["number"], item["held"]) for item in found["held"]] == [
         (2, "review in flight"),
-        (3, f"{MAX_REVIEW_TRIES} catch-up reviews on this head"),
+        (3, GAVE_UP),
     ]

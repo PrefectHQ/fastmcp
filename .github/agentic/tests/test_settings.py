@@ -36,11 +36,11 @@ def test_a_section_with_a_mistake_runs_on_its_defaults_and_leaves_the_rest_alone
 
 
 def test_github_writes_takes_one_mode_or_one_per_kind_of_write():
-    assert settings.read({"github_writes": "on"}).github_writes.assign == "on"
-    each = settings.read({"github_writes": {"labels": "on", "assign": "off"}})
+    assert settings.read({"github_writes": "on"}).github_writes.backlog == "on"
+    each = settings.read({"github_writes": {"labels": "on", "backlog": "off"}})
     assert each.github_writes.labels == "on"
-    assert each.github_writes.assign == "off"
-    assert each.github_writes.backlog == "dry_run"
+    assert each.github_writes.backlog == "off"
+    assert each.github_writes.ignore == "dry_run"
     typo = settings.read({"github_writes": "sure"})
     assert typo.github_writes.labels == "dry_run"
 
@@ -54,7 +54,7 @@ def test_github_writes_takes_one_mode_or_one_per_kind_of_write():
         ({"digests": {}}, {"digests"}),
         ({"backlog": {"per_runs": 2}}, {"backlog.per_runs"}),
         ({"backlog": {"per_run": 20}}, {"backlog.per_run"}),
-        ({"github_writes": {"assign": "sure"}}, {"github_writes.assign"}),
+        ({"github_writes": {"backlog": "sure"}}, {"github_writes.backlog"}),
         (
             {"pr_review": {**REVIEW, "app": {**REVIEW["app"], "app_id": 0, "x": 1}}},
             {"pr_review.app.app_id", "pr_review.app.x"},
@@ -71,6 +71,21 @@ def test_problems_never_repeat_what_was_configured():
     found = settings.problems(raw)
     assert set(found) == {"vouch.orgs", "memory.mode"}
     assert "private-org" not in str(found) and "secret" not in str(found)
+
+
+def test_only_the_keys_nothing_reads_are_dropped():
+    kept = {
+        "github_writes": {"backlog": "on"},
+        "pr_review": REVIEW,
+        "vouch": {"orgs": {"an-org": "trusted"}},
+        "fix_batch": {"parked": {"7": "not yet"}},
+        "backlog": {"per_run": 99},
+    }
+    raw = {**kept, "digests": {"mode": "on"}}
+    raw["github_writes"] = {"backlog": "on", "sweep": "on"}
+    raw["pr_review"] = {**REVIEW, "app": {**REVIEW["app"], "x": 1}}
+    assert settings.used(raw) == kept
+    assert settings.used({"github_writes": "on"}) == {"github_writes": "on"}
 
 
 def test_every_setting_says_what_it_does():

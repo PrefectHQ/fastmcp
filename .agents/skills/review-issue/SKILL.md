@@ -20,7 +20,7 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
 - It needs `Fixes/Closes/Resolves #N`. PRs without a valid link are closed.
 - A linked PR is closed too until its author is assigned to that issue. Issues labeled `prs welcome` waive assignment but still need the link.
 - Assigning the author (`gh issue edit N --add-assignee <login>`) re-runs the check and reopens a gate-closed PR. If that run fails, the gate misbehaved: investigate the run rather than re-assigning.
-- Maintainer PRs are exempt, and so are PRs labeled `trusted-contributor` and authors the contributor graph vouches for. One clean merge earns 90 days of that.
+- Maintainer PRs are exempt, and so are authors the contributor graph vouches for. One clean merge earns 90 days of that.
 - Triage assigns the author itself when its review finds a gate-closed PR sound, so check for its assignment before making one. Reopening a PR by hand or removing `missing-issue-link` applies a sticky `bypass-issue-check`, so prefer assignment.
 - Triage has usually commented already, and `close-unanswered-issues` may have asked for something or closed it. Read them as leads.
 

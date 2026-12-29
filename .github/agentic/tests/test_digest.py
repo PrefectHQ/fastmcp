@@ -74,17 +74,26 @@ def _ask(
     }
 
 
+CASE = {
+    "problem": "Calls fail.",
+    "behavior_change": "An unset name is refused now.",
+    "noticeable": True,
+}
+
+
 def test_every_open_question_is_listed_with_its_link():
     asks = [
         _ask(1),
         _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
+        _ask(5, "MERGE", None, kind="pr", case=CASE),
         _ask(3, "CLOSE", None),
         _ask(4, question="Which name? Recommend `x`."),
     ]
     root = "https://github.com/PrefectHQ/fastmcp"
     assert digest.ask_messages(asks) == [
-        "*Waiting on your yes or no: 4*\n"
+        "*Waiting on your yes or no: 5*\n"
         f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;\n"
+        f"• <{root}/pull/5|#5> *Merge?* Calls fail. An unset name is refused now.\n"
         f"• <{root}/issues/3|#3> *Close?* Item 3: it is sound\n"
         f"• <{root}/issues/1|#1> *Decide:* Ship it? Recommend yes\n"
         f"• <{root}/issues/4|#4> *Decide:* Which name? Recommend `x`."
@@ -149,20 +158,6 @@ def test_waiting_drops_pull_requests_and_the_issues_they_fix():
     waits, fixed = {"number": 1, **queued}, {"number": 3, **queued}
     fix = {"number": 2, "pull_request": {}, "body": "Fixes #3", **queued}
     assert digest.waiting([waits, fix, fixed, {"number": 4}]) == [waits]
-
-
-def test_the_batch_opens_the_morning_post_word_for_word(monkeypatch):
-    sent = []
-    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
-    context = {
-        "context": {"mode": "morning", "batch": {"text": "*Fix batch: 2 ready*"}}
-    }
-    says = {"post": True, "text": "Review #1", "why": "it waits"}
-    digest.deliver(says, context)
-    # A quiet day for the agent doesn't hold the batch back.
-    quiet = {"post": False, "text": "", "why": "quiet day"}
-    assert digest.deliver(quiet, context)["delivery"]["posted"] is True
-    assert sent == ["*Fix batch: 2 ready*\n\nReview #1", "*Fix batch: 2 ready*"]
 
 
 def test_queue_entry_carries_the_recorded_next_step(monkeypatch):

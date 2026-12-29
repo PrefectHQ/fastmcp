@@ -30,7 +30,7 @@ from flows.github import (
 )
 from flows.plans import Challenges, Disposition, Dispositions, covered_head
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
-from flows.triage import DECISION_TYPE, live_refusal
+from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 
 # Work through the open backlog a few items at a time, to an end state for each.
 #
@@ -39,9 +39,8 @@ from flows.triage import DECISION_TYPE, live_refusal
 # issues and pull requests that have no recorded end state yet (the ones waiting
 # longest first), and for each one:
 #
-# (It leaves out what something else already decides: a fix that is ready to merge is
-# judged by the fix batch (`fix_batch.py`), an issue with an open fix PR follows that
-# PR, and a PR the maintainer put on hold has had its answer.)
+# (It leaves out what something else already decides: an issue with an open fix PR follows
+# that PR, and a PR the maintainer put on hold has had its answer.)
 #
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
@@ -50,13 +49,16 @@ from flows.triage import DECISION_TYPE, live_refusal
 #   DECIDE, DEFER or WAIT;
 # - the `backlog_challenge` agent applies the adversarial-review skill and tries to
 #   refute each verdict;
+# - `prove` (code, `proof.py`) runs the tests of each library fix they would merge on main
+#   and on the pull request. A MERGE that isn't proven, or whose pull request isn't ready,
+#   is held;
 # - `deliver` (code) records every item's verdict as a `fastmcp-triage-disposition-<n>`
 #   artifact, carries out only upheld closes that point at something checkable
 #   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
 #   for more than 14 days), upheld high-confidence closes of issues that aren't worth
 #   doing and that nobody has taken up, upheld high-confidence closes of items nothing
 #   shows is needed now while more is open than the goals allow (`pressure.py`), and
-#   upheld assignments (with the same checks intake uses),
+#   upheld assignments that `triage.live_refusal` allows,
 #   and hands duplicate issues to the existing duplicate lifecycle (a `possible
 #   duplicate issue` comment plus `potential-duplicate`, which closes after three days
 #   unless a person comments or reacts 👎) instead of closing them,
@@ -169,11 +171,13 @@ ANSWER_TIME = timedelta(days=3)
 
 
 def unsettled(item: dict, record: dict) -> bool:
-    """Whether a verdict decided nothing: the second agent refused it, or triage was to
-    assign, tell or ask someone on an issue and hasn't. Every other verdict is carried
-    out or waits on a person."""
+    """Whether a verdict decided nothing: the second agent refused it, the pull request
+    couldn't merge yet, or triage was to assign, tell or ask someone on an issue and
+    hasn't. Every other verdict is carried out or waits on a person."""
     if record.get("done"):
         return False
+    if record.get("verdict") in ("MERGE", "WAIT") and record.get("held"):
+        return True
     return record.get("upheld") is False or (
         not is_pr(item) and record.get("verdict") in ("ASSIGN", "GUIDE", "ASK")
     )
@@ -192,8 +196,6 @@ def due(
     if item.get("updated_at") != record.get("item_updated_at"):
         return True
     kind = pressure.kind_of(item)
-    if pressure.is_over(goals, kind) and not record.get("over_goal"):
-        return True  # judged while there was room for it
     stands = pressure.revisit_after(config, goals, kind)
     if unsettled(item, record):
         stands = min(stands, UNSETTLED_AFTER)
@@ -313,8 +315,8 @@ def linked(read: Read, pages: Pages, item: dict) -> list[dict]:
 
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
-# The labelers' jobs (label-pr-type.yml). They fail when GitHub or the model does, and
-# say nothing about the code.
+# The labeler's job (label.yml), and the three it replaced, which older commits still
+# carry. It fails when GitHub or the model does, and says nothing about the code.
 LABELERS = frozenset({"label", "language", "format"})
 
 
@@ -362,6 +364,7 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
         if used >= 12000:
             break
     return {
+        "author": (pull.get("user") or {}).get("login"),
         "head_sha": head,
         "base": (pull.get("base") or {}).get("ref"),
         "draft": bool(pull.get("draft")),
@@ -508,7 +511,8 @@ def gather(
     next_steps: Callable[[int], str | None],
     related: Callable[[dict], list[dict]],
     numbers: list[int] | None = None,
-    ready_fix: Callable[[dict], bool] = lambda item: False,
+    not_ready: Callable[[dict], str | None] = lambda evidence: None,
+    cannot_assign: Callable[[int, str, dict], str | None] = lambda *_: None,
     goals: dict | None = None,
     returned: list[int] | None = None,
     look_up: Callable[[str], dict] | None = None,
@@ -541,11 +545,14 @@ def gather(
         for item in select(open_items, records, held, config, now, goals):
             if len(chosen) >= most:
                 break
-            if not (is_pr(item) and ready_fix(item)):
-                chosen.append(item)
+            chosen.append(item)
     items = []
     for item in chosen:
         evidence = bundle(read, pages, item, next_steps(item["number"]), related(item))
+        if is_pr(item):
+            evidence["not_ready"] = not_ready(evidence)
+        for number, pull in evidence.get("fix_pulls", {}).items():
+            pull["cannot_assign"] = cannot_assign(item["number"], number, pull)
         record = records.get(item["number"]) or {}
         # Why triage closed it, when a person has brought it back since.
         evidence["came_back"] = record.get("came_back") or pressure.closed_by_triage(
@@ -786,6 +793,7 @@ def plan_writes(
     assign_refusal: Callable[[Disposition, dict, int], str | None],
     held: set[int],
     now: datetime,
+    proofs: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Each item's verdict with what the executor will do about it."""
     upheld = {c.number: c for c in challenges.items}
@@ -820,8 +828,8 @@ def plan_writes(
             "held": None,
             "item_updated_at": (evidence.get(number) or {}).get("updated_at"),
             "came_back": (evidence.get(number) or {}).get("came_back"),
-            "over_goal": number in evidence
-            and pressure.is_over(goals, evidence[number]["kind"]),
+            "head_sha": (evidence.get(number, {}).get("pull") or {}).get("head_sha"),
+            "proof": None,
             "release": [],
         }
         plans.append(entry)
@@ -834,6 +842,15 @@ def plan_writes(
                 entry["came_back"] = None
             continue
         gathered = evidence.get(number) or {}
+        if disposition.verdict == "MERGE" and entry["upheld"]:
+            shown = (proofs or {}).get(str(number)) or {"ok": True, "why": None}
+            entry["held"] = gathered.get("not_ready") or (
+                None if shown["ok"] else shown["why"]
+            )
+            entry["proof"] = shown["why"] if shown["ok"] else None
+        elif disposition.verdict == "WAIT":
+            # CI finishing doesn't change the item, so nothing else would bring it back.
+            entry["held"] = gathered.get("not_ready")
         found = machines(disposition, gathered) if entry["upheld"] else set()
         if found and number not in held:
             entry["release"] = to_release(read, disposition, gathered, now)
@@ -1038,7 +1055,7 @@ def assign_checker(
     burst_limits: BurstConfig,
     now: datetime,
 ) -> Callable[[Disposition, dict, int], str | None]:
-    """intake's assignment checks, against the PR head the agents read.
+    """`triage.live_refusal`, against the PR head the agents read.
 
     `pending` counts assignments to the same author this run already accepted.
     """
@@ -1065,8 +1082,15 @@ def assign_checker(
     return check
 
 
-def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) -> bool:
-    """Carry out one checked write and read it back."""
+def apply(
+    entry: dict,
+    request: Callable[..., object],
+    read: Read,
+    kind: str,
+    rerun: Callable[[str], None] | None = None,
+) -> bool:
+    """Carry out one checked write and read it back. `rerun` runs the issue-link
+    gate's failed checks on a head again."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1092,13 +1116,16 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
             f"{ROOT}/issues/{number}/assignees",
             {"assignees": [disposition.assignee]},
         )
-        # GitHub drops an assignee it won't take without an error: read it back,
-        # and say nothing publicly unless it held.
+        # GitHub drops an assignee it won't take without an error: read it back, open
+        # the pull request without the assignment, and say nothing unless one held.
         current = read(f"{ROOT}/issues/{number}")
         assignees = current.get("assignees") if isinstance(current, dict) else None
         logins = {str(a.get("login", "")).lower() for a in assignees or []}
         if str(disposition.assignee).lower() not in logins:
-            return False
+            entry["bypassed"] = bypass(int(disposition.pr or 0), request, read, rerun)
+            if not entry["bypassed"]:
+                entry["held"] = "GitHub refused the assignment and the reopen"
+                return False
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
     if entry["act"] == "guide":
@@ -1194,7 +1221,8 @@ def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
         "act": entry["act"],
         "held": entry["held"],
         "came_back": entry["came_back"],
-        "over_goal": entry["over_goal"],
+        "head_sha": entry["head_sha"],
+        "proof": entry["proof"],
         "mode": mode,
         "done": done,
     }
@@ -1216,7 +1244,8 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
             "action": "assign_issue",
             "pr_number": disposition.pr,
             "assignee": disposition.assignee,
-            "assigned": done,
+            "assigned": done and not entry.get("bypassed"),
+            "bypassed": bool(entry.get("bypassed")),
             # The author's contributor-graph standing when triage assigned them,
             # so the audit judges the decision with what triage knew.
             "standing": entry.get("standing", "unknown"),
@@ -1252,14 +1281,11 @@ ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
 def asks(
     records: dict[int, dict],
     open_items: list[dict],
-    judged: dict[int, str],
     parked: set[int],
+    heads: dict[int, str],
 ) -> list[dict]:
-    """What the pass wants a yes or no on, oldest verdict first.
-
-    `judged` is when the fix batch last judged each PR. The pass skips a fix the batch
-    can take, so a verdict of its own after that means the PR has changed since.
-    """
+    """What the pass wants a yes or no on, oldest verdict first. `heads` is each open
+    pull request's latest commit: a merge is only recommended for the one it judged."""
     following = followed(open_items)
     found = []
     for item in open_items:
@@ -1273,7 +1299,10 @@ def asks(
             or not r.get("upheld")
             or r.get("done")
             or number in parked | following
-            or r["at"] <= judged.get(number, "")
+            or (
+                r["verdict"] == "MERGE"
+                and (r.get("held") or r.get("head_sha") != heads.get(number))
+            )
             or security_related(item)
         ):
             continue
@@ -1284,6 +1313,7 @@ def asks(
                 "title": item.get("title"),
                 "verdict": r["verdict"],
                 "question": r.get("question") or None,
+                "case": r.get("case"),
                 "why": trim(r.get("why"), 500),
                 "at": r["at"],
             }
@@ -1330,6 +1360,7 @@ def deliver_plans(
     kinds: dict[int, str],
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
+    rerun: Callable[[str], None] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1352,7 +1383,7 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind)
+                done = apply(entry, request, read, kind, rerun)
             except Exception as error:  # noqa: BLE001 - recorded, never fatal
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
@@ -1452,7 +1483,7 @@ def memory_leads(config: Settings) -> Callable[[dict], list[dict]]:
 def gather_context(numbers: list[int], preview: bool) -> dict:
     """The gather code node. `numbers` picks items by hand; empty picks the batch.
     `preview` judges as if closing toward the goal were on, and changes nothing."""
-    from flows import fix_batch
+    from flows import proof
     from flows.digest import artifacts, next_key
     from flows.github import GitHub
     from flows.runtime import secret_sync
@@ -1468,14 +1499,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
 
     parked = current.fix_batch
 
-    def ready_fix(item: dict) -> bool:
-        number = item["number"]
-        return (
-            fix_batch.why_not(
-                read.request, read.pages, number, parked, current.reviewer
-            )
-            is None
-        )
+    def not_ready(evidence: dict) -> str | None:
+        return proof.why_not(read.request, read.pages, evidence, current.reviewer)
 
     now = datetime.now(UTC)
     records = latest_records()
@@ -1497,6 +1522,23 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
             return {"login": login, "maintainer": True}
         return facts(login, read.request, standing)
 
+    def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not pull.get("author") or not pull.get("head_sha"):
+            return "the PR is unreadable"
+        try:
+            return live_refusal(
+                read.request,
+                lambda login: standing(login)["standing"] if standing else "unknown",
+                current.burst,
+                now,
+                number=number,
+                pr_number=int(pr),
+                login=pull["author"],
+                head_sha=pull["head_sha"],
+            )
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+            return f"a lookup failed ({type(error).__name__})"
+
     context = gather(
         read.request,
         read.pages,
@@ -1507,7 +1549,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         next_steps,
         memory_leads(current),
         numbers,
-        ready_fix,
+        not_ready,
+        cannot_assign,
         goals,
         pressure.pushed_back(
             pressure.recent_comments(read.pages, REPOSITORY, now), records
@@ -1515,6 +1558,9 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         # Without the contributor graph nobody can be told apart, so nobody is.
         look_up if standing else None,
     )
+    main = read.request(f"{ROOT}/commits/main")
+    assert isinstance(main, dict)
+    context["main_sha"] = main["sha"]
     if release:
         context["release"] = release
     return {"context": {**context, "preview": preview}}
@@ -1533,12 +1579,17 @@ def foreseen(entry: dict) -> dict:
     }
 
 
-def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
+def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -> dict:
     """The deliver code node: record every verdict, carry out the checked writes."""
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import ArtifactCreate
 
-    from flows.github import LABEL_PERMISSIONS, GitHub, review_client
+    from flows.github import (
+        LABEL_PERMISSIONS,
+        RERUN_PERMISSIONS,
+        GitHub,
+        review_client,
+    )
     from flows.runtime import secret_sync
     from flows.vouch import load_standing
 
@@ -1560,6 +1611,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
         assign_checker(read.request, standing, config.burst, now),
         claimed(config) | set(config.fix_batch.parked),
         now,
+        proofs,
     )
     if preview:
         return {"delivery": {"mode": "preview", "items": [foreseen(e) for e in plans]}}
@@ -1580,13 +1632,32 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
         if config.pr_review is None:
             raise ValueError("The backlog pass writes as the reviewer's GitHub App")
         app = config.pr_review.app
+        key = secret_sync(app.private_key_block)
+
+        def rerun(head_sha: str) -> None:
+            runs = failed_gate_runs(read.request, head_sha)
+            if not runs:
+                return
+            with review_client(app, key, permissions=RERUN_PERMISSIONS) as actions:
+                for run in runs:
+                    actions.request(
+                        f"repos/{REPOSITORY}/actions/runs/{run}/rerun-failed-jobs", {}
+                    )
+
         with review_client(
             app,
-            secret_sync(app.private_key_block),
+            key,
             permissions={**LABEL_PERMISSIONS, "pull_requests": "write"},
         ) as client:
             records, decisions = deliver_plans(
-                plans, current, client.request, read.request, kinds, now, over_goal
+                plans,
+                current,
+                client.request,
+                read.request,
+                kinds,
+                now,
+                over_goal,
+                rerun,
             )
     else:
         records, decisions = deliver_plans(

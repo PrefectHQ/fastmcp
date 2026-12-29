@@ -768,15 +768,13 @@ def sync_graph(
     now: datetime,
     complete: bool = False,
     maintainer: Callable[[str], bool] = lambda login: False,
-    reassess: bool = False,
 ) -> dict:
     """Assess authors with new merges, then refresh some affiliations.
 
-    `complete` means `items` is the whole repository (a backfill), so every
-    author is assessed from it without another request. Otherwise each author
-    due is looked up with search, up to `assess_per_run`. `reassess` assesses
-    every merge author in `items` again, for when the rules change; only
-    edges that come out different are written.
+    `complete` means `items` is the whole repository (a backfill), so every merge
+    author is assessed again from it without another request. Otherwise each author
+    due is looked up with search, up to `assess_per_run`. Only edges that come out
+    different are written.
     """
     if isinstance(store, SpaceStore):
         store.ensure_space()
@@ -784,7 +782,7 @@ def sync_graph(
     authors = merged_authors(items)
     due = (
         [user for _, (user, _) in sorted(authors.items())]
-        if reassess
+        if complete
         else needs_assessment(graph, authors)
     )
     by_number = {int(i["number"]): i for i in items}

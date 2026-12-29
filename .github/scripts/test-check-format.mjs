@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   FORMAT_LABEL,
@@ -9,7 +8,6 @@ import {
   pullProblems,
   shouldCheck,
 } from "./check-format.mjs";
-import { backfillLanguages } from "./label-language.mjs";
 
 const FORM_BUG =
   "### Library\n\nTypeScript\n\n### What happened?\n\nThe template never matches.\n\n" +
@@ -164,39 +162,4 @@ test("a PR author with repository access counts as a maintainer", async () => {
   assert.deepEqual(await checkFormat(member, event("pull", "opened", pull), core), []);
   const outside = fakeGithub(pull, [], false);
   assert.equal((await checkFormat(outside, event("pull", "opened", pull), core)).length, 1);
-});
-
-test("backfill labels old issues Python, reads forms and PR files, skips labeled and bots", async () => {
-  const added = [];
-  const items = [
-    { number: 1, user: person, labels: [], body: NO_LIBRARY, created_at: "2026-11-30T00:00:00Z" },
-    { number: 2, user: person, labels: [], body: NO_LIBRARY, created_at: "2026-12-15T00:00:00Z" },
-    { number: 3, user: person, labels: [], body: FORM_BUG, created_at: "2026-12-15T00:00:00Z" },
-    { number: 4, user: person, labels: [{ name: "lang:ts" }], body: "", created_at: "2026-11-01T00:00:00Z" },
-    { number: 5, user: { type: "Bot" }, labels: [], body: "", created_at: "2026-11-01T00:00:00Z" },
-    { number: 6, user: person, labels: [], body: "", pull_request: {}, created_at: "2026-12-15T00:00:00Z" },
-  ];
-  const github = {
-    paginate: async (method, args) =>
-      args.pull_number ? [{ filename: "ts/src/a.ts" }] : items,
-    rest: {
-      issues: {
-        listForRepo: () => {},
-        addLabels: async ({ issue_number, labels }) => added.push([issue_number, labels]),
-      },
-      pulls: { listFiles: () => {} },
-    },
-  };
-  const result = await backfillLanguages(github, { repo: { owner: "o", repo: "r" } }, core);
-  assert.deepEqual(result, { 1: ["lang:python"], 3: ["lang:ts"], 6: ["lang:ts"] });
-});
-
-test("both labelers run the format check from base-branch scripts", () => {
-  for (const name of ["label-issue-type", "label-pr-type"]) {
-    const text = readFileSync(new URL(`../workflows/${name}.yml`, import.meta.url), "utf8");
-    const job = text.slice(text.indexOf("\n  format:"));
-    assert.match(job, /sparse-checkout: \.github\/scripts/, name);
-    assert.doesNotMatch(job, /\bref:/, `${name} must not check out PR code`);
-    assert.match(job, /checkFormat\(github, context, core\)/, name);
-  }
 });

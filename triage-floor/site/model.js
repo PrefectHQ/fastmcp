@@ -6,7 +6,7 @@
 import { state } from "./data.js";
 import { ci, running } from "./signals.js";
 export const DAY = 864e5;
-export let D, NOW, items = [], byNumber = new Map(), piles, groups, groupOf, sections, sectionOf, jobs, parts, ciRed, spots = new Map(), working = new Set(), queue, health, pressure, heat;
+export let D, NOW, items = [], byNumber = new Map(), piles, groups, groupOf, sections, sectionOf, jobs, parts, ciRed, spots = new Map(), working = new Set(), queue, health, pressure, receipts, heat;
 // colour by section id. a section this page hasn't met is grey
 const TINT = { arriving: "#9fb2bf", checking: "#b79bf0", deciding: "#86aeff", writing: "#ee8a5c", asking: "#f5bd45", answering: "#74d19a", holding: "#93a1ad" };
 export const tint = (id) => TINT[id] || "#93a1ad";
@@ -15,7 +15,7 @@ const has = (x, l) => x.labels.includes(l);
 export const colorOf = (x) => x.bot ? INK.bot : x.pr ? (x.draft ? INK.draft : INK.pr) : has(x, "bug") ? INK.bug : has(x, "enhancement") || has(x, "feature") ? INK.enhancement : has(x, "documentation") ? INK.documentation : x.labels.length ? INK.other : INK.none;
 // nothing to do on it until something else happens
 export const quiet = (x) => (sectionOf.get(spots.get(x.n))?.acts === "follows" ? 1 : 0);
-export const SHORT = { merge: "mergeable PRs", guided: "fixes in revision", "own-prs": "maintainer PRs", "pr-clean": "passed review", "gate-assign": "need an assignee", "bot-prs": "bot PRs", other: "unsorted", "own-issues": "maintainer issues", "pr-inconclusive": "couldn't settle", "pr-answered": "author answered", decision: "need an answer", drafts: "drafts", "pr-findings": "author to fix", assigned: "assigned", "has-pr": "close with their PR", "bot-issues": "kept by a bot", "not-assessed": "not assessed", guide: "need notes for the author", takeover: "to finish for the author", waiting: "waiting on someone else", "batch-ready": "ready to merge together", "batch-question": "with a question", "batch-unwanted": "to turn down", "batch-changes": "to change first", "batch-apart": "pass alone, fail together", "batch-unproven": "not proven", close: "to close", "on-hold": "on hold", repair: "being redone", reproduced: "bugs to fix", "fix-pr-closed": "fix PR closed", "pr-unreviewed": "not reviewed yet", gated: "missing an issue link", lost: "no next step" };
+export const SHORT = { merge: "mergeable PRs", guided: "fixes in revision", "own-prs": "maintainer PRs", "pr-clean": "passed review", "gate-assign": "need an assignee", "bot-prs": "bot PRs", other: "unsorted", "own-issues": "maintainer issues", "pr-inconclusive": "couldn't settle", "pr-answered": "author answered", decision: "need an answer", drafts: "drafts", "pr-findings": "author to fix", assigned: "assigned", "has-pr": "close with their PR", "bot-issues": "kept by a bot", "not-assessed": "not assessed", guide: "need notes for the author", takeover: "to finish for the author", waiting: "waiting on someone else", close: "to close", "on-hold": "on hold", repair: "being redone", reproduced: "bugs to fix", "fix-pr-closed": "fix PR closed", "pr-unreviewed": "not reviewed yet", gated: "missing an issue link", lost: "no next step" };
 export const age = (t) => { const ms = NOW - (typeof t === "number" ? t : Date.parse(t)); return ms < DAY ? `${Math.max(1, Math.round(ms / 36e5))}h` : `${Math.floor(ms / DAY)}d`; };
 const roll = (k) => D.days.map((d, i) => ({ day: d.day, v: D.days.slice(Math.max(0, i - 6), i + 1).reduce((n, x) => n + (x[k] || 0), 0) })).slice(6);
 // How far over goal: 0 at the goal or under it, 1 at three times the goal. The colour runs from amber to red along it.
@@ -37,6 +37,8 @@ function findHealth() {
   const rec = state.queue, at = Date.parse(rec?.updatedAt), checked = Date.parse(rec?.health?.checkedAt);
   queue = { read: !!rec?.sections, at, late: !!rec && NOW - at > 1.5 * 36e5 };
   health = Number.isFinite(checked) && Array.isArray(rec.health.problems) ? { at: checked, late: NOW - checked > 3 * 36e5, problems: rec.health.problems } : null;
+  // how many items triage handled by its own rules, and which it didn't
+  receipts = rec?.receipts?.items > 0 && Array.isArray(rec.receipts.checks) ? rec.receipts : null;
   const prs = items.filter((x) => x.pr).length, count = (key, open) => { const goal = rec?.pressure?.[key]?.goal; return { open, ...(goal > 0 && { goal, ratio: open / goal }) }; };
   pressure = { prs: count("prs", prs), issues: count("issues", items.length - prs) };
 }
@@ -60,7 +62,6 @@ export function update() {
   const sorted = new Set(groups.flatMap((g) => g.items.map((i) => i.n))), back = new Map(state.events.filter((e) => e.kind === "reopened" && e.at > queue.at).map((e) => [e.num, iso(e.at)]));
   const fresh = items.filter((x) => !sorted.has(x.n) && (!queue.read || back.has(x.n) || Date.parse(x.created) > queue.at));
   if (fresh.length) groups.push({ id: "", label: "not sorted yet", action: "sorted twice an hour", at: first.id, items: fresh.map((x) => ({ n: x.n, since: back.get(x.n) || x.created })) });
-  groups.sort((a, b) => (b.id === "batch-ready") - (a.id === "batch-ready")); // one yes clears all of these
   groupOf = new Map(groups.flatMap((g) => g.items.map((i) => [i.n, g])));
   piles = {}; heat = {}; parts = {};
   for (const s of sections) {

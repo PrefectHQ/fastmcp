@@ -18,9 +18,8 @@ from pathlib import Path
 from triage_floor_feed import NSID, REPO, parse_time
 
 AGENTIC = Path(__file__).resolve().parents[1] / ".github/agentic"
-# Intake's and the item plan's runs are published on their own, step by step, and
-# contributor-reassess only runs by hand.
-LEFT_OUT = {"intake", "item", "contributor-reassess"}
+# Intake's and the item plan's runs are published on their own, step by step.
+LEFT_OUT = {"intake", "item"}
 
 
 ENTRIES = tomllib.loads((AGENTIC / "jobs.toml").read_text())

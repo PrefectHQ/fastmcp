@@ -24,7 +24,7 @@ what = "It just came in: labels, the issue-link check and permission to run CI."
 acts = "triage"
 limit = 2
 groups = ["not-assessed", "gated", "lost"]
-jobs = ["intake", "issue-link-gate", "contributor-ci", "issue-labels", "pr-labels"]
+jobs = ["intake", "issue-link-gate", "contributor-ci", "labels"]
 
 [[section]]
 id = "checking"
@@ -33,7 +33,7 @@ what = "Is the bug real, and does the pull request work?"
 acts = "triage"
 limit = 2
 groups = ["pr-unreviewed", "repair"]
-jobs = ["item", "pr-review", "follow-through", "resolved-reviews"]
+jobs = ["item", "pr-review"]
 
 [[section]]
 id = "deciding"
@@ -50,7 +50,7 @@ groups = [
   "guide",
   "ask",
 ]
-jobs = ["backlog", "fix-batch", "goals"]
+jobs = ["backlog"]
 
 [[section]]
 id = "writing"
@@ -68,12 +68,6 @@ what = "A maintainer has to answer, merge or close it."
 acts = "maintainer"
 limit = 168
 groups = [
-  "batch-ready",
-  "batch-question",
-  "batch-unwanted",
-  "batch-changes",
-  "batch-apart",
-  "batch-unproven",
   "merge",
   "close",
   "decision",
@@ -110,8 +104,5 @@ groups = []
 jobs = [
   "health",
   "memory-sync",
-  "stats",
-  "contributor-reassess",
-  "backlog-history",
   "floor-feed",
 ]
