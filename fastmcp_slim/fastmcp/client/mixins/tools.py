@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
 from mcp.client.caching import CacheMode
+from mcp.shared.exceptions import MCPError
 from opentelemetry.trace import Status, StatusCode
 
 if TYPE_CHECKING:
@@ -447,7 +448,17 @@ async def _parse_call_tool_result(
             # schema check for *wrap detection*, but we still need the
             # schema for proper type coercion (e.g. list → set, str → datetime).
             if name not in tool_output_schemas:
-                await list_tools_fn()
+                try:
+                    await list_tools_fn()
+                except MCPError as e:
+                    logger.warning(
+                        "[%s] Returning structured content for tool %r without "
+                        "schema validation, because listing the server's tools "
+                        "failed: %s",
+                        client_name or "client",
+                        name,
+                        e,
+                    )
 
             # The cached schema describes the listed version only. A call
             # pinned to another version has no advertised schema, so coercing
