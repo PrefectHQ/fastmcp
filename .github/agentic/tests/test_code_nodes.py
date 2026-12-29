@@ -12,7 +12,7 @@ from flows.plans import SOURCE_SHA, build_code_plans
 
 ROOT = Path(__file__).resolve().parents[1]
 # The steps that run contributor code, which get no credentials.
-CONTRIBUTOR_CODE = {"Verify contribution", "Prove each fix", "Test them together"}
+CONTRIBUTOR_CODE = {"Verify contribution", "Prove each fix"}
 
 
 def test_committed_code_plans_match_the_generator():

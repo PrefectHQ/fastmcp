@@ -25,6 +25,7 @@ from flows.backlog import (
     machines,
     plan_writes,
     policy,
+    record,
     select,
     summary,
 )
@@ -58,6 +59,15 @@ def issue(number: int, **overrides) -> dict:
         "created_at": OLD,
         **overrides,
     }
+
+
+CASE = {
+    "problem": "Calls fail.",
+    "who": "A server with a renamed tool.",
+    "behavior_change": "None.",
+    "noticeable": False,
+    "attacked": "Tried an unset name; it still works.",
+}
 
 
 def disposition(number: int = 10, **overrides) -> dict:
@@ -112,7 +122,15 @@ def test_backlog_roles_run_only_inside_their_code_plan():
     assert OUTPUTS["backlog"] is Dispositions
     assert OUTPUTS["backlog_challenge"] is Challenges
     plan = build_code_plans(AGENTIC_DIR / "workflows")["backlog"]["plan"]
-    assert list(plan["nodes"]) == ["gather", "backlog", "backlog_challenge", "deliver"]
+    assert list(plan["nodes"]) == [
+        "gather",
+        "backlog",
+        "backlog_challenge",
+        "prove",
+        "deliver",
+    ]
+    # It runs contributors' code.
+    assert plan["nodes"]["prove"]["runtime"]["env"] == {}
     assert set(plan["nodes"]["backlog_challenge"]["inputs"]) == {
         "context",
         "dispositions",
@@ -121,6 +139,7 @@ def test_backlog_roles_run_only_inside_their_code_plan():
         "context",
         "dispositions",
         "challenges",
+        "proofs",
     }
 
 
@@ -425,6 +444,7 @@ def test_every_upheld_close_is_carried_out_and_other_verdicts_never_are():
             close_reason=None,
             canonical=None,
             public_note="",
+            case=CASE,
         )
     ]
     plans = plan_writes(
@@ -894,10 +914,10 @@ def test_the_pass_leaves_out_what_something_else_decides():
         {3},
         lambda number: None,
         lambda item: [],
-        ready_fix=lambda item: item["number"] == 1,
+        not_ready=lambda evidence: "CI isn't green",
     )
-    # 1 is ready, so the fix batch judges it.
-    assert [i["number"] for i in found["items"]] == [4, 5]
+    assert [i["number"] for i in found["items"]] == [1, 4]
+    assert found["items"][0]["not_ready"] == "CI isn't green"
 
 
 def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
@@ -975,13 +995,10 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
     items = [issue(n) for n in (1, 2, 3, 4, 5, 7)]
     items.append(issue(6, pull_request={}, body="Fixes #7"))
     # 5 is on hold, 7 follows its PR and 8 is closed.
-    found = asks(records, items, {}, {5})
+    found = asks(records, items, {5})
     assert [(a["number"], a["kind"]) for a in found] == [(1, "issue"), (6, "pr")]
-    # The batch's own judgment wins until the pass decides again, which it does only
-    # once the PR changed.
-    at = records[6]["at"]
-    assert [a["number"] for a in asks(records, items, {6: at}, {5})] == [1]
-    assert len(asks(records, items, {6: "2020-01-01T00:00:00+00:00"}, {5})) == 2
+    records[6]["held"] = "none of its tests fail on main, so no bug shown"
+    assert [a["number"] for a in asks(records, items, {5})] == [1]
 
 
 def guided_issue(comments: list[dict]) -> tuple[dict, dict]:
@@ -1155,7 +1172,11 @@ def test_an_account_the_second_agent_takes_for_a_person_is_one():
     gathered = context(target)
     gathered["items"][0].update(author="a", accounts=[account("a"), account("b")])
     verdict = disposition(
-        verdict="MERGE", close_reason=None, canonical=None, machines=["a", "b"]
+        verdict="MERGE",
+        close_reason=None,
+        canonical=None,
+        case=CASE,
+        machines=["a", "b"],
     )
     doubted = {"number": 10, "upheld": True, "why": "tried", "people": ["a"]}
     second = Challenges.model_validate({"items": [doubted], "why": "checked"})
@@ -1365,3 +1386,33 @@ def test_guidance_passes_the_checks_an_assignment_does():
         gathered, *arguments, lambda *_: "the PR changed since the review", set(), NOW
     )
     assert (plan["act"], plan["held"]) == (None, "the PR changed since the review")
+
+
+@pytest.mark.parametrize(
+    ("not_ready", "proofs", "held", "shown"),
+    [
+        (None, {"10": {"ok": True, "why": "2 tests"}}, None, "2 tests"),
+        (None, {"10": {"ok": False, "why": "no bug shown"}}, "no bug shown", None),
+        ("CI isn't green", {}, "CI isn't green", None),
+        # Nothing to prove, such as a docs change.
+        (None, {}, None, None),
+    ],
+)
+def test_a_merge_stands_only_when_code_agrees(not_ready, proofs, held, shown):
+    target = issue(10, pull_request={})
+    gathered = context(target)
+    gathered["items"][0].update(not_ready=not_ready, pull={"head_sha": "a" * 40})
+    merge = disposition(verdict="MERGE", close_reason=None, canonical=None, case=CASE)
+    rest = (challenges(10), reader({}), never_assign, set(), NOW, proofs)
+    (plan,) = plan_writes(gathered, batch(merge), *rest)
+    kept = record(plan, "on", NOW, None)
+    assert (kept["held"], kept["proof"], kept["head_sha"]) == (held, shown, "a" * 40)
+    # One that was held back comes up again without waiting for a change.
+    later = NOW + timedelta(days=3)
+    fresh = {**target, "updated_at": kept["item_updated_at"]}
+    assert due(fresh, kept, BacklogConfig(), later) == bool(held)
+
+
+def test_a_merge_says_why_we_want_it():
+    with pytest.raises(ValueError, match="needs its case"):
+        batch(disposition(verdict="MERGE", close_reason=None, canonical=None))

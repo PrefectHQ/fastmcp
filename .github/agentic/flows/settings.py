@@ -129,11 +129,11 @@ class BurstConfig(Section):
 
 
 class FixBatchConfig(Section):
-    """The daily fix batch."""
+    """What the maintainer put on hold."""
 
     parked: dict[int, str] = Field(
         default_factory=dict,
-        description="Pull requests the maintainer said no or not yet to, with why. They "
+        description="Issues and pull requests the maintainer said no or not yet to, with why. They "
         "are never raised again.",
     )
 

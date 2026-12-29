@@ -46,39 +46,21 @@ Sends an issue back through intake when its state changed after the hand-off, it
 
 ### backlog
 
-Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies.
+Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies.
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
 - **changes:** Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
 - **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
 
-### fix-batch
-
-Asks of each ready library fix whether the project wants it, proves it with a test of its own, and runs the proven ones together.
-
-- **runs as:** `fastmcp-fix-batch`
-- **starts:** Every day at 7am Chicago time.
-- **changes:** Nothing.
-- **next:** The digest posts the batch, and the maintainer says yes or no.
-
 ### digest
 
-Writes the maintainer's Slack message: the fix batch, any mistake triage made, and every question that waits on an answer.
+Writes the maintainer's Slack message: any mistake triage made, and every question that waits on an answer.
 
 - **runs as:** `fastmcp-stack-digest`
 - **starts:** Every day at 8am Chicago time, and on weekdays at 11:30am and 2:30pm for anything that can't wait.
 - **changes:** Nothing.
 - **next:** The maintainer.
-
-### goals
-
-Compares how much is open with the goals in `.github/goals.json`. When a goal has been missed for most of 12 hours, an agent works out why.
-
-- **runs as:** `fastmcp-goals`
-- **starts:** Hourly, at :55.
-- **changes:** Nothing.
-- **next:** Undecided items go to the front of the backlog pass, and the digest opens with what the agent found.
 
 ### waiting
 
@@ -165,12 +147,12 @@ Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a ma
 
 ### backlog-history
 
-Records how many issues and pull requests are open, for the status page and the goals check.
+Records how many issues and pull requests are open, for the status page and the backlog pass.
 
 - **runs as:** [backlog-status.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/backlog-status.yml)
 - **starts:** Twice an hour.
 - **changes:** Nothing on GitHub.
-- **next:** The goals check reads it.
+- **next:** The backlog pass reads the goals from it.
 
 ### floor-feed
 

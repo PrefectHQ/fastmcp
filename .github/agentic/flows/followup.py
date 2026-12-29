@@ -54,7 +54,7 @@ from flows.runtime import secret_sync
 # Health check: is every open item somewhere, and did every job run? No model runs.
 #
 # Triage is a dozen moving parts: event automations, an hourly follow-through, a
-# backlog pass, a fix batch, a morning digest, GitHub Actions that gate and label PRs. When one of
+# backlog pass, a morning digest, GitHub Actions that gate and label PRs. When one of
 # them stops, nothing fails loudly. Issues skipped by the burst guard sat unlabeled
 # for a day, the issue-link gate stopped starting when GitHub blocked its trigger, and
 # a quarter of triage batches ended "Degraded" without anyone hearing about it.

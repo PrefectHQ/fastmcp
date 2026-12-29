@@ -5,13 +5,12 @@ next and what they need to do, and each item carries how long it has been in
 that group. The floor shows the groups as they are, so it can point at the
 items that are stuck instead of at an average.
 
-Triage writes three kinds of record, and an item's group comes from the one that
-decides it. A fix PR's comes from the fix batch, when the batch judged its latest
-commit. Other PRs go by their author, labels and the triage reviewer's latest review. An
-issue goes by its triage next-step record (`fastmcp-triage-next-<n>`). Between those, a
-verdict the backlog pass settled on wins, because it read the whole item. What the maintainer put on hold waits on nobody. An open issue with
-no record and no `needs:triage` label lands in "no next step recorded", which is itself
-a problem the floor shows.
+A verdict the backlog pass settled on decides an item's group, because it read the whole
+item. Other PRs go by their author, labels and the triage reviewer's latest review, and
+other issues by their triage next-step record (`fastmcp-triage-next-<n>`). What the
+maintainer put on hold waits on nobody. An open issue with no record and no
+`needs:triage` label lands in "no next step recorded", which is itself a problem the
+floor shows.
 
 Each item also says what it needs, in triage's words: the question and the answer
 triage recommends, or the change it settled on (`needs`). Anyone can pick an item up
@@ -113,30 +112,6 @@ SECTION_OF = {group: section for section in SECTIONS for group in section["group
 
 # id: (what the group holds, what has to happen)
 GROUPS = {
-    "batch-ready": (
-        "fixes proven and ready to merge together",
-        "say yes to the batch, or hold one back",
-    ),
-    "batch-question": (
-        "fixes that need a decision before they can merge",
-        "answer the question in the batch",
-    ),
-    "batch-unwanted": (
-        "fixes the batch advises against",
-        "close the PR, or say it's wanted",
-    ),
-    "batch-changes": (
-        "fixes that need changes first",
-        "tell the author what to change, or take it over",
-    ),
-    "batch-apart": (
-        "fixes that pass alone and fail together",
-        "read which check failed in the batch before merging any",
-    ),
-    "batch-unproven": (
-        "fixes whose bug our own test couldn't show",
-        "read why in the batch, then merge or close",
-    ),
     "close": (
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
@@ -298,15 +273,6 @@ def triage_review(reviews: list[dict], head: str) -> str | None:
     return None
 
 
-# The fix batch's verdict on a PR, by the status in its item record.
-BATCH_GROUPS = {
-    "ready": "batch-ready",
-    "needs_decision": "batch-question",
-    "user_error": "batch-unwanted",
-    "not_worth_it": "batch-unwanted",
-    "needs_work": "batch-changes",
-    "unproven": "batch-unproven",
-}
 # The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
 VERDICT_GROUPS = {
     "DECIDE": "decision",
@@ -325,19 +291,14 @@ ISSUE_VERDICT_GROUPS = {
 }
 
 
-def needs(
-    row: dict, group: str, fix: dict | None = None, verdict: dict | None = None
-) -> str | None:
+def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
     """What this item needs, in the words of the record that chose its group.
 
     Only fields the agents are told are public. A disposition's `why` and `challenge`
     are private notes and never leave the record.
     """
-    fix, verdict = fix or {}, verdict or {}
-    if group.startswith("batch-"):
-        judged = fix.get("verdict") or {}
-        text = judged.get("question") or fix.get("why")
-    elif verdict.get("upheld") and group == (
+    verdict = verdict or {}
+    if verdict.get("upheld") and group == (
         "merge"
         if verdict.get("verdict") == "MERGE"
         else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
@@ -345,6 +306,8 @@ def needs(
         text = verdict.get("question") or verdict.get("change")
         if group == "close":
             text = verdict.get("public_note")
+        elif case := verdict.get("case"):
+            text = f"{case['problem']} {case['behavior_change']}"
     else:
         return None
     text = REPO_LINK.sub(r"#\1", (text or "").strip())
@@ -372,33 +335,27 @@ def verdict_group(
 def pr_group(
     row: dict,
     detail: dict | None,
-    fix: dict | None = None,
     verdict: dict | None = None,
 ) -> tuple[str, str | None]:
     """The group for an open PR, and when its current wait began if known.
 
-    `fix` is the fix batch's record of it and `verdict` the backlog pass's.
+    `verdict` is the backlog pass's record of it.
     """
     if GATE_LABEL in row["labels"]:
         return "gated", None
     if row["bot"]:
         return "bot-prs", None
-    if fix and detail and fix.get("head_sha") == detail.get("head"):
-        # A run that broke says nothing about the PR; the next batch judges it again.
-        if not fix.get("broke") and fix.get("status") in BATCH_GROUPS:
-            group = BATCH_GROUPS[fix["status"]]
-            # Main can have moved under the PR since the batch judged it.
-            if fix.get("conflicts") or detail.get("conflicts"):
-                group = "batch-changes"
-            elif fix.get("fails_together"):
-                group = "batch-apart"
-            return group, fix.get("at")
     if found := verdict_group(verdict):
         return found
-    # A merge needs a clean review of the latest commit, so a new push takes it back.
+    # A merge is about one commit, so a new push takes it back.
     latest = detail or {}
     unready = row["draft"] or latest.get("conflicts")
-    if not unready and latest.get("review") == "no_findings":
+    if (
+        not unready
+        and latest.get("review") == "no_findings"
+        and (verdict or {}).get("head_sha") == latest.get("head")
+        and not (verdict or {}).get("held")
+    ):
         if found := verdict_group(verdict, {"MERGE": "merge"}):
             return found
     if row["as"] in MAINTAINERS:
@@ -719,7 +676,6 @@ def classify(
     steps: dict[int, dict],
     details: dict[int, dict],
     maintainers: set[str] = frozenset(),
-    fixes: dict[int, dict] | None = None,
     verdicts: dict[int, dict] | None = None,
     held: set[int] = frozenset(),
 ) -> dict[int, tuple[str, str | None]]:
@@ -729,10 +685,10 @@ def classify(
     which can be days old: an issue with an open PR that closes it follows
     that PR, and an issue assigned to someone other than a maintainer waits
     on them, whatever the record last said. `maintainers` holds the logins
-    that can write to the repo (see `maintainer_logins`), `fixes` the fix batch's
-    records, `verdicts` the backlog pass's and `held` the PRs on hold.
+    that can write to the repo (see `maintainer_logins`)
+    and `verdicts` the backlog pass's records, and `held` the PRs on hold.
     """
-    fixes, verdicts = fixes or {}, verdicts or {}
+    verdicts = verdicts or {}
     open_prs = {row["n"] for row in open_items if row["pr"]}
     linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
     maintainers = set(maintainers) | {
@@ -744,7 +700,7 @@ def classify(
         if n in held:
             out[n] = ("on-hold", None)
         elif row["pr"]:
-            out[n] = pr_group(row, details.get(n), fixes.get(n), verdicts.get(n))
+            out[n] = pr_group(row, details.get(n), verdicts.get(n))
         elif row["bot"]:
             out[n] = ("bot-issues", None)
         elif n in linked:
@@ -775,11 +731,10 @@ def queue_record(
     groups: dict[int, tuple[str, str | None]],
     previous: dict | None,
     now: datetime,
-    fixes: dict[int, dict] | None = None,
     verdicts: dict[int, dict] | None = None,
 ) -> dict:
     """The published record. An item keeps its `since` while its section holds."""
-    fixes, verdicts = fixes or {}, verdicts or {}
+    verdicts = verdicts or {}
     before: dict[int, tuple[str, str]] = {}
     for group in (previous or {}).get("groups", []):
         for item in group.get("items", []):
@@ -796,7 +751,7 @@ def queue_record(
             # a wait can't start before the item existed
             since = max(since, stamp(row["created"]))  # type: ignore[type-var]
         item = {"n": n, "since": since}
-        if text := needs(row, gid, fixes.get(n), verdicts.get(n)):
+        if text := needs(row, gid, verdicts.get(n)):
             item["needs"] = text
         by_group[gid].append(item)
     out = []
@@ -858,7 +813,6 @@ def main() -> int:
     snap = snapshot(now)
     open_items = [row for row in snap["open"] if "security" not in row["labels"]]
     steps = records("fastmcp-triage-next")
-    fixes = records("fastmcp-fix-batch-item")
     verdicts = records("fastmcp-triage-disposition")
     details = {
         row["n"]: pr_detail(row["n"], row["a"])
@@ -868,7 +822,6 @@ def main() -> int:
         and not row["draft"]
         and (
             row["as"] not in MAINTAINERS
-            or row["n"] in fixes
             or verdicts.get(row["n"], {}).get("verdict") == "MERGE"
         )
         and GATE_LABEL not in row["labels"]
@@ -878,7 +831,6 @@ def main() -> int:
         steps,
         details,
         maintainer_logins(open_items),
-        fixes,
         verdicts,
         on_hold(),
     )
@@ -899,7 +851,7 @@ def main() -> int:
     previous = (current or {}).get("value")
     shown = {row["n"] for row in open_items}
     record = {
-        **queue_record(open_items, groups, previous, now, fixes, verdicts),
+        **queue_record(open_items, groups, previous, now, verdicts),
         "pressure": pressure(snap["open"], declared_goals()),
         # Open items the record leaves out, so the sections and this add up to what is open.
         "unplaced": len(snap["open"]) - len(open_items),
