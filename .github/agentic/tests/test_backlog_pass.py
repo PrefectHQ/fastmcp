@@ -616,7 +616,8 @@ def test_duplicate_pull_requests_are_not_flagged():
 
 def test_dropped_assignment_posts_nothing():
     target = issue(10)
-    state = {f"{ROOT}/issues/10": target}
+    closed = {"state": "closed", "head": {"sha": "a" * 40}, "labels": []}
+    state = {f"{ROOT}/issues/10": target, f"{ROOT}/pulls/11": closed}
     calls = []
     plans = plan_writes(
         context(target),
@@ -644,8 +645,9 @@ def test_dropped_assignment_posts_nothing():
         {10: "issue"},
         NOW,
     )
-    assert calls == [f"{ROOT}/issues/10/assignees"]
+    assert f"{ROOT}/issues/10/comments" not in calls
     assert decisions[0]["assigned"] is False
+    assert "refused the assignment" in records[0]["held"]
 
 
 def test_summary_lists_what_waits_on_the_maintainer():

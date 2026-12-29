@@ -42,16 +42,11 @@ class Section(BaseModel):
 class GitHubWrites(Section):
     """What triage may change on GitHub. `dry_run` records what it would have done.
 
-    One value for the whole section (`"github_writes": "off"`) sets all four. Reviews
+    One value for the whole section (`"github_writes": "off"`) sets all three. Reviews
     aren't covered: `pr_review` is.
     """
 
     labels: WriteMode = Field("dry_run", description="Labels on issues.")
-    assign: WriteMode = Field(
-        "dry_run",
-        description="Assigning the author of a fix the issue-link check closed, which "
-        "reopens their pull request.",
-    )
     ignore: WriteMode = Field(
         "dry_run", description="Closing issues from people maintainers denounced."
     )

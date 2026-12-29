@@ -2,47 +2,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from flows.backlog import apply, decision
 from flows.github import BurstConfig, addressed, gated_pulls, handoff_revision
-from flows.triage import (
-    apply_assignments,
-    failed_gate_runs,
-    next_step,
-    plan_assignments,
-)
+from flows.plans import Disposition
+from flows.triage import failed_gate_runs, live_refusal
 
 NOW = datetime(2026, 12, 12, 20, tzinfo=UTC)
 HEAD = "a" * 40
-CHECKS = ["scope_contract", "prior_discussion", "public_history", "bot_feedback"]
-
-
-def recommendation(**overrides) -> dict:
-    return {
-        "action": "assign_issue",
-        "target_number": 7274,
-        "related_pr": 7275,
-        "assignee": "yosefther",
-        "head_sha": HEAD,
-        "norm_evidence": [
-            {"check": check, "satisfied": True, "summary": "ok"} for check in CHECKS
-        ],
-        **overrides,
-    }
-
-
-def review(rec: dict, decision: str = "review_existing") -> dict:
-    return {
-        "bins": {
-            "existing_review": [
-                {
-                    "issue_number": 7274,
-                    "adversarial_review": {
-                        "decision": decision,
-                        "recommendations": [rec],
-                    },
-                }
-            ]
-        }
-    }
 
 
 def github(**overrides) -> dict:
@@ -85,60 +51,40 @@ def reader(state: dict):
     return read
 
 
-def plan(rec: dict, state: dict | None = None, standing: str = "unknown", **kw):
-    return plan_assignments(
-        review(rec, **kw),
-        reader(state or github()),
-        lambda login: standing,
-        BurstConfig(),
-        NOW,
+def refused(state: dict | None = None, standing: str = "unknown", **changes):
+    """Why assigning can't happen, or None when it can."""
+    proposal = {
+        "number": 7274,
+        "pr_number": 7275,
+        "login": "yosefther",
+        "head_sha": HEAD,
+        **changes,
+    }
+    known = lambda login: standing  # noqa: E731
+    return live_refusal(
+        reader(state or github()), known, BurstConfig(), NOW, **proposal
     )
 
 
-def test_assigns_author_of_checked_gate_closed_pr() -> None:
-    ready, held = plan(recommendation())
-    assert held == []
-    assert [
-        {k: r[k] for k in ("issue_number", "pr_number", "assignee")} for r in ready
-    ] == [{"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}]
-    assert ready[0]["evidence"]["head_sha"] == HEAD
-    assert ready[0]["evidence"]["checks"] == sorted(CHECKS)
+def test_the_author_of_a_gate_closed_pr_can_be_assigned() -> None:
+    assert refused() is None
 
 
 def test_holds_fresh_unvouched_accounts() -> None:
     fresh = github(**{"users/yosefther": {"created_at": "2026-12-01T00:00:00Z"}})
-    assert "days old" in held_reason(recommendation(), fresh)
-    ready, _ = plan(recommendation(), fresh, standing="vouched")
-    assert ready
-
-
-def held_reason(rec: dict, state: dict | None = None, **kw) -> str:
-    ready, held = plan(rec, state, **kw)
-    assert ready == []
-    return held[0]["reason"] if held else "not proposed"
-
-
-def test_holds_when_a_check_failed_or_is_missing() -> None:
-    failed = recommendation()
-    failed["norm_evidence"][2]["satisfied"] = False
-    assert "checks" in held_reason(failed)
-    missing = recommendation(norm_evidence=[])
-    assert "checks" in held_reason(missing)
-
-
-def test_only_review_existing_counts() -> None:
-    assert held_reason(recommendation(), decision="maintainer") == "not proposed"
+    assert "days old" in (refused(fresh) or "")
+    assert refused(fresh, "vouched") is None
 
 
 def test_holds_when_pr_moved_or_isnt_the_authors() -> None:
-    assert "changed" in held_reason(recommendation(head_sha="b" * 40))
-    assert "didn't write" in held_reason(recommendation(assignee="someone-else"))
+    assert "changed" in (refused(head_sha="b" * 40) or "")
+    assert "didn't write" in (refused(login="someone-else") or "")
 
 
 def test_holds_when_issue_already_assigned() -> None:
     state = github()
     state["repos/PrefectHQ/fastmcp/issues/7274"]["assignees"] = [{"login": "x"}]
-    assert "already assigned" in held_reason(recommendation(), state)
+    assert "already assigned" in (refused(state) or "")
 
 
 def test_holds_when_pr_touches_workflows() -> None:
@@ -149,7 +95,7 @@ def test_holds_when_pr_touches_workflows() -> None:
             ]
         }
     )
-    assert ".github" in held_reason(recommendation(), state)
+    assert ".github" in (refused(state) or "")
     renamed = github(
         **{
             "repos/PrefectHQ/fastmcp/pulls/7275/files?per_page=100&page=1": [
@@ -160,7 +106,7 @@ def test_holds_when_pr_touches_workflows() -> None:
             ]
         }
     )
-    assert ".github" in held_reason(recommendation(), renamed)
+    assert ".github" in (refused(renamed) or "")
 
 
 def test_holds_when_maintainer_answered_on_pr() -> None:
@@ -175,12 +121,12 @@ def test_holds_when_maintainer_answered_on_pr() -> None:
             ]
         }
     )
-    assert "maintainer" in held_reason(recommendation(), state)
+    assert "maintainer" in (refused(state) or "")
 
 
 def test_holds_denounced_and_busy_authors_but_not_vouched_ones() -> None:
-    assert "denounces" in held_reason(recommendation(), standing="denounced")
-    assert "skeptical" in held_reason(recommendation(), standing="skeptical")
+    assert "denounces" in (refused(standing="denounced") or "")
+    assert "skeptical" in (refused(standing="skeptical") or "")
     busy = github(
         **{
             "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [
@@ -188,28 +134,49 @@ def test_holds_denounced_and_busy_authors_but_not_vouched_ones() -> None:
             ]
         }
     )
-    assert "open assignments" in held_reason(recommendation(), busy)
-    ready, _ = plan(recommendation(), busy, standing="vouched")
-    assert ready
+    assert "open assignments" in (refused(busy) or "")
+    assert refused(busy, "vouched") is None
+    # What this run already gave them counts too.
+    two = github(
+        **{
+            "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [
+                {"number": n} for n in (1, 2)
+            ]
+        }
+    )
+    assert refused(two) is None
+    assert "open assignments" in (refused(two, pending=1) or "")
+
+
+def assign(request, state: dict, rerun=None) -> tuple[bool, dict]:
+    """Carry out the backlog pass's ASSIGN: (whether it held, its audit record)."""
+    verdict = Disposition(
+        number=7274,
+        verdict="ASSIGN",
+        confidence="high",
+        why="a sound fix",
+        pr=7275,
+        assignee="yosefther",
+        public_note="Assigned @yosefther.",
+    )
+    entry = {"act": "assign", "held": None, "disposition": verdict}
+    done = apply(entry, request, reader(state), "issue", rerun)
+    return done, decision(entry, NOW, done)
 
 
 def test_apply_reads_back_assignment() -> None:
-    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
     posted = []
     state = github()
     state["repos/PrefectHQ/fastmcp/issues/7274"]["assignees"] = [{"login": "Yosefther"}]
-    made = apply_assignments(
-        [entry], lambda path, body=None, **kw: posted.append(path), reader(state)
-    )
-    assert posted == ["repos/PrefectHQ/fastmcp/issues/7274/assignees"]
-    assert made[0]["assigned"] is True
-    assert next_step(made[0]) == "assigned @yosefther, PR #7275 reopens: review it"
+    done, kept = assign(lambda path, body=None, **kw: posted.append(path), state)
+    issue = "repos/PrefectHQ/fastmcp/issues/7274"
+    assert posted == [f"{issue}/assignees", f"{issue}/comments"]
+    assert done and kept["assigned"] and not kept["bypassed"]
 
 
 def test_refused_assignment_reopens_the_pr_with_the_gate_bypass() -> None:
     """GitHub drops an assignee who never commented on the issue (PHLIH, #7244):
     the App reopens the PR with the gate's bypass label, as a maintainer would."""
-    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
     state = github()
     pull = state["repos/PrefectHQ/fastmcp/pulls/7275"]
     pull["head"] = {"sha": HEAD}
@@ -225,22 +192,21 @@ def test_refused_assignment_reopens_the_pr_with_the_gate_bypass() -> None:
         elif method == "PATCH":
             pull["state"] = "open"
 
-    made = apply_assignments([entry], request, reader(state), reran.append)
+    done, kept = assign(request, state, reran.append)
     labels = "repos/PrefectHQ/fastmcp/issues/7275/labels"
-    assert calls[1:] == [
+    assert calls[1:-1] == [
         ("POST", labels, {"labels": ["bypass-issue-check"]}),
         ("PATCH", "repos/PrefectHQ/fastmcp/pulls/7275", {"state": "open"}),
         ("DELETE", f"{labels}/missing-issue-link", None),
     ]
     assert reran == [HEAD]
-    assert made[0]["assigned"] is False and made[0]["bypassed"] is True
-    assert "reopened PR #7275" in next_step(made[0])
+    assert calls[-1][1] == "repos/PrefectHQ/fastmcp/issues/7274/comments"
+    assert done and kept["bypassed"] and not kept["assigned"]
 
 
 def test_failed_reopen_leaves_the_gate_marker() -> None:
     """A reopen that fails takes the bypass label back off and keeps the gate's
     label, so the PR still reads as gate-closed and the next intake retries."""
-    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
     state = github()
     pull = state["repos/PrefectHQ/fastmcp/pulls/7275"]
     calls = []
@@ -250,12 +216,12 @@ def test_failed_reopen_leaves_the_gate_marker() -> None:
         if method == "PATCH":
             raise RuntimeError("422 head branch deleted")
 
-    made = apply_assignments([entry], request, reader(state))
+    done, kept = assign(request, state)
     assert calls[-1] == (
         "DELETE",
         "repos/PrefectHQ/fastmcp/issues/7275/labels/bypass-issue-check",
     )
-    assert made[0]["bypassed"] is False
+    assert not done and not kept["bypassed"]
     assert pull["labels"] == [{"name": "missing-issue-link"}]
 
 
@@ -271,15 +237,12 @@ def test_failed_gate_runs_on_the_head() -> None:
 
 
 def test_failed_bypass_is_reported_not_raised() -> None:
-    entry = {"issue_number": 7274, "pr_number": 7275, "assignee": "yosefther"}
-
     def request(path, body=None, *, method=None):
         if not path.endswith("/assignees"):
             raise RuntimeError("403")
 
-    made = apply_assignments([entry], request, reader(github()))
-    assert made[0]["bypassed"] is False
-    assert "didn't take" in next_step(made[0])
+    done, kept = assign(request, github())
+    assert not done and not kept["bypassed"]
 
 
 def test_gate_closed_pr_changes_the_issue_handoff() -> None:
@@ -311,47 +274,6 @@ def test_gate_closed_pr_changes_the_issue_handoff() -> None:
     rows["repos/PrefectHQ/fastmcp/pulls/7271"] = {"head": {"sha": "c" * 40}}
     pushed = gated_pulls(lambda path: rows[path], NOW)
     assert handoff_revision(issue, pushed) != handoff_revision(issue, pulls)
-
-
-def test_pending_assignments_count_toward_the_limit() -> None:
-    """Two proposals for one author in a run can't push them past the limit."""
-    second = recommendation(target_number=7300, related_pr=7301)
-    state = github(
-        **{
-            "repos/PrefectHQ/fastmcp/issues?assignee=yosefther&state=open&per_page=100": [
-                {"number": n} for n in (1, 2)
-            ],
-            "repos/PrefectHQ/fastmcp/issues/7300": {
-                "number": 7300,
-                "state": "open",
-                "user": {"login": "someone", "type": "User"},
-                "assignees": [],
-                "labels": [],
-            },
-            "repos/PrefectHQ/fastmcp/pulls/7301": {
-                **github()["repos/PrefectHQ/fastmcp/pulls/7275"],
-                "number": 7301,
-                "body": "Fixes #7300",
-            },
-            "repos/PrefectHQ/fastmcp/pulls/7301/files?per_page=100&page=1": [],
-            "repos/PrefectHQ/fastmcp/issues/7301/comments?per_page=100": [],
-        }
-    )
-    both = review(recommendation())
-    both["bins"]["existing_review"].append(
-        {
-            "issue_number": 7300,
-            "adversarial_review": {
-                "decision": "review_existing",
-                "recommendations": [second],
-            },
-        }
-    )
-    ready, held = plan_assignments(
-        both, reader(state), lambda login: "unknown", BurstConfig(), NOW
-    )
-    assert [r["issue_number"] for r in ready] == [7274]
-    assert "open assignments" in held[0]["reason"]
 
 
 def test_decision_outcomes_follow_github() -> None:

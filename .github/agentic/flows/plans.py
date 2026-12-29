@@ -19,8 +19,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    HttpUrl,
-    field_validator,
     model_validator,
 )
 
@@ -97,65 +95,6 @@ def language_of_test_file(path: str) -> str | None:
         if re.search(language["tests"], path):
             return key
     return None
-
-
-class NormEvidence(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    check: Literal[
-        "scope_contract",
-        "prior_discussion",
-        "public_history",
-        "reporter_first_claim",
-        "bot_feedback",
-        "current_fix_and_reverts",
-        "canonical_equivalence",
-        "settled_policy",
-        "maintainer_direction",
-        "coverage_parity",
-    ]
-    satisfied: bool = False
-    summary: str = Field(min_length=1, max_length=1000)
-    evidence_urls: list[HttpUrl] = Field(min_length=1, max_length=3)
-
-
-class MutationRecommendation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal[
-        "assign_issue",
-        "finish_pr",
-        "review_pr",
-        "close_duplicate",
-        "close_completed",
-        "close_settled",
-        "close_pr",
-    ]
-    target_number: int = Field(gt=0)
-    related_pr: int | None = Field(default=None, gt=0)
-    head_sha: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
-    base_sha: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
-    evidence_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    reason: str = Field(min_length=1, max_length=3000)
-    next_step: str = Field(min_length=1, max_length=3000)
-    scope_notes: str = Field(default="", max_length=3000)
-    assignee: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,39}$")
-    canonical_issue: int | None = Field(default=None, gt=0)
-    merged_pr: int | None = Field(default=None, gt=0)
-    canonical_pr: int | None = Field(default=None, gt=0)
-    canonical_head_sha: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
-    canonical_base_sha: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
-    policy_url: HttpUrl | None = None
-    public_comment: str = Field(default="", max_length=6000)
-    norm_evidence: list[NormEvidence] = Field(default_factory=list, max_length=10)
-
-    @field_validator("norm_evidence")
-    @classmethod
-    def distinct_checks(cls, value: list[NormEvidence]) -> list[NormEvidence]:
-        # Keep each check's first evidence; a repeat shouldn't fail the whole
-        # triage review.
-        distinct: dict[str, NormEvidence] = {}
-        for item in value:
-            distinct.setdefault(item.check, item)
-        return list(distinct.values())
 
 
 # The repository's area labels. Triage puts one on each issue it assesses. An area
@@ -248,9 +187,8 @@ class TriageReview(BaseModel):
     findings: list[str] = Field(max_length=20)
     # You ran the reported behavior on the pinned base and saw it fail.
     reproduced: bool = False
-    recommendations: list[MutationRecommendation] = Field(
-        default_factory=list, max_length=3
-    )
+    # propose_closure only: the issue this one repeats.
+    canonical_issue: int | None = Field(default=None, gt=0)
 
 
 class Mistake(BaseModel):
@@ -562,30 +500,13 @@ it doesn't do; it stands in for a reproduction the first agent didn't get. Readi
 is not running it. Return review_existing for a supplied contribution and name
 the exact PR and revision in next_action. Return repair_evidence for invalid/incomplete evidence,
 maintainer only for a concrete unresolved product choice, or skip with a reason. Return
-propose_closure only for an existing closure candidate or merged-contribution outcome, with a
-specific typed close_duplicate, close_completed or close_settled recommendation. Use
-review_existing disposition for close_pr proposals; propose_closure is for issue closure only.
-next_action must identify the target and concrete next step, with any blocking finding; it must
-not be a generic request to investigate or review.
-Use recommendations for exact proposed assignments, localized PR finishing, PR review, duplicate
-PR consolidation or issue closures. Copy context.retained_intake_sha256 into each
-evidence_sha256; PR actions and assignments copy the selected PR's full head_sha/base_sha. Name
-the issue target for assignment or closure and the PR target for PR actions. Every proposal
-states scope_notes, concrete next_step, reason and norm_evidence with source URLs and what was
-actually checked. Return at most three proposals for this issue, prioritizing useful concrete
-mutations. Keep each norm summary to one short factual sentence and cite at most three relevant
-URLs; do not repeat the investigation or create a separate proposal for each remaining gate.
-Set each norm_evidence.satisfied only when that check passed; missing or negative evidence
-remains an explicit gate, not a positive qualification. Assignment proposals name related_pr
-and its actual author as assignee. Closure proposals include an exact public_comment, scope
-notes covering the whole report, and canonical_issue, merged_pr or policy_url, linked in the
-public_comment. close_pr requires canonical_pr and its exact canonical_head_sha (and
-canonical_base_sha when supplied), target PR head_sha/base_sha, a concrete public_comment and a
-scope/coverage comparison; its norm_evidence must address maintainer_direction and
-coverage_parity. The deterministic qualifier requires retained verification at both exact
-heads; missing canonical verification is a concrete check to request, never evidence of
-equivalence. Deterministic code blocks incomplete recommendations, and no extra model stage
-runs for them. Do not propose merges or automatic writes. You do not authorize publication,
+propose_closure only for an existing closure candidate or merged-contribution outcome, and
+set canonical_issue when the issue repeats another one. Use review_existing when the thing
+to close is a pull request; propose_closure is for issues only.
+next_action must identify the target and concrete next step, with any blocking finding and the
+author's login when the issue should be assigned to them; it must not be a generic request to
+investigate or review. Another agent reads it, with everything else about the item, when
+it decides what happens to the issue. You do not authorize publication,
 closure, assignment, merge or any GitHub write.""",
     "assess": """Decide what to do next with this issue.
 
@@ -1985,13 +1906,11 @@ def apply_disposition(
         and destination != "existing_review"
         and route.get("route") != "review_existing"
     )
-    unsupported_closure = decision == "propose_closure" and (
-        destination not in {"pruning", "existing_review", "decisions"}
-        or not any(
-            item["action"] in {"close_duplicate", "close_completed", "close_settled"}
-            for item in review.get("recommendations", [])
-        )
-    )
+    unsupported_closure = decision == "propose_closure" and destination not in {
+        "pruning",
+        "existing_review",
+        "decisions",
+    }
     # repair_evidence says triage's own record is wrong or incomplete. Only an
     # assessment that already asked the reporter for evidence may become a public
     # request for a reproducer (`needs MRE`); anything else goes to a maintainer
