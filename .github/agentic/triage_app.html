@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Triage map</title>
+</head>
+<body style="margin:0">
+<!-- view -->
+<style>
+#triage {
+  --ink: var(--color-text-primary, var(--text-primary, CanvasText));
+  --soft: var(--color-text-secondary, var(--text-secondary, GrayText));
+  --line: var(--color-border-primary, var(--border, GrayText));
+  --floor: var(--color-background-secondary, var(--surface-1, Canvas));
+  --warn: var(--color-text-warning, var(--text-warning, CanvasText));
+  color: var(--ink);
+  font: 16px/1.45 var(--font-sans, system-ui, sans-serif);
+  max-width: 960px; margin: 0 auto; box-sizing: border-box;
+}
+#triage * { box-sizing: border-box; }
+#triage .cols { display: grid; gap: 20px; }
+#triage .plan { border: 2px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; }
+#triage .zone { grid-column: 1 / -1; font-size: 13px; color: var(--soft); padding: 5px 10px; border-top: 2px solid var(--line); }
+#triage .zone:first-child { border-top: 0; }
+#triage .room {
+  font: inherit; color: inherit; text-align: left; background: transparent; border: 0;
+  border-top: 1px solid var(--line); padding: 8px 10px; min-height: 46px; cursor: pointer;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; border-radius: 0;
+}
+#triage .room.right { border-left: 1px solid var(--line); }
+#triage .room.wide { grid-column: 1 / -1; }
+#triage .room.empty { color: var(--soft); }
+#triage .room.here { background: var(--floor); box-shadow: inset 0 0 0 2px var(--ink); }
+#triage .room:focus-visible, #triage button:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+#triage .name { font-size: 15px; font-weight: 500; line-height: 1.25; }
+#triage .marks { display: flex; gap: 5px; flex-wrap: wrap; }
+#triage .mark { width: 16px; height: 16px; border: 2px solid var(--soft); border-radius: 50%; }
+#triage .mark.ts { border-radius: 2px; }
+#triage .mark.unfinished { border-color: var(--warn); background: var(--warn); }
+#triage .mark.side { border-color: var(--warn); }
+#triage .mark.on { outline: 2px solid var(--ink); outline-offset: 2px; }
+#triage .key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--soft); margin: 10px 0 0; }
+#triage .key span { display: inline-flex; align-items: center; gap: 6px; }
+#triage .key .mark { width: 13px; height: 13px; }
+#triage h2 { font-size: 20px; line-height: 1.25; font-weight: 600; margin: 2px 0 12px; text-wrap: balance; }
+#triage .where { font-size: 14px; color: var(--soft); margin: 0; }
+#triage dl { margin: 0; display: grid; gap: 12px; }
+#triage dt { font-size: 13px; color: var(--soft); }
+#triage dd { margin: 0; }
+#triage code { display: block; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; margin-top: 4px; padding: 6px 8px; background: var(--floor); }
+#triage .regret dt { color: var(--warn); }
+#triage .also { margin: 14px 0 0; padding: 0; list-style: none; }
+#triage .also button, #triage .nav button {
+  font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px;
+  min-height: 44px; padding: 8px 14px; cursor: pointer; text-align: left;
+}
+#triage .also button { width: 100%; margin-top: 6px; }
+#triage .nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
+#triage .nav span { color: var(--soft); font-size: 14px; }
+#triage .nav.tomap { margin: 0 0 12px; }
+#triage details { margin-top: 14px; }
+#triage summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; }
+#triage a { color: inherit; }
+#triage .peek { margin-top: 14px; }
+@media (min-width: 720px) {
+  #triage .cols { grid-template-columns: 360px 1fr; }
+  #triage .peek, #triage .tomap { display: none; }
+}
+/* On a phone the plan and one change take turns, so neither needs scrolling past the other. */
+@media (max-width: 719px) {
+  #triage[data-show="map"] .detail, #triage[data-show="change"] .left { display: none; }
+}
+</style>
+<div id="triage"><p>Loading the map.</p></div>
+<script>
+(() => {
+  const root = document.getElementById("triage");
+  // How the building is laid out: a request comes in at the top and works its way down.
+  const PLAN = [
+    ["where people start", ["cli", "client"]],
+    ["on the way in", ["transport", "auth"]],
+    ["inside a server", ["server", "components", "search", "openapi", "proxy", "apps", "events"]],
+    ["outside the building", ["docs", "ci"]],
+  ];
+  const WIDE = new Set(["server"]);
+  const LANGUAGE = { python: "Python", typescript: "TypeScript" };
+  const kind = (c) => (c.state === "side effect" ? "side" : c.state);
+
+  // Everything shown comes in as text, never as markup.
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === "onclick") node.addEventListener("click", value);
+      else if (value !== null && value !== false) node.setAttribute(key, value);
+    }
+    node.append(...children.filter((child) => child !== null && child !== ""));
+    return node;
+  }
+  const mark = (c, on) =>
+    el("span", { class: `mark ${kind(c)}${c.library === "typescript" ? " ts" : ""}${on ? " on" : ""}` });
+
+  let data, current, place;
+
+  function open(change) {
+    current = change;
+    place = change.place;
+    root.dataset.show = "change";
+    draw();
+    root.dispatchEvent(new CustomEvent("opened"));
+  }
+  function enter(id) {
+    current = data.changes.find((c) => c.place === id) ?? null;
+    place = id;
+    draw();
+  }
+
+  function room(id, right, wide) {
+    const info = data.places.find((p) => p.id === id);
+    const inside = data.changes.filter((c) => c.place === id);
+    const names = `room${right ? " right" : ""}${wide ? " wide" : ""}${inside.length ? "" : " empty"}${place === id ? " here" : ""}`;
+    return el(
+      "button",
+      {
+        class: names,
+        "aria-pressed": String(place === id),
+        "aria-label": `${info.name}, ${inside.length === 1 ? "1 change" : `${inside.length} changes`}`,
+        onclick: () => enter(id),
+      },
+      el("span", { class: "name" }, info.name),
+      inside.length ? el("span", { class: "marks" }, ...inside.map((c) => mark(c, c === current))) : null,
+    );
+  }
+
+  function plan() {
+    const cells = [];
+    for (const [label, ids] of PLAN) {
+      cells.push(el("div", { class: "zone" }, label));
+      let column = 0;
+      for (const id of ids) {
+        const wide = WIDE.has(id);
+        cells.push(room(id, !wide && column % 2 === 1, wide));
+        if (!wide) column += 1;
+      }
+    }
+    return el("div", { class: "plan" }, ...cells);
+  }
+
+  // Under the plan on a phone: what is in the room, each one a tap away.
+  function peek() {
+    const info = data.places.find((p) => p.id === place);
+    if (!info) return el("p", { class: "peek where" }, "Tap a room to see what changed there.");
+    const inside = data.changes.filter((c) => c.place === place);
+    return el(
+      "div", { class: "peek" },
+      el("p", { class: "where" }, `${info.name}. ${info.does}${inside.length ? "" : " None of these changes touch it."}`),
+      el("ul", { class: "also" }, ...inside.map((c) => el("li", {}, el("button", { onclick: () => open(c) }, c.title)))),
+    );
+  }
+
+  function key() {
+    const entry = (state, library, text) => el("span", {}, mark({ state, library }), text);
+    return el(
+      "p", { class: "key" },
+      entry("unfinished", "python", "more to do"),
+      entry("side effect", "python", "has a side effect"),
+      entry("fine", "python", "fine"),
+      entry("fine", "typescript", "square is TypeScript"),
+    );
+  }
+
+  function detail() {
+    const info = data.places.find((p) => p.id === place);
+    if (!info) return el("section", { class: "detail" }, el("h2", {}, data.title), el("p", {}, "Tap a room to see what changed there."));
+    if (!current) {
+      return el("section", { class: "detail" }, el("h2", {}, info.name), el("p", {}, info.does), el("p", {}, "None of these changes touch it."));
+    }
+    const c = current;
+    const row = (label, text, example, extra) =>
+      text ? el("div", { class: extra ?? "" }, el("dt", {}, label), el("dd", {}, text, example ? el("code", {}, example) : null)) : null;
+    const at = data.changes.indexOf(c);
+    const near = data.changes.filter((o) => o.place === place && o !== c);
+    const step = (by) => () => open(data.changes[(at + by + data.changes.length) % data.changes.length]);
+    return el(
+      "section", { class: "detail" },
+      el("div", { class: "nav tomap" }, el("button", { onclick: () => { root.dataset.show = "map"; draw(); } }, "Map")),
+      el("p", { class: "where" }, `${info.name}, ${LANGUAGE[c.library]}. ${info.does}`),
+      el("h2", {}, c.title),
+      el(
+        "dl", {},
+        row("Before", c.today, c.before_example),
+        row("Now", c.after, c.after_example),
+        row("Who it affects", c.who),
+        row(c.state === "fine" ? "Any downside" : "What you might regret", c.risk, "", c.state === "fine" ? "" : "regret"),
+        row("Still to do", c.next),
+      ),
+      el(
+        "details", {},
+        el("summary", {}, "How this was checked"),
+        el("p", {}, c.checked),
+        el("p", {}, el("a", { href: `https://github.com/PrefectHQ/fastmcp/pull/${c.number}`, target: "_blank", rel: "noopener" }, "Read the code change")),
+      ),
+      near.length
+        ? el("ul", { class: "also", "aria-label": "Also in this room" }, el("li", { class: "where" }, "Also in this room"),
+            ...near.map((o) => el("li", {}, el("button", { onclick: () => open(o) }, o.title))))
+        : null,
+      el("div", { class: "nav" }, el("button", { onclick: step(-1) }, "Back"), el("span", {}, `${at + 1} of ${data.changes.length}`), el("button", { onclick: step(1) }, "Next")),
+    );
+  }
+
+  function draw() {
+    const focused = document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
+    root.replaceChildren(el("div", { class: "cols" }, el("div", { class: "left" }, plan(), key(), peek()), detail()));
+    if (focused) [...root.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === focused)?.focus({ preventScroll: true });
+  }
+
+  window.showTriage = (incoming) => {
+    data = incoming;
+    const start = data.changes.find((c) => c.number === data.focus);
+    current = start ?? null;
+    place = start?.place ?? null;
+    root.dataset.show = "map";
+    draw();
+  };
+})();
+</script>
+<!-- /view -->
+<script type="module">
+  import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@2.2.0/dist/src/app-with-deps.js";
+
+  const app = new App({ name: "triage-map", version: "0.1.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: true });
+  const root = document.getElementById("triage");
+
+  function fit() {
+    const host = app.getHostContext();
+    for (const [name, value] of Object.entries(host?.styles?.variables ?? {})) {
+      if (value) document.documentElement.style.setProperty(name, value);
+    }
+    if (host?.theme) document.documentElement.style.colorScheme = host.theme;
+    const inset = host?.safeAreaInsets;
+    if (inset) root.style.padding = `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px`;
+  }
+
+  app.ontoolresult = (result) => {
+    if (result.structuredContent) window.showTriage(result.structuredContent);
+    else root.textContent = "The map didn't load. Ask for it again.";
+  };
+  app.onhostcontextchanged = fit;
+  // Claude opens links itself; a sandboxed page can't.
+  root.addEventListener("click", (event) => {
+    const link = event.target.closest("a");
+    if (!link) return;
+    event.preventDefault();
+    app.openLink({ url: link.href });
+  });
+  // A chat cuts off a tall card, so a change opens full screen where the app allows it.
+  root.addEventListener("opened", () => {
+    const host = app.getHostContext();
+    const roomy = host?.displayMode === "fullscreen" || !host?.availableDisplayModes?.includes("fullscreen");
+    if (!roomy && innerWidth < 720) app.requestDisplayMode({ mode: "fullscreen" });
+  });
+  await app.connect();
+  fit();
+</script>
+</body>
+</html>
