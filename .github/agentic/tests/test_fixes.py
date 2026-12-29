@@ -1,19 +1,23 @@
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from flows import open_fixes
+from flows.backlog import author_mark
 from flows.fixes import (
     POLICY,
     ROOT,
     apply_edits,
     branch_of,
+    credit,
     heard_since,
     reporter,
     settle,
     sort_attempts,
+    unfinished,
     unopened,
     wanted,
 )
@@ -122,6 +126,105 @@ def test_a_finished_fix_is_opened_once():
     taken = issue(1, assignees=[{"login": "kim"}])
     assert not unopened({1: finished()}, [taken], pages)
     assert not unopened({1: finished(status="failed")}, [issue(1)], pages)
+
+
+def test_a_pull_request_its_author_left_is_finished_after_a_week():
+    now = datetime(2026, 12, 20, tzinfo=UTC)
+    kim = {"login": "kim", "id": 6, "type": "User"}
+    mark = author_mark(9, {"head_sha": HEAD})
+
+    def comment(user: dict, day: int, body: str = "") -> dict:
+        return {"user": user, "created_at": f"2026-12-{day}T00:00:00Z", "body": body}
+
+    asked = comment({"login": "marvin[bot]", "id": 1, "type": "Bot"}, 12, mark)
+
+    class Api:
+        def __init__(self, comments: list[dict]):
+            self.comments = comments
+
+        def request(self, path: str) -> dict:
+            assert path == f"{ROOT}/pulls/9"
+            return {**theirs, "head": {"sha": HEAD}}
+
+        def pages(self, path: str) -> list[dict]:
+            return self.comments if "/issues/" in path else []
+
+    def found(comments: list[dict], **bug) -> list[tuple[int, str]]:
+        return [
+            (item["number"], pull["author"])
+            for item, pull in unfinished(
+                [issue(1, **bug), theirs, *others],
+                {9: decided(verdict="TAKEOVER")},
+                set(),
+                Api(comments),
+                now,
+            )
+        ]
+
+    theirs = issue(9, pull_request={}, body="Fixes #1", user=kim)
+    others: list[dict] = []
+    assert found([asked]) == [(1, "kim")]
+    assert found([asked], assignees=[kim]) == [(1, "kim")]
+    assert not found([asked], assignees=[{"login": "sam"}])
+    assert not found([])
+    assert not found([{**asked, "created_at": "2026-12-14T00:00:00Z"}])
+    # They answered. The backlog pass reads that before anything else happens.
+    assert not found([asked, comment(kim, 13)])
+    # Triage asked about an older commit, or someone else pasted its mark.
+    old = author_mark(9, {"head_sha": "b" * 40})
+    assert not found([{**asked, "body": old}])
+    assert not found([comment({"login": "sam", "id": 5, "type": "User"}, 12, mark)])
+    others.append(issue(8, pull_request={}, body="Fixes #1"))
+    assert not found([asked])
+    others[:] = [issue(2)]
+    theirs["body"] = "Fixes #1, fixes #2"
+    assert not found([asked])
+
+
+def test_work_left_in_a_closed_pull_request_is_finished_too():
+    left_over = decided(verdict="TAKEOVER", pr=9)
+    assert wanted([issue(1)], {1: left_over}, set())
+    assert not wanted([issue(1)], {1: decided(verdict="TAKEOVER")}, set())
+
+
+def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
+    kim = "Co-authored-by: kim <6+kim@users.noreply.github.com>"
+    sam = "Co-authored-by: sam <5+sam@users.noreply.github.com>"
+    assert credit(issue(1), {"credit": kim}) == f"{sam}\n{kim}"
+    assert credit(issue(1), {"credit": sam}) == sam
+
+    theirs = {"number": 9, "author": "kim", "head_sha": HEAD, "credit": kim}
+    record = finished(takes_over=theirs, title="x", body="Fixes #1", credit=kim)
+    assert "Continues #9." in open_fixes.body(record)
+    replies: dict[str, list[dict]] = {
+        "commits": [{"sha": HEAD}],
+        "comments": [],
+    }
+
+    def pages(path: str) -> list[dict]:
+        return replies.get(path.rsplit("/", 1)[1], [])
+
+    bug = issue(1, assignees=[{"login": "kim"}])
+    items = [bug, issue(9, pull_request={}, body="Fixes #1")]
+    assert unopened({1: record}, items, pages) == [record]
+    replies["commits"] = [{"sha": "b" * 40}]
+    assert not unopened({1: record}, items, pages)
+
+    head = {**own_pull()["head"], "ref": branch_of(record)}
+    ours, original = own_pull(head=head), own_pull(number=9, user={"type": "User"})
+    assert open_fixes.replaced({1: record}, [ours, original]) == [(record, ours)]
+    assert not open_fixes.replaced({1: record}, [ours])
+    calls = []
+
+    class Api:
+        def request(self, path, body=None, method=None):
+            calls.append((path, method, body))
+
+    open_fixes.hand_over(Api(), record, ours)
+    comment, closed, freed = calls
+    assert comment[0] == f"{ROOT}/issues/9/comments" and "#40" in comment[2]["body"]
+    assert closed == (f"{ROOT}/pulls/9", "PATCH", {"state": "closed"})
+    assert freed == (f"{ROOT}/issues/1/assignees", "DELETE", {"assignees": ["kim"]})
 
 
 def test_the_reporter_is_credited_unless_they_maintain_the_project():

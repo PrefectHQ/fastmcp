@@ -979,6 +979,58 @@ def test_the_author_of_a_gate_closed_fix_is_told_what_to_change_once():
     assert kept["done"] is True
 
 
+def test_the_author_of_an_unfinished_pull_request_is_asked_once():
+    verdict = disposition(
+        verdict="TAKEOVER",
+        close_reason=None,
+        canonical=None,
+        public_note="The new option needs a test.",
+    )
+    author = {"login": "dev", "id": 7, "type": "User"}
+    target = issue(10, pull_request={}, user=author)
+    gathered = context(target)
+    gathered["items"][0].update(kind="pr", pull={"head_sha": "a" * 40})
+    comments: list[dict] = []
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/comments?per_page=100": comments,
+    }
+    arguments = (batch(verdict), challenges(10), reader(state))
+
+    def run() -> list[dict]:
+        plans = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+        calls = []
+        ((kept,), decisions) = deliver_plans(
+            plans,
+            "on",
+            lambda path, body, method=None: calls.append((path, body)),
+            reader(state),
+            {10: "pr"},
+            NOW,
+        )
+        assert decisions == []
+        return [kept, *calls]
+
+    kept, (path, posted) = run()
+    assert kept["done"] is True and path == f"{ROOT}/issues/10/comments"
+    assert posted["body"].startswith("@dev ")
+    assert "The new option needs a test." in posted["body"]
+
+    bot = {"login": "marvin[bot]", "id": 1, "type": "Bot"}
+    at = "2026-12-01T00:00:00Z"
+    comments.append({"user": bot, "created_at": at, **posted})
+    (kept,) = run()
+    assert (kept["done"], kept["held"]) == (True, "its author was already told")
+    # They answered and went quiet again, so they are asked again.
+    later = "2026-12-02T00:00:00Z"
+    comments.append({"user": author, "created_at": later, "body": "On it"})
+    assert len(run()) == 2
+
+    target["author_association"] = "MEMBER"
+    (kept,) = run()
+    assert kept["held"] == "its author maintains the project"
+
+
 ASK = disposition(
     verdict="ASK",
     close_reason=None,

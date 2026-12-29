@@ -16,11 +16,17 @@ Once a day it closes:
   or edited the issue since and nobody reopened it. Maintainers' own issues are
   skipped.
 
-It also unassigns a contributor 14 days after their last sign of work on an issue: the
-assignment itself, a comment of theirs, or activity on a pull request of theirs that
-names it. An open pull request keeps the assignment. While an issue is assigned, triage
-leaves it alone and nobody else picks it up, so an assignment nobody works on keeps a
-bug from being fixed.
+It also asks a contributor how it is going 7 days after their last sign of work on an
+issue: the assignment itself, a comment of theirs, or activity on a pull request of
+theirs that names it. After 7 more days without an answer it unassigns them. While an
+issue is assigned, triage leaves it alone and nobody else picks it up, so an assignment
+nobody works on keeps a bug from being fixed. An open pull request keeps the assignment:
+the backlog pass judges it, and triage finishes one its author left
+(.github/agentic/flows/fixes.py).
+
+The waits come from the 320 assignments made between April and December 2026. Of the
+people whose pull request merged, nine in ten opened it within 5 days of being assigned,
+and none took more than 10. Nobody who was silent for 14 days ever merged one.
 
 When the author or an established contributor replies to one of these closures,
 the issue reopens.
@@ -46,7 +52,9 @@ DUPLICATE_LABEL = "duplicate"
 MRE_LABEL = "needs MRE"
 DUPLICATE_COOLDOWN = timedelta(days=3)
 MRE_COOLDOWN = timedelta(days=7)
-ASSIGNMENT_COOLDOWN = timedelta(days=14)
+# How long an assignment is quiet before we ask about it, and then before we let it go.
+ASSIGNMENT_CHECK = timedelta(days=7)
+ASSIGNMENT_COOLDOWN = timedelta(days=7)
 MAINTAINER_ROLES = {"admin", "maintain", "write"}
 
 # The triage flow's duplicate notice contains this (duplicate_notice in
@@ -76,6 +84,13 @@ MRE_NOTICE = (
     "snippet that demonstrates the problem."
 )
 
+CHECK_MARK = "<!-- fastmcp-assignment-check:{login} -->"
+CHECK_NOTICE = (
+    "@{login} Are you still working on this? A comment here or a pull request with "
+    "`Fixes #{number}` in it keeps the issue yours. If you don't have the time, that's "
+    "fine: without an answer in a week, I'll unassign you so it can move on.\n\n"
+    f"{CHECK_MARK}"
+)
 UNASSIGN_NOTICE = (
     "@{login} I'm unassigning you, since there has been no update here for two weeks and "
     "that keeps the issue open for someone else. If you're still on it, open your pull "
@@ -138,6 +153,10 @@ class GitHub:
             "DELETE", f"issues/{number}/assignees", json={"assignees": [login]}
         )
         notice = UNASSIGN_NOTICE.format(login=login, number=number)
+        self.request("POST", f"issues/{number}/comments", json={"body": notice})
+
+    def ask_assignee(self, number: int, login: str) -> None:
+        notice = CHECK_NOTICE.format(login=login, number=number)
         self.request("POST", f"issues/{number}/comments", json={"body": notice})
 
     def timeline(self, number: int) -> list[dict]:
@@ -302,12 +321,32 @@ def check_assignment(github: GitHub, issue: dict, now: datetime) -> None:
     timeline = github.timeline(number) if people else []
     for person in people:
         seen = last_sign(timeline, person["id"])
-        if seen is None or now - seen < ASSIGNMENT_COOLDOWN:
+        if seen is None or now - seen < ASSIGNMENT_CHECK:
             continue
-        if github.maintains(person["login"]):
+        login = person["login"]
+        mark = CHECK_MARK.format(login=login)
+        asked = max(
+            (
+                when(entry["created_at"])
+                for entry in timeline
+                if entry["event"] == "commented"
+                and user_of(entry).get("id") in CLOSER_IDS
+                and mark in (entry["body"] or "")
+            ),
+            default=None,
+        )
+        # They answered an earlier question and went quiet again: ask again.
+        waiting = asked is not None and asked > seen
+        if waiting and now - asked < ASSIGNMENT_COOLDOWN:
             continue
-        github.unassign(number, person["login"])
-        print(f"#{number}: unassigned {person['login']}, quiet since {seen:%Y-%m-%d}")
+        if github.maintains(login):
+            continue
+        if waiting:
+            github.unassign(number, login)
+            print(f"#{number}: unassigned {login}, quiet since {seen:%Y-%m-%d}")
+        else:
+            github.ask_assignee(number, login)
+            print(f"#{number}: asked {login}, quiet since {seen:%Y-%m-%d}")
 
 
 def closed_by_this_script(timeline: list[dict], issue: dict) -> bool:

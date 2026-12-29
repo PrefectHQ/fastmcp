@@ -374,16 +374,30 @@ def pull(user: dict, state: str, updated: float) -> dict:
     return did("cross-referenced", user, days_ago(18), source={"issue": source})
 
 
+CHECK = closer.CHECK_NOTICE.format(login="kim", number=1)
+
+
 @pytest.mark.parametrize(
     "github",
     [
+        assignment(age=8),
         assignment(),
         # Other people's work on it isn't theirs.
         assignment(said(OTHER, "Any news?", days_ago(2)), pull(OTHER, "open", 1)),
         assignment(said(KIM, "On it", days_ago(15)), pull(KIM, "closed", 16)),
+        # They answered the last time, then went quiet again.
+        assignment(said(ACTIONS, CHECK, days_ago(12)), said(KIM, "Yes", days_ago(10))),
+        # Only our own question starts the clock.
+        assignment(said(OTHER, CHECK, days_ago(9))),
     ],
 )
-def test_a_quiet_assignment_is_let_go(github: FakeGitHub):
+def test_a_quiet_assignee_is_asked_first(github: FakeGitHub):
+    assert github.run()
+    assert github.writes == [("POST", "issues/1/comments", {"body": CHECK})]
+
+
+def test_an_assignment_is_let_go_a_week_after_the_question():
+    github = assignment(said(ACTIONS, CHECK, days_ago(8)))
     assert github.run()
     notice = closer.UNASSIGN_NOTICE.format(login="kim", number=1)
     assert github.writes == [
@@ -395,7 +409,8 @@ def test_a_quiet_assignment_is_let_go(github: FakeGitHub):
 @pytest.mark.parametrize(
     "github",
     [
-        assignment(age=13),
+        assignment(age=6),
+        assignment(said(ACTIONS, CHECK, days_ago(6))),
         assignment(said(KIM, "Still on it", days_ago(3))),
         assignment(pull(KIM, "open", 17)),
         assignment(pull(KIM, "closed", 5)),

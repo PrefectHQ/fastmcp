@@ -32,6 +32,12 @@ CLOSING = (
     "to it."
 )
 
+REPLACED = (
+    "@{login} Thanks for starting this. It continues in #{number}, which builds on your "
+    "change and credits you as co-author, so I'm closing this one. Comments are welcome "
+    "there."
+)
+
 
 def git(
     repo: Path, *arguments: str, text: str | None = None, env: dict | None = None
@@ -78,7 +84,13 @@ def commit(repo: Path, attempt: dict) -> str:
 
 
 def body(attempt: dict) -> str:
-    parts = [attempt["body"].strip(), attempt.get("credit"), WRITTEN_BY]
+    started = attempt.get("takes_over")
+    parts = [
+        attempt["body"].strip(),
+        f"Continues #{started['number']}." if started else None,
+        attempt.get("credit"),
+        WRITTEN_BY,
+    ]
     return "\n\n".join(part for part in parts if part)
 
 
@@ -97,6 +109,38 @@ def open_pull(github: GitHub, repo: Path, attempt: dict) -> int:
     if not isinstance(pull, dict):
         raise ValueError("GitHub didn't return the pull request")
     return pull["number"]
+
+
+def replaced(attempts: dict[int, dict], pulls: list[dict]) -> list[tuple[dict, dict]]:
+    """(attempt, its open pull request) for each one that finished a pull request which
+    is still open too."""
+    numbers = {pull["number"] for pull in pulls}
+    return [
+        (attempt, pull)
+        for pull in pulls
+        if is_triage_fix(pull)
+        for attempt in attempts.values()
+        if attempt.get("status") == "ready"
+        and (attempt.get("takes_over") or {}).get("number") in numbers
+        and branch_of(attempt) == pull["head"]["ref"]
+    ]
+
+
+def hand_over(github: GitHub, attempt: dict, pull: dict) -> None:
+    """Close the pull request an attempt finished, and free the issue."""
+    theirs = attempt["takes_over"]
+    github.request(
+        f"{ROOT}/issues/{theirs['number']}/comments",
+        {"body": REPLACED.format(login=theirs["author"], number=pull["number"])},
+    )
+    github.request(
+        f"{ROOT}/pulls/{theirs['number']}", {"state": "closed"}, method="PATCH"
+    )
+    github.request(
+        f"{ROOT}/issues/{attempt['number']}/assignees",
+        {"assignees": [theirs["author"]]},
+        method="DELETE",
+    )
 
 
 def turned_down(
@@ -152,9 +196,8 @@ def main(repo: Path) -> int:
         if why := turned_down(pull, pages, verdicts.get(pull["number"]), reviewer):
             close(github, pull, why)
             print(f"closed #{pull['number']}: {why}")
-    for attempt in unopened(
-        latest_attempts(), pages(f"{ROOT}/issues?state=open"), pages
-    ):
+    attempts = latest_attempts()
+    for attempt in unopened(attempts, pages(f"{ROOT}/issues?state=open"), pages):
         try:
             number = open_pull(github, repo, attempt)
             print(f"opened #{number} for #{attempt['number']}")
@@ -162,6 +205,10 @@ def main(repo: Path) -> int:
             detail = getattr(error, "stderr", None) or error
             print(f"::error::no pull request for #{attempt['number']}: {detail}")
             failed += 1
+    # Read again, so what just opened counts, and one an earlier run missed does too.
+    for attempt, pull in replaced(attempts, pages(f"{ROOT}/pulls?state=open")):
+        hand_over(github, attempt, pull)
+        print(f"closed #{attempt['takes_over']['number']}: #{pull['number']} goes on")
     return min(failed, 1)
 
 

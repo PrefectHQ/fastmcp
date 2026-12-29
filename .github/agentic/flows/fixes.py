@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
@@ -19,6 +19,8 @@ from pydantic import ValidationError
 from flows import pressure, settings
 from flows.backlog import (
     MAINTAINERS,
+    asked_author,
+    author_mark,
     bundle,
     claimed,
     is_bot,
@@ -33,7 +35,7 @@ from flows.github import (
     REPOSITORY,
     GitHub,
     directly_addresses,
-    followed,
+    referenced_issues,
 )
 from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 
@@ -43,6 +45,9 @@ from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 # - `pick` takes as many of those issues as there is room for under the goal for open
 #   pull requests (`.github/goals.json`), longest-waiting first. At or over the goal it
 #   writes nothing: a pile of finished fixes nobody has merged doesn't need more.
+#   It also takes over pull requests worth landing (TAKEOVER) whose author was asked a
+#   week ago whether they want to finish and hasn't answered. The new pull request
+#   replaces theirs and credits them, so these don't wait for room.
 # - `write` reads the issue, the decision and the repository's skills, fixes the cause
 #   and adds a test.
 # - `check` applies the change to main and runs its test with and without it, whatever
@@ -60,6 +65,8 @@ from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 ROOT = f"repos/{REPOSITORY}"
 FLOW = "fastmcp-fixes"
 ATTEMPT_TYPE = "fastmcp-fix-attempt"
+# How long the author of an unfinished pull request has to answer.
+ANSWER_TIME = timedelta(days=7)
 # Bump to try every issue again after changing how fixes are written.
 POLICY = 1
 # Besides the libraries and their tests (`.github/languages.json`), a fix may write docs
@@ -88,26 +95,65 @@ def branch_of(attempt: dict) -> str:
     return f"{FIX_BRANCH}{attempt['number']}-{digest(attempt['patch'])[:8]}"
 
 
+def closers(open_items: list[dict]) -> dict[int, set[int]]:
+    """The open pull requests that say they close each issue."""
+    found: dict[int, set[int]] = {}
+    for item in open_items:
+        body = item.get("body") or ""
+        if is_pr(item):
+            for number in referenced_issues(body):
+                if directly_addresses(body, number):
+                    found.setdefault(number, set()).add(item["number"])
+    return found
+
+
+def nobody_else(item: dict, closing: set[int], takes_over: dict | None) -> bool:
+    """Whether an issue has no assignee and no open pull request, besides the one being
+    taken over and its author."""
+    theirs = takes_over or {}
+    people = {person["login"] for person in item.get("assignees") or []}
+    return people <= {theirs.get("author")} and closing <= {theirs.get("number")}
+
+
+def still_quiet(
+    pages: Callable[[str], list[dict]], takes_over: dict, since: str
+) -> bool:
+    """Whether an author has neither pushed nor written since their work was finished."""
+    number, at = takes_over["number"], datetime.fromisoformat(since)
+    commits = pages(f"{ROOT}/pulls/{number}/commits")
+    if not commits or commits[-1]["sha"] != takes_over["head_sha"]:
+        return False
+    return not any(
+        (comment.get("user") or {}).get("login") == takes_over["author"]
+        and datetime.fromisoformat(comment["created_at"]) > at
+        for comment in pages(f"{ROOT}/issues/{number}/comments")
+    )
+
+
 def unopened(
     attempts: dict[int, dict],
     open_items: list[dict],
     pages: Callable[[str], list[dict]],
 ) -> list[dict]:
     """Finished fixes that never became a pull request and still could."""
-    following = followed(open_items)
+    closing = closers(open_items)
     found = []
     for item in open_items:
-        attempt = attempts.get(item["number"]) or {}
+        number = item["number"]
+        attempt = attempts.get(number) or {}
+        takes_over = attempt.get("takes_over")
         if (
             attempt.get("status") != "ready"
             or is_pr(item)
-            or item.get("assignees")
-            or item["number"] in following
+            or not nobody_else(item, closing.get(number, set()), takes_over)
         ):
             continue
         head = f"{REPOSITORY.split('/')[0]}:{branch_of(attempt)}"
-        if not pages(f"{ROOT}/pulls?state=all&head={head}"):
-            found.append(attempt)
+        if pages(f"{ROOT}/pulls?state=all&head={head}"):
+            continue
+        if takes_over and not still_quiet(pages, takes_over, attempt["at"]):
+            continue
+        found.append(attempt)
     return found
 
 
@@ -125,32 +171,95 @@ def heard_since(
     )
 
 
+def agreed(item: dict, record: dict, held: set[int]) -> bool:
+    """Whether a verdict on an item can be acted on as it stands."""
+    return (
+        not is_bot(item.get("user"))
+        and not security_related(item)
+        and item["number"] not in held
+        and bool(record.get("upheld"))
+        # Someone said something since. The backlog pass reads it first.
+        and record.get("item_updated_at") == item.get("updated_at")
+    )
+
+
 def wanted(
     open_items: list[dict],
     records: dict[int, dict],
     held: set[int],
 ) -> list[dict]:
-    """Issues whose upheld verdict is to write the fix, longest-waiting first."""
-    following = followed(open_items)
+    """Issues whose upheld verdict is to write the fix, or to finish one its author left
+    in a closed pull request, longest-waiting first."""
+    closing = closers(open_items)
     found = []
     for item in open_items:
         number = item["number"]
         record = records.get(number) or {}
         if (
             is_pr(item)
-            or is_bot(item.get("user"))
-            or security_related(item)
-            or item.get("assignees")
-            or number in held
-            or number in following
-            or record.get("verdict") != "FIX"
-            or not record.get("upheld")
-            # Someone said something since. The backlog pass reads it first.
-            or record.get("item_updated_at") != item.get("updated_at")
+            or not agreed(item, record, held)
+            or not nobody_else(item, closing.get(number, set()), None)
         ):
             continue
-        found.append(item)
+        if record["verdict"] == "FIX" or (
+            record["verdict"] == "TAKEOVER" and record.get("pr")
+        ):
+            found.append(item)
     return sorted(found, key=lambda item: item["created_at"])
+
+
+def left(github: GitHub, number: int) -> dict:
+    """The pull request an attempt starts from."""
+    pull = github.request(f"{ROOT}/pulls/{number}")
+    if not isinstance(pull, dict):
+        raise ValueError(f"GitHub didn't return #{number}")
+    return {
+        "number": number,
+        "author": pull["user"]["login"],
+        "head_sha": pull["head"]["sha"],
+        "credit": reporter(pull),
+    }
+
+
+def unfinished(
+    open_items: list[dict],
+    records: dict[int, dict],
+    held: set[int],
+    github: GitHub,
+    now: datetime,
+) -> list[tuple[dict, dict]]:
+    """(issue, pull request) for each one worth landing whose author was asked a week ago
+    whether they want to finish it and hasn't answered."""
+    issues = {item["number"]: item for item in open_items if not is_pr(item)}
+    closing = closers(open_items)
+    found = []
+    for item in open_items:
+        number = item["number"]
+        record = records.get(number) or {}
+        if (
+            not is_pr(item)
+            or item.get("author_association") in MAINTAINERS
+            or record.get("verdict") != "TAKEOVER"
+            or not agreed(item, record, held)
+        ):
+            continue
+        # One that closes no issue, or several, is left for a person.
+        closes = [issue for issue, pulls in closing.items() if number in pulls]
+        issue = issues.get(closes[0]) if len(closes) == 1 else None
+        if issue is None or issue["number"] in held or security_related(issue):
+            continue
+        pull = left(github, number)
+        if not nobody_else(issue, closing[issue["number"]], pull):
+            continue
+        asked = asked_author(
+            github.pages(f"{ROOT}/issues/{number}/comments")
+            + github.pages(f"{ROOT}/pulls/{number}/comments"),
+            author_mark(number, pull),
+            item["user"]["id"],
+        )
+        if asked and now - asked >= ANSWER_TIME:
+            found.append((issue, pull))
+    return found
 
 
 def reporter(item: dict) -> str | None:
@@ -160,6 +269,12 @@ def reporter(item: dict) -> str | None:
     user = item["user"]
     login = user["login"]
     return f"Co-authored-by: {login} <{user['id']}+{login}@users.noreply.github.com>"
+
+
+def credit(item: dict, pull: dict | None) -> str | None:
+    """The co-author lines for whoever reported it and whoever started the fix."""
+    lines = [reporter(item), (pull or {}).get("credit")]
+    return "\n".join(dict.fromkeys(line for line in lines if line)) or None
 
 
 def latest_attempts() -> dict[int, dict]:
@@ -188,17 +303,31 @@ def pick(numbers: list[int]) -> dict:
     room = goals["pr"]["goal"] - goals["pr"]["open"]
     if not numbers:
         room -= len(unopened(attempts, open_items, pages))
-    chosen: list[dict] = []
+    held = claimed(current)
+    # Each issue, the pull request it finishes if any, and the verdict behind it.
+    chosen: list[tuple[dict, dict | None, dict]] = []
     # A run still going hasn't recorded its attempts, so a second would repeat them.
     if len(running(FLOW)) > 1:
         open_items = []
-    for item in wanted(open_items, records, claimed(current)):
+    for item in wanted(open_items, records, held):
         number = item["number"]
         if numbers:
-            if number in numbers:
-                chosen.append(item)
-        elif len(chosen) < room and heard_since(pages, number, attempts.get(number)):
-            chosen.append(item)
+            take = number in numbers
+        else:
+            take = len(chosen) < room and heard_since(
+                pages, number, attempts.get(number)
+            )
+        if take:
+            record = records[number]
+            started = record["verdict"] == "TAKEOVER"
+            pull = left(github, record["pr"]) if started else None
+            chosen.append((item, pull, record))
+    for item, pull in unfinished(open_items, records, held, github, datetime.now(UTC)):
+        number = item["number"]
+        if number in numbers or (
+            not numbers and heard_since(pages, number, attempts.get(number))
+        ):
+            chosen.append((item, pull, records[pull["number"]]))
     main = read(f"{ROOT}/commits/main")
     if not isinstance(main, dict):
         raise ValueError("GitHub didn't return main's latest commit")
@@ -207,14 +336,14 @@ def pick(numbers: list[int]) -> dict:
             {
                 "number": item["number"],
                 "base_sha": main["sha"],
-                "credit": reporter(item),
+                "credit": credit(item, pull),
+                "takes_over": pull,
                 "decision": {
-                    key: records[item["number"]].get(key)
-                    for key in ("why", "change", "challenge")
+                    key: record.get(key) for key in ("why", "change", "challenge")
                 },
                 "evidence": bundle(read, pages, item, None, []),
             }
-            for item in chosen
+            for item, pull, record in chosen
         ],
         "instructions": instructions.load(read, main["sha"])["write_fix_instructions"],
     }
@@ -372,6 +501,7 @@ def attempt_record(item: dict, status: str, why: str, **details: object) -> dict
         "why": why,
         "base_sha": item["base_sha"],
         "credit": item.get("credit"),
+        "takes_over": item.get("takes_over"),
         "policy": POLICY,
         "at": datetime.now(UTC).isoformat(),
         **details,

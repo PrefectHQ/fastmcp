@@ -362,10 +362,11 @@ class Disposition(BaseModel):
         | None
     ) = None
     canonical: int | None = Field(default=None, gt=0)
-    # ASSIGN, or GUIDE on an issue: the gate-closed PR and its author.
+    # ASSIGN, or GUIDE or TAKEOVER on an issue: the closed PR and its author.
     pr: int | None = Field(default=None, gt=0)
     assignee: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,39}$")
-    # Posted when a CLOSE, an ASSIGN, an ASK or an issue's GUIDE is carried out.
+    # Posted when a CLOSE, an ASSIGN, an ASK, an issue's GUIDE or a pull request's
+    # TAKEOVER is carried out.
     public_note: str = Field(default="", max_length=400)
     # DECIDE: the yes/no question and the recommended answer.
     question: str = Field(default="", max_length=600)
@@ -937,6 +938,11 @@ Pick exactly one verdict per item:
   merge, with CI green on its head and every real review finding fixed or answered.
 - TAKEOVER: worth landing but needs changes, and the author has gone quiet for more than
   seven days after review, or the change needed is serious. Say exactly what to change.
+  On a pull request, triage asks its author whether they still want to finish it, so
+  write public_note to them and say what is left to do. It finishes the pull request
+  itself when they don't answer in a week, so a question triage already asked there is a
+  reason to keep this verdict, not to wait. On an issue, name the closed pull request in
+  pr and its author in assignee.
 - GUIDE: worth landing and the author is still engaged. Say what they must change. For an
   issue, name the gate-closed pull request in pr and its author in assignee: triage tells
   them on it, so write public_note to them, with everything they need to change.
@@ -998,7 +1004,8 @@ it the verdict it deserves now, reply included. CLOSE keeps it closed, and is ri
 when the reply asks for nothing, such as thanks or agreement. Someone saying it matters to
 them, or that triage got it wrong, is enough for any other verdict, which reopens it.
 
-public_note is posted if a CLOSE, an ASSIGN, an ASK or an issue's GUIDE is carried out: at most two short,
+public_note is posted if a CLOSE, an ASSIGN, an ASK, an issue's GUIDE or a pull request's
+TAKEOVER is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Code adds a line
 to a close saying that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
@@ -1033,6 +1040,13 @@ per decision in the dispositions input.""",
     "write_fix": """You write the fix for one fastmcp bug, as a pull request a maintainer
 would be glad to merge unchanged. Two agents already agreed that the bug is real, that
 FastMCP should fix it and that nobody has a usable pull request for it.
+
+When item.takes_over is there, a contributor started this work and left it. After the
+setup below, read their pull request: git fetch origin pull/THEIR_NUMBER/head. Start from
+their change, keep what is right, and make the change the decision asks for. The work may
+be an enhancement: then step 1 is showing that main lacks it, and what the decision
+accepted, such as a new option, may stay. Return the whole result against base_sha,
+their part included. They are credited; don't write about them.
 
 item holds the issue's number, base_sha (main), their decision and the evidence: the
 report, the discussion and earlier pull requests. instructions.files holds the

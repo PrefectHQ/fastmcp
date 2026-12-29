@@ -67,8 +67,10 @@ from flows.triage import DECISION_TYPE, live_refusal
 # told on it what to change, once per commit, under the same checks as an assignment.
 # So is an ASK: the reporter gets the question and the issue gets `needs MRE`, which
 # closes it after seven days without an answer (scripts/close_unanswered_issues.py).
+# And so is a TAKEOVER of an open pull request: its author is asked whether they still
+# want to finish it, and a week without an answer hands it to the fix writer (`fixes.py`).
 #
-# Merges, takeovers, fixes and decisions are never carried out here. Writes follow
+# Merges, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
 # default "dry_run"), each re-checked against GitHub right before it happens. Nothing
 # caps their number: the second agent has to uphold each one, and `not_now` closes stop
@@ -631,7 +633,13 @@ def plan_writes(
             and disposition.pr is not None
             and (evidence.get(number) or {}).get("kind") == "issue"
         )
-        if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not guides:
+        takes_over = (
+            disposition.verdict == "TAKEOVER"
+            and (evidence.get(number) or {}).get("kind") == "pr"
+        )
+        if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not (
+            guides or takes_over
+        ):
             continue
         if number not in evidence:
             entry["held"] = "the item wasn't in the gathered batch"
@@ -658,6 +666,8 @@ def plan_writes(
                 why = close_refusal(read, disposition, item, evidence[number], now)
             elif disposition.verdict == "ASK":
                 why = ask_refusal(read, disposition, item)
+            elif takes_over:
+                why = takeover_refusal(read, item, evidence[number])
             elif guides:
                 why = (
                     assign_protected(item)
@@ -676,6 +686,8 @@ def plan_writes(
         else:
             if guides:
                 entry["mark"] = guide_mark(disposition, evidence[number])
+            if takes_over:
+                entry["mark"] = author_mark(number, evidence[number]["pull"])
             entry["act"] = (
                 "flag_duplicate"
                 if disposition.verdict == "CLOSE"
@@ -695,11 +707,54 @@ ALREADY_TOLD = "its author was already told"
 ALREADY_ASKED = "its reporter was already asked"
 
 
-def guide_mark(disposition: Disposition, evidence: dict) -> str:
+def author_mark(number: int | None, pull: dict | None) -> str:
     """Hidden in the comment, so the author hears once about each commit."""
+    head = (pull or {}).get("head_sha")
+    return f"<!-- fastmcp-triage-guide pr:{number} head:{head} -->"
+
+
+def guide_mark(disposition: Disposition, evidence: dict) -> str:
     pulls = evidence.get("fix_pulls") or {}
-    head = (pulls.get(str(disposition.pr)) or {}).get("head_sha")
-    return f"<!-- fastmcp-triage-guide pr:{disposition.pr} head:{head} -->"
+    return author_mark(disposition.pr, pulls.get(str(disposition.pr)))
+
+
+def asked_author(comments: list[dict], mark: str, author: int) -> datetime | None:
+    """When triage asked a pull request's author about this commit, unless they have
+    said something since."""
+    asked = None
+    for comment in sorted(comments, key=lambda row: row["created_at"]):
+        user = comment.get("user") or {}
+        if user.get("id") == author:
+            asked = None
+        elif is_bot(user) and mark in (comment.get("body") or ""):
+            asked = parse_time(comment["created_at"])
+    return asked
+
+
+def takeover_refusal(read: Read, item: dict, evidence: dict) -> str | None:
+    """Why the author isn't asked whether they still want to finish it, or None."""
+    if why := assign_protected(item):
+        return why
+    if item.get("author_association") in MAINTAINERS or is_bot(item.get("user")):
+        return "its author maintains the project"
+    number = item["number"]
+    comments = read(f"{ROOT}/issues/{number}/comments?per_page=100")
+    if not isinstance(comments, list) or len(comments) >= 100:
+        return "the pull request's comments are unreadable"
+    mark = author_mark(number, evidence["pull"])
+    if asked_author(comments, mark, item["user"]["id"]):
+        return ALREADY_TOLD
+    return None
+
+
+def takeover_question(disposition: Disposition, login: str, mark: str) -> str:
+    return (
+        f"@{login} This is worth landing and still needs a change.\n\n"
+        f"{disposition.public_note.strip()}\n\n"
+        f"Do you want to finish it? Push here or reply and it stays yours. Without an "
+        f"answer in a week, triage or a maintainer finishes it in a new pull request "
+        f"with you as co-author.\n\n{mark}"
+    )
 
 
 def guide_refusal(read: Read, disposition: Disposition, evidence: dict) -> str | None:
@@ -827,6 +882,13 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
     if entry["act"] == "guide":
         body = guidance(disposition, entry["mark"])
         request(f"{ROOT}/issues/{disposition.pr}/comments", {"body": body})
+        return True
+    if entry["act"] == "takeover":
+        item = read(f"{ROOT}/issues/{number}")
+        if not isinstance(item, dict):
+            return False
+        body = takeover_question(disposition, item["user"]["login"], entry["mark"])
+        request(f"{ROOT}/issues/{number}/comments", {"body": body})
         return True
     if entry["act"] == "ask":
         item = read(f"{ROOT}/issues/{number}")
@@ -1054,7 +1116,13 @@ def deliver_plans(
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
             # The audit follows closes and assignments. The rest decides nothing.
-            if entry["act"] not in ("reopen", "stay_closed", "guide", "ask"):
+            if entry["act"] not in (
+                "reopen",
+                "stay_closed",
+                "guide",
+                "ask",
+                "takeover",
+            ):
                 decisions.append(decision(entry, now, bool(done)))
         if entry["act"] in ("reopen", "stay_closed") and not done:
             continue  # the record of the close stands, so the next run tries again
