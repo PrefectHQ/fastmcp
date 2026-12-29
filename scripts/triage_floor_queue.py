@@ -71,7 +71,15 @@ from triage_floor_jobs import (  # noqa: E402
     LIMIT,
     jobs_record,
 )
-from triage_receipts import covers, failed, guide, recent_writes, tally  # noqa: E402
+from triage_receipts import (  # noqa: E402
+    RUN,
+    behind,
+    failed,
+    guide,
+    names_rule,
+    recent_writes,
+    tally,
+)
 
 PREFECT_API = (
     "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab"
@@ -496,6 +504,30 @@ def records(kind: str) -> dict[int, dict]:
         offset += 200
 
 
+def written_since(kind: str, since: datetime) -> dict[int, list[dict]]:
+    """Every record of one type written since then: {number: [data, ...]}."""
+    out: dict[int, list[dict]] = {}
+    for offset in range(0, 10_000, 200):
+        page = prefect(
+            "artifacts/filter",
+            {
+                "artifacts": {"type": {"any_": [kind]}},
+                "sort": "CREATED_DESC",
+                "limit": 200,
+                "offset": offset,
+            },
+        )
+        for artifact in page:
+            if parse_time(artifact["created"]) < since:
+                return out
+            number = (artifact.get("key") or "").rsplit("-", 1)[-1]
+            if number.isdigit() and isinstance(artifact.get("data"), dict):
+                out.setdefault(int(number), []).append(artifact["data"])
+        if len(page) < 200:
+            break
+    return out
+
+
 def pressure(rows: list[dict], goals: dict) -> dict:
     """How many issues and PRs are open, against how many are okay."""
     prs = sum(bool(row["pr"]) for row in rows)
@@ -573,10 +605,12 @@ def receipts(
     rows: list[dict],
     verdicts: dict[int, dict],
     writes: dict[int, datetime],
+    written: dict[int, list[dict]],
     now: datetime,
 ) -> dict:
     """Every open item, and every one triage closed today, against the receipt checks."""
     rules = guide()
+    origins = {n: behind(written.get(n, []), wrote) for n, wrote in writes.items()}
     open_rows = {row["n"]: row for row in rows}
     failures: dict[int, list[str]] = {}
     for group in record["groups"]:
@@ -588,14 +622,17 @@ def receipts(
                 open_rows[n],
                 verdicts.get(n),
                 rules,
-                writes.get(n),
+                n not in origins or origins[n] is not None,
                 section["acts"] == "triage",
                 bool(limit) and parse_time(item["since"]) < now - limit,
                 now,
             )
-    for n, wrote in writes.items():
+    for n, receipt in origins.items():
         if n not in failures:
-            failures[n] = [] if covers(verdicts.get(n), wrote) else ["agreed"]
+            if receipt is None:
+                failures[n] = ["agreed"]
+            else:
+                failures[n] = [] if names_rule(receipt, rules) else ["rule"]
     return tally(failures)
 
 
@@ -871,7 +908,10 @@ def main() -> int:
         record["health"] = checked
     record["left"] = departures(record, previous, now)
     record["sections"] = sections(record, now)
-    record["receipts"] = receipts(record, open_items, verdicts, recent_writes(now), now)
+    writes = recent_writes(now)
+    # A write from early in the day can come from a receipt just before it.
+    written = written_since("fastmcp-triage-disposition", now - timedelta(days=1) - RUN)
+    record["receipts"] = receipts(record, open_items, verdicts, writes, written, now)
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0

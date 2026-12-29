@@ -26,6 +26,8 @@ WRITES = {"closed", "reopened", "assigned", "unassigned"}
 CARRIED_OUT = {"CLOSE", "ASSIGN", "GUIDE", "ASK", "TAKEOVER"}
 # The pass runs hourly, so a change this recent isn't held against it.
 CATCH_UP = timedelta(hours=2)
+# The longest a run takes from its receipt to its last change on GitHub.
+RUN = timedelta(hours=1)
 
 CHECKS = {
     "looked": "looked at since it last changed",
@@ -71,7 +73,7 @@ def failed(
     row: dict,
     receipt: dict | None,
     rules: str,
-    wrote: datetime | None,
+    agreed: bool,
     triage_acts: bool,
     late: bool,
     now: datetime,
@@ -82,29 +84,34 @@ def failed(
         changed = parse_time(row["updated"])
         if parse_time(receipt["at"]) < changed < now - CATCH_UP:
             out.append("looked")
-        rule = plain(receipt.get("rule") or "")
-        if not rule or rule not in rules:
+        if not names_rule(receipt, rules):
             out.append("rule")
         undone = receipt.get("verdict") in CARRIED_OUT and not receipt.get("done")
         if not receipt.get("upheld") or (undone and triage_acts):
             out.append("done")
     else:
         out.append("looked")
-    if wrote and not covers(receipt, wrote):
+    if not agreed:
         out.append("agreed")
     if late:
         out.append("on-time")
     return out
 
 
-def covers(receipt: dict | None, wrote: datetime) -> bool:
-    """Whether an agreed receipt goes with a write. It is dated when its run delivers,
-    a little before the write itself."""
-    return bool(
-        receipt
-        and receipt.get("upheld")
-        and parse_time(receipt["at"]) > wrote - timedelta(hours=1)
-    )
+def names_rule(receipt: dict, rules: str) -> bool:
+    rule = plain(receipt.get("rule") or "")
+    return bool(rule) and rule in rules
+
+
+def behind(written: list[dict], wrote: datetime) -> dict | None:
+    """The agreed receipt a write came from, out of the item's receipts that day. It is
+    dated when its run delivers, a little before the write itself."""
+    for receipt in sorted(written, key=lambda found: found["at"], reverse=True):
+        since = wrote - parse_time(receipt["at"])
+        # GitHub's clock can be a little behind.
+        if receipt.get("upheld") and timedelta(minutes=-1) < since < RUN:
+            return receipt
+    return None
 
 
 def tally(failures: dict[int, list[str]]) -> dict:

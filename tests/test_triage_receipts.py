@@ -22,10 +22,10 @@ AGREED = {
 }
 
 
-def checked(receipt, *, updated="2026-12-01T00:00:00Z", wrote=None, **on):
+def checked(receipt, *, updated="2026-12-01T00:00:00Z", agreed=True, **on):
     on = {"triage_acts": False, "late": False} | on
     return receipts.failed(
-        {"updated": updated}, receipt, receipts.guide(), wrote, now=NOW, **on
+        {"updated": updated}, receipt, receipts.guide(), agreed, now=NOW, **on
     )
 
 
@@ -57,10 +57,14 @@ def test_without_a_receipt_an_item_was_never_looked_at():
 def test_what_triage_did_needs_a_receipt_from_that_run_the_second_agent_agreed_to():
     just_after = datetime(2026, 12, 7, 0, 5, tzinfo=UTC)
     long_after = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
-    assert checked(AGREED, wrote=just_after) == []
-    assert checked(AGREED, wrote=long_after) == ["agreed"]
-    assert checked(None, wrote=just_after) == ["looked", "agreed"]
-    assert "agreed" in checked(AGREED | {"upheld": False}, wrote=just_after)
+    before = datetime(2026, 12, 6, 16, 0, tzinfo=UTC)
+    later = AGREED | {"at": "2026-12-07T08:00:00Z"}
+    assert receipts.behind([later, AGREED], just_after) == AGREED
+    # A verdict from another run that day doesn't vouch for this write.
+    assert receipts.behind([AGREED], long_after) is None
+    assert receipts.behind([AGREED], before) is None
+    assert receipts.behind([AGREED | {"upheld": False}], just_after) is None
+    assert checked(None, agreed=False) == ["looked", "agreed"]
 
 
 def test_a_rule_matches_however_its_markdown_was_copied():
@@ -99,11 +103,13 @@ def test_the_floor_counts_open_items_and_what_triage_closed_today():
     record = queue.queue_record(rows, groups, None, NOW)
     wrote = datetime(2026, 12, 7, 0, 5, tzinfo=UTC)
     verdicts = {1: AGREED, 8: AGREED}
-    out = queue.receipts(record, rows, verdicts, {8: wrote, 9: wrote}, NOW)
-    assert (out["items"], out["passing"]) == (4, 2)
+    written = {8: [AGREED], 10: [AGREED | {"rule": ""}]}
+    writes = dict.fromkeys((8, 9, 10), wrote)
+    out = queue.receipts(record, rows, verdicts, writes, written, NOW)
+    assert (out["items"], out["passing"]) == (5, 2)
     assert {c["id"]: c["failing"] for c in out["checks"]} == {
         "looked": [2],
-        "rule": [],
+        "rule": [10],
         "agreed": [9],
         "done": [],
         "on-time": [2],
