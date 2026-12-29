@@ -142,6 +142,11 @@ GROUPS = {
         "issues whose contributor fix needs changes first",
         "tell the author what to change",
     ),
+    "ask": (
+        "maintainer",
+        "issues missing something only their reporter has",
+        "ask the reporter for it",
+    ),
     "decision": (
         "maintainer",
         "questions only a maintainer can answer",
@@ -217,6 +222,16 @@ GROUPS = {
         "contributor",
         "issues assigned to a contributor",
         "the contributor opens or finishes a PR",
+    ),
+    "asked": (
+        "contributor",
+        "issues only their reporter can move",
+        "the reporter answers; the issue closes after seven days without a reply",
+    ),
+    "guided": (
+        "contributor",
+        "issues whose contributor was told what to change",
+        "the contributor pushes the change and comments on the issue",
     ),
     "drafts": (
         "contributor",
@@ -312,6 +327,7 @@ ISSUE_VERDICT_GROUPS = {
     "FIX": "reproduced",
     "ASSIGN": "gate-assign",
     "GUIDE": "guide",
+    "ASK": "ask",
     "WAIT": "waiting",
 }
 
@@ -348,8 +364,12 @@ def verdict_group(
     verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
 ) -> tuple[str, str | None] | None:
     """The group an upheld backlog verdict puts an item in, if it decides one."""
-    if not verdict or not verdict.get("upheld") or verdict.get("done"):
+    if not verdict or not verdict.get("upheld"):
         return None
+    if verdict.get("done"):
+        # Triage told the author or asked the reporter. Its other finished verdicts are visible on GitHub.
+        told = {"GUIDE": "guided", "ASK": "asked"}.get(verdict.get("verdict") or "")
+        return (told, verdict.get("at")) if told and "GUIDE" in groups else None
     if verdict.get("close_reason") == "not_now":
         return None  # triage closes these itself or leaves them; it asks nobody
     group = groups.get(verdict.get("verdict") or "")

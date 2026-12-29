@@ -50,7 +50,7 @@ Decides what should happen to each item nothing else is moving, and has a second
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
-- **changes:** Closes and reopens issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
+- **changes:** Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
 - **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
 
 ### fix-batch
