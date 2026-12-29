@@ -27,6 +27,9 @@ body:
       options:
         - Python
         - TypeScript
+        - Go
+        - Rust
+        - Zig
     validations:
       required: true
 

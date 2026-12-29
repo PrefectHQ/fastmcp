@@ -81,7 +81,7 @@
         el("span", { class: "state" }, day(a.publishedAt, FULL_DATE)))));
     section.append(
       el("div", { class: "totals" },
-        tile("published", String(advisories.length), `since ${monthName(months[0], { month: "short", year: "numeric" })}`, "", "Every security advisory published on PrefectHQ/fastmcp, for Python and TypeScript."),
+        tile("published", String(advisories.length), `since ${monthName(months[0], { month: "short", year: "numeric" })}`, "", "Every security advisory published on PrefectHQ/fastmcp, for every library in the repository."),
         tile(monthName(now, { month: "long" }).toLowerCase(), String(thisMonth.length), "this month so far", "", "Advisories published this calendar month, Chicago time."),
         tile("newest", day(newest.publishedAt), `${severityOf(newest)} severity`, "", newest.summary)),
       chart,

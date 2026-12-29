@@ -1,6 +1,6 @@
-# Publishes each fastmcp and fastmcp-ts release as release.software records
-# (https://release.software) on the prefect.io atproto account: a manifest that
-# pins the tagged commit and every PyPI/npm file by sha256, a version that names
+# Publishes each Python, TypeScript, Go, Rust and Zig release as release.software
+# records (https://release.software) on the prefect.io atproto account: a manifest
+# that pins the tagged commit and every published file by sha256, a version that names
 # it, the GitHub release notes as a site.standard.document, and `latest`,
 # `next` and `v3` channels. scripts/release_records.py reconciles against what
 # the account already holds, so a rerun or a manual dispatch is always safe.
@@ -17,6 +17,9 @@ on:
       - "Publish fastmcp-events to PyPI"
       - "Publish fastmcp to PyPI"
       - "TypeScript release"
+      - "Go release"
+      - "Rust release"
+      - "Zig release"
     types: [completed]
   workflow_dispatch:
 

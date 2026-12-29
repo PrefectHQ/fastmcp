@@ -7,6 +7,7 @@ from flows.plans import (
     is_library,
     keys,
     label,
+    labels,
     language_of_test_file,
     languages,
 )
@@ -17,7 +18,10 @@ REPO = Path(__file__).resolve().parents[3]
 
 def test_languages_come_from_the_shared_map():
     configured = json.loads((REPO / ".github/languages.json").read_text())
-    assert keys() == tuple(configured)
+    assert keys() == tuple(
+        key for key, language in configured.items() if language.get("triage", True)
+    )
+    assert labels() == {label(key) for key in configured}
     assert label("ts") == "lang:ts"
 
 

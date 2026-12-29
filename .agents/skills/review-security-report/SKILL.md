@@ -11,17 +11,21 @@ component that violates a promised security boundary before changing code or adv
 ## Identify the affected package
 
 One repository ships more than one package: the Python distributions on PyPI (`fastmcp`,
-`fastmcp-slim`, `fastmcp-tasks`, `fastmcp-events`, `fastmcp-remote`) and the TypeScript library on
-npm (`@prefecthq/fastmcp-ts`, source in `ts/`). Before anything else, establish which package and
+`fastmcp-slim`, `fastmcp-tasks`, `fastmcp-events`, `fastmcp-remote`), the TypeScript library on
+npm (`@prefecthq/fastmcp-ts`, source in `ts/`), the Go modules (`github.com/PrefectHQ/fastmcp/go`,
+source in `go/`), the Rust crates (source in `rust/`) and the Zig package (source in `zig/`). Before anything else, establish which package and
 ecosystem the reported code ships in. A finding in one library says nothing about the other until
-you have checked the same boundary there; check it, since the two often implement the same feature.
+you have checked the same boundary there; check them, since they often implement the same feature.
 
 The libraries version separately: Python releases are tagged `v4.x`/`v3.x`, TypeScript releases
-`@prefecthq/fastmcp-ts@1.x`. Derive affected and patched ranges from the affected package's own
-history, and reproduce against that package as published (PyPI or npm). Keep advisories to one
+`@prefecthq/fastmcp-ts@1.x`, and Go, Rust and Zig releases `go/v0.x`, `rust/<crate>-v0.x` and
+`zig/v0.x`. Derive affected and patched ranges from the affected package's own
+history, and reproduce against that package as published. Keep advisories to one
 language: an advisory lists only packages from the same library (for example `fastmcp` and
-`fastmcp-slim`), each with its own ranges. A flaw in both libraries gets two advisories, a pip one
-and an npm one. TypeScript advisory titles start with "fastmcp-ts:".
+`fastmcp-slim`), each with its own ranges. A flaw in several libraries gets one advisory for each,
+in that library's ecosystem (pip, npm, Go or Rust; GitHub has none for Zig, so use "Other"). Titles
+start with the library's name, except for Python: "fastmcp-ts:", "fastmcp-go:", "fastmcp-sdk:" or
+"fastmcp-zig:".
 
 ## Preserve the evidence
 

@@ -80,12 +80,18 @@ class HttpWire:
             **self.session,
             **headers,
         }
-        connection.request(
-            "POST",
-            self.path,
-            json.dumps(body).encode(),
-            {key: value for key, value in sent.items() if value},
-        )
+        try:
+            connection.request(
+                "POST",
+                self.path,
+                json.dumps(body).encode(),
+                {key: value for key, value in sent.items() if value},
+            )
+        except (BrokenPipeError, ConnectionResetError):
+            # The server refused from the headers alone and hung up while the
+            # body was on its way. Its answer is still there to read, and if
+            # there is none, getresponse raises.
+            pass
         return connection.getresponse()
 
     def start_session(self) -> None:
@@ -135,6 +141,10 @@ class HttpWire:
                 self._answer(case, message)
             else:
                 answer["notifications"].append(message)
+        if response.status >= 400:
+            # A server may refuse before it reads the body, and then it has to
+            # drop the connection. The next request opens a new one.
+            self.connection.close()
         return answer
 
     def _answer(self, case: Case, message: dict[str, Any]) -> None:

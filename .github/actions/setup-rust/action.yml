@@ -1,0 +1,30 @@
+name: Set up Rust
+description: >-
+  Installs the toolchain named in rust/rust-toolchain.toml, restores the cargo
+  cache, and installs the given tools from prebuilt binaries.
+inputs:
+  cache:
+    description: Use read-only for jobs sharing another job's cache, or off to skip it.
+    default: write
+  tools:
+    description: Tools for taiki-e/install-action, as comma-separated name@version entries.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the Rust toolchain from rust-toolchain.toml
+      shell: bash
+      working-directory: rust
+      run: rustup toolchain install
+    - name: Restore the cargo cache
+      if: inputs.cache != 'off'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        # install-action provides the pinned tools on every run.
+        cache-bin: false
+        workspaces: rust
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.cache == 'write' }}
+    - name: Install tools
+      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      with:
+        tool: ${{ inputs.tools }}

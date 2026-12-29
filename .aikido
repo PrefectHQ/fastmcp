@@ -1,0 +1,18 @@
+# Test files with made-up tokens and keys, and the scripts that write them. Aikido
+# reports the fake values as exposed secrets and the scripts' asserts as unsafe.
+exclude:
+  paths:
+    - go/auth/testdata/introspection_vectors.json
+    - go/auth/testdata/jwt_vectors.json
+    - go/events/example_webhook_test.go
+    - go/events/testdata/webhook_vectors.json
+    - go/events/testdata/webhook_vectors.py
+    - go/events/webhook_sign_test.go
+    - go/interop/testdata/events_redis_python.py
+    - go/interop/testdata/integer_python.py
+    - go/interop/testdata/jwt_vectors.py
+    - go/interop/testdata/store_python.py
+    - go/oauth/providers/fixture_test.go
+    - go/oauth/proxy_fixture_test.go
+    - go/oauth/testdata/keys.json
+    - go/oauth/upstream_internal_test.go

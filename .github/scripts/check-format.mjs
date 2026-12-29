@@ -7,12 +7,17 @@
 // Only new items are checked: an item opened before this check existed is left
 // alone unless it already carries the label.
 
+import { LANGUAGE_CONFIG } from "./classify-changes.mjs";
 import { languagesFromIssueBody } from "./label-language.mjs";
 
 export const FORMAT_LABEL = "needs:format";
 export const MARKER = "<!-- fastmcp-format-check -->";
 const GUIDE =
   "https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md#issue-and-pr-format";
+
+const LIBRARIES = new Intl.ListFormat("en", { type: "disjunction" }).format(
+  Object.values(LANGUAGE_CONFIG).map((language) => `\`${language.name}\``),
+);
 
 // Drops HTML comments; an unclosed one runs to the end. The result is only
 // tested for being empty, never rendered.
@@ -62,7 +67,7 @@ export function issueProblems(issue) {
   const body = issue.body || "";
   const problems = [];
   if (!languagesFromIssueBody(body).length) {
-    problems.push("a `### Library` section naming the library: `Python` or `TypeScript`");
+    problems.push(`a \`### Library\` section naming the library: ${LIBRARIES}`);
   }
   const parts = sections(body, 3);
   const described = ["What happened?", "Enhancement"].some((name) =>
