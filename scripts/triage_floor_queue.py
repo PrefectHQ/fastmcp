@@ -26,6 +26,9 @@ found wrong (`health`): the kind of problem and the job, workflow or item it is 
 it, what came and left in the last day, and what is late. Their names and which groups
 each holds come from `.github/agentic/sections.toml`.
 
+`receipts` says how many items triage handled by its own rules, and which ones it didn't
+(triage_receipts.py).
+
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
 
@@ -67,6 +70,15 @@ from triage_floor_jobs import (  # noqa: E402
     JOBS,
     LIMIT,
     jobs_record,
+)
+from triage_receipts import (  # noqa: E402
+    RUN,
+    behind,
+    failed,
+    guide,
+    names_rule,
+    recent_writes,
+    tally,
 )
 
 PREFECT_API = (
@@ -492,6 +504,30 @@ def records(kind: str) -> dict[int, dict]:
         offset += 200
 
 
+def written_since(kind: str, since: datetime) -> dict[int, list[dict]]:
+    """Every record of one type written since then: {number: [data, ...]}."""
+    out: dict[int, list[dict]] = {}
+    for offset in range(0, 10_000, 200):
+        page = prefect(
+            "artifacts/filter",
+            {
+                "artifacts": {"type": {"any_": [kind]}},
+                "sort": "CREATED_DESC",
+                "limit": 200,
+                "offset": offset,
+            },
+        )
+        for artifact in page:
+            if parse_time(artifact["created"]) < since:
+                return out
+            number = (artifact.get("key") or "").rsplit("-", 1)[-1]
+            if number.isdigit() and isinstance(artifact.get("data"), dict):
+                out.setdefault(int(number), []).append(artifact["data"])
+        if len(page) < 200:
+            break
+    return out
+
+
 def pressure(rows: list[dict], goals: dict) -> dict:
     """How many issues and PRs are open, against how many are okay."""
     prs = sum(bool(row["pr"]) for row in rows)
@@ -562,6 +598,42 @@ def sections(record: dict, now: datetime) -> list[dict]:
                 entry["late"] = sum(parse_time(at) < late for at in since)
         out.append(entry)
     return out
+
+
+def receipts(
+    record: dict,
+    rows: list[dict],
+    verdicts: dict[int, dict],
+    writes: dict[int, datetime],
+    written: dict[int, list[dict]],
+    now: datetime,
+) -> dict:
+    """Every open item, and every one triage closed today, against the receipt checks."""
+    rules = guide()
+    origins = {n: behind(written.get(n, []), wrote) for n, wrote in writes.items()}
+    open_rows = {row["n"]: row for row in rows}
+    failures: dict[int, list[str]] = {}
+    for group in record["groups"]:
+        section = SECTION_OF[group["id"]]
+        limit = timedelta(hours=section.get("limit", 0))
+        for item in group["items"]:
+            n = item["n"]
+            failures[n] = failed(
+                open_rows[n],
+                verdicts.get(n),
+                rules,
+                n not in origins or origins[n] is not None,
+                section["acts"] == "triage",
+                bool(limit) and parse_time(item["since"]) < now - limit,
+                now,
+            )
+    for n, receipt in origins.items():
+        if n not in failures:
+            if receipt is None:
+                failures[n] = ["agreed"]
+            else:
+                failures[n] = [] if names_rule(receipt, rules) else ["rule"]
+    return tally(failures)
 
 
 def health(report: dict | None, shown: set[int]) -> dict | None:
@@ -836,6 +908,10 @@ def main() -> int:
         record["health"] = checked
     record["left"] = departures(record, previous, now)
     record["sections"] = sections(record, now)
+    writes = recent_writes(now)
+    # A write from early in the day can come from a receipt just before it.
+    written = written_since("fastmcp-triage-disposition", now - timedelta(days=1) - RUN)
+    record["receipts"] = receipts(record, open_items, verdicts, writes, written, now)
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0

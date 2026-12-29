@@ -1,3 +1,4 @@
+import importlib
 import importlib.util
 import json
 import sys
@@ -14,6 +15,7 @@ spec = importlib.util.spec_from_file_location(
 assert spec and spec.loader
 queue = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(queue)
+triage_receipts = importlib.import_module("triage_receipts")
 
 NOW = datetime(2026, 12, 8, 5, 0, tzinfo=UTC)
 HEAD = "a" * 40
@@ -545,5 +547,7 @@ def test_the_workflow_checks_out_everything_the_queue_reads():
         ".github/languages.json",
         ".github/agentic/jobs.toml",
         ".github/agentic/sections.toml",
+        "scripts/triage_receipts.py",
+        *(f"docs/development/{name}" for name in triage_receipts.GUIDE),
     ):
         assert f"            {path}\n" in workflow

@@ -43,6 +43,15 @@ def state(record: dict) -> list[str]:
             said.append(f"{section['cameToday']} in, {section['leftToday']} out today")
         said += [f"{job} has a problem" for job in section["problems"]]
         out.append(f"- {section['name']}: {', '.join(said) or 'no problem found'}")
+    if receipts := record.get("receipts"):
+        out.append(
+            f"- followed its own rules on {receipts['passing']} of {receipts['items']}"
+        )
+        out += [
+            f"  - {len(c['failing'])} fail: {c['label']}"
+            for c in receipts["checks"]
+            if c["failing"]
+        ]
     if record["unplaced"]:
         out.append(f"- not shown here: {record['unplaced']}")
     return out

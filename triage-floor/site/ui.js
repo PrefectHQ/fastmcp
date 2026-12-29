@@ -1,5 +1,5 @@
 // The words around the floor, in lists and cards. Nothing here covers it: the pane takes its own space and the canvas gets smaller.
-import { D, NOW, INK, tint, byNumber, colorOf, parts, sections, sectionOf, jobs, groups, groupOf, SHORT, waits, age, ciRed, queue, health, pressure, hue } from "./model.js";
+import { D, NOW, INK, tint, byNumber, colorOf, parts, sections, sectionOf, jobs, groups, groupOf, SHORT, waits, age, ciRed, queue, health, pressure, receipts, hue } from "./model.js";
 import { state } from "./data.js";
 import { INTAKE_FLOW } from "./plan.js";
 import { alerts, alertsAt, nameOf, jobName, jobOf, jobsFresh, verdict } from "./alerts.js";
@@ -22,6 +22,12 @@ const body = {
   alerts() {
     const v = verdict(), over = Object.entries(pressure).filter(([, p]) => p.ratio > 1);
     return [alerts.length ? "needs a look" : v.says, `${alerts.map((a) => `<button class="row full" data-go="${a.on && jobs.has(a.on) ? `job:${esc(a.on)}` : `part:${esc(a.at)}`}"><i class="bang ${a.level}">!</i><span><b>${esc(nameOf(a))}</b> ${esc(a.title)} <small>${esc(a.why)}</small></span><em></em></button>`).join("")}${v.calm ? "<p>Open issues and PRs are at or under goal, every job ran on time, and the health check found nothing.</p>" : ""}${!alerts.length && jobsFresh() && !v.calm ? `<p>No scheduled job is failing${health && !health.late ? ", and the health check found nothing" : ""}.</p>` : ""}${over.length ? `<h3>over goal</h3>${over.map(([k, p]) => `<button class="row" data-go="pressure:${k}"><u style="--c:${hue(p)}"></u><span>${p.open} ${many(k, p.open)}, goal ${p.goal} <small>${times(p.ratio)}</small></span><em></em></button>`).join("")}` : ""}${missing().map((m) => `<p class="kind">${esc(m)}</p>`).join("")}${jobsFresh() ? "" : "<p class=\"kind\">How the scheduled jobs are doing isn't in the feed right now.</p>"}${health ? `<p class="kind">health checked ${age(health.at)} ago</p>` : ""}`];
+  },
+  // the steps triage has to follow on every item, and the items where it didn't
+  receipts() {
+    if (!receipts) return ["by the rules", NO_QUEUE];
+    const { items: all, passing, checks } = receipts, link = (n) => (byNumber.has(n) ? row(byNumber.get(n)) : `<a class="row" target="_blank" rel="noopener" href="https://github.com/PrefectHQ/fastmcp/issues/${+n}"><u style="--c:#5f7482"></u><span>#${+n} <small>closed today</small></span><em></em></a>`);
+    return ["by the rules", `<p class="num">${passing}<small>of ${all} pass every check</small></p>${gauge({ open: passing, goal: all, ratio: 0 })}<p>Every open item, and what triage closed today, checked each half hour. This shows whether triage followed its steps, not whether a decision was wise.</p>${checks.map((c) => (c.failing.length ? `<details data-group="check-${esc(c.id)}"><summary class="row" style="display:flex">${esc(c.label)} <small>${c.failing.length} fail</small></summary>${c.failing.map(link).join("")}</details>` : `<p class="row">${esc(c.label)} <small>all pass</small></p>`)).join("")}`];
   },
   // one count against its goal, and which groups it is made of
   pressure(k) {
@@ -78,7 +84,7 @@ export function paint() {
   $("head").innerHTML = queue.read && mine.length ? `<button data-go="part:${esc(mine[0].id)}"><b>${n}</b> waiting on a maintainer</button>` : `<button data-go="waiting:">fastmcp triage floor</button>`;
   const at = new Date(D.at), old = NOW - D.at > 1.5 * 36e5;
   $("flags").innerHTML = alerts.length ? `<i class="bang ${v.level}">!</i>${v.says}` : v.says; $("flags").className = v.level;
-  $("pressure").innerHTML = Object.entries(pressure).map(([k, p]) => `<button data-go="pressure:${k}" class="${p.ratio > 1 ? "over" : ""}" style="--c:${hue(p)}" aria-label="${p.open} ${many(k, p.open)} open${p.goal ? `, goal ${p.goal}, ${times(p.ratio)}` : ""}"><span><b>${p.open}</b> ${many(k, p.open)}${p.goal ? `, goal ${p.goal}` : " open"}</span>${gauge(p)}</button>`).join("");
+  $("pressure").innerHTML = Object.entries(pressure).map(([k, p]) => `<button data-go="pressure:${k}" class="${p.ratio > 1 ? "over" : ""}" style="--c:${hue(p)}" aria-label="${p.open} ${many(k, p.open)} open${p.goal ? `, goal ${p.goal}, ${times(p.ratio)}` : ""}"><span><b>${p.open}</b> ${many(k, p.open)}${p.goal ? `, goal ${p.goal}` : " open"}</span>${gauge(p)}</button>`).join("") + (receipts ? `<button data-go="receipts:" class="rules"><span><b>${receipts.passing}</b> of ${receipts.items} by the rules</span>${gauge({ open: receipts.passing, goal: receipts.items, ratio: 0 })}</button>` : "");
   $("late").innerHTML = late.length ? `<span>past the limit</span>${late.map((s) => `<button data-go="part:${esc(s.id)}" aria-label="${s.late} of ${s.n} in ${esc(s.name)} are past the limit of ${span(s.limitHours)}"><b>${s.late}</b> ${esc(s.name)}</button>`).join("")}` : "";
   $("stale").textContent = gone.join(" · "); $("stale").hidden = !gone.length;
   $("sub").className = old || ciRed.length ? "bad" : "";
