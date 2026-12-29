@@ -56,7 +56,7 @@ def test_issue_lines_sort_into_groups():
         "Will you assign issue #7088 to someone?": "other",
         "close? Not an unmet need": "other",
         "reproduced: Prepare a localized fix": "other",
-        "Reviewer found the triage record needs repair: x": "repair",
+        "The reviewer disagrees with triage's record: x": "other",
         "Assigned work requires coordination; do not launch": "assigned",
         "review PR #6865": "has-pr",
         "review PR #1": "fix-pr-closed",

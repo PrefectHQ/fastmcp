@@ -10,7 +10,6 @@ from flows import followup
 from flows.followup import (
     GAVE_UP,
     POST_LIMIT,
-    REPAIR_PREFIX,
     REPEAT,
     SCHEDULED,
     WATCHED_WORKFLOWS,
@@ -192,16 +191,15 @@ def test_workflow_starts_unreadable_is_a_problem():
     ]
 
 
-def test_stuck_handoffs_missing_or_broken_record():
-    waiting = [issue(n, labels=("needs:triage",)) for n in (1, 2, 3, 4)]
+def test_an_issue_with_no_next_step_for_a_day_is_stuck():
+    waiting = [issue(n, labels=("needs:triage",)) for n in (1, 2, 3)]
     steps = {
         1: None,
-        2: {"line": f"{REPAIR_PREFIX}: repair it", "at": stamp(timedelta(days=3))},
-        3: {"line": "review PR #9", "at": stamp(timedelta(days=3))},
-        4: {"line": f"{REPAIR_PREFIX}: fresh", "at": stamp(timedelta(hours=2))},
+        2: {"line": "review PR #9", "at": stamp(timedelta(days=3))},
+        3: {"line": "", "at": stamp(timedelta(hours=2))},
     }
     found = stuck_handoffs(waiting, steps.get, NOW)
-    assert [p["key"] for p in found] == ["handoff-missing:1", "handoff-broken:2"]
+    assert [p["key"] for p in found] == ["handoff-missing:1"]
 
 
 def test_unapproved_ci_measures_the_wait_not_the_pr_age():

@@ -26,7 +26,6 @@ const ABOUT = {
 const DROPPED = {
   "issue-untracked": ["issue never picked up", "issues never picked up", "Triage has no record of having seen them."],
   "handoff-missing": ["issue with no next step", "issues with no next step", "Triage finished with them and didn't say who acts next."],
-  "handoff-broken": ["write-up to redo", "write-ups to redo", "The reviewer said triage's write-up is wrong, and it hasn't been redone."],
   "ci-unapproved": ["PR whose CI isn't approved", "PRs whose CI isn't approved", "Their checks are waiting for an approval that should be automatic."],
   "pr-unreviewed": ["PR without a review", "PRs without a review", "The latest commit has had no triage review."],
   "pr-held": ["PR held back from review", "PRs held back from review", "Something in the PR reads as a hold, so the reviewer skips it."],

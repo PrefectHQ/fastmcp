@@ -161,10 +161,6 @@ GROUPS = {
         "open issues with no next step recorded",
         "run triage on them or close them",
     ),
-    "repair": (
-        "triage records the reviewer sent back for repair",
-        "triage re-runs them",
-    ),
     "not-assessed": (
         "issues triage has not assessed yet",
         "triage assesses them",
@@ -188,7 +184,7 @@ GROUPS = {
     ),
     "drafts": (
         "outside draft PRs",
-        "the author marks them ready; triage closes a draft after 14 quiet days",
+        "the author marks them ready",
     ),
     "gated": (
         "PRs missing an issue link",
@@ -217,8 +213,6 @@ def issue_group(line: str, open_prs: set[int]) -> str:
     """The group for an issue from its next-step line."""
     if "is gate-closed: assign" in line:
         return "gate-assign"
-    if line.startswith("Reviewer found the triage record needs repair"):
-        return "repair"
     if line.startswith("Assigned work requires coordination"):
         return "assigned"
     if line == "review the linked contribution":

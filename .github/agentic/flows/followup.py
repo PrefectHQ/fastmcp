@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -31,7 +30,6 @@ from prefect.states import Crashed
 from prefect.variables import Variable
 
 from flows import settings
-from flows.digest import record_next_step
 from flows.github import (
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
@@ -44,7 +42,7 @@ from flows.github import (
     open_pulls,
 )
 from flows.jobs import jobs
-from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, covered_head, digest
+from flows.plans import covered_head
 from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
@@ -63,8 +61,7 @@ from flows.runtime import secret_sync
 # - the GitHub Actions in jobs.toml start and mostly succeed, and the ones with a limit
 #   there keep running;
 # - no issue or pull request has used up the tries catch-up gives it;
-# - every issue waiting on a person has a readable next step, and none says triage's
-#   own record needs repair for more than a day;
+# - every issue waiting on a person has a readable next step;
 # - no outside PR's CI has waited more than six hours for a maintainer to approve it;
 # - no ready PR pushed in the last week goes unreviewed because of a DNM or [DRAFT]
 #   marker in its title or description that nobody may have meant as a hold.
@@ -289,30 +286,25 @@ def labels(item: dict) -> set[str]:
 def stuck_handoffs(
     waiting: Iterable[dict], next_step: Callable[[int], dict | None], now: datetime
 ) -> list[Problem]:
-    """Issues waiting on a person with no next step, or one triage says is broken."""
+    """Issues waiting on a person with no next step."""
     problems = []
     for item in waiting:
         number = item["number"]
         step = next_step(number)
-        line = (step or {}).get("line") or ""
         since = when((step or {}).get("at")) or when(item.get("created_at"))
-        if since is None or now - since < NEXT_STEP_GRACE:
+        if (step or {}).get("line") or since is None or now - since < NEXT_STEP_GRACE:
             continue
-        if not line:
-            what = (
-                f"{named(item)} is waiting on a maintainer, but triage never wrote "
-                "down what the next step is."
-            )
-            key = f"handoff-missing:{number}"
-        elif line.startswith(REPAIR_PREFIX):
-            what = (
-                f"{named(item)}: triage's reviewer said triage's write-up of this "
-                "issue is wrong, and it hasn't been redone for a day."
-            )
-            key = f"handoff-broken:{number}"
-        else:
-            continue
-        problems.append({"key": key, "what": what, "link": issue_link(number)})
+        what = (
+            f"{named(item)} is waiting on a maintainer, but triage never wrote "
+            "down what the next step is."
+        )
+        problems.append(
+            {
+                "key": f"handoff-missing:{number}",
+                "what": what,
+                "link": issue_link(number),
+            }
+        )
     return problems
 
 
@@ -664,7 +656,7 @@ def health_check() -> dict:
     problems = []
     caught_up: dict = {"started": [], "held": []}
     try:
-        caught_up = catch_up(github, context.flow_run.id, now)
+        caught_up = catch_up(github, now)
     except Exception as error:  # the checks below still have to run
         logger.exception("Catch-up failed")
         problems.append(
@@ -750,14 +742,6 @@ def health_check() -> dict:
 # It also starts the triage reviewer (`cloud-pr-review`) on any ready PR head that has gone
 # an hour without a review: the review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
 # a contributor PR, which the review automation doesn't hear. Two tries per head.
-#
-# An issue whose recorded next step says triage's reviewer found the record wrong
-# also goes back through intake, once per issue revision and per version of the
-# prompts and models that produce the verdict (`verdict_code`): the reviewer's
-# verdict is about triage's own work, so asking a person to repair it leaves the
-# issue stuck (#6983). A deploy that changes only flow code doesn't buy another
-# try; the same plans on the same issue give the same verdict, and in the week to
-# 12-14 that loop re-ran 7 issues 6 to 9 times each.
 #
 # Before that, it marks crashed any run that has sat in Pending for an hour or in
 # Running for three: the managed pool sometimes never starts a run, and a stuck run
@@ -853,12 +837,7 @@ def unseen(
     return found
 
 
-REPAIR = "reviewer asked for repair"
-
-
-def stale(
-    record: dict | None, revision: str, source_sha: str, repair: bool = False
-) -> str | None:
+def stale(record: dict | None, revision: str, source_sha: str) -> str | None:
     """Why the issue needs triage again, or None when the last run still holds."""
     if record is None or not record.get("handoff_revision"):
         return "never followed"
@@ -866,64 +845,23 @@ def stale(
         return "changed since triage"
     if record.get("status") == "operational" and record.get("source_sha") != source_sha:
         return "failed on older code"
-    if repair:
-        return REPAIR
     return None
 
 
 PRIORITY = {
     "changed since triage": 0,
     "failed on older code": 1,
-    REPAIR: 2,
-    "never followed": 3,
+    "never followed": 2,
 }
-# A repair re-run that comes back flagged again needs a person, not a loop: try
-# once per issue revision and verdict code.
-MAX_REPAIR_TRIES = 1
-REPAIR_TRIED = "repair re-run already tried on this code"
-# The next step once that re-run is spent: no longer a broken record waiting on
-# triage, but a disagreement a maintainer settles.
-HANDED_OVER = (
-    "needs a maintainer: the reviewer still disputes triage's record after a re-run"
-)
-
 # Follow-through runs for one revision of one issue. Intake retries a failed issue
 # up to three times itself; past that the failure alert has fired, and the next
 # change to the issue starts over.
 MAX_TRIES = 3
 
 
-def spent_repairs(held: list[dict]) -> list[int]:
-    """Issues whose one repair re-run on this code came back flagged again."""
-    return [item["number"] for item in held if item["held"] == REPAIR_TRIED]
-
-
-def verdict_code() -> str:
-    """The prompts, models and steps that produce triage's verdicts.
-
-    The committed item plan holds a placeholder for the commit, so it changes only
-    when one of those does, not on every deploy.
-    """
-    return digest(json.loads((AGENTIC_DIR / "code-plans/item.json").read_text()))
-
-
-def attempt_code(runtime: dict, repair: bool) -> str:
-    """What resets the tries: any deploy for failures, a changed plan for repairs.
-
-    A failed run can be fixed by any flow change. A repair verdict comes from the
-    item plan, so only a change to that plan is worth another repair attempt.
-    """
-    return verdict_code() if repair else runtime["source_sha"]
-
-
-def run_name(number: int, revision: str, code: str, repair: bool = False) -> str:
-    """One name per issue revision and code (`attempt_code`), so the tries reset.
-
-    Repair re-runs get their own name, so the run that first produced the repair
-    verdict (a backfill, say) doesn't count as the repair attempt.
-    """
-    name = f"follow-through-{number}-{revision[:12]}-{code[:8]}"
-    return f"{name}-repair" if repair else name
+def run_name(number: int, revision: str, code: str) -> str:
+    """One name per issue revision and deployed code, so either resets the tries."""
+    return f"follow-through-{number}-{revision[:12]}-{code[:8]}"
 
 
 def busy(running: list[dict], pulls: list[dict]) -> set[int]:
@@ -953,8 +891,7 @@ def plan(
     source_sha: str,
     limit: int,
     running: frozenset[int] | set[int] = frozenset(),
-    tries: Callable[[int, str, bool], int] = lambda number, revision, repair: 0,
-    repairs: Callable[[int], bool] = lambda number: False,
+    tries: Callable[[int, str], int] = lambda number, revision: 0,
 ) -> dict:
     """Which issues to send back through intake this pass, oldest first."""
     due, held = [], []
@@ -962,20 +899,13 @@ def plan(
         revision = handoff_revision(issues[number], pulls)
         record = records(number)
         why = stale(record, revision, source_sha)
-        # Only a settled record can carry a repair verdict worth re-running; read
-        # the next step for those alone, so the pass doesn't read one per issue.
-        if not why and stale(record, revision, source_sha, repairs(number)):
-            why = REPAIR
         if not why:
             continue
         item = {"number": number, "revision": revision, "why": why}
         if number in running:
             held.append({**item, "held": "intake in flight"})
             continue
-        attempt = tries(number, revision, why == REPAIR)
-        if why == REPAIR and attempt >= MAX_REPAIR_TRIES:
-            held.append({**item, "held": REPAIR_TRIED})
-            continue
+        attempt = tries(number, revision)
         if attempt >= MAX_TRIES:
             held.append({**item, "held": GAVE_UP})
             continue
@@ -1101,12 +1031,6 @@ def handled(number: int) -> dict | None:
     return latest(handled_key(number))
 
 
-def needs_repair(number: int) -> bool:
-    """Whether the issue's recorded next step is the reviewer's repair verdict."""
-    line = (latest(NEXT_KEY.format(number=number)) or {}).get("line")
-    return isinstance(line, str) and line.startswith(REPAIR_PREFIX)
-
-
 def intake_target() -> tuple[UUID, dict]:
     """The deployment and pinned parameters the issue automation runs intake with.
 
@@ -1150,16 +1074,15 @@ def unfinished(deployment_id: UUID) -> list[dict]:
     return [run.parameters or {} for run in runs]
 
 
-def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str, bool], int]:
-    def count(number: int, revision: str, repair: bool = False) -> int:
-        code = attempt_code(runtime, repair)
+def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str], int]:
+    def count(number: int, revision: str) -> int:
         with get_client(sync_client=True) as client:
             return len(
                 client.read_flow_runs(
                     deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
                     flow_run_filter=FlowRunFilter(
                         name=FlowRunFilterName(
-                            any_=[run_name(number, revision, code, repair)]
+                            any_=[run_name(number, revision, runtime["source_sha"])]
                         )
                     ),
                     limit=MAX_TRIES,
@@ -1171,15 +1094,14 @@ def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str, bool], i
 
 def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
     number = item["number"]
-    repair = item.get("why") == REPAIR
-    code = attempt_code(pinned["runtime"], repair)
+    code = pinned["runtime"]["source_sha"]
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(deployment_id)
         if deployment.name != INTAKE_DEPLOYMENT:
             raise ValueError(f"{ISSUE_AUTOMATION} points at {deployment.name}")
         run = client.create_flow_run_from_deployment(
             deployment_id,
-            name=run_name(number, item["revision"], code, repair),
+            name=run_name(number, item["revision"], code),
             parameters={
                 **pinned,
                 # The same queue as the issue's own events, so they share receipts.
@@ -1198,7 +1120,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             # One run per attempt, however many passes race to start it.
             idempotency_key=(
                 f"fastmcp-follow-through-{number}-{item['revision'][:24]}"
-                f"-{code[:8]}-{item.get('attempt', 0)}" + ("-repair" if repair else "")
+                f"-{code[:8]}-{item.get('attempt', 0)}"
             ),
         )
     return run.id
@@ -1254,7 +1176,7 @@ def reap(now: datetime) -> list[str]:
     return reaped
 
 
-def catch_up(github: GitHub, run_id: UUID, now: datetime) -> dict:
+def catch_up(github: GitHub, now: datetime) -> dict:
     """Start the intakes and reviews that were missed; what it started and couldn't."""
     logger = get_run_logger()
     for name in reap(now):
@@ -1275,10 +1197,7 @@ def catch_up(github: GitHub, run_id: UUID, now: datetime) -> dict:
         MAX_INTAKES,
         busy(unfinished(deployment_id), contributed),
         attempts(deployment_id, pinned["runtime"]),
-        needs_repair,
     )
-    for number in spent_repairs(found["held"]):
-        record_next_step(run_id, number, HANDED_OVER)
     with get_client(sync_client=True) as client:
         review_id = client.read_deployment_by_name(REVIEW_DEPLOYMENT).id
     running, tries = review_runs(review_id)

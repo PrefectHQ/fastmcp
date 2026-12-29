@@ -1892,11 +1892,6 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
     }
 
 
-# The hand-off line when the reviewer finds triage's own record wrong. Follow-
-# through re-runs intake on issues whose next step starts with it.
-REPAIR_PREFIX = "Reviewer found the triage record needs repair"
-
-
 def requires_review(destination: str) -> bool:
     return destination != "operational"
 
@@ -1946,7 +1941,8 @@ def apply_disposition(
             "adversarial_review": review,
             "triage_review_run_id": run_id,
             "next_step": review["next_action"],
-            "question": f"{REPAIR_PREFIX}: " + review["next_action"],
+            "question": "The reviewer disagrees with triage's record: "
+            + review["next_action"],
         }
     if unadmitted_review or unsupported_closure:
         ask = (

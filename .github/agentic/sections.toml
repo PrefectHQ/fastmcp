@@ -32,7 +32,7 @@ name = "review"
 what = "Is the bug real, and does the pull request work?"
 acts = "triage"
 limit = 2
-groups = ["pr-unreviewed", "repair"]
+groups = ["pr-unreviewed"]
 jobs = ["item", "pr-review"]
 
 [[section]]
