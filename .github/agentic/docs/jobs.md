@@ -87,7 +87,7 @@ Indexes changed issues, pull requests and comments so agents can search them, an
 Closes an outside pull request until its author is assigned to an issue it fixes, and reopens it once they are.
 
 - **runs as:** [require-issue-link.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml)
-- **starts:** A pull request opens or changes, an issue is assigned, and hourly for events GitHub never delivered.
+- **starts:** A pull request opens or changes, an issue is assigned, and hourly for every open pull request.
 - **changes:** Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow).
 - **next:** The backlog pass or a maintainer assigns the author.
 

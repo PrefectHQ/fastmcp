@@ -108,7 +108,6 @@ The contributor graph: who triage trusts, and who it is careful with.
 | `prebaked_minutes` | `10` | A pull request this soon after the person's own issue is a red flag. |
 | `fast_follow_hours` | `6` | A pull request this soon after someone else's issue is a red flag. |
 | `assess_per_run` | `40` | People assessed in one sync. |
-| `merge_vouch_days` | `90` | Days one clean merge vouches for its author. 0 turns that off. |
 | `skeptical_days` | `180` | Days triage stays careful after a red flag. |
 | `burst_skeptical_days` | `30` | The same after a burst. |
 

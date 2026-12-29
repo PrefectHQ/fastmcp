@@ -143,7 +143,7 @@ export async function label(github, context, core) {
   const person = (pull || issue).user.type === "User";
   const steps = [labelType];
   if (pull || person) steps.push(labelLanguages);
-  if (person) steps.push(checkFormat);
+  if (person && issue) steps.push(checkFormat);
   for (const step of steps) {
     try {
       await step(github, context, core);
