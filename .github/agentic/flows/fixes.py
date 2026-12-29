@@ -254,7 +254,7 @@ def unfinished(
         asked = asked_author(
             github.pages(f"{ROOT}/issues/{number}/comments")
             + github.pages(f"{ROOT}/pulls/{number}/comments"),
-            author_mark(number, pull),
+            author_mark("takeover", number, pull),
             item["user"]["id"],
         )
         if asked and now - asked >= ANSWER_TIME:

@@ -26,7 +26,8 @@ the backlog pass judges it, and triage finishes one its author left
 
 The waits come from the 320 assignments made between April and December 2026. Of the
 people whose pull request merged, nine in ten opened it within 5 days of being assigned,
-and none took more than 10. Nobody who was silent for 14 days ever merged one.
+and none took more than 10. Nobody
+without a pull request who was silent for 14 days ever merged one.
 
 When the author or an established contributor replies to one of these closures,
 the issue reopens.

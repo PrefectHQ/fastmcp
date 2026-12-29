@@ -687,7 +687,9 @@ def plan_writes(
             if guides:
                 entry["mark"] = guide_mark(disposition, evidence[number])
             if takes_over:
-                entry["mark"] = author_mark(number, evidence[number]["pull"])
+                entry["mark"] = author_mark(
+                    "takeover", number, evidence[number]["pull"]
+                )
             entry["act"] = (
                 "flag_duplicate"
                 if disposition.verdict == "CLOSE"
@@ -707,15 +709,15 @@ ALREADY_TOLD = "its author was already told"
 ALREADY_ASKED = "its reporter was already asked"
 
 
-def author_mark(number: int | None, pull: dict | None) -> str:
+def author_mark(kind: str, number: int | None, pull: dict | None) -> str:
     """Hidden in the comment, so the author hears once about each commit."""
     head = (pull or {}).get("head_sha")
-    return f"<!-- fastmcp-triage-guide pr:{number} head:{head} -->"
+    return f"<!-- fastmcp-triage-{kind} pr:{number} head:{head} -->"
 
 
 def guide_mark(disposition: Disposition, evidence: dict) -> str:
     pulls = evidence.get("fix_pulls") or {}
-    return author_mark(disposition.pr, pulls.get(str(disposition.pr)))
+    return author_mark("guide", disposition.pr, pulls.get(str(disposition.pr)))
 
 
 def asked_author(comments: list[dict], mark: str, author: int) -> datetime | None:
@@ -741,7 +743,7 @@ def takeover_refusal(read: Read, item: dict, evidence: dict) -> str | None:
     comments = read(f"{ROOT}/issues/{number}/comments?per_page=100")
     if not isinstance(comments, list) or len(comments) >= 100:
         return "the pull request's comments are unreadable"
-    mark = author_mark(number, evidence["pull"])
+    mark = author_mark("takeover", number, evidence["pull"])
     if asked_author(comments, mark, item["user"]["id"]):
         return ALREADY_TOLD
     return None

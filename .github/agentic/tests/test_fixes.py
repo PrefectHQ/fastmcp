@@ -131,7 +131,7 @@ def test_a_finished_fix_is_opened_once():
 def test_a_pull_request_its_author_left_is_finished_after_a_week():
     now = datetime(2026, 12, 20, tzinfo=UTC)
     kim = {"login": "kim", "id": 6, "type": "User"}
-    mark = author_mark(9, {"head_sha": HEAD})
+    mark = author_mark("takeover", 9, {"head_sha": HEAD})
 
     def comment(user: dict, day: int, body: str = "") -> dict:
         return {"user": user, "created_at": f"2026-12-{day}T00:00:00Z", "body": body}
@@ -171,7 +171,7 @@ def test_a_pull_request_its_author_left_is_finished_after_a_week():
     # They answered. The backlog pass reads that before anything else happens.
     assert not found([asked, comment(kim, 13)])
     # Triage asked about an older commit, or someone else pasted its mark.
-    old = author_mark(9, {"head_sha": "b" * 40})
+    old = author_mark("takeover", 9, {"head_sha": "b" * 40})
     assert not found([{**asked, "body": old}])
     assert not found([comment({"login": "sam", "id": 5, "type": "User"}, 12, mark)])
     others.append(issue(8, pull_request={}, body="Fixes #1"))
