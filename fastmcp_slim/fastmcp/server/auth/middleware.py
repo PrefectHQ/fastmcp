@@ -11,8 +11,9 @@ authentication (no error attribute) and invalid authentication (with error).
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import (
@@ -37,25 +38,62 @@ logger = get_logger(__name__)
 _http_auth_active: ContextVar[bool] = ContextVar(
     "fastmcp_http_auth_active", default=False
 )
-_underscoped_token_claims: ContextVar[Mapping[str, Any] | None] = ContextVar(
-    "fastmcp_underscoped_token_claims", default=None
+
+
+@dataclass(frozen=True)
+class UnderscopedTokenRejection:
+    """Scope shortfall recorded by the verifier that rejected a valid JWT."""
+
+    claims: Mapping[str, Any]
+    missing_scopes: tuple[str, ...]
+    challenge_scopes: tuple[str, ...]
+
+
+_underscoped_token_rejection: ContextVar[UnderscopedTokenRejection | None] = ContextVar(
+    "fastmcp_underscoped_token_rejection", default=None
 )
 
 
 def reset_underscoped_token_rejection() -> None:
     """Clear any recorded scope shortfall for the current request."""
-    _underscoped_token_claims.set(None)
+    _underscoped_token_rejection.set(None)
 
 
-def record_underscoped_token_rejection(claims: Mapping[str, Any]) -> None:
-    """Remember that HTTP auth rejected a fully validated JWT for missing scopes."""
-    if _http_auth_active.get():
-        _underscoped_token_claims.set(claims)
+def restore_underscoped_token_rejection(
+    rejection: UnderscopedTokenRejection | None,
+) -> None:
+    """Replace the current request's recorded scope shortfall."""
+    _underscoped_token_rejection.set(rejection)
 
 
-def underscoped_token_claims() -> Mapping[str, Any] | None:
-    """Return claims from a JWT that failed only the required scope check."""
-    return _underscoped_token_claims.get()
+def record_underscoped_token_rejection(
+    claims: Mapping[str, Any],
+    *,
+    missing_scopes: Sequence[str],
+    challenge_scopes: Sequence[str],
+) -> None:
+    """Remember that HTTP auth rejected a fully validated JWT for missing scopes.
+
+    MultiAuth may try several verifiers for one request. Keep the first recorded
+    shortfall so a later source cannot replace the scopes of the verifier that
+    already rejected this token.
+    """
+    if not _http_auth_active.get():
+        return
+    if _underscoped_token_rejection.get() is not None:
+        return
+    _underscoped_token_rejection.set(
+        UnderscopedTokenRejection(
+            claims=claims,
+            missing_scopes=tuple(missing_scopes),
+            challenge_scopes=tuple(challenge_scopes),
+        )
+    )
+
+
+def underscoped_token_rejection() -> UnderscopedTokenRejection | None:
+    """Return the recorded scope shortfall for the current request, if any."""
+    return _underscoped_token_rejection.get()
 
 
 class BearerAuthBackend(SDKBearerAuthBackend):
@@ -138,11 +176,11 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
         # JWTVerifier still returns None for a missing required scope, so the
         # SDK would answer 401. A recorded scope shortfall is a 403 instead.
         if not isinstance(scope.get("user"), AuthenticatedUser):
-            pending_claims = underscoped_token_claims()
-            if pending_claims is not None:
+            pending = underscoped_token_rejection()
+            if pending is not None:
                 missing_scope = (
-                    self.required_scopes[0]
-                    if self.required_scopes
+                    pending.missing_scopes[0]
+                    if pending.missing_scopes
                     else "required scopes"
                 )
                 await self._send_auth_error(
@@ -150,6 +188,7 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
                     status_code=403,
                     error="insufficient_scope",
                     description=f"Required scope: {missing_scope}",
+                    challenge_scopes=self._missing_challenge_scopes(pending),
                 )
                 return
 
@@ -192,18 +231,52 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
             "Missing auth: sent 401 without error attribute (RFC 6750 §3.1 compliant)"
         )
 
-    def _challenge_context(self) -> list[str]:
+    def _missing_challenge_scopes(
+        self, pending: UnderscopedTokenRejection
+    ) -> list[str]:
+        """Return request-facing scopes for the shortfall that caused this 403.
+
+        Outer `challenge_scopes` may translate the server's full required set.
+        When those lists are parallel and every missing scope is one of the
+        server's required scopes, map only the missing names. Otherwise use the
+        rejecting verifier's translated missing scopes, so MultiAuth does not
+        advertise an unrelated outer scope.
+        """
+        missing = list(pending.missing_scopes)
+        if (
+            missing
+            and self.required_scopes
+            and len(self.required_scopes) == len(self.challenge_scopes)
+            and all(scope in self.required_scopes for scope in missing)
+        ):
+            translated = dict(
+                zip(self.required_scopes, self.challenge_scopes, strict=True)
+            )
+            return [translated[scope] for scope in missing]
+        if pending.challenge_scopes:
+            return list(pending.challenge_scopes)
+        return missing
+
+    def _challenge_context(
+        self, challenge_scopes: list[str] | None = None
+    ) -> list[str]:
         """Build shared scope and resource metadata challenge parameters."""
         parts = []
-        if self.challenge_scopes:
-            scope_value = " ".join(self.challenge_scopes)
+        scopes = self.challenge_scopes if challenge_scopes is None else challenge_scopes
+        if scopes:
+            scope_value = " ".join(scopes)
             parts.append(f'scope="{scope_value}"')
         if self.resource_metadata_url:
             parts.append(f'resource_metadata="{self.resource_metadata_url}"')
         return parts
 
     async def _send_auth_error(
-        self, send: Send, status_code: int, error: str, description: str
+        self,
+        send: Send,
+        status_code: int,
+        error: str,
+        description: str,
+        challenge_scopes: list[str] | None = None,
     ) -> None:
         """Send an authentication error response with enhanced error messages.
 
@@ -236,7 +309,7 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
             f'error="{error}"',
             f'error_description="{enhanced_description}"',
         ]
-        www_auth_parts.extend(self._challenge_context())
+        www_auth_parts.extend(self._challenge_context(challenge_scopes))
 
         www_authenticate = f"Bearer {', '.join(www_auth_parts)}"
 

@@ -680,7 +680,16 @@ class JWTVerifier(TokenVerifier):
                         sorted(token_scopes),
                         sorted(required_scopes),
                     )
-                    record_underscoped_token_rejection(claims)
+                    missing_scopes = [
+                        scope
+                        for scope in self.required_scopes
+                        if scope not in token_scopes
+                    ]
+                    record_underscoped_token_rejection(
+                        claims,
+                        missing_scopes=missing_scopes,
+                        challenge_scopes=self.get_challenge_scopes(missing_scopes),
+                    )
                     return None
 
             return AccessToken(

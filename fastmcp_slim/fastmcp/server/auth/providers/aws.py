@@ -52,8 +52,8 @@ from fastmcp.server.auth import RemoteAuthProvider, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.identity_assertion import IdentityAssertion
 from fastmcp.server.auth.middleware import (
-    reset_underscoped_token_rejection,
-    underscoped_token_claims,
+    restore_underscoped_token_rejection,
+    underscoped_token_rejection,
 )
 from fastmcp.server.auth.oidc_proxy import (
     DEFAULT_OIDC_DISCOVERY_TIMEOUT_SECONDS,
@@ -108,13 +108,13 @@ class AWSCognitoTokenVerifier(JWTVerifier):
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token and filter claims to Cognito-specific subset."""
+        previous_rejection = underscoped_token_rejection()
         access_token = await super().verify_token(token)
         if not access_token:
-            pending_claims = underscoped_token_claims()
-            if pending_claims is not None and not self._client_id_matches(
-                pending_claims
-            ):
-                reset_underscoped_token_rejection()
+            pending = underscoped_token_rejection()
+            recorded_here = pending is not None and pending is not previous_rejection
+            if recorded_here and not self._client_id_matches(pending.claims):
+                restore_underscoped_token_rejection(previous_rejection)
             return None
 
         # Validate client_id claim (Cognito's equivalent of aud)

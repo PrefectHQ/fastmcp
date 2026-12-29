@@ -7,6 +7,7 @@ from pydantic import AnyHttpUrl
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import MultiAuth, RemoteAuthProvider
+from fastmcp.server.auth.providers.azure import AzureJWTVerifier
 from fastmcp.server.auth.providers.jwt import JWTVerifier, RSAKeyPair
 
 ISSUER = "https://auth.example.com"
@@ -81,6 +82,8 @@ async def test_valid_token_missing_required_scope_returns_403(
     assert 'error="insufficient_scope"' in www_authenticate
     assert 'error="invalid_token"' not in www_authenticate
     assert response.json()["error"] == "insufficient_scope"
+    assert response.json()["error_description"] == "Required scope: notes:read"
+    assert 'scope="notes:read"' in www_authenticate
 
 
 async def test_remote_auth_valid_token_missing_required_scope_returns_403(
@@ -97,6 +100,8 @@ async def test_remote_auth_valid_token_missing_required_scope_returns_403(
     www_authenticate = response.headers["www-authenticate"]
     assert 'error="insufficient_scope"' in www_authenticate
     assert 'error="invalid_token"' not in www_authenticate
+    assert response.json()["error_description"] == "Required scope: notes:read"
+    assert 'scope="notes:read"' in www_authenticate
 
 
 async def test_direct_verification_returns_none_for_missing_scope(
@@ -189,6 +194,222 @@ async def test_multi_auth_empty_required_scopes_still_denies_underscoped_jwt(
     assert 'error="insufficient_scope"' in response.headers["www-authenticate"]
 
 
+async def test_partial_scopes_403_names_the_missing_scope(rsa_key_pair: RSAKeyPair):
+    auth = _verifier(
+        rsa_key_pair.public_key, required_scopes=["notes:read", "notes:write"]
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: notes:write"
+    assert 'error_description="Required scope: notes:write"' in www_authenticate
+    assert 'error_description="Required scope: notes:read"' not in www_authenticate
+    assert 'scope="notes:write"' in www_authenticate
+    assert "notes:read" not in www_authenticate.split('scope="', 1)[1]
+
+
+async def test_remote_auth_partial_scopes_403_names_the_missing_scope(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = RemoteAuthProvider(
+        token_verifier=_verifier(
+            rsa_key_pair.public_key, required_scopes=["notes:read", "notes:write"]
+        ),
+        authorization_servers=[AnyHttpUrl(ISSUER)],
+        base_url=BASE_URL,
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+
+    assert response.status_code == 403
+    assert response.json()["error_description"] == "Required scope: notes:write"
+    www_authenticate = response.headers["www-authenticate"]
+    assert 'error_description="Required scope: notes:write"' in www_authenticate
+    assert 'scope="notes:write"' in www_authenticate
+
+
+async def test_multi_auth_empty_required_scopes_403_names_verifier_scopes(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = MultiAuth(
+        verifiers=[_verifier(rsa_key_pair.public_key)],
+        required_scopes=[],
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["profile"]))
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: notes:read"
+    assert 'error_description="Required scope: notes:read"' in www_authenticate
+    assert 'scope="notes:read"' in www_authenticate
+    assert "required scopes" not in www_authenticate
+
+
+async def test_multi_auth_different_verifier_scopes_uses_rejecting_verifier(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = MultiAuth(
+        verifiers={
+            "reader": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:read"]
+            ),
+            "writer": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:write"]
+            ),
+        },
+        required_scopes=[],
+    )
+
+    denied = await _post(auth, _token(rsa_key_pair, scopes=["profile"]))
+    assert denied.status_code == 403
+    denied_challenge = denied.headers["www-authenticate"]
+    assert denied.json()["error_description"] == "Required scope: notes:read"
+    assert 'scope="notes:read"' in denied_challenge
+    assert "notes:write" not in denied_challenge
+
+    accepted = await _post(auth, _token(rsa_key_pair, scopes=["notes:write"]))
+    assert accepted.status_code == 200
+
+    reversed_auth = MultiAuth(
+        verifiers={
+            "writer": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:write"]
+            ),
+            "reader": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:read"]
+            ),
+        },
+        required_scopes=[],
+    )
+    reversed_denied = await _post(
+        reversed_auth, _token(rsa_key_pair, scopes=["profile"])
+    )
+    assert reversed_denied.status_code == 403
+    assert reversed_denied.json()["error_description"] == "Required scope: notes:write"
+    assert 'scope="notes:write"' in reversed_denied.headers["www-authenticate"]
+
+
+async def test_multiple_missing_scopes_are_named_in_403_challenge(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = _verifier(
+        rsa_key_pair.public_key,
+        required_scopes=["notes:read", "notes:write", "notes:admin"],
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: notes:write"
+    assert 'scope="notes:write notes:admin"' in www_authenticate
+    assert "notes:read" not in www_authenticate.split('scope="', 1)[1]
+
+
+async def test_multi_auth_outer_scope_does_not_replace_inner_missing_scope(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = MultiAuth(
+        verifiers=[
+            _verifier(rsa_key_pair.public_key, required_scopes=["notes:write"]),
+        ],
+        required_scopes=["notes:read"],
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: notes:write"
+    assert 'scope="notes:write"' in www_authenticate
+    assert 'scope="notes:read"' not in www_authenticate
+
+
+async def test_remote_auth_custom_challenge_scopes_translate_missing_scope(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = RemoteAuthProvider(
+        token_verifier=_verifier(
+            rsa_key_pair.public_key, required_scopes=["notes:read", "notes:write"]
+        ),
+        authorization_servers=[AnyHttpUrl(ISSUER)],
+        base_url=BASE_URL,
+        challenge_scopes=["api://notes/read", "api://notes/write"],
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: notes:write"
+    assert 'scope="api://notes/write"' in www_authenticate
+    assert "api://notes/read" not in www_authenticate
+    assert 'scope="notes:write"' not in www_authenticate
+
+
+async def test_azure_403_challenge_uses_translated_missing_scopes(
+    rsa_key_pair: RSAKeyPair,
+):
+    verifier = AzureJWTVerifier(
+        client_id="my-client-id",
+        tenant_id="my-tenant-id",
+        required_scopes=["read", "write"],
+    )
+    verifier.public_key = rsa_key_pair.public_key
+    verifier.jwks_uri = None
+    token = rsa_key_pair.create_token(
+        issuer="https://login.microsoftonline.com/my-tenant-id/v2.0",
+        audience="api://my-client-id",
+        additional_claims={"scp": "read"},
+    )
+    response = await _post(verifier, token)
+
+    assert response.status_code == 403
+    www_authenticate = response.headers["www-authenticate"]
+    assert response.json()["error_description"] == "Required scope: write"
+    assert 'scope="api://my-client-id/write"' in www_authenticate
+    assert "api://my-client-id/read" not in www_authenticate
+    assert 'scope="write"' not in www_authenticate
+
+
+async def test_multi_auth_scope_challenge_does_not_leak_across_requests(
+    rsa_key_pair: RSAKeyPair,
+):
+    auth = MultiAuth(
+        verifiers={
+            "reader": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:read"]
+            ),
+            "writer": _verifier(
+                rsa_key_pair.public_key, required_scopes=["notes:write"]
+            ),
+        },
+        required_scopes=[],
+    )
+    app = FastMCP("test", auth=auth).http_app()
+
+    async with app.router.lifespan_context(app):
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url=BASE_URL
+        ) as client:
+            underscoped = await client.post(
+                "/mcp",
+                json=INITIALIZE_REQUEST,
+                headers={
+                    **REQUEST_HEADERS,
+                    "Authorization": f"Bearer {_token(rsa_key_pair, scopes=['profile'])}",
+                },
+            )
+            invalid = await client.post(
+                "/mcp",
+                json=INITIALIZE_REQUEST,
+                headers={**REQUEST_HEADERS, "Authorization": "Bearer not-a-jwt"},
+            )
+
+    assert underscoped.status_code == 403
+    assert underscoped.json()["error_description"] == "Required scope: notes:read"
+    assert invalid.status_code == 401
+    assert 'error="invalid_token"' in invalid.headers["www-authenticate"]
+    assert "notes:read" not in invalid.headers["www-authenticate"]
+
+
 async def test_concurrent_scope_failure_does_not_change_invalid_token_response(
     rsa_key_pair: RSAKeyPair,
 ):
@@ -220,5 +441,7 @@ async def test_concurrent_scope_failure_does_not_change_invalid_token_response(
     assert (
         'error="insufficient_scope"' in underscoped_response.headers["www-authenticate"]
     )
+    assert 'scope="notes:read"' in underscoped_response.headers["www-authenticate"]
     assert invalid_response.status_code == 401
     assert 'error="invalid_token"' in invalid_response.headers["www-authenticate"]
+    assert 'scope="notes:read"' in invalid_response.headers["www-authenticate"]
