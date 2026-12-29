@@ -330,6 +330,7 @@ def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
         ({}, {}, None),
         ({"pull_request": {"merged_at": None}}, {}, None),
         ({"assignees": [{"login": "someone"}]}, {}, None),
+        ({}, {"linked": [{"kind": "pr", "state": "open"}]}, None),
         ({}, {"came_back": "nobody_hit"}, "came back"),
         ({}, {"maintainer_commented": True}, "has commented"),
         ({"author_association": "MEMBER"}, {}, "a maintainer opened it"),

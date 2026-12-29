@@ -641,11 +641,14 @@ def judgment_refusal(
     far_over = disposition.close_reason in WITHOUT_NEED and times_goal >= FAR_OVER
     if disposition.confidence != "high" and not far_over:
         return "the verdict isn't high confidence"
-    # Someone waiting on an assignment is better told now than after they finish.
-    if item.get("assignees") and disposition.close_reason != "nobody_hit":
-        return "someone is assigned to it"
     if gathered.get("maintainer_commented"):
         return "a maintainer has commented on it"
+    # Work under way doesn't show that anyone hit the bug, and whoever is doing it is
+    # better told now than after they finish.
+    if disposition.close_reason == "nobody_hit":
+        return None
+    if item.get("assignees"):
+        return "someone is assigned to it"
     if any(
         other.get("kind") == "pr" and other.get("state") == "open"
         for other in gathered.get("linked") or []

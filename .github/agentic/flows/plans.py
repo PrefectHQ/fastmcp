@@ -915,7 +915,9 @@ maintainer said, an ASK for something the report, the code or triage's own runs 
 give. For every verdict with a needed_by, open what it links first: a real person has to say
 there what they were doing with FastMCP, or ask for the change. Code that would break, a
 script written to show a wrong result, or agents confirming it don't count, and that alone
-is a reason not to uphold. A nobody_hit close doesn't say the bug isn't real, so don't defend
+is a reason not to uphold. When it claims an exemption instead (security, lost or wrong
+data, or a maintainer who reported or asked for it), nobody has to have hit it: check only
+that the exemption is true. A nobody_hit close doesn't say the bug isn't real, so don't defend
 it by reproducing it: look for the person the first reviewer missed, or for security or lost
 or wrong data. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
