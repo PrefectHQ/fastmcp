@@ -11,17 +11,63 @@ authentication (no error attribute) and invalid authentication (with error).
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import Any
 
+from mcp.server.auth.middleware.bearer_auth import (
+    AuthenticatedUser,
+)
+from mcp.server.auth.middleware.bearer_auth import (
+    BearerAuthBackend as SDKBearerAuthBackend,
+)
 from mcp.server.auth.middleware.bearer_auth import (
     RequireAuthMiddleware as SDKRequireAuthMiddleware,
 )
 from pydantic import AnyHttpUrl
+from starlette.requests import HTTPConnection
 from starlette.types import Receive, Scope, Send
 
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Per-request record that a JWT passed every check except required_scopes.
+# JWTVerifier still returns None, so the request never becomes authenticated.
+_http_auth_active: ContextVar[bool] = ContextVar(
+    "fastmcp_http_auth_active", default=False
+)
+_underscoped_token_claims: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "fastmcp_underscoped_token_claims", default=None
+)
+
+
+def reset_underscoped_token_rejection() -> None:
+    """Clear any recorded scope shortfall for the current request."""
+    _underscoped_token_claims.set(None)
+
+
+def record_underscoped_token_rejection(claims: Mapping[str, Any]) -> None:
+    """Remember that HTTP auth rejected a fully validated JWT for missing scopes."""
+    if _http_auth_active.get():
+        _underscoped_token_claims.set(claims)
+
+
+def underscoped_token_claims() -> Mapping[str, Any] | None:
+    """Return claims from a JWT that failed only the required scope check."""
+    return _underscoped_token_claims.get()
+
+
+class BearerAuthBackend(SDKBearerAuthBackend):
+    """SDK bearer backend that scopes JWT scope shortfalls to the current request."""
+
+    async def authenticate(self, conn: HTTPConnection):
+        reset_underscoped_token_rejection()
+        token = _http_auth_active.set(True)
+        try:
+            return await super().authenticate(conn)
+        finally:
+            _http_auth_active.reset(token)
 
 
 class RequireAuthMiddleware(SDKRequireAuthMiddleware):
@@ -88,6 +134,24 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
             # Per RFC 6750 §3.1: missing auth should not include error attribute
             await self._send_missing_auth(send)
             return
+
+        # JWTVerifier still returns None for a missing required scope, so the
+        # SDK would answer 401. A recorded scope shortfall is a 403 instead.
+        if not isinstance(scope.get("user"), AuthenticatedUser):
+            pending_claims = underscoped_token_claims()
+            if pending_claims is not None:
+                missing_scope = (
+                    self.required_scopes[0]
+                    if self.required_scopes
+                    else "required scopes"
+                )
+                await self._send_auth_error(
+                    send,
+                    status_code=403,
+                    error="insufficient_scope",
+                    description=f"Required scope: {missing_scope}",
+                )
+                return
 
         # Bearer credentials are present - use parent's validation logic
         # This will check token validity and call _send_auth_error if invalid

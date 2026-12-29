@@ -792,7 +792,7 @@ class TestComponentManagerServerAuth:
         assert response.status_code == status.HTTP_200_OK
         assert await _is_enabled(mcp, kind, key) == (action == "enable")
 
-    async def test_token_without_server_scope_returns_401(
+    async def test_token_without_server_scope_returns_403(
         self, rsa_key_pair: RSAKeyPair
     ):
         mcp = _server_with_disabled_tool(
@@ -803,7 +803,7 @@ class TestComponentManagerServerAuth:
             "/tools/test_tool/enable", headers=_bearer(rsa_key_pair, scopes=[])
         )
 
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.status_code == status.HTTP_403_FORBIDDEN
         assert not await _is_enabled(mcp, "tool", "test_tool")
 
     async def test_token_with_server_scope_allowed(self, rsa_key_pair: RSAKeyPair):
@@ -929,7 +929,7 @@ class TestComponentManagerExplicitScopes:
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert not await _is_enabled(mcp, "tool", "test_tool")
 
-    async def test_token_with_only_extra_scopes_returns_401(
+    async def test_token_with_only_extra_scopes_returns_403(
         self, rsa_key_pair: RSAKeyPair
     ):
         mcp = _server_with_disabled_tool(
@@ -942,7 +942,7 @@ class TestComponentManagerExplicitScopes:
             "/tools/test_tool/enable", headers=_bearer(rsa_key_pair, scopes=["admin"])
         )
 
-        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.status_code == status.HTTP_403_FORBIDDEN
         assert not await _is_enabled(mcp, "tool", "test_tool")
 
     async def test_token_with_server_and_extra_scopes_applies_change(

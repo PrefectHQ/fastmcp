@@ -39,6 +39,7 @@ Example (DCR/CIMD):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from key_value.aio.protocols import AsyncKeyValue
@@ -50,6 +51,10 @@ from starlette.routing import Route
 from fastmcp.server.auth import RemoteAuthProvider, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.identity_assertion import IdentityAssertion
+from fastmcp.server.auth.middleware import (
+    reset_underscoped_token_rejection,
+    underscoped_token_claims,
+)
 from fastmcp.server.auth.oidc_proxy import (
     DEFAULT_OIDC_DISCOVERY_TIMEOUT_SECONDS,
     OIDCConfiguration,
@@ -93,26 +98,33 @@ class AWSCognitoTokenVerifier(JWTVerifier):
             == self.issuer.replace(original, "https://issuer-cognito-idp.", 1)
         )
 
+    def _client_id_matches(self, claims: Mapping[str, Any] | None) -> bool:
+        if not self._expected_client_id:
+            return True
+        token_client_id = None if claims is None else claims.get("client_id")
+        if isinstance(self._expected_client_id, list):
+            return token_client_id in self._expected_client_id
+        return token_client_id == self._expected_client_id
+
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token and filter claims to Cognito-specific subset."""
         access_token = await super().verify_token(token)
         if not access_token:
+            pending_claims = underscoped_token_claims()
+            if pending_claims is not None and not self._client_id_matches(
+                pending_claims
+            ):
+                reset_underscoped_token_rejection()
             return None
 
         # Validate client_id claim (Cognito's equivalent of aud)
-        if self._expected_client_id:
-            token_client_id = access_token.claims.get("client_id")
-            if isinstance(self._expected_client_id, list):
-                valid = token_client_id in self._expected_client_id
-            else:
-                valid = token_client_id == self._expected_client_id
-            if not valid:
-                self.logger.debug(
-                    "Token validation failed: client_id mismatch (expected %s, got %s)",
-                    self._expected_client_id,
-                    token_client_id,
-                )
-                return None
+        if not self._client_id_matches(access_token.claims):
+            self.logger.debug(
+                "Token validation failed: client_id mismatch (expected %s, got %s)",
+                self._expected_client_id,
+                access_token.claims.get("client_id"),
+            )
+            return None
 
         # Filter claims to Cognito-specific subset
         cognito_claims = {
