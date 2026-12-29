@@ -30,6 +30,7 @@ from flows.github import (
     review_client,
     verdict,
 )
+from flows.plans import MARKER, covered_head, normalized, read_feedback
 from flows.runtime import judge, secret_sync, skills
 
 # An adversarial review of every PR head, posted by the reviewer App.
@@ -44,6 +45,11 @@ from flows.runtime import judge, secret_sync, skills
 # and base it judged, so a merge can check that the latest review covers the
 # current head. A session can't post as the App, so the review is the record.
 #
+# A branch often moves only to catch up with main, because main requires that before a
+# merge. When the PR's own diff is still the one the last review judged, that review
+# stands: the App adds a line to it naming the new head (`plans.COVERS`), and no agent
+# runs. Everything that asks which head was reviewed reads it with `covered_head`.
+#
 # The reviewer's standards come from the PR's base, never its head: a PR can't
 # rewrite the skill that judges it. A backport into a `release/` branch is judged by
 # main's skills, since the maintenance branch may predate them.
@@ -53,6 +59,10 @@ from flows.runtime import judge, secret_sync, skills
 # "private_key_block"}}); without it the flow does nothing.
 
 MAX_FILES = 300
+# Past these GitHub may cut a diff short, and two cut diffs can match by accident.
+MAX_DIFF_LINES = 20_000
+MAX_DIFF_CHARS = 1_000_000
+ISSUE_LANE = "contributor PR, reviewed with its issue"
 # Contributor PRs get their review from the issue lane, which reviews them with
 # the issue they fix. This lane takes the PRs intake skips: the maintainers'.
 MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -101,7 +111,7 @@ def skip_reason(
         and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS
         and not writes(pr["user"]["login"])
     ):
-        return "contributor PR, reviewed with its issue"
+        return ISSUE_LANE
     # Last, so "held" means a PR this lane would otherwise review.
     if hold_reason(pr):
         return "held"
@@ -174,6 +184,67 @@ def review_state(body: str) -> tuple[str | None, str | None, str]:
         tier, outcome = found.group(1).lower(), found.group(2).replace(" ", "_")
         return tier, outcome, body[found.start() :]
     return None, None, body
+
+
+def finished_outcome(review: dict, number: int) -> str | None:
+    """What a review from either lane concluded about the head it was posted on."""
+    body = review.get("body") or ""
+    if feedback := read_feedback(body, number, review.get("commit_id") or ""):
+        return str(feedback["outcome"])
+    return review_state(body)[1]
+
+
+def whole(diff: str | None) -> bool:
+    """Whether a diff is complete and shows everything it changes."""
+    if not diff or len(diff) > MAX_DIFF_CHARS:
+        return False
+    lines = diff.split("\n")
+    return (
+        len(lines) < MAX_DIFF_LINES
+        and sum(line.startswith("diff --git ") for line in lines) < MAX_FILES
+        and not any(line.startswith("Binary files ") for line in lines)
+    )
+
+
+def still_stands(
+    github: GitHub, review: dict | None, number: int, base: str, head: str
+) -> bool:
+    """Whether the PR at `head` makes exactly the change this finished review judged.
+
+    Each head is compared with where it left main, so merging main in, or rebasing onto
+    it, leaves the diff alone. The diffs have to match to the character. They carry each
+    file's hashes, modes and line numbers, so a file that main changed too gets a new
+    review, as does anything that can't be read or compared.
+    """
+    if not review:
+        return False
+    marker = MARKER.fullmatch(normalized(review.get("body") or "").split("\n", 1)[0])
+    if marker is None or (int(marker[1]), marker[2]) != (
+        number,
+        review.get("commit_id"),
+    ):
+        return False
+    if finished_outcome(review, number) not in ("findings", "no_findings"):
+        return False
+    try:
+        judged = github.diff(marker[3], marker[2])
+        return whole(judged) and github.diff(base, head) == judged
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def extend(github: GitHub, review: dict, number: int, head: str) -> None:
+    """Record on the review itself that it covers `head` too."""
+    body = (
+        f"{normalized(review['body']).rstrip()}\n\n"
+        f"<!-- fastmcp-triage-review-covers:v1 head:{head} -->\n"
+        f"Also covers {head[:9]}, where this PR makes the same changes."
+    )
+    github.request(
+        f"repos/{REPOSITORY}/pulls/{number}/reviews/{review['id']}",
+        {"body": body},
+        method="PUT",
+    )
 
 
 def previous_review(
@@ -312,14 +383,31 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
     with review_client(config.app, secret_sync(config.app.private_key_block)) as github:
         pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
         assert isinstance(pr, dict)
-        if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
+        why = skip_reason(pr, catch_up, lambda login: writer(github, login))
+        if why not in (None, ISSUE_LANE):
             return {"reviewed": False, "why": why}
         head, base = pr["head"]["sha"], pr["base"]["sha"]
         latest = latest_review(github, number, reviewer)
-        if latest and latest.get("commit_id") == head:
+        if latest and covered_head(latest) == head:
             return {"reviewed": False, "why": "head already reviewed"}
+        floor = minimum_tier(author_standing(pr["user"]["login"]))
+        if (
+            latest
+            and not below_minimum(review_state(latest.get("body") or "")[0], floor)
+            and still_stands(github, latest, number, base, head)
+        ):
+            standing = latest
+            with_retries(lambda: extend(github, standing, number, head) or {})
+            return {
+                "reviewed": False,
+                "why": "the same changes were already reviewed",
+                "head": head,
+                "review_id": latest["id"],
+            }
+        if why:
+            return {"reviewed": False, "why": why}
         state = pr_context(github, pr)
-        if floor := minimum_tier(author_standing(pr["user"]["login"])):
+        if floor:
             state["minimum_tier"] = floor
         state |= previous_review(github, latest, head, base, state["files"])
         deadline = datetime.now(UTC) + timedelta(minutes=18)

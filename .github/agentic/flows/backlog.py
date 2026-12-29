@@ -28,7 +28,7 @@ from flows.github import (
     labels_of,
     referenced_issues,
 )
-from flows.plans import Challenges, Disposition, Dispositions
+from flows.plans import Challenges, Disposition, Dispositions, covered_head
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
 from flows.triage import DECISION_TYPE, live_refusal
 
@@ -228,7 +228,11 @@ def talk(rows: list[dict], keep: int, chars: int) -> list[dict]:
             "author": (row.get("user") or {}).get("login"),
             "association": row.get("author_association"),
             "at": row.get("created_at") or row.get("submitted_at"),
-            **({"state": row["state"]} if row.get("state") else {}),
+            **(
+                {"state": row["state"], "head": covered_head(row)}
+                if row.get("state")
+                else {}
+            ),
             **({"path": row["path"]} if row.get("path") else {}),
             "body": trim(row.get("body"), chars),
         }

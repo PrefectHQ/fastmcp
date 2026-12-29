@@ -31,7 +31,7 @@ Reads one issue and its pull requests, reproduces the bug or runs the pull reque
 Tries to find what is wrong with a pull request.
 
 - **runs as:** `fastmcp-pr-review`
-- **starts:** A new commit on a ready pull request by a maintainer, or follow-through when any ready pull request's latest commit has had no review for an hour.
+- **starts:** A new commit that changes what a maintainer's ready pull request does, or follow-through when any ready pull request's latest commit has had no review for an hour.
 - **changes:** Posts a comment-only review (`pr_review`).
 - **next:** The pull request's author fixes or answers the findings.
 

@@ -956,7 +956,7 @@ already landed.
 
 Pick exactly one verdict per item:
 - MERGE: a pull request that is sound, scoped, not breaking, not a draft or marked do not
-  merge, with CI green on its head, a triage review of that same head, and every real
+  merge, with CI green on its head, a triage review whose `head` is that same head, and every real
   review finding fixed or answered. It is about this pull request alone: testing it on
   the latest main and with the others happens after your decision, so it is never a
   reason to WAIT, whatever an earlier next step says. Neither a missing heading in the
@@ -2627,8 +2627,22 @@ MARKER = re.compile(
 PREFIX = "<!-- fastmcp-triage-feedback:v1 "
 
 
+# What the reviewer adds to its own review when a later head has the same changes:
+# the review then covers that head too, and nothing is reviewed again.
+COVERS = re.compile(
+    r"\n\n<!-- fastmcp-triage-review-covers:v1 head:([a-f0-9]{40}) -->\n[^\n]*\s*\Z"
+)
+
+
 def normalized(body: str) -> str:
-    return body.replace("\r\n", "\n")
+    """The review as it was posted, without the line that extends it to a later head."""
+    return COVERS.sub("", body.replace("\r\n", "\n"))
+
+
+def covered_head(review: dict) -> str | None:
+    """The newest head a triage review stands for."""
+    found = COVERS.search((review.get("body") or "").replace("\r\n", "\n"))
+    return found[1] if found else review.get("commit_id")
 
 
 def feedback_key(feedback: ReviewFeedback) -> dict:
