@@ -175,7 +175,7 @@ def test_what_github_shows_now_beats_an_old_next_step_record():
         4: "gate-assign",
         5: "bot-issues",
     }
-    assert queue.GROUPS["bot-issues"][0] == "follows"
+    assert queue.SECTION_OF["bot-issues"]["acts"] == "follows"
 
 
 def test_an_issue_assigned_to_a_maintainer_with_nothing_open_stays_theirs():
@@ -451,11 +451,96 @@ def test_health_names_the_problem_and_never_quotes_it():
     assert queue.health(None, {3}) is None
 
 
+def test_every_group_and_every_job_is_in_one_section():
+    groups = [group for section in queue.SECTIONS for group in section["groups"]]
+    jobs = [job for section in queue.SECTIONS for job in section["jobs"]]
+    assert sorted(groups) == sorted(queue.GROUPS)
+    assert sorted(jobs) == sorted(queue.ENTRIES)
+    assert len({s["id"] for s in queue.SECTIONS}) == len(queue.SECTIONS)
+    assert {s["acts"] for s in queue.SECTIONS} == {
+        "triage",
+        "maintainer",
+        "contributor",
+        "follows",
+    }
+
+
+def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
+    items = [row(1), row(2), row(3)]
+    moved = "2026-12-08T04:30:00Z"
+    previous = {
+        "groups": [
+            {"id": "guide", "items": [{"n": 1, "since": "2026-11-30T00:00:00Z"}]},
+            {"id": "gate-assign", "items": [{"n": 2, "since": "2026-11-20T00:00:00Z"}]},
+            {"id": "decision", "items": [{"n": 9, "since": "2026-11-20T00:00:00Z"}]},
+        ],
+        "left": [
+            {"n": 7, "group": "decision", "at": "2026-12-07T06:00:00Z"},
+            {"n": 8, "group": "decision", "at": "2026-12-06T00:00:00Z"},
+        ],
+    }
+    # 1 goes to the maintainer, 2 only changes group, 3 is new, and 9 was closed.
+    groups = {1: ("decision", moved), 2: ("guide", moved), 3: ("guide", moved)}
+    record = queue.queue_record(items, groups, previous, NOW)
+    record["health"] = {
+        "problems": [
+            {"kind": "runs-bad", "on": "fix-batch"},
+            {"kind": "actions-failed", "on": "require-issue-link.yml"},
+            {"kind": "setting", "on": "github_writes.nope"},
+            {"kind": "pr-unreviewed", "n": 3},
+        ]
+    }
+    record["left"] = queue.departures(record, previous, NOW)
+    record["sections"] = queue.sections(record, NOW)
+    by_group = {g: s for s in record["sections"] for g in s["groups"]}
+
+    decided, asked = by_group["guide"], by_group["decision"]
+    assert (decided["open"], decided["late"], decided["oldest"]) == (
+        2,
+        1,
+        "2026-11-20T00:00:00Z",
+    )
+    assert (decided["cameToday"], decided["leftToday"]) == (1, 1)
+    assert (asked["open"], asked["late"], asked["cameToday"]) == (1, 0, 1)
+    assert [left["n"] for left in record["left"]] == [7, 1, 9]
+    assert asked["leftToday"] == 2
+    assert sum(s.get("open", 0) for s in record["sections"]) == record["open"]
+    assert decided["problems"] == ["fix-batch"]
+    assert by_group["gated"]["problems"] == ["issue-link-gate"]
+    assert [s["problems"] for s in record["sections"]].count(
+        ["github_writes.nope"]
+    ) == 1
+
+    path = SCRIPTS.joinpath("lexicons", *record["$type"].split("."))
+    defs = json.loads(path.with_suffix(".json").read_text())["defs"]
+    for section in record["sections"]:
+        assert set(defs["section"]["required"]) <= set(section)
+        assert set(section) <= set(defs["section"]["properties"])
+    assert set(record["left"][0]) == set(defs["left"]["required"])
+
+
+def test_a_renamed_section_changes_nothing_but_its_name(monkeypatch):
+    items = [row(1), row(2)]
+    groups = {1: ("decision", None), 2: ("guide", None)}
+    record = queue.queue_record(items, groups, None, NOW)
+    record["left"] = [{"n": 3, "group": "decision", "at": "2026-12-08T04:00:00Z"}]
+    before = queue.sections(record, NOW)
+    for i, section in enumerate(queue.SECTIONS):
+        monkeypatch.setitem(section, "name", f"new name {i}")
+    after = queue.sections(record, NOW)
+    assert [s.pop("name") for s in after] == [
+        f"new name {i}" for i in range(len(after))
+    ]
+    assert after == [{k: v for k, v in s.items() if k != "name"} for s in before]
+
+
 def test_the_workflow_checks_out_everything_the_queue_reads():
     workflow = (SCRIPTS.parent / ".github/workflows/triage-floor-feed.yml").read_text()
     for path in (
         "scripts/backlog_status.py",
         ".github/goals.json",
         ".github/languages.json",
+        ".github/agentic/jobs.toml",
+        ".github/agentic/sections.toml",
     ):
         assert f"            {path}\n" in workflow

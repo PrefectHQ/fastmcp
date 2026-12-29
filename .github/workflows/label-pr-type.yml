@@ -78,7 +78,7 @@ jobs:
             }
             const SKIP = 'ignore in release notes';
             // Paths that never change what users install or read.
-            const INTERNAL = /^(?:\.github\/|\.agents\/|scripts\/|tests\/|status-site\/|\.gitignore$|loq\.toml$)/;
+            const INTERNAL = /^(?:\.github\/|\.agents\/|scripts\/|tests\/|status-site\/|triage-floor\/|\.gitignore$|loq\.toml$)/;
             const { owner, repo } = context.repo;
             const pr = context.payload.pull_request;
             const current = new Set(pr.labels.map((label) => label.name));
