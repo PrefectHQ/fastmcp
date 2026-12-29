@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from flows.backlog import POLICY_FILES
 from flows.instructions import load
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +90,11 @@ def test_optional_skill_missing_at_an_older_base_is_skipped():
     loaded = {p for value in load(read, "main").values() for p in value["files"]}
     assert not set(optional) & loaded
     assert ".agents/skills/python-tests/SKILL.md" in loaded
+
+
+def test_triage_is_never_handed_the_release_skill():
+    handed = {*PATHS, *POLICY_FILES.values()}
+    assert not [path for path in handed if path.startswith(".agents/skills/release/")]
 
 
 def test_invalid_revision_stops_before_any_read():
