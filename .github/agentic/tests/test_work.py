@@ -498,6 +498,12 @@ def test_triage_claims_steps_aside_and_releases_with_outcome_names():
     }
 
 
+def test_triage_carries_on_when_the_server_cannot_take_claims():
+    refusal = {"claimed": False, "reason": "claims aren't configured on this server"}
+    claims = WorkClaims(lambda tool, arguments: refusal, "run")
+    assert claims.claim(1) is None
+
+
 def test_triage_carries_on_when_the_server_is_down():
     def down(tool, arguments):
         raise httpx.ConnectError("nope")

@@ -64,7 +64,8 @@ from flows.runtime import secret_sync
 #
 # - every scheduled job in jobs.toml ran recently;
 # - no triage run ended failed, crashed, timed out or degraded in the last two hours;
-# - the GitHub Actions in jobs.toml start, and the ones with a limit there keep running;
+# - the GitHub Actions in jobs.toml start and mostly succeed, and the ones with a limit
+#   there keep running;
 # - every open issue from outside the maintainers opened in the last 30 days either
 #   carries `needs:triage` or has a triage record;
 # - every issue waiting on a person has a readable next step, and none says triage's
@@ -76,11 +77,10 @@ from flows.runtime import secret_sync
 #
 # Each failed check is a problem with a stable key. The full list is saved as the
 # `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
-# it. Slack hears only about problems it hasn't been told of, and only on weekdays
-# between 8 and 5 Chicago time: a problem found at night is held and posted the next
-# morning, even if it has cleared by then.
-# Each line says what broke, on which issue or job. Problems that clear are not posted;
-# a problem that clears and comes back within a day is not posted again.
+# it. Slack hears about a problem when it is found and again each day it is still there,
+# only on weekdays between 8 and 5 Chicago time: a problem found at night is held and
+# posted the next morning, even if it has cleared by then.
+# Each line says what broke, on which issue or job. Problems that clear are not posted.
 #
 # Nothing here writes to GitHub.
 
@@ -105,13 +105,15 @@ REVIEW_GRACE = timedelta(hours=2)
 # Older heads are backlog from before the reviewer ran, not a review it dropped.
 HEALTH_REVIEW_WINDOW = timedelta(days=7)
 
-# When Slack may hear about problems, and how long a cleared problem is remembered
-# so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
-# resets its clock) isn't announced again.
+# When Slack may hear about problems, and how long it isn't told of the same one again.
+# A little under a day, so one still open tomorrow is posted tomorrow, and one that
+# flickers (a bad run aging out of RUN_WINDOW, a record re-run that resets its clock)
+# isn't posted every time it comes back.
 OFFICE = ZoneInfo("America/Chicago")
 OFFICE_HOURS = range(8, 17)
-REMEMBER = timedelta(hours=24)
+REMEMBER = timedelta(hours=20)
 POST_LIMIT = 15
+REPEAT = " (Not the first day of this.)"
 
 Problem = dict[str, str]
 
@@ -180,7 +182,7 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """GitHub Actions that failed to start, and scheduled ones that stopped running."""
+    """GitHub Actions that don't start, mostly fail, or stopped running on schedule."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -202,6 +204,25 @@ def workflow_starts(
                         f"last {RUN_WINDOW}, so it isn't running at all."
                     ),
                     "link": blocked[0].get("html_url", ""),
+                }
+            )
+        finished = [
+            run
+            for run in runs
+            if run.get("conclusion") in {"success", "failure", "timed_out"}
+            and run.get("event") not in WATCHED_WORKFLOWS[workflow].red_is_an_answer
+        ]
+        failed = [run for run in finished if run["conclusion"] != "success"]
+        # One failure among many runs is a flake that the next run made up for.
+        if failed and 2 * len(failed) >= len(finished):
+            problems.append(
+                {
+                    "key": f"actions-failed:{workflow}",
+                    "what": (
+                        f"{workflow} failed in {len(failed)} of its {len(finished)} "
+                        f"run(s) in the last {RUN_WINDOW}."
+                    ),
+                    "link": failed[0].get("html_url", ""),
                 }
             )
     for workflow, job in WATCHED_WORKFLOWS.items():
@@ -422,19 +443,23 @@ def announce(
 ) -> tuple[list[Problem], dict[str, str], dict[str, Problem]]:
     """Problems to post now, and the updated `told` and `held` records.
 
-    `told` maps a problem key to the last time it was open after Slack heard of it.
-    Keys stay while the problem is open and for REMEMBER after it clears. Outside
-    office hours new problems go into `held` instead, and are posted the next
+    `told` maps a problem key to when Slack last heard of it. After REMEMBER the key
+    goes, so a problem that is still open is posted again, marked as a repeat. Outside
+    office hours problems to post go into `held` instead, and are posted the next
     morning even if they have cleared by then (a bad run ages out of RUN_WINDOW
     long before 8am).
     """
+    repeats = {key for key, p in held.items() if p["what"].endswith(REPEAT)}
     remembered = {
         key: seen for key, seen in told.items() if (when(seen) or now) > now - REMEMBER
     }
-    for problem in current:
-        if problem["key"] in remembered:
-            remembered[problem["key"]] = now.isoformat()
-    fresh = [problem for problem in current if problem["key"] not in remembered]
+    fresh = [
+        {**problem, "what": problem["what"] + REPEAT}
+        if problem["key"] in told or problem["key"] in repeats
+        else problem
+        for problem in current
+        if problem["key"] not in remembered
+    ]
     if not office_hours(now):
         return [], remembered, {**held, **{p["key"]: p for p in fresh}}
     open_keys = {problem["key"] for problem in current}

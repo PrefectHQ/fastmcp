@@ -51,7 +51,9 @@ elif path == "/automations/filter":
     print(json.dumps(automations))
 elif path == "/flow_runs/filter":
     (state / "active-filter.json").write_text(json.dumps(body))
-    print(os.environ.get("ACTIVE_RUNS", "[]"))
+    asked = (state / "calls.jsonl").read_text().count(path)
+    busy = asked <= int(os.environ["BUSY_CHECKS"])
+    print(os.environ["ACTIVE_RUNS"] if busy else "[]")
 elif method == "POST" and path == "/flows/":
     print(json.dumps({"id": "flow-" + body["name"]}))
 elif method == "POST" and path.endswith("/execution-plan/versions"):
@@ -199,7 +201,9 @@ def stack(tmp_path):
                 item["actions"][0]["parameters"]["runtime"]["source_sha"] = source_sha
         (state / "automations.json").write_text(json.dumps(current))
 
-    def deploy(active_runs: list | None = None) -> subprocess.CompletedProcess:
+    def deploy(
+        active_runs: list | None = None, busy_checks: int = 1000
+    ) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(ROOT / "scripts/agentic_stack.sh"), "deploy"],
             env={
@@ -208,6 +212,9 @@ def stack(tmp_path):
                 "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                 "STATE": str(state),
                 "ACTIVE_RUNS": json.dumps(active_runs or []),
+                "BUSY_CHECKS": str(busy_checks),
+                "DRAIN_WAIT": "1",
+                "DRAIN_POLL": "0.1",
                 "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
             },
             capture_output=True,
@@ -472,7 +479,20 @@ def test_deploy_is_a_no_op_for_the_live_commit(stack):
     assert not (state / "deploy.json").exists()
 
 
-def test_deploy_waits_for_in_flight_runs(stack):
+def test_deploy_waits_until_no_run_is_in_flight(stack):
+    commit, deploy, state, _ = stack
+    commit("notes.txt", "code change\n")
+
+    result = deploy(
+        [{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}], busy_checks=1
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Waiting for fastmcp-stack-intake-1 RUNNING" in result.stderr
+    assert (state / "deploy.json").exists()
+
+
+def test_deploy_gives_up_on_runs_that_never_finish(stack):
     commit, deploy, state, _ = stack
     commit("notes.txt", "code change\n")
 

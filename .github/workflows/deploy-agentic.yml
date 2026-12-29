@@ -24,7 +24,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 65
     defaults:
       run:
         working-directory: source/.github/agentic
