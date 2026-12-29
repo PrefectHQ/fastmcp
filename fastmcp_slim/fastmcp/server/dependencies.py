@@ -998,20 +998,22 @@ def _foreground_retry_policies(
     A `task=True` tool also runs in the foreground when the client doesn't ask
     for a task. Docket resolves `Retry` from the worker's execution, which a
     foreground call doesn't have, so the tool gets a copy of its declared
-    policy instead and runs once.
+    policy instead and runs once. A subclass with its own `__aenter__` keeps it.
     """
     if not is_docket_available():
         return {}
 
-    from docket import Retry
+    from docket import ExponentialRetry, Retry
     from docket.dependencies import current_execution
 
     if current_execution.get(None) is not None:
         return {}
+    worker_only_hooks = (Retry.__aenter__, ExponentialRetry.__aenter__)
     return {
         name: copy.copy(dependency)
         for name, dependency in dependency_params.items()
         if isinstance(dependency, Retry)
+        and type(dependency).__aenter__ in worker_only_hooks
     }
 
 

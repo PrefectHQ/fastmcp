@@ -10,6 +10,7 @@ prompt/resource task cases are gone.
 
 from __future__ import annotations
 
+import copy
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from typing import Any, cast
@@ -180,6 +181,28 @@ async def test_foreground_retry_request_leaves_the_declared_policy_unchanged():
             await call_tool_without_optin(server, "later", {})
 
     assert policy.delay == timedelta(0)
+
+
+async def test_custom_retry_enter_hook_runs_in_the_foreground():
+    class StampedRetry(Retry):
+        stamp = "missing"
+
+        async def __aenter__(self):
+            stamped = copy.copy(self)
+            stamped.stamp = "entered"
+            return stamped
+
+    server = FastMCP("custom-retry")
+    server.add_extension(TasksExtension())
+
+    @server.tool(task=True)
+    async def deliver(retry: StampedRetry = StampedRetry(attempts=2)) -> str:
+        return retry.stamp
+
+    async with running_task_server(server):
+        result = await call_tool_without_optin(server, "deliver", {})
+
+    assert result.structured_content == {"result": "entered"}
 
 
 async def test_custom_retry_can_decline_without_exposing_tool_error():
