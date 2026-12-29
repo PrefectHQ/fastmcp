@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d2226">
+  <title>fastmcp triage floor</title>
+  <meta name="description" content="fastmcp's open issues and PRs, and the agents and maintainers working on them, live from GitHub through atproto.">
+  <link rel="canonical" href="https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="fastmcp">
+  <meta property="og:url" content="https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/">
+  <meta property="og:title" content="fastmcp triage floor">
+  <meta property="og:description" content="fastmcp's open issues and PRs, and the agents and maintainers working on them, live from GitHub through atproto.">
+  <meta property="og:image" content="https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The fastmcp triage floor: a low-poly factory where open issues and pull requests sit as crates in yards, with belts between the buildings of each triage step.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="fastmcp triage floor">
+  <meta name="twitter:description" content="fastmcp's open issues and PRs, and the agents and maintainers working on them, live from GitHub through atproto.">
+  <meta name="twitter:image" content="https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/og.png">
+  <meta name="twitter:image:alt" content="The fastmcp triage floor: a low-poly factory where open issues and pull requests sit as crates in yards and ride belts between buildings.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;700;800&display=swap">
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three-187/three.module.js", "three/addons/": "./vendor/three-187/" } }</script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+<main id="stage">
+  <canvas id="view" aria-label="The triage floor. Every stop is also listed under key."></canvas>
+  <header>
+    <h1 id="head">fastmcp triage floor</h1>
+    <p id="sub">loading</p>
+    <button id="flags" data-go="alerts:"></button>
+    <p id="stale" hidden></p>
+    <div id="pressure" role="group" aria-label="open against the goals"></div>
+    <div id="backed" role="group" aria-label="where work has waited longest"></div>
+    <p id="live"></p>
+  </header>
+  <button id="back" hidden>whole floor</button>
+  <span id="build" class="build">dev</span>
+</main>
+<aside id="pane" hidden aria-live="polite"></aside>
+<footer>
+  <div id="split" role="group" aria-label="who acts next"></div>
+  <nav id="tabs" aria-label="lists"></nav>
+</footer>
+</body>
+</html>

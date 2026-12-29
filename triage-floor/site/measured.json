@@ -1,0 +1,30 @@
+{
+ "note": "How items moved through the plan, 2026-12-18 to 2026-12-20, read from Prefect. Used for belt widths until the floor.jobs record carries a fresher count.",
+ "item": {
+  "runs": 34,
+  "reached": {
+   "prepare": 34,
+   "assess": 31,
+   "reproduce": 5,
+   "verify": 22,
+   "settle": 31,
+   "review": 30,
+   "deliver": 30
+  },
+  "edges": {
+   "prepare>assess": 31,
+   "assess>reproduce": 5,
+   "assess>verify": 22,
+   "assess>settle": 4,
+   "reproduce>settle": 5,
+   "verify>settle": 22,
+   "settle>review": 30,
+   "review>deliver": 30
+  }
+ },
+ "intake": {
+  "since": "2026-11-23",
+  "runs": 1013,
+  "afterFollowThrough": 395
+ }
+}

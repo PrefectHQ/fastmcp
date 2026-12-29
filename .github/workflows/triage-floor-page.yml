@@ -1,0 +1,83 @@
+# Deploys the triage floor (https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/)
+# when its page changes on main, then opens the live page and compares it with GitHub.
+# The page reads its data as it is published (triage-floor-feed.yml), so new data never
+# needs a deploy. The comparison also runs hourly, so a stale floor is a failed run.
+name: Triage floor page
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "triage-floor/**"
+      - "!triage-floor/README.md"
+      - ".github/workflows/triage-floor-page.yml"
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: triage-floor-page-${{ github.event_name == 'schedule' && 'check' || 'deploy' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: triage-floor
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install wispctl
+        run: |
+          npm install --prefix "$RUNNER_TEMP/wispctl" --ignore-scripts --no-save wispctl@2.2.1
+          echo "$RUNNER_TEMP/wispctl/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Deploy
+        env:
+          # the same account that publishes the floor's records
+          WISPCTL_APP_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
+        run: bash triage-floor/deploy.sh
+      - name: Check the live build stamp
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          for _ in 1 2 3 4 5 6; do
+            curl -fsS "https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/?ci=$sha" | grep -q "class=\"build\">$sha<" && { echo "serving $sha"; exit 0; }
+            sleep 10
+          done
+          echo "site is not serving $sha" >&2
+          exit 1
+
+  check:
+    needs: deploy
+    # a scheduled run skips the deploy and still checks the page
+    if: ${{ !cancelled() && github.repository == 'PrefectHQ/fastmcp' && (needs.deploy.result == 'success' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-24.04 # playwright 1.60 has no browsers for 26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: triage-floor
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install playwright
+        run: |
+          npm install --prefix triage-floor --no-save playwright@1.60.0
+          triage-floor/node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Compare the floor with GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # one retry, so a network blip isn't an alarm
+        run: node triage-floor/check-live.mjs || { sleep 90; node triage-floor/check-live.mjs; }
