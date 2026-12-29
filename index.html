@@ -6,16 +6,19 @@
     <title>FastMCP / moved</title>
     <link rel="canonical" href="https://sites.wisp.place/prefect.io/fastmcp/" />
     <script>
-      // Left at the addresses this site used to have. The rest of the link comes along.
+      // Left at the addresses this site used to have. The rest of the link comes along,
+      // except for the floor's two older pages, which are gone.
       const site = "https://sites.wisp.place/prefect.io/fastmcp/";
       const moved = [
         ["/fastmcp-triage.prefect.io/triage-floor/", "floor/"],
         ["/prefect.io/triage-floor/", "floor/"],
+        ["/prefect.io/fastmcp/", ""],
         ["/fastmcp/", ""],
       ];
       const { pathname, search, hash } = location;
       const [from, to] = moved.find(([path]) => pathname.startsWith(path)) ?? [pathname, ""];
-      location.replace(site + to + pathname.slice(from.length) + search + hash);
+      const page = (to + pathname.slice(from.length)).replace(/^floor\/(map|history)\/.*/, "floor/");
+      location.replace(site + page + search + hash);
     </script>
     <noscript><meta http-equiv="refresh" content="0; url=https://sites.wisp.place/prefect.io/fastmcp/" /></noscript>
   </head>
