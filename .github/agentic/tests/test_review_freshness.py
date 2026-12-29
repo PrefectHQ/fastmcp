@@ -8,7 +8,7 @@ from flows.assessment import (
     revalidate,
     review_revision,
 )
-from flows.github import GitHub, before_delivery, post_review
+from flows.github import GitHub, post_review
 from tests.test_review_publication import BASE, BOT, HEAD, body
 
 
@@ -115,31 +115,28 @@ def test_real_review_post_does_not_invalidate_itself_through_actions(
         current["prs"][0]["checks"][0].update(status="completed", conclusion="success")
         assert review_revision(current) == review_revision(snapshot)
 
-    receipt = post_review(
-        GitHub("test-installation", url), 7, HEAD, BASE, BOT, body(), guard
-    )
+    post_review(GitHub("test-installation", url), 7, HEAD, BASE, BOT, body(), guard)
     current["prs"][0].update(updated_at="after", reviews=state["reviews"])
     current["prs"][0]["checks"].append(
         {"id": 2, "name": "minimize", "status": "completed", "conclusion": "skipped"}
     )
     result = {
         "bins": {
-            "existing_review": [{"issue_number": 2692, "published_reviews": [receipt]}],
+            "existing_review": [{"issue_number": 2692, "decision": "reviewed"}],
             "operational": [],
         }
     }
     assert (
-        revalidate(result, {2692: snapshot}, {2692: "main"}, lambda *_: current)
+        revalidate(result, {2692: snapshot}, {2692: "main"}, lambda *_: current, BOT)
         == result
     )
     current["prs"][0]["review_comments"].append(
         {"id": 4, "body": "New substantive bot finding", "user": {"type": "Bot"}}
     )
     assert (
-        revalidate(result, {2692: snapshot}, {2692: "main"}, lambda *_: current)[
+        revalidate(result, {2692: snapshot}, {2692: "main"}, lambda *_: current, BOT)[
             "bins"
         ]["operational"][0]["status"]
         == "stale"
     )
     assert len(state["reviews"]) == 1
-    assert before_delivery(current, [receipt], BOT)["prs"][0]["reviews"] == []

@@ -54,7 +54,6 @@ from flows.github import (
     labels_of,
     next_steps,
     plain,
-    published_reviews,
     retain_markdown,
     review_client,
     settle,
@@ -546,7 +545,7 @@ def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
 def contributed(number: int, read: Callable[[str], object] = github) -> bool:
     """Whether this PR was opened by a person who can't write to the repository.
 
-    The PR reviewer leaves those to intake, whoever pushes to them. A failed
+    Triage looks at those again whoever pushes to them. A failed
     lookup counts as contributed, so an API error never drops an event.
     """
     try:
@@ -808,7 +807,6 @@ BINS = (
 def item_settings(runtime: Runtime) -> dict:
     app = runtime.reviewer_app
     return {
-        "publish_reviews": runtime.publish_reviews,
         "reviewer_app": app.model_dump(mode="json") if app else None,
     }
 
@@ -938,6 +936,7 @@ def finish(
             originals,
             {number: plan["batch"]["groups"][0]["branch"] for number in selected},
             read_evidence,
+            settings.load().reviewer,
         )
         pending, completed = settle(pending, selected, result)
         exhausted = [row["issue_number"] for row in pending if row["attempts"] >= 3]
@@ -970,7 +969,6 @@ def finish(
         "review": result,
     }
     metrics = {
-        "published_reviews": len(published_reviews(result)) if result else 0,
         "selected": len(plan["batch"]["groups"][0]["items"]) if plan["batch"] else 0,
         "triaged": len(completed),
         "pending": len(pending),

@@ -19,7 +19,6 @@ HEAD = "a" * 40
 
 
 SETTINGS = {
-    "publish_reviews": True,
     "reviewer_app": {
         "app_id": 1,
         "slug": "fastmcp-triage-reviewer",
@@ -159,8 +158,6 @@ def test_triage_code_does_not_change_the_settled_revision():
         ),
     ):
         assert revision(value, route, asked, SETTINGS) != key
-    # Publishing or not is part of the ask.
-    assert revision(value, route, requested, {"publish_reviews": False}) != key
 
 
 def test_triage_area_label_does_not_change_the_settled_revision():
@@ -200,8 +197,6 @@ def test_only_actionable_outcomes_settle():
     assert not is_settled("evidence", flagged)
     asked = outcome(question=f"{REPAIR_PREFIX}: recheck the reproduction")
     assert not is_settled("decisions", asked)
-    failed = outcome(review_delivery={"status": "failed"})
-    assert not is_settled("existing_review", failed)
 
 
 def test_settled_outcome_is_found_only_on_its_revision():

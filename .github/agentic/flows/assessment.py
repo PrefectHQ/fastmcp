@@ -24,7 +24,6 @@ from flows.github import (
     AREA_LABELS,
     LANGUAGE_LABELS,
     TRIAGE_LABEL,
-    before_delivery,
     revision_evidence,
 )
 from flows.plans import (
@@ -182,6 +181,7 @@ def revalidate(
     originals: dict[int, dict],
     branches: dict[int, str],
     read: Callable[[int, str], dict],
+    reviewer: str | None = None,
 ) -> dict:
     refreshed = deepcopy(result)
     for number, branch in branches.items():
@@ -202,16 +202,7 @@ def revalidate(
             if original is not None:
                 if not isinstance(current, dict):
                     raise ValueError("Invalid fresh evidence")
-                receipts = [
-                    receipt
-                    for _, item in outcomes
-                    for receipt in item.get("published_reviews", [])
-                ]
-                for reviewer in {r["reviewer_login"] for r in receipts}:
-                    own = [r for r in receipts if r["reviewer_login"] == reviewer]
-                    original = before_delivery(original, own, reviewer)
-                    current = before_delivery(current, own, reviewer)
-                status = change_kind(original, current)
+                status = change_kind(original, current, reviewer)
                 # Main moving on its own doesn't change what was judged: the outcome
                 # records the baseline it was verified against, so it stands.
                 if status in {"unchanged", "baseline_changed"}:
@@ -348,13 +339,11 @@ def verification_specs(
 #
 # An outcome is settled only when it is something a person can act on: not
 # operational, not stale, not missing its review, not
-# flagged by the reviewer as a record that needs repair, and with its review
-# delivered when delivery was due.
+# flagged by the reviewer as a record that needs repair.
 
 # Labels automation writes (triage, and the `lang:` labelers), which never move a verdict.
 OWN_LABELS = {TRIAGE_LABEL, *AREA_LABELS, *LANGUAGE_LABELS}
 UNSETTLED_STATUSES = {"baseline_changed", "stale", "environment_failure"}
-FAILED_DELIVERIES = {"failed", "superseded"}
 
 
 def settled_key(number: int) -> str:
@@ -407,8 +396,3 @@ def evidence_revision(evidence: dict, reviewer: str | None) -> str:
             if not (event.get("event") == "reviewed" and event.get("id") in own)
         ]
     return review_revision(value)
-
-
-# Delivery outcomes where nothing new was posted because a review of this exact
-# head and baseline already stands.
-KEPT = {"unchanged_feedback", "kept_existing_review"}

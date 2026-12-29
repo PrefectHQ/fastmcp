@@ -419,7 +419,7 @@ def unreviewed_prs(
     problems = []
     for pull in pulls:
         number, head = pull["number"], (pull.get("head") or {}).get("sha")
-        why = skip_reason({"state": "open", "labels": [], **pull}, catch_up=True)
+        why = skip_reason({"state": "open", "labels": [], **pull})
         if why not in (None, "held") or not head or reviewed_head(number) == head:
             continue
         pushed = pushed_at(number, head)
@@ -793,11 +793,9 @@ def health_check() -> dict:
 #   burst hold dropped their intake, or they predate triage, and nothing else would
 #   retry them. The triage floor lists these as lost.
 #
-# It also starts the triage reviewer (`cloud-pr-review`, with `catch_up`) on any ready
-# PR head, a contributor's included, that has gone an hour without a review: the
+# It also starts the triage reviewer (`cloud-pr-review`) on any ready PR head that has gone an hour without a review: the
 # review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
-# a contributor PR, which the review automation doesn't hear. Two tries per head. A PR
-# whose issue is about to go through intake waits for that, because intake reviews both.
+# a contributor PR, which the review automation doesn't hear. Two tries per head.
 #
 # An issue whose recorded next step says triage's reviewer found the record wrong
 # also goes back through intake, once per issue revision and per version of the
@@ -1031,31 +1029,11 @@ def plan(
     return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
 
 
-def reviewed_with_issue(
-    due: list[dict], running: set[int], pulls: list[dict]
-) -> set[int]:
-    """PRs whose issue has an intake running or due because something changed on it.
-
-    That intake reviews the PR too. If it doesn't, the issue is no longer due and the
-    next pass starts the review.
-    """
-    issues = running | {
-        item["issue_number"] for item in due if item["why"] == "changed since triage"
-    }
-    return {
-        pull["number"]
-        for number, found in addressed(pulls).items()
-        if number in issues
-        for pull in found
-    }
-
-
 def unreviewed(
     pulls: list[dict],
     reviewed_head: Callable[[int], str | None],
     committed_at: Callable[[str], datetime | None],
     now: datetime,
-    with_issue: set[int] | frozenset[int] = frozenset(),
 ) -> list[dict]:
     """Ready PR heads the reviewer should have reviewed by now, oldest head first.
 
@@ -1068,8 +1046,7 @@ def unreviewed(
         head = (pull.get("head") or {}).get("sha")
         if (
             not head
-            or pull["number"] in with_issue
-            or skip_reason({"merged": False, **pull}, catch_up=True)
+            or skip_reason({"merged": False, **pull})
             or reviewed_head(pull["number"]) == head
         ):
             continue
@@ -1154,7 +1131,7 @@ def dispatch_review(deployment_id: UUID, item: dict) -> UUID:
         run = client.create_flow_run_from_deployment(
             deployment_id,
             name=review_run_name(number, head),
-            parameters={"number": number, "catch_up": True},
+            parameters={"number": number},
             idempotency_key=(
                 f"fastmcp-pr-review-catch-up-{number}-{head[:24]}"
                 f"-{item.get('attempt', 0)}"
@@ -1382,7 +1359,6 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
             lambda n: reviewed_head(github, reviewer, n),
             lambda sha: commit_time(read, sha),
             datetime.now(UTC),
-            reviewed_with_issue(found["due"], in_flight, contributed),
         ),
         running,
         tries,

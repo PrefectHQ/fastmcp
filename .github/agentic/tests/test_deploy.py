@@ -265,9 +265,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert len(puts) == 2
     for put in puts:
         body = json.loads(put.read_text())
-        assert body["actions"][0]["parameters"] == {
-            "runtime": {"source_sha": revision, "publish_reviews": True}
-        }
+        assert body["actions"][0]["parameters"] == {"runtime": {"source_sha": revision}}
         assert "id" not in body and "workspace" not in body
         AutomationCore.model_validate(body)
 

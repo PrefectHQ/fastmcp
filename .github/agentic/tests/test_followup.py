@@ -10,7 +10,6 @@ from flows.followup import (
     owed,
     plan,
     plan_reviews,
-    reviewed_with_issue,
     spent_repairs,
     stale,
     unreviewed,
@@ -515,21 +514,6 @@ def test_unreviewed_heads_wait_an_hour_and_skip_holds_and_backlog() -> None:
     reviewed = {4: "4" * 40}.get
     found = unreviewed(pulls, reviewed, ages.get, now)
     assert [item["number"] for item in found] == [2, 1]
-
-    # Intake is about to review the contributor's PR with the issue it fixes.
-    due = [{"issue_number": 1, "why": "changed since triage"}]
-    with_issue = reviewed_with_issue(due, set(), pulls)
-    found = unreviewed(pulls, reviewed, ages.get, now, with_issue)
-    assert [item["number"] for item in found] == [2]
-
-
-def test_a_pr_waits_only_for_an_intake_that_will_review_it() -> None:
-    pulls = [pull(11, 1), pull(12, 2), pull(13, 3), pull(14, 4)]
-    due = [
-        {"issue_number": 1, "why": "changed since triage"},
-        {"issue_number": 2, "why": "never followed"},
-    ]
-    assert reviewed_with_issue(due, {3}, pulls) == {11, 13}
 
 
 def test_review_catch_up_holds_in_flight_and_tried_heads() -> None:
