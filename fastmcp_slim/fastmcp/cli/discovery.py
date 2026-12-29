@@ -9,10 +9,12 @@ or file path.
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import yaml
 
@@ -26,6 +28,34 @@ from fastmcp.mcp_config import (
 from fastmcp.utilities.logging import get_logger
 
 logger = get_logger("cli.discovery")
+
+
+_ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand_env_vars(value: str) -> str:
+    """Expand `${VAR}` and `${VAR:-default}` as Claude Code does.
+
+    A reference to an unset variable without a default is left as written.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        name, default = match.groups()
+        return os.environ.get(name, match.group(0) if default is None else default)
+
+    return _ENV_REFERENCE.sub(replace, value)
+
+
+def has_env_reference(value: str) -> bool:
+    """Whether `expand_env_vars` would look up a variable in `value`."""
+    return _ENV_REFERENCE.search(value) is not None
+
+
+# The config behind each transport whose variables were expanded, so that a
+# generated CLI can write the references instead of the values they stand for.
+unexpanded_configs: WeakKeyDictionary[ClientTransport, MCPServerTypes] = (
+    WeakKeyDictionary()
+)
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +88,37 @@ class DiscoveredServer:
             transport = cfg.transport or "http"
             return f"{transport}: {cfg.url}"
         return str(type(cfg).__name__)
+
+    def to_transport(self) -> ClientTransport:
+        """Build the transport, expanding variables in Claude Code configs.
+
+        Expansion happens here rather than when the config is read, so listing
+        servers shows a reference by name and never the value behind it.
+        """
+        cfg = self.config
+        if self.source != "claude-code":
+            return cfg.to_transport()
+
+        def expand_values(values: dict[str, Any]) -> dict[str, Any]:
+            return {
+                key: expand_env_vars(value) if isinstance(value, str) else value
+                for key, value in values.items()
+            }
+
+        if isinstance(cfg, StdioMCPServer):
+            update: dict[str, Any] = {
+                "command": expand_env_vars(cfg.command),
+                "args": [expand_env_vars(arg) for arg in cfg.args],
+                "env": expand_values(cfg.env),
+            }
+        else:
+            update = {
+                "url": expand_env_vars(cfg.url),
+                "headers": expand_values(cfg.headers),
+            }
+        transport = cfg.model_copy(update=update).to_transport()
+        unexpanded_configs[transport] = cfg
+        return transport
 
 
 # ---------------------------------------------------------------------------
@@ -413,7 +474,7 @@ def resolve_name(name: str, start_dir: Path | None = None) -> ClientTransport:
             raise ValueError(
                 f"No server named '{server_name}' found in source '{source}'."
             )
-        return matches[0].config.to_transport()
+        return matches[0].to_transport()
 
     # Bare name: "weather"
     matches = [s for s in servers if s.name == name]
@@ -435,7 +496,7 @@ def resolve_name(name: str, start_dir: Path | None = None) -> ClientTransport:
         )
 
     if len(matches) == 1:
-        return matches[0].config.to_transport()
+        return matches[0].to_transport()
 
     # Ambiguous — list qualified alternatives
     alternatives = ", ".join(f"'{m.qualified_name}'" for m in matches)

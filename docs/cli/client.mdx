@@ -171,6 +171,8 @@ When the watch ends, on Ctrl-C or after `--count` events, it prints the cursor i
 - **Goose** (`goose`) — `~/.config/goose/config.yaml`
 - **Project** (`project`) — `./mcp.json` in the current directory
 
+When you use a Claude Code server by name, `${VAR}` and `${VAR:-default}` in its `command`, `args`, `env`, `url`, and `headers` are read from your environment, as they are in Claude Code. `fastmcp discover` shows the reference, not the value.
+
 Goose discovery includes enabled `stdio` and `streamable_http` extensions, as well as legacy `sse` entries. Streamable HTTP extensions retain their configured `headers` when resolved by name.
 
 If a Cursor or project `mcp.json` isn't valid UTF-8, discovery warns and continues checking other sources. Save the file as UTF-8 to include its servers.

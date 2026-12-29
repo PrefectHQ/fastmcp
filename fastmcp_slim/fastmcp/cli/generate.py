@@ -23,6 +23,7 @@ from fastmcp.cli.client import (
     _split_file_object,
     resolve_server_spec,
 )
+from fastmcp.cli.discovery import has_env_reference, unexpanded_configs
 from fastmcp.client.auth.bearer import BearerAuth
 from fastmcp.client.auth.oauth import OAuth
 from fastmcp.client.transports.base import ClientTransport
@@ -205,6 +206,25 @@ def _portable_transport(
     return resolved
 
 
+_EXPAND_IMPORT = "from fastmcp.cli.discovery import expand_env_vars"
+
+
+def _serialize_configured(value: Any, configured: Any) -> str:
+    """Write `value`, or the environment variable reference it came from."""
+    if isinstance(value, dict) and isinstance(configured, dict):
+        items = (
+            f"{key!r}: {_serialize_configured(item, configured.get(key))}"
+            for key, item in value.items()
+        )
+        return f"{{{', '.join(items)}}}"
+    if isinstance(value, list) and isinstance(configured, list):
+        pairs = zip(value, configured, strict=True)
+        return f"[{', '.join(_serialize_configured(*pair) for pair in pairs)}]"
+    if isinstance(configured, str) and has_env_reference(configured):
+        return f"expand_env_vars({configured!r})"
+    return repr(value)
+
+
 def serialize_transport(
     resolved: str | dict[str, Any] | ClientTransport,
 ) -> tuple[str, set[str]]:
@@ -217,14 +237,27 @@ def serialize_transport(
     if isinstance(resolved, str):
         return repr(resolved), set()
 
+    configured = (
+        unexpanded_configs.get(resolved)
+        if isinstance(resolved, ClientTransport)
+        else None
+    )
+
+    def written(field: str) -> str:
+        return _serialize_configured(
+            getattr(resolved, field), getattr(configured, field, None)
+        )
+
     if isinstance(resolved, StdioTransport):
-        parts = [f"command={resolved.command!r}", f"args={resolved.args!r}"]
+        parts = [f"command={written('command')}", f"args={written('args')}"]
         if resolved.env:
-            parts.append(f"env={resolved.env!r}")
+            parts.append(f"env={written('env')}")
         if resolved.cwd:
             parts.append(f"cwd={resolved.cwd!r}")
         expr = f"StdioTransport({', '.join(parts)})"
         imports = {"from fastmcp.client.transports import StdioTransport"}
+        if "expand_env_vars(" in expr:
+            imports.add(_EXPAND_IMPORT)
         return expr, imports
 
     if isinstance(resolved, (StreamableHttpTransport, SSETransport)):
@@ -233,9 +266,9 @@ def serialize_transport(
             if isinstance(resolved, SSETransport)
             else "StreamableHttpTransport"
         )
-        parts = [f"url={resolved.url!r}"]
+        parts = [f"url={written('url')}"]
         if resolved.headers:
-            parts.append(f"headers={resolved.headers!r}")
+            parts.append(f"headers={written('headers')}")
         if resolved.auth is not None:
             parts.append(f"auth={_serialize_auth(resolved.auth)}")
         if isinstance(resolved, SSETransport) and resolved.sse_read_timeout is not None:
@@ -244,6 +277,8 @@ def serialize_transport(
             )
         expr = f"{cls_name}({', '.join(parts)})"
         imports = {f"from fastmcp.client.transports import {cls_name}"}
+        if "expand_env_vars(" in expr:
+            imports.add(_EXPAND_IMPORT)
         return expr, imports
 
     if isinstance(resolved, dict):
