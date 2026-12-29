@@ -814,6 +814,21 @@ def close_refusal(
 WITHIN_GOAL = "no more is open than the goal allows"
 
 
+def usable(answer: dict) -> Dispositions:
+    """The judge's answer without the entries that lack something their verdict needs.
+    Those items get no record, so the next pass takes them up again."""
+    kept, failure = [], None
+    for entry in answer["items"]:
+        try:
+            kept.append(Disposition.model_validate(entry))
+        except ValidationError as error:
+            failure = error
+            print(f"No usable verdict for {entry.get('number')}: {error}")
+    if failure and not kept:
+        raise failure
+    return Dispositions(items=kept, why=answer["why"])
+
+
 def plan_writes(
     context: dict,
     dispositions: Dispositions,
@@ -1634,7 +1649,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
 
     plans = plan_writes(
         context,
-        Dispositions.model_validate(dispositions),
+        usable(dispositions),
         Challenges.model_validate(challenges),
         read.request,
         assign_checker(read.request, standing, config.burst, now),
