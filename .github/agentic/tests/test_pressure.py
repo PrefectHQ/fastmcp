@@ -429,7 +429,7 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
 
 def test_a_not_now_close_is_never_the_maintainers_question():
     record = closed_record(1, done=False, upheld=True, held="someone is assigned to it")
-    assert asks({1: record}, [item(1)], {}, set()) == []
+    assert asks({1: record}, [item(1)], set(), {}) == []
 
 
 def test_releases_show_the_newest_of_each_line_and_what_opened_since():

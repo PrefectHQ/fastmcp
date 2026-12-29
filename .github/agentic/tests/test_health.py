@@ -73,10 +73,10 @@ def test_the_digest_is_late_when_it_misses_a_weekend_morning():
 
 def test_a_job_that_ran_and_failed_is_not_called_late():
     finished = {name: NOW for name in SCHEDULED}
-    finished["fix-batch"] = NOW - timedelta(days=9)
-    bad = {"fix-batch": {"state": "Failed", "message": "an answer was refused"}}
+    finished["digest"] = NOW - timedelta(days=9)
+    bad = {"digest": {"state": "Failed", "message": "an answer was refused"}}
     (problem,) = scheduled_jobs(finished, NOW, bad)
-    assert problem["key"] == "runs-bad:fix-batch:Failed"
+    assert problem["key"] == "runs-bad:digest:Failed"
     assert "an answer was refused" in problem["what"]
 
 

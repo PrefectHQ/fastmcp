@@ -52,7 +52,6 @@ def test_loads_exact_pinned_content_and_stage_specific_skills():
     assert sorted(bundle) == [
         "assess_instructions",
         "existing_instructions",
-        "fix_batch_instructions",
         "pr_review_instructions",
         "reproduce_instructions",
         "triage_review_instructions",

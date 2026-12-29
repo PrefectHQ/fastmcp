@@ -55,11 +55,11 @@ When one person opens so much at once that triage holds it.
 
 ## fix_batch
 
-The daily fix batch.
+What the maintainer put on hold.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `parked` | `{}` | Pull requests the maintainer said no or not yet to, with why. They are never raised again. |
+| `parked` | `{}` | Issues and pull requests the maintainer said no or not yet to, with why. They are never raised again. |
 
 ## memory
 

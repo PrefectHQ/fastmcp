@@ -83,8 +83,7 @@ export const ROUTINES = [
   { id: "health", flow: "fastmcp-triage-health", name: "health", when: "hourly", does: "Reports any part of triage that stopped." },
   { id: "memory-sync", flow: "triage-memory-sync", name: "memory sync", when: "every 30 min", does: "Keeps the index of past issues and PRs current." },
   { id: "pr-review", flow: "fastmcp-pr-review", name: "PR review", when: "on ready PRs", does: "Reviews the latest commit of every ready PR." },
-  { id: "fix-batch", flow: "fastmcp-fix-batch", name: "fix batch", when: "daily at 7am", does: "Judges the ready library fixes, proves each one, and runs them together for one yes." },
-  { id: "digest", flow: "fastmcp-stack-digest", name: "digest", when: "daily at 8am", does: "Posts the fix batch and what else needs a maintainer, then checks in through the day." },
-  { id: "backlog", flow: "fastmcp-stack-backlog", name: "backlog", when: "hourly", does: "Decides the oldest items nothing else is moving." },
+  { id: "digest", flow: "fastmcp-stack-digest", name: "digest", when: "daily at 8am", does: "Posts what needs a maintainer, then checks in through the day." },
+  { id: "backlog", flow: "fastmcp-stack-backlog", name: "backlog", when: "hourly", does: "Decides the oldest items nothing else is moving, and proves the fixes it would merge." },
 ];
 export const INTAKE_FLOW = "fastmcp-triage-intake";

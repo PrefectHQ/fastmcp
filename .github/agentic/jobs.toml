@@ -49,18 +49,9 @@ flow = "fastmcp-stack-backlog"
 starts = "Hourly, at :40."
 cron = ["40 * * * * UTC"]
 late_after = 180
-does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies."
+does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies."
 changes = "Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`)."
 next = "The digest asks the maintainer about the rest: merges, closes and open questions."
-
-[fix-batch]
-flow = "fastmcp-fix-batch"
-starts = "Every day at 7am Chicago time."
-cron = ["0 7 * * * America/Chicago"]
-late_after = 1560
-does = "Asks of each ready library fix whether the project wants it, proves it with a test of its own, and runs the proven ones together."
-changes = "Nothing."
-next = "The digest posts the batch, and the maintainer says yes or no."
 
 [digest]
 flow = "fastmcp-stack-digest"
@@ -70,18 +61,9 @@ cron = [
   "30 11,14 * * 1-5 America/Chicago",
 ]
 late_after = 1560
-does = "Writes the maintainer's Slack message: the fix batch, any mistake triage made, and every question that waits on an answer."
+does = "Writes the maintainer's Slack message: any mistake triage made, and every question that waits on an answer."
 changes = "Nothing."
 next = "The maintainer."
-
-[goals]
-flow = "fastmcp-goals"
-starts = "Hourly, at :55."
-cron = ["55 * * * * UTC"]
-late_after = 180
-does = "Compares how much is open with the goals in `.github/goals.json`. When a goal has been missed for most of 12 hours, an agent works out why."
-changes = "Nothing."
-next = "Undecided items go to the front of the backlog pass, and the digest opens with what the agent found."
 
 [waiting]
 flow = "fastmcp-waiting"
@@ -161,9 +143,9 @@ next = "The reporter, if they disagree. An issue that lost its assignee goes bac
 workflow = "backlog-status.yml"
 starts = "Twice an hour."
 cron = ["7,37 * * * * UTC"]
-does = "Records how many issues and pull requests are open, for the status page and the goals check."
+does = "Records how many issues and pull requests are open, for the status page and the backlog pass."
 changes = "Nothing on GitHub."
-next = "The goals check reads it."
+next = "The backlog pass reads the goals from it."
 
 [floor-feed]
 workflow = "triage-floor-feed.yml"
