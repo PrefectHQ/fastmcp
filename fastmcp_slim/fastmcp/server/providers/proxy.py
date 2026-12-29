@@ -342,6 +342,42 @@ async def _relay_read_resource(
     return await _relay_modern_call(client, ctx, read)
 
 
+def _resource_contents_from_backend(
+    result: mcp_types.ReadResourceResult,
+    backend_uri: str,
+) -> list[ResourceContent]:
+    """Convert a backend read's wire contents, preserving per-item URIs.
+
+    An item whose URI differs from the backend request keeps its own URI, so
+    a multi-resource read keeps the identity of each child item. An item that
+    repeats the request URI leaves ``uri`` unset, keeping the request-URI
+    fallback on the wire.
+    """
+    contents: list[ResourceContent] = []
+    for item in result.contents:
+        if isinstance(item, TextResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=item.text,
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=str(item.uri) if str(item.uri) != backend_uri else None,
+                )
+            )
+        elif isinstance(item, BlobResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=base64.b64decode(item.blob),
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=str(item.uri) if str(item.uri) != backend_uri else None,
+                )
+            )
+        else:
+            raise ResourceError(f"Unsupported content type: {type(item)}")
+    return contents
+
+
 def _stash_proxy_request_context(client: Client, ctx: Context) -> None:
     """Stash the proxy's ``RequestContext`` on a ``ProxyClient`` before a backend call.
 
@@ -732,27 +768,7 @@ class ProxyResource(Resource):
             if isinstance(result, mcp_types.InputRequiredResult):
                 return InputRequiredResourceResult(result)
 
-            # Process all items in the result list, not just the first one
-            contents: list[ResourceContent] = []
-            for item in result.contents:
-                if isinstance(item, TextResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=item.text,
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                elif isinstance(item, BlobResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=base64.b64decode(item.blob),
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                else:
-                    raise ResourceError(f"Unsupported content type: {type(item)}")
+            contents = _resource_contents_from_backend(result, backend_uri)
 
             return ResourceResult(
                 contents=contents,
@@ -894,28 +910,7 @@ class ProxyTemplate(ResourceTemplate):
                 _cached_content=InputRequiredResourceResult(result),
             )
 
-        # Process all items in the result list, not just the first one
-        contents: list[ResourceContent] = []
-        for item in result.contents:
-            if isinstance(item, TextResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=item.text,
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            elif isinstance(item, BlobResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=base64.b64decode(item.blob),
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            else:
-                raise ResourceError(f"Unsupported content type: {type(item)}")
-
+        contents = _resource_contents_from_backend(result, parameterized_uri)
         cached_content = ResourceResult(
             contents=contents,
             meta=_forwardable_server_meta(result.meta, self._identity) or None,

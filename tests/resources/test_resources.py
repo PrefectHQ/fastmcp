@@ -191,6 +191,24 @@ class TestResourceContent:
         assert mcp_content.blob == "AAEC"  # base64 of \x00\x01\x02
         assert mcp_content.mime_type == "application/octet-stream"
 
+    def test_to_mcp_contents_with_per_item_uri(self):
+        """A per-item URI labels the item instead of the read's URI."""
+        text = ResourceContent(content="hello", uri="resource://test/child")
+        assert str(text.to_mcp_resource_contents("resource://test").uri) == (
+            "resource://test/child"
+        )
+        blob = ResourceContent(content=b"\x00", uri="resource://test/bin")
+        assert str(blob.to_mcp_resource_contents("resource://test").uri) == (
+            "resource://test/bin"
+        )
+
+    def test_to_mcp_contents_without_per_item_uri_uses_read_uri(self):
+        """Items without a per-item URI keep the read's URI (the default)."""
+        text = ResourceContent(content="hello")
+        assert str(text.to_mcp_resource_contents("resource://test").uri) == (
+            "resource://test"
+        )
+
 
 class TestResourceResult:
     """Test ResourceResult initialization and conversion."""

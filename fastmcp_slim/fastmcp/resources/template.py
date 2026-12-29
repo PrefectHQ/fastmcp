@@ -977,6 +977,9 @@ class ResourceTemplate(FastMCPComponent):
     # Non-exploded `{?name}` query params whose function parameter is a list.
     _list_query_params: frozenset[str] = PrivateAttr(default_factory=frozenset)
     _pattern: tuple[str, re.Pattern[str] | None] | None = PrivateAttr(default=None)
+    _result_transforms: tuple[Callable[[ResourceResult], ResourceResult], ...] = (
+        PrivateAttr(default=())
+    )
 
     uri_template: str = Field(
         description="URI template with parameters (e.g. weather://{city}/current)"
@@ -1124,6 +1127,20 @@ class ResourceTemplate(FastMCPComponent):
         resource = await self.create_resource(uri, params)
         result = await resource.read()
         return self.convert_result(result)
+
+    def _with_result_transform(
+        self, transform: Callable[[ResourceResult], ResourceResult]
+    ) -> ResourceTemplate:
+        """Copy this template and append a result transform."""
+        template = self.model_copy()
+        template._result_transforms = (*self._result_transforms, transform)
+        return template
+
+    def _apply_result_transforms(self, result: ResourceResult) -> ResourceResult:
+        """Apply result transforms in the same order as component transforms."""
+        for transform in self._result_transforms:
+            result = transform(result)
+        return result
 
     async def create_resource(self, uri: str, params: dict[str, Any]) -> Resource:
         """Create a resource from the template with the given parameters.

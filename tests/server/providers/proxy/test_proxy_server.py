@@ -1,3 +1,4 @@
+import base64
 import inspect
 import json
 import time
@@ -1750,3 +1751,118 @@ def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
         mcp_types.Resource(name="doc", uri=listed),
     )
     assert str(resource.uri) == expected
+
+
+class TestProxyMultiResourceReadItemUris:
+    """A multi-resource read keeps each backend item's URI (#7877).
+
+    The proxy used to relabel every item of a multi-item read with the URI
+    the client requested, so a read of `data://bundle` returning
+    `data://bundle/a` and `data://bundle/b` came back with both items
+    labeled `data://bundle`.
+    """
+
+    async def test_per_item_uris_same_as_original(self, fastmcp_server):
+        """A backend that sets per-item `uri` keeps them through the proxy."""
+        backend = FastMCP("PerUriBackend")
+
+        @backend.resource(uri="data://multi")
+        def multi() -> ResourceResult:
+            return ResourceResult(
+                contents=[
+                    ResourceContent(
+                        "first", mime_type="text/csv", uri="data://multi/a"
+                    ),
+                    ResourceContent(
+                        b"\x01\x02",
+                        mime_type="application/octet-stream",
+                        uri="data://multi/b",
+                    ),
+                ],
+                meta={"count": 2},
+            )
+
+        proxy = create_proxy(backend)
+        async with Client(backend) as direct, Client(proxy) as proxied:
+            original = await direct.read_resource("data://multi")
+            proxied_result = await proxied.read_resource("data://multi")
+
+        assert [str(item.uri) for item in proxied_result] == [
+            "data://multi/a",
+            "data://multi/b",
+        ]
+        assert [str(item.uri) for item in proxied_result] == [
+            str(item.uri) for item in original
+        ]
+        assert isinstance(proxied_result[0], TextResourceContents)
+        assert proxied_result[0].text == "first"
+        assert proxied_result[0].mime_type == "text/csv"
+        assert proxied_result[1].blob == base64.b64encode(b"\x01\x02").decode()
+        assert proxied_result[1].mime_type == "application/octet-stream"
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_proxy_preserves_lowlevel_backend_item_uris(mode: str) -> None:
+    """#7877 MRE: a raw backend's multi-item read keeps child URIs.
+
+    Both protocol eras: the per-item URIs of a multi-resource read survive
+    the proxy exactly as a direct client sees them, and a single-resource
+    read keeps the request URI.
+    """
+    from mcp.server.lowlevel.server import Server
+
+    from fastmcp.utilities.asgi_transport import run_asgi_lifespan
+    from fastmcp.utilities.tests import ASGIServer
+
+    async def list_resources(
+        ctx: Any,
+        params: mcp_types.PaginatedRequestParams | None,
+    ) -> mcp_types.ListResourcesResult:
+        return mcp_types.ListResourcesResult(
+            resources=[
+                mcp_types.Resource(name=name, uri=f"data://{name}")
+                for name in ["single", "bundle", "bundle/a", "bundle/b"]
+            ]
+        )
+
+    async def read_resource(
+        ctx: Any,
+        params: mcp_types.ReadResourceRequestParams,
+    ) -> mcp_types.ReadResourceResult:
+        if str(params.uri) == "data://bundle":
+            uris = ["data://bundle/a", "data://bundle/b"]
+        else:
+            uris = [str(params.uri)]
+        return mcp_types.ReadResourceResult(
+            contents=[
+                mcp_types.TextResourceContents(
+                    uri=uri, text=f"value-{i}", mime_type="text/csv"
+                )
+                for i, uri in enumerate(uris)
+            ]
+        )
+
+    backend = Server(
+        "backend", on_list_resources=list_resources, on_read_resource=read_resource
+    )
+    app = backend.streamable_http_app(stateless_http=True)
+    async with run_asgi_lifespan(app):
+        upstream = ASGIServer("http://127.0.0.1:8000/mcp", app, "http")
+        proxy = create_proxy(upstream.transport())
+        async with (
+            Client(upstream.transport(), mode=mode) as direct,
+            Client(proxy, mode=mode) as proxied,
+        ):
+            single = await proxied.read_resource("data://single")
+            assert [str(item.uri) for item in single] == ["data://single"]
+
+            original = await direct.read_resource("data://bundle")
+            proxied_result = await proxied.read_resource("data://bundle")
+            assert [str(item.uri) for item in proxied_result] == [
+                str(item.uri) for item in original
+            ]
+            assert [str(item.uri) for item in proxied_result] == [
+                "data://bundle/a",
+                "data://bundle/b",
+            ]
+            assert [item.text for item in proxied_result] == ["value-0", "value-1"]

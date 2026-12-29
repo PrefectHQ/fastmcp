@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import mcp_types
 
+from fastmcp.resources.base import InputRequiredResourceResult, ResourceResult
 from fastmcp.server.transforms import (
     GetPromptNext,
     GetResourceNext,
@@ -137,6 +138,25 @@ class Namespace(Transform):
             return result
         return result.model_copy(update={"messages": messages})
 
+    def _transform_resource_result(self, result: ResourceResult) -> ResourceResult:
+        """Project per-item URIs in a resource read result into this namespace.
+
+        Items without a per-item URI keep the request-URI fallback, which the
+        caller already labeled with the namespaced request URI.
+        """
+        if isinstance(result, InputRequiredResourceResult):
+            return result
+
+        contents = [
+            item.model_copy(update={"uri": self._transform_uri(item.uri)})
+            if item.uri is not None
+            else item
+            for item in result.contents
+        ]
+        if contents == result.contents:
+            return result
+        return result.model_copy(update={"contents": contents})
+
     # -------------------------------------------------------------------------
     # Tools
     # -------------------------------------------------------------------------
@@ -188,7 +208,9 @@ class Namespace(Transform):
             return None
         resource = await call_next(original, version=version)
         if resource:
-            return resource.model_copy(update={"uri": uri})
+            return resource.model_copy(update={"uri": uri})._with_result_transform(
+                self._transform_resource_result
+            )
         return None
 
     # -------------------------------------------------------------------------
@@ -219,7 +241,7 @@ class Namespace(Transform):
         if template:
             return template.model_copy(
                 update={"uri_template": self._transform_uri(template.uri_template)}
-            )
+            )._with_result_transform(self._transform_resource_result)
         return None
 
     # -------------------------------------------------------------------------

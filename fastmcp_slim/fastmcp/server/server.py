@@ -2052,7 +2052,8 @@ class FastMCP(
                 if resource is not None:
                     span.set_attributes(resource.get_span_attributes())
                     try:
-                        return await resource._read()
+                        result = await resource._read()
+                        return resource._apply_result_transforms(result)
                     except FastMCPError as e:
                         logger.log(
                             e.log_level,
@@ -2125,7 +2126,8 @@ class FastMCP(
                         raise ResourceSecurityError(f"Unknown resource: {uri!r}")
 
                 try:
-                    return await template._read(uri, params)
+                    result = await template._read(uri, params)
+                    return template._apply_result_transforms(result)
                 except FastMCPError as e:
                     logger.log(
                         e.log_level, f"Error reading resource {uri!r}", exc_info=True

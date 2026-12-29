@@ -22,6 +22,7 @@ from pydantic import (
     AnyUrl,
     ConfigDict,
     Field,
+    PrivateAttr,
     UrlConstraints,
     field_validator,
     model_validator,
@@ -53,10 +54,20 @@ class ResourceContent(pydantic.BaseModel):
         ResourceContent({"key": "value"})
         ResourceContent(["a", "b", "c"])
         ```
+        Multi-item reads may set ``uri`` on each item so the read result
+        carries the URI of the resource each item belongs to.
     """
 
     content: str | bytes
     mime_type: str | None = None
+    uri: str | None = Field(
+        default=None,
+        description=(
+            "Per-item URI, used by to_mcp_resource_contents() when set, so "
+            "multi-item reads carry the URI of the resource each item "
+            "belongs to. Unset items fall back to the read's URI."
+        ),
+    )
     meta: dict[str, Any] | None = None
 
     def __init__(
@@ -64,6 +75,7 @@ class ResourceContent(pydantic.BaseModel):
         content: Any,
         mime_type: str | None = None,
         meta: dict[str, Any] | None = None,
+        uri: str | None = None,
     ):
         """Create ResourceContent with automatic serialization.
 
@@ -74,6 +86,8 @@ class ResourceContent(pydantic.BaseModel):
                        str → "text/plain", bytes → "application/octet-stream",
                        other → "application/json"
             meta: Optional metadata dictionary.
+            uri: Optional per-item URI. When set, to_mcp_resource_contents()
+                 labels this item with it instead of the read's URI.
         """
         if isinstance(content, str):
             normalized_content: str | bytes = content
@@ -86,7 +100,9 @@ class ResourceContent(pydantic.BaseModel):
             normalized_content = pydantic_core.to_json(content, fallback=str).decode()
             mime_type = mime_type or "application/json"
 
-        super().__init__(content=normalized_content, mime_type=mime_type, meta=meta)
+        super().__init__(
+            content=normalized_content, mime_type=mime_type, meta=meta, uri=uri
+        )
 
     def to_mcp_resource_contents(
         self, uri: AnyUrl | str
@@ -94,21 +110,23 @@ class ResourceContent(pydantic.BaseModel):
         """Convert to MCP resource contents type.
 
         Args:
-            uri: The URI of the resource (required by MCP types)
+            uri: The URI of the resource read, used for items that do not
+                 carry their own `uri` (required by MCP types)
 
         Returns:
             TextResourceContents for str content, BlobResourceContents for bytes
         """
+        item_uri = self.uri if self.uri is not None else str(uri)
         if isinstance(self.content, str):
             return mcp_types.TextResourceContents(
-                uri=str(uri),
+                uri=item_uri,
                 text=self.content,
                 mime_type=self.mime_type or "text/plain",
                 _meta=self.meta,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field
             )
         else:
             return mcp_types.BlobResourceContents(
-                uri=str(uri),
+                uri=item_uri,
                 blob=base64.b64encode(self.content).decode(),
                 mime_type=self.mime_type or "application/octet-stream",
                 _meta=self.meta,  # type: ignore[call-arg]  # _meta is Pydantic alias for meta field
@@ -347,6 +365,9 @@ class Resource(FastMCPComponent):
     KEY_PREFIX: ClassVar[str] = "resource"
 
     model_config = ConfigDict(validate_default=True)
+    _result_transforms: tuple[Callable[[ResourceResult], ResourceResult], ...] = (
+        PrivateAttr(default=())
+    )
 
     uri: Annotated[AnyUrl, UrlConstraints(host_required=False)] = Field(
         default=..., description="URI of the resource"
@@ -463,6 +484,20 @@ class Resource(FastMCPComponent):
         """
         result = await self.read()
         return self.convert_result(result)
+
+    def _with_result_transform(
+        self, transform: Callable[[ResourceResult], ResourceResult]
+    ) -> Resource:
+        """Copy this resource and append a result transform."""
+        resource = self.model_copy()
+        resource._result_transforms = (*self._result_transforms, transform)
+        return resource
+
+    def _apply_result_transforms(self, result: ResourceResult) -> ResourceResult:
+        """Apply result transforms in the same order as component transforms."""
+        for transform in self._result_transforms:
+            result = transform(result)
+        return result
 
     def to_mcp_resource(
         self,

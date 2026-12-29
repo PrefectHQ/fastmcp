@@ -192,13 +192,15 @@ def get_users() -> ResourceResult:
     )
 ```
 
-`ResourceContent` accepts three fields:
+`ResourceContent` accepts four fields:
 
 **`content`** - The actual resource content. Can be `str` (text content) or `bytes` (binary content). This is the data that will be returned to the client.
 
 **`mime_type`** - Optional MIME type for the content. Defaults to `"text/plain"` for string content and `"application/octet-stream"` for binary content.
 
 **`meta`** - Optional metadata dictionary that will be included in the MCP response's `meta` field. Use this for runtime metadata like Content Security Policy headers, caching hints, or other client-specific data.
+
+**`uri`** - Optional per-item URI. Set it on each item of a multi-item read so clients can tell which child resource each item belongs to; unset items fall back to the URI of the read. Proxies preserve each backend item's URI automatically, and namespace transforms project preserved URIs into their prefix.
 
 For simple cases, you can pass `str` or `bytes` directly to `ResourceResult`:
 
@@ -231,6 +233,9 @@ return ResourceResult(b"\x00\x01\x02")         # binary content
 </ParamField>
 <ParamField body="meta" type="dict[str, Any] | None">
   Item-level metadata for this specific content.
+</ParamField>
+<ParamField body="uri" type="str | None">
+  Per-item URI. When set, the read result labels this item with it instead of the read's URI. Multi-item reads use it to carry each child resource's identity; proxies set it from the backend's per-item URIs.
 </ParamField>
 </Card>
 
