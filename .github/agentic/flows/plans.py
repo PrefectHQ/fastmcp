@@ -56,8 +56,10 @@ def digest(value: object) -> str:
 #
 # CI, the `lang:` labelers and triage all read that one file, so adding a language
 # there reaches triage too: the assessor can name it, triage labels issues with it,
-# the skills loader hands its testing skill to the roles that run tests, and
-# contribution verification runs its changed tests.
+# the skills loader hands its testing skill to the roles that run tests, contribution
+# verification runs its changed tests, the fix batch judges its fixes, and the fix
+# writer can write them. What is left to write by hand is its runner in
+# `verification.py`; tests/test_languages.py names whatever a new language still lacks.
 CONFIG = Path(__file__).resolve().parents[2] / "languages.json"
 LABEL_PREFIX = "lang:"
 
@@ -81,6 +83,13 @@ def label(key: str) -> str:
 
 def labels() -> frozenset[str]:
     return frozenset(label(key) for key in keys())
+
+
+def is_library(path: str) -> bool:
+    """Whether a file is in a library's own folders, the ones people install."""
+    return any(
+        path.startswith(tuple(language["library"])) for language in languages().values()
+    )
 
 
 def language_of_test_file(path: str) -> str | None:
@@ -1034,7 +1043,8 @@ Start in an empty workspace, with subprocess timeouts of at most five minutes:
   git init /tmp/fastmcp
   git -C /tmp/fastmcp fetch --depth=50 https://github.com/PrefectHQ/fastmcp.git BASE_SHA
   git -C /tmp/fastmcp checkout --detach FETCH_HEAD
-Install the tools the change's language needs, and set up the project as AGENTS.md says.
+Set up the library the change is in, as its testing skill in instructions.files says.
+NODE_SETUP
 
 1. Reproduce the bug through the public API on main. If you can't, give up and say what
    you ran.
@@ -1258,7 +1268,7 @@ NODE_SETUP = (
     " SHASUMS256.txt in the same directory, unpack it under /tmp and put its bin on PATH;"
     " a missing Node is only an environment failure when that download fails."
 )
-for _role in ("reproduce", "pr_review"):
+for _role in ("reproduce", "pr_review", "write_fix"):
     OBJECTIVES[_role] = OBJECTIVES[_role].replace("NODE_SETUP", NODE_SETUP)
 
 # Prefect puts no limit on an agent step, so the only bound is the one said here.

@@ -30,7 +30,13 @@ from flows.github import (
     labels_of,
     referenced_issues,
 )
-from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
+from flows.plans import (
+    FixVerdict,
+    digest,
+    is_library,
+    language_of_test_file,
+    read_feedback,
+)
 from flows.settings import FixBatchConfig
 
 # The PR reviewer answers "is this change correct?" and finds nothing wrong with most
@@ -61,13 +67,6 @@ LATEST_KEY = "fastmcp-fix-batch-latest"
 # Bump to judge every PR again after changing what the judge is asked.
 POLICY = 2
 REVISIT = timedelta(days=14)
-LIBRARY = (
-    "fastmcp_slim/",
-    "fastmcp_tasks/",
-    "fastmcp_events/",
-    "fastmcp_remote/",
-    "ts/src/",
-)
 NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
@@ -162,7 +161,7 @@ def not_ready(
     pull: dict, files: list[dict], reviews: list[dict], runs: list[dict], reviewer: str
 ) -> str | None:
     """Why this fix can't be judged yet, from its files, reviews and CI."""
-    if not any(f["filename"].startswith(LIBRARY) for f in files):
+    if not any(is_library(f["filename"]) for f in files):
         return "doesn't change library code"
     if pull.get("mergeable") is False:
         return "conflicts with main"

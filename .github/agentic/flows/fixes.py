@@ -35,7 +35,7 @@ from flows.github import (
     directly_addresses,
     followed,
 )
-from flows.plans import FixAttempt, digest, language_of_test_file
+from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 
 # The backlog pass answers FIX for a real, reproducible bug nobody has a usable pull
 # request for, once a second agent agrees. This plan writes that fix.
@@ -62,20 +62,10 @@ FLOW = "fastmcp-fixes"
 ATTEMPT_TYPE = "fastmcp-fix-attempt"
 # Bump to try every issue again after changing how fixes are written.
 POLICY = 1
-# Where a fix may write. CI, triage, packaging and generated files stay out: a fix that
+# Besides the libraries and their tests (`.github/languages.json`), a fix may write docs
+# and a release note. CI, triage, packaging and generated files stay out: a fix that
 # needs them is not one a person should first see finished.
-ALLOWED = (
-    "fastmcp_slim/fastmcp/",
-    "fastmcp_tasks/",
-    "fastmcp_events/",
-    "fastmcp_remote/",
-    "tests/",
-    "docs/",
-    "ts/src/",
-    "ts/tests/",
-    "ts/docs/",
-    ".changeset/",
-)
+DOCS = ("docs/", "ts/docs/", ".changeset/")
 GENERATED = (
     "docs/python-sdk/",
     "docs/public/schemas/",
@@ -228,7 +218,8 @@ def path_problem(name: str) -> str | None:
     path = PurePosixPath(name)
     if str(path) != name or path.is_absolute() or ".." in path.parts:
         return f"{name} isn't a plain path in the repository"
-    if not name.startswith(ALLOWED) or name.startswith(GENERATED):
+    known = is_library(name) or language_of_test_file(name) or name.startswith(DOCS)
+    if not known or name.startswith(GENERATED):
         return f"a fix may not change {name}"
     if path.suffix in NOT_CODE or path.name.startswith("conftest"):
         return f"a fix may not change {name}"

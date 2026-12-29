@@ -138,6 +138,7 @@ def test_the_reporter_is_credited_unless_they_maintain_the_project():
         "docs/python-sdk/fastmcp.mdx",
         "/etc/passwd",
         "ts/package.json",
+        "fastmcp_slim/pyproject.toml",
     ],
 )
 def test_a_fix_cannot_reach_outside_the_library(tmp_path: Path, path: str):
