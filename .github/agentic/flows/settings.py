@@ -205,12 +205,6 @@ class VouchConfig(Section):
     assess_per_run: int = Field(
         40, ge=0, le=500, description="People assessed in one sync."
     )
-    merge_vouch_days: int = Field(
-        90,
-        ge=0,
-        le=730,
-        description="Days one clean merge vouches for its author. 0 turns that off.",
-    )
     skeptical_days: int = Field(
         180, ge=1, le=730, description="Days triage stays careful after a red flag."
     )

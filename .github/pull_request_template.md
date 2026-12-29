@@ -1,6 +1,6 @@
 ## Description
 
-<!-- What does this PR do, and why? Link to the issue it addresses. Keep this section: a PR without it gets the needs:format label. -->
+<!-- What does this PR do, and why? Link to the issue it addresses. A pull request from outside the maintainer team is closed until that issue is assigned to you. -->
 
 Closes #
 
