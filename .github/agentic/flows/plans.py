@@ -1060,6 +1060,9 @@ NODE_SETUP
 5. Run the test on main and with the fix, the tests next to it, ruff and ty. Then argue
    against your own change as adversarial-review says, and fix what that finds.
 
+Nothing stops you at a set time. Most fixes take ten to twenty minutes; stop at forty and
+give up with what you found. Give every shell command a timeout.
+
 Give up rather than return a fix you would not defend. Every attempt is checked again:
 its test has to fail on main and pass with the change.
 

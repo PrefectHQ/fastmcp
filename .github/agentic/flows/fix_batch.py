@@ -303,13 +303,12 @@ def gather(limit: int, numbers: list[int]) -> dict:
 # --- sort ------------------------------------------------------------------------
 
 
-def own_run(flow_name: str = FLOW) -> dict:
-    """This plan run's live snapshot. A code node isn't told its run, so take the one
-    run of this flow that is going, and refuse to guess between two."""
+def running(flow_name: str) -> list[dict]:
+    """The flow's runs that are going, the first started first."""
     from flows.runtime import api
 
     flow = api("GET", f"/flows/name/{flow_name}")
-    running = api(
+    found = api(
         "POST",
         "/flow_runs/filter",
         {
@@ -317,11 +316,22 @@ def own_run(flow_name: str = FLOW) -> dict:
             "flow_runs": {"state": {"type": {"any_": ["RUNNING"]}}},
         },
     )
-    if len(running) != 1:
-        raise RuntimeError(
-            f"Expected one running {flow_name} run, found {len(running)}"
-        )
-    return api("GET", f"/flow_runs/{running[0]['id']}/execution-plan")
+    return sorted(found, key=lambda run: run.get("start_time") or "")
+
+
+def snapshot(run: dict) -> dict:
+    from flows.runtime import api
+
+    return api("GET", f"/flow_runs/{run['id']}/execution-plan")
+
+
+def own_run() -> dict:
+    """This plan run's live snapshot. A code node isn't told its run, so take the one
+    run of this flow that is going, and refuse to guess between two."""
+    found = running(FLOW)
+    if len(found) != 1:
+        raise RuntimeError(f"Expected one running {FLOW} run, found {len(found)}")
+    return snapshot(found[0])
 
 
 def finished_items(
@@ -329,7 +339,7 @@ def finished_items(
     items: list[dict],
     step: str,
     output: str,
-    flow_name: str = FLOW,
+    own: Callable[[], dict] | None = None,
 ) -> dict[int, dict]:
     """What a mapped step returned for each PR. When one PR's item fails, the step
     fails as a whole and hands on nothing, so read the finished ones one by one."""
@@ -339,7 +349,7 @@ def finished_items(
         return {int(key): value for key, value in results.items()}
     if not items:
         return {}
-    run = own_run(flow_name)
+    run = (own or own_run)()
     (node,) = [n for n in run["nodes"] if n["node"] == step]
     path = f"/flow_runs/{run['snapshot']['flow_run_id']}/execution-plan/activations"
     return {

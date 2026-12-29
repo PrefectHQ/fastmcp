@@ -26,7 +26,7 @@ from flows.backlog import (
     latest_records,
     security_related,
 )
-from flows.fix_batch import finished_items, proof
+from flows.fix_batch import finished_items, proof, running, snapshot
 from flows.fix_batch import problem as first_problem
 from flows.github import (
     FIX_BRANCH,
@@ -168,6 +168,11 @@ def latest_attempts() -> dict[int, dict]:
     return latest_items(ATTEMPT_TYPE)
 
 
+def own_run() -> dict:
+    """The run doing the work: the first one started, since `pick` gives a second none."""
+    return snapshot(running(FLOW)[0])
+
+
 def pick(numbers: list[int]) -> dict:
     """The issues to write a fix for now. `numbers` picks some by hand, whatever is open;
     everything else about them still has to hold."""
@@ -184,6 +189,9 @@ def pick(numbers: list[int]) -> dict:
     if not numbers:
         room -= len(unopened(attempts, open_items, pages))
     chosen: list[dict] = []
+    # A run still going hasn't recorded its attempts, so a second would repeat them.
+    if len(running(FLOW)) > 1:
+        open_items = []
     for item in wanted(open_items, records, claimed(current)):
         number = item["number"]
         if numbers:
@@ -418,7 +426,7 @@ def sort_attempts(
 
 def sort(work: list, written: dict | None = None) -> dict:
     ready, given_up = sort_attempts(
-        work, finished_items(written, work, "write", "result", FLOW)
+        work, finished_items(written, work, "write", "result", own_run)
     )
     return {"attempts": ready, "given_up": given_up}
 
@@ -453,7 +461,9 @@ def deliver(attempts: list, given_up: list, checked: dict | None = None) -> dict
     from prefect.client.schemas.actions import ArtifactCreate
 
     records = settle(
-        attempts, given_up, finished_items(checked, attempts, "check", "checked", FLOW)
+        attempts,
+        given_up,
+        finished_items(checked, attempts, "check", "checked", own_run),
     )
     with get_client(sync_client=True) as client:
         for record in records:

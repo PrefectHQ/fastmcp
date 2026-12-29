@@ -224,7 +224,7 @@ def test_one_rejected_review_does_not_cost_the_others(monkeypatch):
             }
         ],
     }
-    monkeypatch.setattr(fix_batch, "own_run", lambda _flow: run)
+    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
     monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
     assert list(finished_items(None, [CANDIDATE], "judge", "result")) == [1]
     assert finished_items(None, [], "judge", "result") == {}
@@ -239,7 +239,7 @@ def test_one_crashed_test_run_does_not_cost_the_others(monkeypatch):
         "snapshot": {"flow_run_id": "run"},
         "nodes": [{"node": "prove", "items": items}],
     }
-    monkeypatch.setattr(fix_batch, "own_run", lambda _flow: run)
+    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
     monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
     proofs = collect([CANDIDATE, {**CANDIDATE, "number": 2}])["proofs"]
     assert proofs["1"]["ok"] and not proofs["2"]["ok"]
