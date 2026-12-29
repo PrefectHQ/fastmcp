@@ -2,6 +2,7 @@ import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -193,7 +194,13 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     assert credit(issue(1), {"credit": kim}) == f"{sam}\n{kim}"
     assert credit(issue(1), {"credit": sam}) == sam
 
-    theirs = {"number": 9, "author": "kim", "head_sha": HEAD, "credit": kim}
+    theirs = {
+        "number": 9,
+        "at": "2026-12-19T00:00:00+00:00",
+        "author": "kim",
+        "head_sha": HEAD,
+        "credit": kim,
+    }
     record = finished(takes_over=theirs, title="x", body="Fixes #1", credit=kim)
     assert "Continues #9." in open_fixes.body(record)
     replies: dict[str, list[dict]] = {
@@ -207,7 +214,11 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     bug = issue(1, assignees=[{"login": "kim"}])
     items = [bug, issue(9, pull_request={}, body="Fixes #1")]
     assert unopened({1: record}, items, pages) == [record]
-    replies["commits"] = [{"sha": "b" * 40}]
+    # They answered while the fix was being written, before it was recorded.
+    answer = {"user": {"login": "kim"}, "created_at": "2026-12-19T12:00:00Z"}
+    replies["comments"] = [answer]
+    assert not unopened({1: record}, items, pages)
+    replies.update(comments=[], commits=[{"sha": "b" * 40}])
     assert not unopened({1: record}, items, pages)
 
     head = {**own_pull()["head"], "ref": branch_of(record)}
@@ -225,6 +236,44 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     assert comment[0] == f"{ROOT}/issues/9/comments" and "#40" in comment[2]["body"]
     assert closed == (f"{ROOT}/pulls/9", "PATCH", {"state": "closed"})
     assert freed == (f"{ROOT}/issues/1/assignees", "DELETE", {"assignees": ["kim"]})
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_whoever_comes_back_before_the_handover_keeps_their_work(back, monkeypatch):
+    """Their pull request stayed open after ours opened, because a run failed there."""
+    theirs = {
+        "number": 9,
+        "at": "2026-12-19T00:00:00+00:00",
+        "author": "kim",
+        "head_sha": HEAD,
+    }
+    record = finished(takes_over=theirs)
+    ours = own_pull(head={**own_pull()["head"], "ref": branch_of(record)})
+    answer = {"user": {"login": "kim"}, "created_at": "2026-12-21T00:00:00Z"}
+    closed = []
+
+    class Api:
+        def __init__(self, token: str): ...
+
+        def pages(self, path: str) -> list[dict]:
+            if path.endswith("pulls?state=open"):
+                return [ours, own_pull(number=9, user={"type": "User"})]
+            if path.endswith("/pulls/9/commits"):
+                return [{"sha": HEAD}]
+            return [answer] if back and path.endswith("/issues/9/comments") else []
+
+        def request(self, path, body=None, method=None):
+            if method == "PATCH":
+                closed.append(path)
+
+    monkeypatch.setenv("GH_TOKEN", "x")
+    monkeypatch.setattr(open_fixes, "GitHub", Api)
+    monkeypatch.setattr(open_fixes, "latest_items", dict)
+    monkeypatch.setattr(open_fixes, "latest_attempts", lambda: {1: record})
+    monkeypatch.setattr(open_fixes, "turned_down", lambda *_: None)
+    monkeypatch.setattr(open_fixes.settings, "load", lambda: Mock(reviewer=REVIEWER))
+    assert open_fixes.main(Path()) == 0
+    assert closed == [f"{ROOT}/pulls/{40 if back else 9}"]
 
 
 def test_the_reporter_is_credited_unless_they_maintain_the_project():

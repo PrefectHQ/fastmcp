@@ -115,18 +115,17 @@ def nobody_else(item: dict, closing: set[int], takes_over: dict | None) -> bool:
     return people <= {theirs.get("author")} and closing <= {theirs.get("number")}
 
 
-def still_quiet(
-    pages: Callable[[str], list[dict]], takes_over: dict, since: str
-) -> bool:
-    """Whether an author has neither pushed nor written since their work was finished."""
-    number, at = takes_over["number"], datetime.fromisoformat(since)
+def still_quiet(pages: Callable[[str], list[dict]], takes_over: dict) -> bool:
+    """Whether an author has neither pushed nor written since triage took over."""
+    number, at = takes_over["number"], datetime.fromisoformat(takes_over["at"])
     commits = pages(f"{ROOT}/pulls/{number}/commits")
     if not commits or commits[-1]["sha"] != takes_over["head_sha"]:
         return False
     return not any(
         (comment.get("user") or {}).get("login") == takes_over["author"]
         and datetime.fromisoformat(comment["created_at"]) > at
-        for comment in pages(f"{ROOT}/issues/{number}/comments")
+        for kind in ("issues", "pulls")
+        for comment in pages(f"{ROOT}/{kind}/{number}/comments")
     )
 
 
@@ -151,7 +150,7 @@ def unopened(
         head = f"{REPOSITORY.split('/')[0]}:{branch_of(attempt)}"
         if pages(f"{ROOT}/pulls?state=all&head={head}"):
             continue
-        if takes_over and not still_quiet(pages, takes_over, attempt["at"]):
+        if takes_over and not still_quiet(pages, takes_over):
             continue
         found.append(attempt)
     return found
@@ -209,12 +208,15 @@ def wanted(
 
 
 def left(github: GitHub, number: int) -> dict:
-    """The pull request an attempt starts from."""
+    """The pull request an attempt starts from. `at` comes before anything is read, so
+    whatever its author does from here on counts as them coming back."""
+    at = datetime.now(UTC).isoformat()
     pull = github.request(f"{ROOT}/pulls/{number}")
     if not isinstance(pull, dict):
         raise ValueError(f"GitHub didn't return #{number}")
     return {
         "number": number,
+        "at": at,
         "author": pull["user"]["login"],
         "head_sha": pull["head"]["sha"],
         "credit": reporter(pull),
