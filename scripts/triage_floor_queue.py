@@ -74,6 +74,10 @@ TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
 FIX_AUTHOR = "marvin-context-protocol[bot]"
 FIX_BRANCH = "triage-fix-"
 REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
+# The reviewer adds this when a later head has the same changes.
+REVIEW_COVERS = re.compile(
+    r"<!-- fastmcp-triage-review-covers:v1 head:([a-f0-9]{40}) -->"
+)
 REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
 
 # Text that stays out of the public record. It errs toward leaving out: the item is
@@ -82,7 +86,9 @@ KEPT_PRIVATE = re.compile(
     r"(?i)secure|security|vulnerab|exploit|\bGHSA\b|\bCVE\b|disclos|\bprivate(ly)?\b|\bpublicly\b"
     r"|\bleak|horizon|prefect|skeptical|contributor graph|reputation|\bspam"
 )
-REPO_LINK = re.compile(rf"https://github\.com/{REPO}/(?:pull|issues)/(\d+)\b", re.I)
+REPO_LINK = re.compile(
+    rf"https://github\.com/{REPO}/(?:pull|issues)/(\d+)\b", re.IGNORECASE
+)
 NEEDS_LENGTH = 1500
 
 # Who acts next. "follows" groups wait on another open item and are shown last.
@@ -304,7 +310,8 @@ def triage_review(reviews: list[dict], head: str) -> str | None:
             continue
         body = review.get("body") or ""
         mark = REVIEW_MARK.search(body)
-        if not mark or mark.group(1) != head:
+        covers = REVIEW_COVERS.search(body)
+        if not mark or head not in {mark.group(1), covers and covers.group(1)}:
             continue
         outcome = REVIEW_OUTCOME.search(body)
         return outcome.group(1) if outcome else "findings"

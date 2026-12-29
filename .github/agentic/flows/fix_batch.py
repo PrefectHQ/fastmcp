@@ -38,10 +38,10 @@ from flows.github import (
 )
 from flows.plans import (
     FixVerdict,
+    covered_head,
     digest,
     is_library,
     language_of_test_file,
-    read_feedback,
 )
 from flows.settings import FixBatchConfig
 
@@ -90,19 +90,16 @@ Read = Callable[[str], object]
 
 
 def review_outcome(reviews: list[dict], reviewer: str, number: int, head: str) -> str:
-    """What the reviewer's newest review says about this exact head."""
-    from flows.pr_review import review_state
+    """What the reviewer's newest review says about this head."""
+    from flows.pr_review import finished_outcome
 
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     if not mine:
         return "missing"
     latest = max(mine, key=lambda review: review["id"])
-    if latest.get("commit_id") != head:
+    if covered_head(latest) != head:
         return "stale"
-    body = latest.get("body") or ""
-    if feedback := read_feedback(body, number, head):
-        return str(feedback["outcome"])
-    return review_state(body)[1] or "unreadable"
+    return finished_outcome(latest, number) or "unreadable"
 
 
 def changes_requested(reviews: list[dict]) -> str | None:

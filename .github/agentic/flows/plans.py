@@ -914,8 +914,10 @@ yourself, with subprocess timeouts of at most 60 seconds each:
   git -C /tmp/fastmcp fetch --depth=50 https://github.com/PrefectHQ/fastmcp.git pull/NUMBER/head
   git -C /tmp/fastmcp checkout --detach FETCH_HEAD
 Replace NUMBER with context.number and confirm HEAD equals context.head_sha; if it does
-not, return inconclusive and say so. Diff against context.base_sha (fetch it the same way)
-and read the callers of what changed. Never commit, push, comment, label, merge or release.
+not, return inconclusive and say so. Fetch context.base_sha the same way and diff from
+where the PR left it (`git diff BASE...HEAD`, three dots; deepen the fetch if git finds no
+merge base), so what main gained since isn't mistaken for something this PR removes. Read
+the callers of what changed. Never commit, push, comment, label, merge or release.
 
 Pick the tier from review-pr: light, standard or heavy. When context.minimum_tier is set,
 pick at least that tier whatever the diff looks like, and never say why: it comes from
@@ -958,7 +960,9 @@ already landed.
 
 Pick exactly one verdict per item:
 - MERGE: a pull request that is ready to merge by the guide's "Triage and merge decisions",
-  and not breaking. Check that both CI and the triage review are of its current head. It is about this pull request alone: testing it on
+  and not breaking. Check three things yourself: CI is green on its head, a triage review's
+  `head` is that same head, and every real review finding is fixed or answered. A finding
+  nobody has answered isn't yours to wave through. It is about this pull request alone: testing it on
   the latest main and with the others happens after your decision, so it is never a
   reason to WAIT, whatever an earlier next step says. Neither a missing heading in the
   description nor a missing co-author line is a change to ask for: whoever merges it
@@ -990,6 +994,7 @@ Pick exactly one verdict per item:
 - DECIDE: a question the guide sends to a maintainer, including a fix that changes a
   default users rely on and a do-not-merge hold nothing in context explains.
   Ask one yes/no question and give your recommended answer and the fact that decides it.
+  Ask only when the answer is all that's left: failing CI or an open finding comes first.
   When a maintainer has already answered it, return the verdict that carries the answer
   out instead of asking again.
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
@@ -2619,8 +2624,22 @@ MARKER = re.compile(
 PREFIX = "<!-- fastmcp-triage-feedback:v1 "
 
 
+# What the reviewer adds to its own review when a later head has the same changes:
+# the review then covers that head too, and nothing is reviewed again.
+COVERS = re.compile(
+    r"\n\n<!-- fastmcp-triage-review-covers:v1 head:([a-f0-9]{40}) -->\n[^\n]*\s*\Z"
+)
+
+
 def normalized(body: str) -> str:
-    return body.replace("\r\n", "\n")
+    """The review as it was posted, without the line that extends it to a later head."""
+    return COVERS.sub("", body.replace("\r\n", "\n"))
+
+
+def covered_head(review: dict) -> str | None:
+    """The newest head a triage review stands for."""
+    found = COVERS.search((review.get("body") or "").replace("\r\n", "\n"))
+    return found[1] if found else review.get("commit_id")
 
 
 def feedback_key(feedback: ReviewFeedback) -> dict:
