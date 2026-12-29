@@ -160,6 +160,13 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     assert [i["number"] for i in chosen] == [8, 2, 1]
 
 
+def test_a_flagged_duplicate_is_left_to_its_clock():
+    # One reporter got the same notice twice, an hour apart (#7898).
+    flagged = issue(1, labels=[{"name": "potential-duplicate"}])
+    chosen = select([flagged, issue(2)], {}, set(), BacklogConfig(), NOW)
+    assert [i["number"] for i in chosen] == [2]
+
+
 def test_an_answered_question_is_picked_up_before_older_items():
     question = {
         "verdict": "DECIDE",
