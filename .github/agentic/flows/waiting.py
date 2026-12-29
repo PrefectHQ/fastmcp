@@ -296,6 +296,8 @@ def describe(
         "body": trim(item.get("body"), 2500),
         "conversation": conversation(item, rows, maintainer),
         "unanswered_since": said[0]["created_at"],
+        # Oldest first, so each person keeps the time they last wrote.
+        "last_wrote": {login_of(row): row["created_at"] for row in said},
     }
 
 
@@ -420,7 +422,8 @@ def settle(result: WaitingPeople, context: dict, now: datetime) -> dict[str, dic
         real = answer.login in entry["people"] and answer.login in known
         records[str(entry["number"])] = {
             "last": entry["last"],
-            "since": entry["unanswered_since"],
+            # Someone who opened the issue weeks ago and asks today has waited since today.
+            "since": entry["last_wrote"].get(answer.login, entry["unanswered_since"]),
             "at": now.isoformat(),
             **answer.model_dump(exclude={"number"}),
             "waiting": answer.waiting and real,
