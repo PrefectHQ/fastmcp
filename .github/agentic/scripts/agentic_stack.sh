@@ -254,6 +254,8 @@ case "${1:-}" in
     if [[ -n $review_changed ]]; then
       publish_review_plan "$scratch"
     fi
+    # Before the repin, so a deploy that stops here is retried whole.
+    drop_unused_settings "$scratch" "$current" "$revision"
     # Intake used to take a controller id and pinned agent plans. A rollback to a commit
     # that still does needs both again; it checks that they are there and reads neither.
     needs_pins=$(grep -q controller_id flows/triage.py 2>/dev/null && echo true || echo false)
@@ -276,7 +278,6 @@ case "${1:-}" in
     [[ $(live_sources "$scratch/automations.json") == "[\"$revision\"]" ]] || {
       echo 'Automations did not take the new source_sha; roll back by deploying the previous commit' >&2; exit 1;
     }
-    drop_unused_settings "$scratch" "$current" "$revision"
     echo "Deployed $revision (was $current)"
     ;;
   intake)
