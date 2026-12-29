@@ -80,12 +80,12 @@ def ref_pointer_segments(ref: str) -> list[str]:
     a definition called `a/b` is referenced as `a~1b` and one called
     `Alias One` as `Alias%20One`, so reading the raw text misses both.
     """
-    fragment = ref[1:]
-    if not fragment:
+    pointer = unquote(ref[1:])
+    if not pointer:
         return []
     return [
         part.replace("~1", "/").replace("~0", "~")
-        for part in unquote(fragment.lstrip("/")).split("/")
+        for part in pointer.lstrip("/").split("/")
     ]
 
 

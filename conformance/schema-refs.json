@@ -81,6 +81,12 @@
       "target": { "title": "space" }
     },
     {
+      "name": "percent-encoded slashes",
+      "document": { "$defs": { "Pet": { "title": "pet" } } },
+      "ref": "#%2F$defs%2FPet",
+      "target": { "title": "pet" }
+    },
+    {
       "name": "percent-encoded and escaped path",
       "document": { "paths": { "/pets/{id}": { "title": "path" } } },
       "ref": "#/paths/~1pets~1%7Bid%7D",
