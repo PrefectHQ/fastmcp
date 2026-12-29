@@ -334,6 +334,7 @@ class Disposition(BaseModel):
         "FIX",
         "DECIDE",
         "DEFER",
+        "ASK",
         "WAIT",
     ]
     confidence: Literal["high", "medium", "low"]
@@ -352,10 +353,10 @@ class Disposition(BaseModel):
         | None
     ) = None
     canonical: int | None = Field(default=None, gt=0)
-    # ASSIGN only: the gate-closed PR whose author should be assigned.
+    # ASSIGN, or GUIDE on an issue: the gate-closed PR and its author.
     pr: int | None = Field(default=None, gt=0)
     assignee: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,39}$")
-    # Posted on the item when a CLOSE or ASSIGN is carried out.
+    # Posted when a CLOSE, an ASSIGN, an ASK or an issue's GUIDE is carried out.
     public_note: str = Field(default="", max_length=400)
     # DECIDE: the yes/no question and the recommended answer.
     question: str = Field(default="", max_length=600)
@@ -374,6 +375,8 @@ class Disposition(BaseModel):
             raise ValueError("An ASSIGN needs the PR and its author")
         if self.verdict == "DECIDE" and not self.question.strip():
             raise ValueError("A DECIDE needs the question")
+        if self.verdict == "ASK" and not self.public_note.strip():
+            raise ValueError("An ASK needs the question for the reporter")
         return self
 
 
@@ -890,7 +893,9 @@ Pick exactly one verdict per item:
   merge, with CI green on its head and every real review finding fixed or answered.
 - TAKEOVER: worth landing but needs changes, and the author has gone quiet for more than
   seven days after review, or the change needed is serious. Say exactly what to change.
-- GUIDE: worth landing and the author is still engaged. Say what they must change.
+- GUIDE: worth landing and the author is still engaged. Say what they must change. For an
+  issue, name the gate-closed pull request in pr and its author in assignee: triage tells
+  them on it, so write public_note to them, with everything they need to change.
 - CLOSE: say which kind in close_reason. duplicate (canonical names the issue it repeats),
   superseded (canonical names the item that replaces it), already_fixed (canonical names
   the merged pull request; say in why how you know it fixes this), abandoned (a draft or
@@ -912,9 +917,14 @@ Pick exactly one verdict per item:
   answered the question in a comment, it is settled: return the verdict that carries
   the answer out instead of asking again.
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
-- WAIT: nothing to do yet: the author pushed in the last few days, a dependency hasn't
-  released its fix, or the report needs a reproduction only the reporter can give. Say
-  what unblocks it.
+- ASK: an issue nobody can act on until its reporter gives something only they have: a
+  runnable reproduction, a version, the exact error. Use it only after trying what the
+  report does say, or reading triage's own failed attempt, and never when the code or the
+  docs already show the problem. public_note asks for exactly what is missing and why it
+  is needed. Triage posts it and the issue closes in seven days without a reply. An issue
+  that already has the `needs MRE` label and no reply keeps this verdict.
+- WAIT: nothing to do yet: the author pushed in the last few days or a dependency hasn't
+  released its fix. Say what unblocks it.
 
 context.pressure, when it is there, says how many issues and pull requests are open
 against the number the project means to carry, and turns on one more close_reason:
@@ -944,7 +954,7 @@ it the verdict it deserves now, reply included. CLOSE keeps it closed, and is ri
 when the reply asks for nothing, such as thanks or agreement. Someone saying it matters to
 them, or that triage got it wrong, is enough for any other verdict, which reopens it.
 
-public_note is posted on the item if a CLOSE or ASSIGN is carried out: at most two short,
+public_note is posted if a CLOSE, an ASSIGN, an ASK or an issue's GUIDE is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Code adds a line
 to a close saying that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
@@ -964,7 +974,8 @@ pull request whose author is still active, a close that discards a sound contrib
 not_planned or low_value close of something the public API lets an ordinary user hit, an
 assignment that skips an earlier or better pull request or rewards generated filler, a
 merge with an unaddressed finding or red CI, a decision that ignores something a
-maintainer said. A not_now close doesn't claim the item is wrong, so don't defend the item
+maintainer said, an ASK for something the report, the code or triage's own runs already
+give. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
 released version that breaks, other people hitting it, a maintainer who wants it, a
 finished and proven fix, a report in context.release of the same area breaking. Then ask

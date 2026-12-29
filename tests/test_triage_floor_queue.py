@@ -388,3 +388,9 @@ def test_private_reasoning_is_never_published(name: str):
 def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
     verdict = {"verdict": "DECIDE", "upheld": True, "question": "Should X?"}
     assert queue.needs({"t": ""}, "assigned", None, verdict) is None
+
+
+def test_an_issue_whose_author_was_told_waits_on_the_author():
+    at = "2026-12-06T00:00:00Z"
+    verdicts = {1: {"verdict": "GUIDE", "upheld": True, "done": True, "at": at}}
+    assert queue.classify([row(1)], {}, {}, verdicts=verdicts) == {1: ("guided", at)}

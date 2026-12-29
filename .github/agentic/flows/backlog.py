@@ -21,6 +21,7 @@ from flows import pressure, settings
 from flows.github import (
     DUPLICATE_LABEL,
     GATE_LABEL,
+    MRE_LABEL,
     followed,
     hold_reason,
     labels_of,
@@ -61,6 +62,11 @@ from flows.triage import DECISION_TYPE, live_refusal
 #   and keeps everything a maintainer has to say yes or no to in the
 #   `fastmcp-triage-backlog` artifact. The morning digest asks him the upheld ones
 #   (`asks`), and the floor's queue sorts items by them.
+#
+# A GUIDE on an issue is carried out too: the author of the gate-closed pull request is
+# told on it what to change, once per commit, under the same checks as an assignment.
+# So is an ASK: the reporter gets the question and the issue gets `needs MRE`, which
+# closes it after seven days without an answer (scripts/close_unanswered_issues.py).
 #
 # Merges, takeovers, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
@@ -609,7 +615,14 @@ def plan_writes(
             if agreed:
                 entry["came_back"] = None
             continue
-        if disposition.verdict not in ("CLOSE", "ASSIGN"):
+        # A pull request's author already has the triage reviewer's findings on it.
+        # The one behind an issue was closed by the gate and has heard nothing.
+        guides = (
+            disposition.verdict == "GUIDE"
+            and disposition.pr is not None
+            and (evidence.get(number) or {}).get("kind") == "issue"
+        )
+        if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not guides:
             continue
         if number not in evidence:
             entry["held"] = "the item wasn't in the gathered batch"
@@ -634,6 +647,14 @@ def plan_writes(
                 why = "someone else claimed it"
             elif disposition.verdict == "CLOSE":
                 why = close_refusal(read, disposition, item, evidence[number], now)
+            elif disposition.verdict == "ASK":
+                why = ask_refusal(read, disposition, item)
+            elif guides:
+                why = (
+                    assign_protected(item)
+                    or assign_refusal(disposition, evidence[number], 0)
+                    or guide_refusal(read, disposition, evidence[number])
+                )
             else:
                 login = str(disposition.assignee).lower()
                 why = assign_protected(item) or assign_refusal(
@@ -644,6 +665,8 @@ def plan_writes(
         if why:
             entry["held"] = why
         else:
+            if guides:
+                entry["mark"] = guide_mark(disposition, evidence[number])
             entry["act"] = (
                 "flag_duplicate"
                 if disposition.verdict == "CLOSE"
@@ -656,6 +679,63 @@ def plan_writes(
                 login = str(disposition.assignee).lower()
                 assigned[login] = assigned.get(login, 0) + 1
     return plans
+
+
+def guide_mark(disposition: Disposition, evidence: dict) -> str:
+    """Hidden in the comment, so the author hears once about each commit."""
+    pulls = evidence.get("fix_pulls") or {}
+    head = (pulls.get(str(disposition.pr)) or {}).get("head_sha")
+    return f"<!-- fastmcp-triage-guide pr:{disposition.pr} head:{head} -->"
+
+
+def guide_refusal(read: Read, disposition: Disposition, evidence: dict) -> str | None:
+    """Why the author can't be told now, or None. Runs after the assignment checks,
+    which hold a pull request that moved since the evidence was gathered."""
+    comments = read(f"{ROOT}/issues/{disposition.pr}/comments?per_page=100")
+    if not isinstance(comments, list):
+        return "the pull request's comments are unreadable"
+    mark = guide_mark(disposition, evidence)
+    if any(mark in (comment.get("body") or "") for comment in comments):
+        return "its author was already told"
+    return None
+
+
+def guidance(disposition: Disposition, mark: str) -> str:
+    return (
+        f"@{disposition.assignee} Triage read this again for #{disposition.number} "
+        f"and would take the fix with a change.\n\n{disposition.public_note.strip()}\n\n"
+        f"Push it here, then comment on #{disposition.number}. Triage looks again when "
+        f"the issue has a new comment, and can assign you, which reopens this pull "
+        f"request.\n\n{mark}"
+    )
+
+
+def ask_refusal(read: Read, disposition: Disposition, item: dict) -> str | None:
+    """Why the reporter can't be asked now, or None. Asking starts a closing clock."""
+    if why := protected(item):
+        return why
+    if is_pr(item):
+        return "only an issue's reporter is asked for a reproduction"
+    if disposition.confidence != "high":
+        return "the verdict isn't high confidence"
+    if item.get("assignees"):
+        return "someone is assigned to it"
+    if MRE_LABEL in labels_of(item):
+        return "its reporter was already asked"
+    # A label someone took off means the answer came or the question was wrong.
+    events = read(f"{ROOT}/issues/{item['number']}/events?per_page=100")
+    if not isinstance(events, list) or len(events) >= 100:
+        return "its label history is unreadable"
+    if any((event.get("label") or {}).get("name") == MRE_LABEL for event in events):
+        return "its reporter was asked before"
+    return None
+
+
+def question_to_reporter(disposition: Disposition, login: str) -> str:
+    return (
+        f"@{login} {disposition.public_note.strip()}\n\nThis closes in seven days "
+        "without a reply. A later reply from you reopens it."
+    )
 
 
 def assign_checker(
@@ -722,6 +802,19 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
             return False
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
+    if entry["act"] == "guide":
+        body = guidance(disposition, entry["mark"])
+        request(f"{ROOT}/issues/{disposition.pr}/comments", {"body": body})
+        return True
+    if entry["act"] == "ask":
+        item = read(f"{ROOT}/issues/{number}")
+        if not isinstance(item, dict):
+            return False
+        body = question_to_reporter(disposition, item["user"]["login"])
+        request(f"{ROOT}/issues/{number}/comments", {"body": body})
+        request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
+        current = read(f"{ROOT}/issues/{number}")
+        return isinstance(current, dict) and MRE_LABEL in labels_of(current)
     if entry["act"] == "flag_duplicate":
         # scripts/close_unanswered_issues.py closes it after its cooldown unless a
         # person comments or reacts 👎.
@@ -816,6 +909,7 @@ GROUPS = (
     ("CLOSE", "Close (not carried out)"),
     ("ASSIGN", "Assign (not carried out)"),
     ("GUIDE", "Guide the author"),
+    ("ASK", "Ask the reporter"),
     ("DEFER", "Deferred breaking changes"),
     ("WAIT", "Waiting"),
 )
@@ -909,7 +1003,8 @@ def deliver_plans(
             except Exception as error:  # noqa: BLE001 - recorded, never fatal
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
-            if entry["act"] not in ("reopen", "stay_closed"):
+            # The audit follows closes and assignments. The rest decides nothing.
+            if entry["act"] not in ("reopen", "stay_closed", "guide", "ask"):
                 decisions.append(decision(entry, now, bool(done)))
         if entry["act"] in ("reopen", "stay_closed") and not done:
             continue  # the record of the close stands, so the next run tries again
