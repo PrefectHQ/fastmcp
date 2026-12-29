@@ -173,7 +173,7 @@ export class OpenAISamplingAdapter implements SamplingAdapter {
       const model = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'gpt-4o',
+        this._options.defaultModel ?? 'gpt-5.5',
       )
 
       const omitTools = params.toolChoice?.mode === 'none'
