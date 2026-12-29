@@ -233,8 +233,9 @@ def select(
     goals: dict | None = None,
 ) -> list[dict]:
     """Open items with no current verdict that nothing else decides: the ones with a
-    new reply to a question first, then longest-waiting. `held` is what someone claimed
-    or the maintainer put on hold."""
+    new reply to a question first, then longest-waiting. The further a kind is over its
+    goal, the more a day of waiting counts. `held` is what someone claimed or the
+    maintainer put on hold."""
 
     def answered(item: dict) -> bool:
         record = records.get(item["number"]) or {}
@@ -243,6 +244,10 @@ def select(
             and bool(record.get("upheld"))
             and item.get("updated_at") != record.get("item_updated_at")
         )
+
+    def waited(item: dict) -> timedelta:
+        since = parse_time(item["updated_at"])
+        return (now - since) * pressure.times_goal(goals, pressure.kind_of(item))
 
     following = followed(open_items)
     candidates = [
@@ -257,7 +262,7 @@ def select(
         and DUPLICATE_LABEL not in labels_of(item)
         and due(item, records.get(item["number"]), config, now, goals)
     ]
-    candidates.sort(key=lambda item: (not answered(item), item.get("updated_at") or ""))
+    candidates.sort(key=lambda item: (answered(item), waited(item)), reverse=True)
     return candidates
 
 

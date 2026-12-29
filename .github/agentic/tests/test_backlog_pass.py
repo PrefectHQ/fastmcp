@@ -197,6 +197,17 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     assert [i["number"] for i in chosen] == [8, 2, 1]
 
 
+def test_the_kind_furthest_over_its_goal_goes_first():
+    items = [
+        issue(1, updated_at=(NOW - timedelta(days=8)).isoformat()),
+        issue(2, updated_at=(NOW - timedelta(days=20)).isoformat()),
+        issue(3, updated_at=(NOW - timedelta(days=3)).isoformat(), pull_request={}),
+    ]
+    goals = {"issue": {"times_goal": 1.0}, "pr": {"times_goal": 5.0}}
+    chosen = select(items, {}, set(), BacklogConfig(), NOW, goals)
+    assert [i["number"] for i in chosen] == [2, 3, 1]
+
+
 def test_a_flagged_duplicate_is_left_to_its_clock():
     # One reporter got the same notice twice, an hour apart (#7898).
     flagged = issue(1, labels=[{"name": "potential-duplicate"}])
