@@ -1098,7 +1098,9 @@ def test_machines_share_one_clock_on_an_issue():
         at = (NOW - timedelta(days=day)).isoformat()
         return {"event": "assigned", "assignee": {"login": login}, "created_at": at}
 
-    def released(events: list[dict], assignees: list[str], linked=()) -> list[str]:
+    def released(
+        events: list[dict], assignees: list[str], linked=(), pulls=(), **live
+    ) -> list[str]:
         verdict = disposition(
             verdict="FIX", close_reason=None, canonical=None, machines=["a", "b"]
         )
@@ -1109,7 +1111,12 @@ def test_machines_share_one_clock_on_an_issue():
             linked=list(linked),
             accounts=[account("a"), account("b"), account("kim")],
         )
-        state = {f"{ROOT}/issues/10/events?per_page=100": events}
+        latest = f"{ROOT}/pulls?state=open&sort=updated&direction=desc&per_page=100"
+        state = {
+            f"{ROOT}/issues/10/events?per_page=100": events,
+            f"{ROOT}/issues/10": {**target, **live},
+            latest: None if pulls is None else list(pulls),
+        }
         arguments = (batch(verdict), challenges(10), reader(state))
         (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
         return plan["release"]
@@ -1121,6 +1128,38 @@ def test_machines_share_one_clock_on_an_issue():
     assert released([assigned("a", 6)], ["a", "kim"]) == []
     work = {"kind": "pr", "state": "open", "number": 11}
     assert released([assigned("a", 6)], ["a"], [work]) == []
+    # What happened after the agents read it counts too, and so does not knowing.
+    pull = {"user": {"login": "a"}, "body": "Fixes #10"}
+    assert released([assigned("a", 6)], ["a"], pulls=[pull]) == []
+    assert released([assigned("a", 6)], ["a"], pulls=None) == []
+    assert released([assigned("a", 6)], ["a"], updated_at="2027-01-01") == []
+
+
+def test_a_machine_that_did_the_work_is_assigned_whenever_its_time_began():
+    verdict = disposition(
+        verdict="ASSIGN",
+        close_reason=None,
+        canonical=None,
+        pr=11,
+        assignee="a",
+        public_note="This is a sound fix, so it's yours.",
+        machines=["a"],
+    )
+    target = issue(10)
+    gathered = context(target)
+    gathered["items"][0].update(accounts=[account("a")])
+    began = {
+        "event": "assigned",
+        "assignee": {"login": "a"},
+        "created_at": (NOW - timedelta(days=30)).isoformat(),
+    }
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": [began],
+    }
+    arguments = (batch(verdict), challenges(10), reader(state))
+    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    assert (plan["act"], plan["held"]) == ("assign", None)
 
 
 def test_everyone_on_an_item_is_looked_up_with_their_part():

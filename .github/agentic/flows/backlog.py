@@ -632,9 +632,33 @@ def to_release(
         for other in gathered.get("linked") or []
     ):
         return []
-    since = machine_since(read, gathered["number"], found)
-    over = since is not None and now - since >= timedelta(days=MACHINE_DAYS)
-    return assigned if over else []
+    number = gathered["number"]
+    try:
+        since = machine_since(read, number, found)
+        if since is None or now - since < timedelta(days=MACHINE_DAYS):
+            return []
+        return [] if moved_on(read, number, gathered) else assigned
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+        print(f"#{number}: assignment kept, a lookup failed: {type(error).__name__}")
+        return []
+
+
+def moved_on(read: Read, number: int, gathered: dict) -> bool:
+    """Whether the issue changed since the agents read it, or an assignee has a pull
+    request open for it by now. Opening one doesn't change the issue itself."""
+    item = read(f"{ROOT}/issues/{number}")
+    if not isinstance(item, dict):
+        raise ValueError("the issue is unreadable")
+    if item["state"] != "open" or item["updated_at"] != gathered["updated_at"]:
+        return True
+    pulls = read(f"{ROOT}/pulls?state=open&sort=updated&direction=desc&per_page=100")
+    if not isinstance(pulls, list):
+        raise ValueError("open pull requests are unreadable")
+    return any(
+        pull["user"]["login"] in gathered["assignees"]
+        and number in referenced_issues(pull.get("body") or "")
+        for pull in pulls
+    )
 
 
 def close_refusal(
@@ -800,10 +824,6 @@ def plan_writes(
                 why = assign_protected(item) or assign_refusal(
                     disposition, evidence[number], assigned.get(login, 0)
                 )
-                if not why and disposition.assignee in found:
-                    since = machine_since(read, number, found)
-                    if since and now - since >= timedelta(days=MACHINE_DAYS):
-                        why = "accounts like it already had their time on this"
         except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
             why = f"a lookup failed ({type(error).__name__})"
         if why:
