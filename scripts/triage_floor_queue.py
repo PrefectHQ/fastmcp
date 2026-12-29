@@ -314,7 +314,11 @@ ISSUE_VERDICT_GROUPS = {
 def needs(
     row: dict, group: str, fix: dict | None = None, verdict: dict | None = None
 ) -> str | None:
-    """What this item needs, in the words of the record that chose its group."""
+    """What this item needs, in the words of the record that chose its group.
+
+    Only fields the agents are told are public. A disposition's `why` and `challenge`
+    are private notes and never leave the record.
+    """
     fix, verdict = fix or {}, verdict or {}
     if group.startswith("batch-"):
         judged = fix.get("verdict") or {}
@@ -325,8 +329,8 @@ def needs(
         else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
     ):
         text = verdict.get("question") or verdict.get("change")
-        if not text and group in {"close", "merge"}:
-            text = verdict.get("why")
+        if group == "close":
+            text = verdict.get("public_note")
     else:
         return None
     text = REPO_LINK.sub(r"#\1", (text or "").strip())

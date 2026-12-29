@@ -326,7 +326,7 @@ def test_items_say_what_they_need():
     verdicts = {
         1: {"verdict": "DECIDE", "question": "Should X? Recommend yes: it's safe."},
         2: {"verdict": "FIX", "change": f"Correct the docs, as {link} says."},
-        3: {"verdict": "CLOSE", "why": "Repeats #9."},
+        3: {"verdict": "CLOSE", "why": "A burner.", "public_note": "Repeats #9."},
         4: {"verdict": "WAIT", "why": "Needs a reply."},
     }
     verdicts = {n: {**v, "upheld": True, "at": at} for n, v in verdicts.items()}
@@ -369,6 +369,20 @@ def test_items_say_what_they_need():
 def test_text_that_must_stay_private_is_left_out(title: str, question: str):
     verdict = {"verdict": "DECIDE", "upheld": True, "question": question}
     assert queue.needs({"t": title}, "decision", None, verdict) is None
+
+
+@pytest.mark.parametrize("name", ["CLOSE", "MERGE", "DECIDE", "FIX", "GUIDE"])
+def test_private_reasoning_is_never_published(name: str):
+    verdict = {
+        "verdict": name,
+        "upheld": True,
+        "why": "The account posts generated filler.",
+        "challenge": "Its author looks automated.",
+    }
+    items = [row(1, pr=name == "MERGE")]
+    group = "merge" if name == "MERGE" else queue.ISSUE_VERDICT_GROUPS[name]
+    record = queue.queue_record(items, {1: (group, None)}, None, NOW, {}, {1: verdict})
+    assert record["groups"][0]["items"] == [{"n": 1, "since": "2026-12-01T00:00:00Z"}]
 
 
 def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
