@@ -19,7 +19,7 @@ flow = "fastmcp-triage-intake"
 starts = "An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it."
 does = "Decides which issues need a look, starts an item run for each, and labels from what comes back."
 changes = "Labels, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `ignore`)."
-next = "The item runs. A failed run is started again by follow-through."
+next = "The item runs. A failed run is started again by the health check."
 
 [item]
 flow = "fastmcp-triage-item"
@@ -30,19 +30,10 @@ next = "An issue that needs a person keeps `needs:triage` and a recorded next st
 
 [pr-review]
 flow = "fastmcp-pr-review"
-starts = "A new commit on a ready pull request, or follow-through when one's latest commit has had no review for an hour."
+starts = "A new commit on a ready pull request, or the health check when one's latest commit has had no review for an hour."
 does = "Tries to find what is wrong with a pull request."
 changes = "Posts a comment-only review (`pr_review`)."
 next = "The pull request's author fixes or answers the findings."
-
-[follow-through]
-flow = "fastmcp-triage-follow-through"
-starts = "Hourly, at :45."
-cron = ["45 * * * * UTC"]
-late_after = 120
-does = "Sends an issue back through intake when its state changed after the hand-off, its run failed or its event was missed, and starts missed pull request reviews."
-changes = "Nothing itself."
-next = "Intake and the pull request reviewer."
 
 [backlog]
 flow = "fastmcp-stack-backlog"
@@ -79,9 +70,9 @@ flow = "fastmcp-triage-health"
 starts = "Hourly, at :20."
 cron = ["20 * * * * UTC"]
 late_after = 120
-does = "Checks that every job here ran and that no open item was dropped."
-changes = "Nothing."
-next = "Problems go to Slack in Chicago office hours, and again each day they are still there."
+does = "Starts intake again for an issue whose state changed after the hand-off, whose run failed or whose event was missed, and starts missed pull request reviews. Then checks that every job here ran and that nothing is stuck."
+changes = "Nothing itself."
+next = "Intake and the pull request reviewer. Problems go to Slack in Chicago office hours, and again each day they are still there."
 
 [memory-sync]
 flow = "triage-memory-sync"
@@ -89,13 +80,6 @@ starts = "Every 30 minutes."
 cron = ["*/30 * * * * UTC"]
 late_after = 60
 does = "Indexes changed issues, pull requests and comments so agents can search them, and updates the contributor graph from new merges."
-changes = "Nothing on GitHub."
-next = "Nobody."
-
-[contributor-reassess]
-flow = "contributor-reassess"
-starts = "By hand, after the contributor graph's rules change."
-does = "Works out every contributor's standing again."
 changes = "Nothing on GitHub."
 next = "Nobody."
 
@@ -117,19 +101,12 @@ does = "Lets CI run on a new contributor's pull request, unless it changes somet
 changes = "Approves held workflow runs."
 next = "A maintainer approves the ones that touch `.github/`. The health check names them after 6 hours."
 
-[issue-labels]
-workflow = "label-issue-type.yml"
-starts = "An issue is opened or edited."
-does = "Adds the issue's type and language, and asks for any part the issue form requires."
+[labels]
+workflow = "label.yml"
+starts = "An issue is opened or edited, or a pull request opens or changes."
+does = "Adds the type and the languages, and asks for any part the format requires."
 changes = "Labels, and comments once when a part is missing."
-next = "The reporter adds what is missing."
-
-[pr-labels]
-workflow = "label-pr-type.yml"
-starts = "A pull request opens or changes."
-does = "Adds the pull request's type and language."
-changes = "Labels."
-next = "Nobody. Release notes are grouped by these labels."
+next = "The author adds what is missing. Release notes are grouped by these labels."
 
 [unanswered-issues]
 workflow = "close-unanswered-issues.yml"
@@ -138,14 +115,6 @@ cron = ["0 9 * * * UTC"]
 does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it."
 changes = "Comments on, closes and reopens issues, and removes assignees."
 next = "The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass."
-
-[backlog-history]
-workflow = "backlog-status.yml"
-starts = "Twice an hour."
-cron = ["7,37 * * * * UTC"]
-does = "Records how many issues and pull requests are open, for the status page and the backlog pass."
-changes = "Nothing on GitHub."
-next = "The backlog pass reads the goals from it."
 
 [floor-feed]
 workflow = "triage-floor-feed.yml"

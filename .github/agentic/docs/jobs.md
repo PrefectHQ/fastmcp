@@ -15,7 +15,7 @@ Decides which issues need a look, starts an item run for each, and labels from w
 - **runs as:** `fastmcp-triage-intake`
 - **starts:** An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it.
 - **changes:** Labels, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `ignore`).
-- **next:** The item runs. A failed run is started again by follow-through.
+- **next:** The item runs. A failed run is started again by the health check.
 
 ### item
 
@@ -31,18 +31,9 @@ Reads one issue and its pull requests, reproduces the bug or runs the pull reque
 Tries to find what is wrong with a pull request.
 
 - **runs as:** `fastmcp-pr-review`
-- **starts:** A new commit on a ready pull request, or follow-through when one's latest commit has had no review for an hour.
+- **starts:** A new commit on a ready pull request, or the health check when one's latest commit has had no review for an hour.
 - **changes:** Posts a comment-only review (`pr_review`).
 - **next:** The pull request's author fixes or answers the findings.
-
-### follow-through
-
-Sends an issue back through intake when its state changed after the hand-off, its run failed or its event was missed, and starts missed pull request reviews.
-
-- **runs as:** `fastmcp-triage-follow-through`
-- **starts:** Hourly, at :45.
-- **changes:** Nothing itself.
-- **next:** Intake and the pull request reviewer.
 
 ### backlog
 
@@ -73,12 +64,12 @@ Finds conversations where someone outside the project had the last word, and has
 
 ### health
 
-Checks that every job here ran and that no open item was dropped.
+Starts intake again for an issue whose state changed after the hand-off, whose run failed or whose event was missed, and starts missed pull request reviews. Then checks that every job here ran and that nothing is stuck.
 
 - **runs as:** `fastmcp-triage-health`
 - **starts:** Hourly, at :20.
-- **changes:** Nothing.
-- **next:** Problems go to Slack in Chicago office hours, and again each day they are still there.
+- **changes:** Nothing itself.
+- **next:** Intake and the pull request reviewer. Problems go to Slack in Chicago office hours, and again each day they are still there.
 
 ### memory-sync
 
@@ -86,15 +77,6 @@ Indexes changed issues, pull requests and comments so agents can search them, an
 
 - **runs as:** `triage-memory-sync`
 - **starts:** Every 30 minutes.
-- **changes:** Nothing on GitHub.
-- **next:** Nobody.
-
-### contributor-reassess
-
-Works out every contributor's standing again.
-
-- **runs as:** `contributor-reassess`
-- **starts:** By hand, after the contributor graph's rules change.
 - **changes:** Nothing on GitHub.
 - **next:** Nobody.
 
@@ -118,23 +100,14 @@ Lets CI run on a new contributor's pull request, unless it changes something und
 - **changes:** Approves held workflow runs.
 - **next:** A maintainer approves the ones that touch `.github/`. The health check names them after 6 hours.
 
-### issue-labels
+### labels
 
-Adds the issue's type and language, and asks for any part the issue form requires.
+Adds the type and the languages, and asks for any part the format requires.
 
-- **runs as:** [label-issue-type.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml)
-- **starts:** An issue is opened or edited.
+- **runs as:** [label.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label.yml)
+- **starts:** An issue is opened or edited, or a pull request opens or changes.
 - **changes:** Labels, and comments once when a part is missing.
-- **next:** The reporter adds what is missing.
-
-### pr-labels
-
-Adds the pull request's type and language.
-
-- **runs as:** [label-pr-type.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml)
-- **starts:** A pull request opens or changes.
-- **changes:** Labels.
-- **next:** Nobody. Release notes are grouped by these labels.
+- **next:** The author adds what is missing. Release notes are grouped by these labels.
 
 ### unanswered-issues
 
@@ -144,15 +117,6 @@ Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a ma
 - **starts:** Daily at 9:00 UTC, and on each comment.
 - **changes:** Comments on, closes and reopens issues, and removes assignees.
 - **next:** The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass.
-
-### backlog-history
-
-Records how many issues and pull requests are open, for the status page and the backlog pass.
-
-- **runs as:** [backlog-status.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/backlog-status.yml)
-- **starts:** Twice an hour.
-- **changes:** Nothing on GitHub.
-- **next:** The backlog pass reads the goals from it.
 
 ### floor-feed
 

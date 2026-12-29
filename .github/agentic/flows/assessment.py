@@ -312,10 +312,10 @@ def verification_specs(
 
 # Reuse triage's last outcome for an issue whose evidence hasn't changed.
 #
-# Every trigger that starts intake (an issue or PR event, the hourly follow-through
+# Every trigger that starts intake (an issue or PR event, the hourly health check
 # pass, a repair re-run, a retry) used to end in fresh model calls: assessment,
 # reproduction and the reviewer. Each trigger has its own idea of "changed": the
-# follow-through hand-off revision, the assessment fingerprint (which includes the
+# hand-off revision, the assessment fingerprint (which includes the
 # release baseline and memory results, so it moves on every merge to main), and
 # none at all for the reviewer. In the week to 2026-12-14, 328 reviewer runs covered
 # 104 issues, and most repeats saw the same issue and the same contributions as the

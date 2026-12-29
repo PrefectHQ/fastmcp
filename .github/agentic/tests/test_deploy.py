@@ -247,16 +247,13 @@ def test_deploy_registers_and_repins_both_automations(stack):
         ]
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
-    # contributor-reassess is a manual run; a PR review clones its own
-    # pinned revision, so a deploy doesn't need to wait for one either; the
-    # stats flow never touches triage state.
+    # a PR review clones its own pinned revision, so a deploy doesn't need to wait
+    # for one either; the stats flow never touches triage state.
     assert set(names) == drained | {
         "fastmcp-stats",
         "cloud-triage-memory-sync",
-        "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-health",
-        "contributor-reassess",
     }
     # Every deployment in prefect.yaml is registered, so a new one can't be left out.
     declared = yaml.safe_load((ROOT / "prefect.yaml").read_text())["deployments"]

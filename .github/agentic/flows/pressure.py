@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 
 from flows.settings import BacklogConfig
 
-HISTORY_URL = "https://raw.githubusercontent.com/PrefectHQ/fastmcp/status/backlog.json"
+MAIN = "https://raw.githubusercontent.com/PrefectHQ/fastmcp/main/.github"
 KINDS = {"issue": "issues", "pr": "prs"}
 # The agents answer for at most eight items at once (`plans.Dispositions`).
 MOST_PER_RUN = 8
@@ -38,10 +38,18 @@ def parse_time(value: str) -> datetime:
 
 
 def fetch_goals() -> dict:
-    """The goals for the SDKs in the repository, as scripts/backlog_status.py works
-    them out: {"issues": {"goal": ...}, "prs": {"goal": ...}}."""
-    with urllib.request.urlopen(HISTORY_URL, timeout=60) as response:
-        return json.load(response)["goals"]
+    """The goals for the SDKs in the repository, worked out like scripts/backlog_status.py
+    does: {"issues": {"goal": ...}, "prs": {"goal": ...}}."""
+
+    def read(name: str) -> dict:
+        with urllib.request.urlopen(f"{MAIN}/{name}", timeout=60) as response:
+            return json.load(response)
+
+    sdks = len(read("languages.json"))
+    return {
+        kind: {"goal": part["shared"] + part["each_sdk"] * sdks}
+        for kind, part in read("goals.json").items()
+    }
 
 
 def kind_of(item: dict) -> str:

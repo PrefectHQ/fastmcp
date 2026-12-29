@@ -422,7 +422,7 @@ def retain_artifact(
 #   fix a reproduced bug, decide a direction, ask the reporter for something, or
 #   close it. A person removing it clears the hand-off, and triage never re-adds it.
 #   An issue triage takes on for the first time gets it on admission, before any
-#   outcome, so a run that fails still leaves the issue where follow-through and
+#   outcome, so a run that fails still leaves the issue where the health check and
 #   maintainers look (#6814).
 #
 # Two labels start a closing clock (scripts/close_unanswered_issues.py): `needs MRE`
@@ -542,7 +542,7 @@ def admission_labels(
     """`needs:triage` on each issue intake takes on for the first time.
 
     Until triage records a result for an issue, it owes one. Labeling on admission
-    makes that debt GitHub state instead of a private retry queue: follow-through
+    makes that debt GitHub state instead of a private retry queue: the health check
     restarts the issue if the run fails, and after the last try it stays in the
     maintainer's queue.
     """
@@ -587,7 +587,7 @@ def summary(writes: list[dict], current_mode: str) -> str:
 # triage run, and a failure alert, for each. Intake counts what the event's sender
 # opened in the repository within `window_hours`; past `max_items` it doesn't
 # assess the event's issues itself. It labels them `needs:triage` instead, and the
-# hourly follow-through pass triages them a few at a time, so a burst queues up
+# hourly health check has them triaged a few at a time, so a burst queues up
 # rather than dropping out of view. Slack gets one line, from the event that first
 # crosses the limit.
 #
@@ -643,7 +643,7 @@ def burst_line(found: dict) -> str:
     return (
         f"*Triage paused for @{login}:* {found['count']} issues and PRs opened in "
         f"{found['window_hours']}h, over the limit. Their issues are labeled needs:triage "
-        f"and follow-through triages them a few an hour. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
+        f"and the health check has them triaged a few an hour. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
     )
 
 
@@ -1292,7 +1292,7 @@ def open_pulls(read: Callable[[str], object], pages: int = 3) -> list[dict]:
         pulls.extend(row for row in rows if isinstance(row, dict))
         if len(rows) < 100:
             return with_discussion(read, pulls)
-    raise ValueError("More open pull requests than the follow-through bound")
+    raise ValueError("More open pull requests than the health check's bound")
 
 
 def gated_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
@@ -1350,14 +1350,14 @@ def with_discussion(read: Callable[[str], object], pulls: list[dict]) -> list[di
                 counts[row["number"]] = row.get("comments", 0)
         if len(rows) < 100:
             return [{**pull, "comments": counts.get(pull["number"])} for pull in pulls]
-    raise ValueError("More open issues than the follow-through bound")
+    raise ValueError("More open issues than the health check's bound")
 
 
 def handoffs(read: Callable[[str], object], numbers: list[int]) -> dict[str, str]:
     """The hand-off revision of each issue as it is now, keyed by issue number.
 
     Taken when intake admits the issues, so anything that changes while triage
-    works on them shows up as a change on the next follow-through pass.
+    works on them shows up as a change on the next health check.
     """
     if not numbers:
         return {}

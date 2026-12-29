@@ -1,7 +1,7 @@
 """Adversarial review of a ready PR at its current head.
 
 It runs on every push to any ready PR, a contributor's or a maintainer's, and nothing
-else posts a review. The hourly follow-through starts it for a head whose event was missed.
+else posts a review. The hourly health check starts it for a head whose event was missed.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from flows.runtime import judge, secret_sync, skills
 # An adversarial review of every PR head, posted by the reviewer App.
 #
 # This flow reviews every ready PR at its current head and posts the result as a
-# comment-only review from the reviewer App. The hourly follow-through pass starts it
+# comment-only review from the reviewer App. The hourly health check starts it
 # for any ready head still unreviewed an hour after its latest commit. Triage's item run
 # judges the issue and what to do with it, and posts no review. The marker names the head
 # and base it judged, so a merge can check that the latest review covers the
