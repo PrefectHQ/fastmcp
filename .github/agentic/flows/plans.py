@@ -977,7 +977,8 @@ Pick exactly one verdict per item:
   pr and its author in assignee.
 - GUIDE: worth landing and the author is still engaged. Say what they must change. For an
   issue, name the gate-closed pull request in pr and its author in assignee: triage tells
-  them on it, so write public_note to them, with everything they need to change.
+  them on it, so write public_note to them, with everything they need to change. Without
+  one there is nobody to tell: use FIX.
 - CLOSE: say which kind in close_reason. duplicate (canonical names the issue it repeats),
   superseded (canonical names the item that replaces it), already_fixed (canonical names
   the merged pull request; say in why how you know it fixes this), abandoned (a draft or
@@ -1047,6 +1048,13 @@ anyone who has work merged here. machines is private; no public field may hint a
   pull request, or FIX on the issue, and triage finishes it at once. CLOSE the other pull
   requests, or all of them, as competing. public_note says only that several pull
   requests for this overlap and none is ready, so this one closes.
+
+context.items[].last_verdict, when it is there, is what you decided before and nothing
+came of. held says what stopped it, if anything did, and challenge what the second reviewer
+said, who refused it when upheld is false. Both are private. Return a verdict that was
+stopped or refused only when you can show the reason is wrong or gone. Otherwise pick one
+that can be carried out: when the author can't be assigned or told, a fix worth having is a
+TAKEOVER, and a bug without a usable one is a FIX.
 
 An item whose state is closed is one triage closed and someone has replied to since. Give
 it the verdict it deserves now, reply included. CLOSE keeps it closed, and is right only

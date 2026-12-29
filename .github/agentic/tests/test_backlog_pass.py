@@ -899,6 +899,56 @@ def test_the_pass_leaves_out_what_something_else_decides():
     assert [i["number"] for i in found["items"]] == [4, 5]
 
 
+def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
+    def verdict(number: int, kind: str, days: float, **changes) -> dict:
+        return {
+            "number": number,
+            "verdict": kind,
+            "upheld": True,
+            "at": (NOW - timedelta(days=days)).isoformat(),
+            "item_updated_at": issue(number)["updated_at"],
+            **changes,
+        }
+
+    stopped = verdict(1, "ASSIGN", 3, held="the author is in a burst", why="private")
+    records = {
+        1: stopped,
+        2: verdict(2, "GUIDE", 3),
+        3: verdict(3, "FIX", 3, upheld=False),
+        # Too recent, carried out, a person's to answer and the fix writer's.
+        4: verdict(4, "ASSIGN", 1, held="the author is in a burst"),
+        5: verdict(5, "GUIDE", 3, done=True),
+        6: verdict(6, "DECIDE", 3),
+        7: verdict(7, "FIX", 3),
+        # The author of an open pull request has its review already.
+        8: verdict(8, "GUIDE", 3),
+    }
+    items = [issue(n) for n in range(1, 8)] + [issue(8, pull_request={})]
+    found = gather(
+        repository_files,
+        lambda path: items if "state=open" in path else [],
+        NOW,
+        BacklogConfig(per_run=8),
+        records,
+        set(),
+        lambda number: None,
+        lambda item: [],
+    )
+    assert [i["number"] for i in found["items"]] == [1, 2, 3]
+    last = found["items"][0]["last_verdict"]
+    assert (last["verdict"], last["held"]) == ("ASSIGN", "the author is in a burst")
+    assert "why" not in last
+
+
+def test_guidance_with_nobody_to_tell_says_so():
+    gathered, state = guided_issue([])
+    nobody = {**GUIDE, "pr": None, "assignee": None}
+    arguments = (batch(nobody), challenges(10), reader(state))
+    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    assert plan["act"] is None
+    assert plan["held"] == "it names no pull request whose author to tell"
+
+
 def test_asks_are_upheld_open_and_decided_nowhere_else():
     def verdict(number: int, **changes) -> dict:
         return {
