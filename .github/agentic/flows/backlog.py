@@ -583,7 +583,10 @@ def plan_writes(
         for kind in pressure.KINDS
     }
     assigned: dict[str, int] = {}
-    for disposition in dispositions.items:
+    # Every other close makes the pile smaller too, so those are counted first.
+    for disposition in sorted(
+        dispositions.items, key=lambda d: d.close_reason == "not_now"
+    ):
         disposition = disposition.model_copy(
             update={"public_note": short_links(disposition.public_note)}
         )
@@ -650,7 +653,7 @@ def plan_writes(
                 and disposition.close_reason == "duplicate"
                 else disposition.verdict.lower()
             )
-            if easing:
+            if entry["act"] == "close":
                 room[evidence[number]["kind"]] -= 1
             if disposition.verdict == "ASSIGN":
                 login = str(disposition.assignee).lower()
@@ -696,7 +699,12 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
-        return True
+        # Someone who wrote after the agents read it hasn't been answered yet.
+        current = read(f"{ROOT}/issues/{number}")
+        return (
+            isinstance(current, dict)
+            and current.get("updated_at") == entry["item_updated_at"]
+        )
     if entry["act"] == "reopen":
         try:
             request(f"{ROOT}/issues/{number}", {"state": "open"}, method="PATCH")
