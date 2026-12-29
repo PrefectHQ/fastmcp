@@ -110,3 +110,13 @@ The contributor graph: who triage trusts, and who it is careful with.
 | `merge_vouch_days` | `90` | Days one clean merge vouches for its author. 0 turns that off. |
 | `skeptical_days` | `180` | Days triage stays careful after a red flag. |
 | `burst_skeptical_days` | `30` | The same after a burst. |
+
+## waiting
+
+The Slack message when a real person is waiting for a maintainer's answer.
+
+| key | default | what it does |
+| --- | --- | --- |
+| `mode` | `"off"` | Whether triage looks for them. |
+| `slack_block` | `null` | The Slack Webhook block it posts through. |
+| `mention` | `null` | The Slack member ID it notifies. |

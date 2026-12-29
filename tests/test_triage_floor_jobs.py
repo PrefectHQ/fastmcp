@@ -54,6 +54,7 @@ def test_the_floor_shows_the_listed_jobs_with_their_gaps():
         "fix-batch": 1440,
         "digest": None,
         "goals": 60,
+        "waiting": 60,
         "health": 60,
         "memory-sync": 30,
         "stats": 1440,
