@@ -5,7 +5,10 @@ clients that only support tools to access prompt functionality.
 
 The generated tools route through `ctx.fastmcp` at runtime, so all server
 middleware (auth, visibility, rate limiting, etc.) applies to prompt
-operations exactly as it would for direct `prompts/get` calls.
+operations. Each request passes through middleware as both a `tools/call` and
+a `prompts/get`, so it counts twice toward rate limits. Middleware that only
+handles tool calls, such as `ResponseLimitingMiddleware`, applies to these
+requests but not to direct `prompts/get` calls.
 
 Example:
     ```python
