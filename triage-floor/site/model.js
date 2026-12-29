@@ -56,9 +56,10 @@ export function update() {
   D = read(); NOW = Date.now(); items = D.open; byNumber = new Map(items.map((x) => [x.n, x])); readSections(); findHealth();
   const yards = sections.filter((s) => s.yard), first = yards[0], at = (id) => yards.find((s) => s.groups.includes(id)) || first;
   groups = D.groups.filter((g) => g.items.length).map((g) => ({ ...g, at: at(g.id).id, items: [...g.items].sort((a, b) => a.since.localeCompare(b.since)) }));
-  // what opened since the queue was written, twice an hour, waits in the first section
-  const sorted = new Set(groups.flatMap((g) => g.items.map((i) => i.n))), fresh = items.filter((x) => !sorted.has(x.n) && (!queue.read || Date.parse(x.created) > queue.at));
-  if (fresh.length) groups.push({ id: "", label: "not sorted yet", action: "sorted twice an hour", at: first.id, items: fresh.map((x) => ({ n: x.n, since: x.created })) });
+  // what opened or reopened since the queue was written, twice an hour, waits in the first section
+  const sorted = new Set(groups.flatMap((g) => g.items.map((i) => i.n))), back = new Map(state.events.filter((e) => e.kind === "reopened" && e.at > queue.at).map((e) => [e.num, iso(e.at)]));
+  const fresh = items.filter((x) => !sorted.has(x.n) && (!queue.read || back.has(x.n) || Date.parse(x.created) > queue.at));
+  if (fresh.length) groups.push({ id: "", label: "not sorted yet", action: "sorted twice an hour", at: first.id, items: fresh.map((x) => ({ n: x.n, since: back.get(x.n) || x.created })) });
   groups.sort((a, b) => (b.id === "batch-ready") - (a.id === "batch-ready")); // one yes clears all of these
   groupOf = new Map(groups.flatMap((g) => g.items.map((i) => [i.n, g])));
   piles = {}; heat = {}; parts = {};

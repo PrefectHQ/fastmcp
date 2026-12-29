@@ -73,7 +73,8 @@ r.setAnimationLoop((now) => {
 function refresh() {
   const was = new Map(spots), had = new Map(byNumber); update(); findAlerts(); paint(); say(); move(was, had);
   const now = JSON.stringify([Object.values(piles).map((l) => l.map((x) => [x.n, x.labels, quiet(x)])), Object.entries(parts).map(([k, p]) => [k, p.name, p.n]), alerts.map((a) => [a.at, a.level]), heat]);
-  if ((sel?.kind === "item" && !byNumber.has(+sel.id)) || (sel?.kind === "group" && !groups.some((g) => g.id === sel.id))) sel = null;
+  const gone = { item: () => !byNumber.has(+sel.id), group: () => !groups.some((g) => g.id === sel.id), part: () => !parts[sel.id], job: () => !jobs.has(sel.id) };
+  if (gone[sel?.kind]?.()) sel = null;
   face.show(sel, true);
   if (now !== drawn) { drawn = now; open(!!S); }
 }
