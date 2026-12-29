@@ -349,7 +349,7 @@ export function combineSchemasAndMapParams(
       }
       // The body schema's own required list describes the body's internal
       // structure, so it is honored even when the requestBody itself is
-      // optional (issue #82).
+      // optional (issue #82; Python drops it when the spec says so).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
     } else {
       // Direct array/primitive body: name the parameter from the schema title.

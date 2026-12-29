@@ -30,7 +30,7 @@ class ParameterInfo(FastMCPBaseModel):
 class RequestBodyInfo(FastMCPBaseModel):
     """Represents the request body for an HTTP operation in our IR."""
 
-    required: bool = False
+    required: bool = False  # Left unset when the spec doesn't say
     content_schema: dict[str, JsonSchema] = Field(
         default_factory=dict
     )  # Key: media type

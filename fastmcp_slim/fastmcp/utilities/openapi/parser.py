@@ -400,10 +400,15 @@ class OpenAPIParser(
                 return None
 
             # Create request body info
-            request_body_info = RequestBodyInfo(
-                required=request_body.required,
-                description=request_body.description,
-            )
+            request_body_info = RequestBodyInfo(description=request_body.description)
+            # A default value also says the body is optional. FastAPI writes only that.
+            schemas = [
+                media.media_type_schema for media in request_body.content.values()
+            ]
+            if "required" in request_body.model_fields_set or any(
+                schema and "default" in schema.model_fields_set for schema in schemas
+            ):
+                request_body_info.required = request_body.required
 
             # Extract content schemas
             if hasattr(request_body, "content") and request_body.content:

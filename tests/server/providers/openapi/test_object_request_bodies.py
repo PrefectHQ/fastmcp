@@ -650,18 +650,30 @@ async def test_required_json_object_with_omitted_properties_sends_empty_object(
         assert requests[0].content == b"{}"
 
 
-async def test_optional_body_lists_its_required_fields() -> None:
-    """The fields a body needs are required arguments even if the body is optional.
+@pytest.mark.parametrize(
+    ("body", "default", "required"),
+    [
+        ({}, {}, ["name"]),
+        ({"required": False}, {}, []),
+        ({}, {"default": {"name": "unnamed"}}, []),
+    ],
+    ids=["not-said", "required-false", "default"],
+)
+async def test_unmarked_body_lists_its_required_fields(
+    body: dict[str, Any], default: dict[str, Any], required: list[str]
+) -> None:
+    """The fields a body needs are required unless the spec says it is optional.
 
-    Many specs never mark the body itself as required. A name the schema requires
+    Many specs never say whether the body is required. A name the schema requires
     but never defines is left out, or clients would refuse calls that work without it.
     """
-    schema = {
+    item = {
         "type": "object",
         "properties": {"name": {"type": "string"}, "note": {"type": "string"}},
         "required": ["name", "undefined"],
         "additionalProperties": True,
     }
+    schema = {"$ref": "#/components/schemas/Item", **default}
     spec = {
         "openapi": "3.1.0",
         "info": {"title": "Items", "version": "1.0"},
@@ -671,14 +683,16 @@ async def test_optional_body_lists_its_required_fields() -> None:
                 "post": {
                     "operationId": "create_item",
                     "requestBody": {
-                        "content": {"application/json": {"schema": schema}}
+                        **body,
+                        "content": {"application/json": {"schema": schema}},
                     },
                     "responses": {"200": {"description": "OK"}},
                 }
             }
         },
+        "components": {"schemas": {"Item": item}},
     }
     async with Client(FastMCP.from_openapi(openapi_spec=spec)) as client:
         tools = await client.list_tools()
 
-    assert tools[0].input_schema["required"] == ["name"]
+    assert tools[0].input_schema["required"] == required
