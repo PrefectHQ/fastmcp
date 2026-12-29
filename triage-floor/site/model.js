@@ -26,7 +26,7 @@ export const hue = (p) => { return mix(over(p)); };
 // The sections the queue record names. Until it can be read, the ones this page can draw, without a name or a count.
 function readSections() {
   const known = state.queue?.sections;
-  sections = (known || [...Object.keys(TINT), "watching"].map((id) => ({ id, name: "", what: "", acts: "", groups: id === "watching" ? [] : [""], jobs: [], problems: [] }))).map((s) => ({ ...s, yard: s.groups.length > 0 }));
+  sections = (known || [...Object.keys(TINT), "watching"].map((id) => ({ id, name: "", what: "", acts: "", groups: id === "watching" ? [] : [""], jobs: [], problems: [] }))).map((s) => ({ jobs: [], ...s, yard: s.groups.length > 0 }));
   jobs = new Map(sections.flatMap((s) => s.jobs.map((j) => [j.id, { ...j, at: s.id }])));
 }
 // the section something wrong belongs to: the one its job works in, or the one that watches over the rest
