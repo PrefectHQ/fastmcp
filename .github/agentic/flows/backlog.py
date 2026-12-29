@@ -56,7 +56,7 @@ from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 #   artifact, carries out only upheld closes that point at something checkable
 #   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
 #   for more than 14 days), upheld high-confidence closes of issues that aren't worth
-#   doing and that nobody has taken up, upheld high-confidence closes of items nothing
+#   doing and that nobody has taken up, upheld closes of bugs nobody has hit, upheld high-confidence closes of items nothing
 #   shows is needed now while more is open than the goals allow (`pressure.py`), and
 #   upheld assignments that `triage.live_refusal` allows,
 #   and hands duplicate issues to the existing duplicate lifecycle (a `possible
@@ -108,7 +108,9 @@ SECURITY_TEXT = re.compile(
 PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
 # Closes that rest on judgment instead of another item. Only issues nobody has
 # invested in yet are closed this way; see `judgment_refusal`.
-JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now"})
+JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "nobody_hit"})
+# Judgment closes the guide lets triage make on a pull request, finished or not.
+WITHOUT_NEED = frozenset({"not_now", "nobody_hit"})
 # A duplicate is labeled, not closed here (`flag_duplicate`).
 STATE_REASON = {
     "already_fixed": "completed",
@@ -117,6 +119,7 @@ STATE_REASON = {
     "not_planned": "not_planned",
     "low_value": "not_planned",
     "not_now": "not_planned",
+    "nobody_hit": "not_planned",
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."
@@ -631,14 +634,15 @@ def judgment_refusal(
     """Why a close on judgment can't be carried out, or None."""
     if gathered.get("came_back"):
         return "it came back after triage closed it"
-    if is_pr(item) and disposition.close_reason != "not_now":
+    if is_pr(item) and disposition.close_reason not in WITHOUT_NEED:
         return f"a {disposition.close_reason} pull request is the maintainer's call"
     # Far over the goal, it is keeping an item that has to be the sure thing. Two agents
     # agreed that nothing shows a need for it, and a reply brings it back.
-    far_over = disposition.close_reason == "not_now" and times_goal >= FAR_OVER
+    far_over = disposition.close_reason in WITHOUT_NEED and times_goal >= FAR_OVER
     if disposition.confidence != "high" and not far_over:
         return "the verdict isn't high confidence"
-    if item.get("assignees"):
+    # Someone waiting on an assignment is better told now than after they finish.
+    if item.get("assignees") and disposition.close_reason != "nobody_hit":
         return "someone is assigned to it"
     if gathered.get("maintainer_commented"):
         return "a maintainer has commented on it"
@@ -1295,7 +1299,7 @@ def asks(
             r is None
             or r.get("verdict") not in ASKED
             or r.get("close_reason")
-            in ("not_now", "competing")  # triage's own to do or leave
+            in (*WITHOUT_NEED, "competing")  # triage's own to do or leave
             or not r.get("upheld")
             or r.get("done")
             or number in parked | following

@@ -33,6 +33,7 @@ from flows.github import BurstConfig
 from flows.plans import (
     AGENTIC_DIR,
     OUTPUTS,
+    WORTH_DOING,
     Challenges,
     Disposition,
     Dispositions,
@@ -63,7 +64,6 @@ def issue(number: int, **overrides) -> dict:
 
 CASE = {
     "problem": "Calls fail.",
-    "who": "A server with a renamed tool.",
     "behavior_change": "None.",
     "noticeable": False,
     "attacked": "Tried an unset name; it still works.",
@@ -71,7 +71,9 @@ CASE = {
 
 
 def disposition(number: int = 10, **overrides) -> dict:
+    needed = overrides.get("verdict") in WORTH_DOING
     return {
+        "needed_by": "#5: hit it running a weather server." if needed else "",
         "number": number,
         "verdict": "CLOSE",
         "confidence": "high",
@@ -320,6 +322,59 @@ def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
     evidence = bundle(reader({}), lambda path: rows.get(path, []), target, None, [])
     assert all(c["association"] == "NONE" for c in evidence["comments"])
     assert evidence["maintainer_commented"]
+
+
+@pytest.mark.parametrize(
+    "item, gathered, held",
+    [
+        ({}, {}, None),
+        ({"pull_request": {"merged_at": None}}, {}, None),
+        ({"assignees": [{"login": "someone"}]}, {}, None),
+        ({}, {"came_back": "nobody_hit"}, "came back"),
+        ({}, {"maintainer_commented": True}, "has commented"),
+        ({"author_association": "MEMBER"}, {}, "a maintainer opened it"),
+        ({"labels": [{"name": "security"}]}, {}, "security"),
+    ],
+)
+def test_a_bug_nobody_hit_closes_with_its_pull_request_at_any_backlog(
+    item, gathered, held
+):
+    target = issue(10, **item)
+    evidence = context(target)
+    evidence["items"][0].update(gathered)
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/pulls/10": {"draft": False, "labels": [], "title": "x"},
+    }
+    proposal = disposition(
+        close_reason="nobody_hit",
+        canonical=None,
+        public_note="We wait until someone runs into this.",
+    )
+    [plan] = plan_writes(
+        evidence,
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    if held is None:
+        assert plan["act"] == "close"
+    else:
+        assert plan["act"] is None
+        assert held in plan["held"]
+
+
+@pytest.mark.parametrize("verdict", sorted(WORTH_DOING))
+def test_nothing_is_worth_work_until_it_names_who_needs_it(verdict):
+    proposal = disposition(
+        verdict=verdict, close_reason=None, pr=11, assignee="dev", case=CASE
+    )
+    batch(proposal)
+    with pytest.raises(ValidationError, match="needs the person who needs it"):
+        batch({**proposal, "needed_by": " "})
 
 
 def test_low_value_close_tells_github_it_is_not_planned():

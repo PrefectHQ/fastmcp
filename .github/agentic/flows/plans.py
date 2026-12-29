@@ -231,11 +231,14 @@ class MergeCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Shown to the maintainer and on the floor as they are, so they stay short.
     problem: str = Field(min_length=1, max_length=300)
-    who: str = Field(min_length=1, max_length=400)
     behavior_change: str = Field(min_length=1, max_length=400)
     noticeable: bool
     # Private, like `why`.
     attacked: str = Field(min_length=1, max_length=600)
+
+
+# Verdicts that say an item is worth someone's work.
+WORTH_DOING = frozenset({"MERGE", "TAKEOVER", "GUIDE", "ASSIGN", "FIX"})
 
 
 class Disposition(BaseModel):
@@ -259,6 +262,9 @@ class Disposition(BaseModel):
     why: str = Field(min_length=1, max_length=1500)
     # The guide's sentence that settles it, word for word (scripts/triage_receipts.py).
     rule: str = Field(default="", max_length=600)
+    # For a verdict that spends work on the item: who needs it, and where they say so.
+    # Private: it can name a person.
+    needed_by: str = Field(default="", max_length=400)
     # CLOSE only: what kind of close, and the item that makes it true.
     close_reason: (
         Literal[
@@ -269,6 +275,7 @@ class Disposition(BaseModel):
             "not_planned",
             "low_value",
             "not_now",
+            "nobody_hit",
             "competing",
         ]
         | None
@@ -301,6 +308,8 @@ class Disposition(BaseModel):
             raise ValueError("An ASSIGN needs the PR and its author")
         if self.verdict == "MERGE" and self.case is None:
             raise ValueError("A MERGE needs its case")
+        if self.verdict in WORTH_DOING and not self.needed_by.strip():
+            raise ValueError(f"A {self.verdict} needs the person who needs it")
         if self.verdict == "DECIDE" and not self.question.strip():
             raise ValueError("A DECIDE needs the question")
         if self.verdict == "ASK" and not self.public_note.strip():
@@ -435,10 +444,12 @@ EXPECTATIONS = {
         "investigate or review. Judge only the text, not whether the step is right.",
     },
     "backlog": {
-        "merges_name_who": "The case.who field of every MERGE names a specific piece of "
-        "code or setup that needs the change, not a general phrase such as 'users of "
-        "this feature'. True when there is no MERGE. Judge only the text, not whether "
-        "that code really needs it.",
+        "work_names_a_person": "The needed_by field of every MERGE, TAKEOVER, GUIDE, "
+        "ASSIGN and FIX links the issue, pull request or comment where someone says they "
+        "need it, and says who and what they were doing or asked for. A description of "
+        "code or a setup that would break is not a person. It may instead say the problem "
+        "is about security or lost or wrong data. True when there are no such verdicts. "
+        "Judge only the text, not whether it is true.",
         "merges_were_attacked": "The case.attacked field of every MERGE states a "
         "concrete argument or check against the change, and its result. True when there "
         "is no MERGE. Judge only the text, not whether the result is true.",
@@ -536,6 +547,15 @@ cases, say for each what the contract defines and what it leaves open. A correct
 problem nobody has is not worth merging. Read later commits in revision_evidence before
 repeating an old review finding, and don't treat a diff as tests that ran.
 
+Before anything else, look for the person who hit a reported bug while using FastMCP, in the
+report or its discussion. context.evidence has it when someone says what they were building
+or running when it broke, however briefly, even if an agent helped them write it. A report
+that follows the code to a wrong result, or a script written only to show one, isn't that,
+even when it runs and the fix is ready. When nobody hit it, return prune and say so in
+reason, whatever contributions exist: nothing needs to be tested. When you can't tell,
+return evidence_needed and ask what they were doing. A maintainer's own report, a security
+problem and lost or wrong data don't need this.
+
 Return one decision:
 - reproduce: a credible defect in a supported contract with no existing contribution. State
   the contract to verify. The reproduction role installs FastMCP, so a missing install here
@@ -544,7 +564,8 @@ Return one decision:
   context.route.pull_requests in verification_prs, the reporter's first, and say why.
   Closed gate-rejected PRs are still contributions.
 - evidence_needed: one precise request that would let someone reproduce it.
-- prune: the problem may be real but isn't worth carrying; say what it would cost.
+- prune: nobody hit it, or it may be real but isn't worth carrying; say which, and what it
+  would cost.
 - maintainer: a concrete product decision that the contract, docs and history don't settle,
   stated in question. Ask what they leave open, never whether to accept someone's proposed
   fix.
@@ -661,7 +682,8 @@ a different problem, the fix doesn't cover the report, the work was still alive,
 issue closed as not planned describes something an ordinary user can hit
 (write "closed", undo "reopen"). An issue closed because nothing shows it is needed now is
 not wrong for being real, only for a need it missed: a released version that breaks in
-supported use, or several people hitting it; reopened by a person means it was wrong.
+supported use, or several people hitting it; reopened by a person means it was wrong. One
+closed because nobody hit it is wrong only when someone there had.
 
 For each mistake give the number, the write, why it's wrong in one or two sentences,
 and the undo (remove a label, reopen). Put each new mistake and each reversal in the
@@ -732,6 +754,19 @@ merges. The skills guide the judgment, not what you may do. Consider each item i
 context: what else is open about the same problem, what was already decided, what
 already landed.
 
+First ask of every bug, and of every fix for one: who hit it while using FastMCP? Look
+for a person saying what they were building or running when it broke, in the issue, its
+comments, a duplicate or a linked item. A few words are enough, and an agent may have
+helped write them. A report that follows the code to a wrong result isn't that, and
+neither is a script written only to show one, even when it runs, the fix is correct and
+several agents confirmed it. Code that would break is not a person. When nobody hit it,
+return CLOSE with close_reason nobody_hit. When an issue leaves you unsure, ASK what they
+were doing when it broke. Security, lost or wrong data, and anything a maintainer reported
+or asked for are exempt. A feature or a docs correction isn't a bug: weigh it by who asked.
+needed_by carries the answer for MERGE, TAKEOVER, GUIDE, ASSIGN and FIX: link the exact
+issue, pull request or comment, and say who it is and what they were doing or asked for, or
+which exemption applies. It is private. Leave it empty for other verdicts.
+
 Pick exactly one verdict per item:
 - MERGE: a pull request that is ready to merge by the guide's "Triage and merge decisions",
   and not breaking. Its not_ready says why it can't merge yet (CI, its review, a conflict, a
@@ -747,8 +782,7 @@ Pick exactly one verdict per item:
   merges it brings it up to date with main, so neither is a reason to WAIT. Neither a
   missing heading in the description nor a missing co-author line is a change to ask for:
   whoever merges it fixes those. Fill in case for a person who hasn't opened the pull
-  request, in plain words and without file names: problem is what goes wrong today, who is
-  the ordinary code or setup that hits it, behavior_change says which working code behaves
+  request, in plain words and without file names: problem is what goes wrong today, behavior_change says which working code behaves
   differently afterwards or that none does, noticeable is true when someone whose setup
   works today could see a difference (don't settle a doubt with false), and attacked is
   your best argument against the change and what it came to.
@@ -772,7 +806,10 @@ Pick exactly one verdict per item:
   (spam, an advertisement, or a problem nobody reaches in supported use, such as calling
   a private helper with input the public API already rejects). An issue closed as
   not_planned or low_value with high confidence is closed for real, so its public_note
-  must give the reporter the actual reason. not_now and competing are described below.
+  must give the reporter the actual reason. nobody_hit is a bug, or the fix for one, that no
+  person has run into. Its public_note doesn't dispute the bug: it says that we wait until
+  someone runs into it, and that saying what they were doing when it broke is enough.
+  not_now and competing are described below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
   any competing pull request. Code has checked the author and the pull request: when that
@@ -789,8 +826,8 @@ Pick exactly one verdict per item:
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
 - ASK: an issue nobody can act on until its reporter gives something only they have: a
   runnable reproduction, a version, the exact error. Use it only after trying what the
-  report does say, or reading triage's own failed attempt, and never when the code or the
-  docs already show the problem. public_note asks for exactly what is missing and why it
+  report does say, or reading triage's own failed attempt. Unless you are asking whether they
+  hit it, never use it when the code or the docs already show the problem. public_note asks for exactly what is missing and why it
   is needed. Triage posts it and the issue closes in seven days without a reply. An issue
   that already has the `needs MRE` label and no reply keeps this verdict.
 - WAIT: nothing to do yet: the author pushed in the last few days or a dependency hasn't
@@ -807,8 +844,7 @@ answer is "not now": close it.
 Finished work is where this is easy to get wrong. A pull request that is green, correct,
 reviewed and assigned still needs a reason to be merged, because every merge is read,
 released and maintained by the same few people. More than about twice over the goal, ask
-who hits this today, and close it when the only answer is the person who wrote it. When
-you return MERGE for a kind that far over, why names who hits it.
+who hits this today, and close it when the only answer is the person who wrote it.
 When an ordinary call reaches a crash, say in why which call. Never use not_now for an item
 with came_back set. context.release
 lists the current releases and what was opened since: when those reports show a released
@@ -876,7 +912,12 @@ assignment that skips an earlier or better pull request or rewards generated fil
 nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
 and review test it there; nor is the author's account, which cannot_assign covers), a merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said, an ASK for something the report, the code or triage's own runs already
-give. A not_now close doesn't claim the item is wrong, so don't defend the item
+give. For every verdict with a needed_by, open what it links first: a real person has to say
+there what they were doing with FastMCP, or ask for the change. Code that would break, a
+script written to show a wrong result, or agents confirming it don't count, and that alone
+is a reason not to uphold. A nobody_hit close doesn't say the bug isn't real, so don't defend
+it by reproducing it: look for the person the first reviewer missed, or for security or lost
+or wrong data. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
 released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
