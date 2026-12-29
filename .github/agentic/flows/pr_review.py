@@ -46,7 +46,7 @@ from flows.runtime import judge, secret_sync, skills
 # current head. A session can't post as the App, so the review is the record.
 #
 # A branch often moves only to catch up with main, because main requires that before a
-# merge. When the PR's own diff is still the one the last review judged, that review
+# merge. When the PR's own diff is still the one the last review found clean, that review
 # stands: the App adds a line to it naming the new head (`plans.COVERS`), and no agent
 # runs. Everything that asks which head was reviewed reads it with `covered_head`.
 #
@@ -209,7 +209,10 @@ def whole(diff: str | None) -> bool:
 def still_stands(
     github: GitHub, review: dict | None, number: int, base: str, head: str
 ) -> bool:
-    """Whether the PR at `head` makes exactly the change this finished review judged.
+    """Whether the PR at `head` makes exactly the change this clean review judged.
+
+    A review with findings never carries over: catching up with main can be what
+    clears one, and the PR can't merge on it anyway.
 
     Each head is compared with where it left main, so merging main in, or rebasing onto
     it, leaves the diff alone. The diffs have to match to the character. They carry each
@@ -224,7 +227,7 @@ def still_stands(
         review.get("commit_id"),
     ):
         return False
-    if finished_outcome(review, number) not in ("findings", "no_findings"):
+    if finished_outcome(review, number) != "no_findings":
         return False
     try:
         judged = github.diff(marker[3], marker[2])

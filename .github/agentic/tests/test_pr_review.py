@@ -338,9 +338,8 @@ def posted(outcome: str = "no_findings", number: int = 7) -> dict:
     return {"id": 3, "commit_id": OLD, "body": body, "user": user}
 
 
-@pytest.mark.parametrize("outcome", ["findings", "no_findings"])
-def test_a_head_with_the_same_diff_keeps_the_review(outcome):
-    github = Pull(posted(outcome), {OLD: DIFF, NEWER: DIFF})
+def test_a_head_with_the_same_diff_keeps_the_review():
+    github = Pull(posted(), {OLD: DIFF, NEWER: DIFF})
     review = github.reviews[0]
     said = review["body"]
     assert pr_review.still_stands(github, review, 7, NEW_BASE, NEWER)
@@ -351,7 +350,7 @@ def test_a_head_with_the_same_diff_keeps_the_review(outcome):
     # One line for the newest head, and the review reads as it was posted without it.
     assert review["body"].count("Also covers") == 1
     assert normalized(review["body"].replace("\n", "\r\n")) == said
-    assert pr_review.finished_outcome(review, 7) == outcome
+    assert pr_review.finished_outcome(review, 7) == "no_findings"
 
 
 BINARY = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
@@ -370,6 +369,8 @@ BINARY = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
         (posted(), {OLD: DIFF * 300, NEWER: DIFF * 300}),
         (posted(), {OLD: DIFF, NEWER: OSError("406 too large")}),
         (posted("inconclusive"), {OLD: DIFF, NEWER: DIFF}),
+        # Merging main in can be what clears a finding.
+        (posted("findings"), {OLD: DIFF, NEWER: DIFF}),
         (posted(number=8), {OLD: DIFF, NEWER: DIFF}),
         ({**posted(), "body": "edited away"}, {OLD: DIFF, NEWER: DIFF}),
         ({**posted(), "commit_id": HEAD}, {OLD: DIFF, NEWER: DIFF}),

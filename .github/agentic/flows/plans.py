@@ -912,8 +912,10 @@ yourself, with subprocess timeouts of at most 60 seconds each:
   git -C /tmp/fastmcp fetch --depth=50 https://github.com/PrefectHQ/fastmcp.git pull/NUMBER/head
   git -C /tmp/fastmcp checkout --detach FETCH_HEAD
 Replace NUMBER with context.number and confirm HEAD equals context.head_sha; if it does
-not, return inconclusive and say so. Diff against context.base_sha (fetch it the same way)
-and read the callers of what changed. Never commit, push, comment, label, merge or release.
+not, return inconclusive and say so. Fetch context.base_sha the same way and diff from
+where the PR left it (`git diff BASE...HEAD`, three dots; deepen the fetch if git finds no
+merge base), so what main gained since isn't mistaken for something this PR removes. Read
+the callers of what changed. Never commit, push, comment, label, merge or release.
 
 Pick the tier from review-pr: light, standard or heavy. When context.minimum_tier is set,
 pick at least that tier whatever the diff looks like, and never say why: it comes from
