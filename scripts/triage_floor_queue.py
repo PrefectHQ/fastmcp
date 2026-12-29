@@ -533,7 +533,15 @@ def receipts(
 ) -> dict:
     """Every open item, and every one triage closed today, against the receipt checks."""
     rules = guide()
-    origins = {n: behind(written.get(n, []), wrote) for n, wrote in writes.items()}
+    # Assigning the author of a fix reopens their PR, whose receipt is on the issue.
+    fixes: dict[int, list[dict]] = {}
+    for receipt in (receipt for found in written.values() for receipt in found):
+        if receipt.get("verdict") == "ASSIGN" and receipt.get("pr"):
+            fixes.setdefault(receipt["pr"], []).append(receipt)
+    origins = {
+        n: behind(written.get(n, []) + fixes.get(n, []), wrote)
+        for n, wrote in writes.items()
+    }
     open_rows = {row["n"]: row for row in rows}
     failures: dict[int, list[str]] = {}
     for group in record["groups"]:

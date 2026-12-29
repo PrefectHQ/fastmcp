@@ -104,10 +104,12 @@ def test_the_floor_counts_open_items_and_what_triage_closed_today():
     record = queue.queue_record(rows, groups, None, NOW)
     wrote = datetime(2026, 12, 7, 0, 5, tzinfo=UTC)
     verdicts = {1: AGREED, 8: AGREED}
-    written = {8: [AGREED], 10: [AGREED | {"rule": ""}]}
-    writes = dict.fromkeys((8, 9, 10), wrote)
+    # 11 is the PR that assigning its author on issue 12 reopened.
+    fix = AGREED | {"verdict": "ASSIGN", "pr": 11}
+    written = {8: [AGREED], 10: [AGREED | {"rule": ""}], 12: [fix]}
+    writes = dict.fromkeys((8, 9, 10, 11), wrote)
     out = queue.receipts(record, rows, verdicts, writes, written, NOW)
-    assert (out["items"], out["passing"]) == (5, 2)
+    assert (out["items"], out["passing"]) == (6, 3)
     assert {c["id"]: c["failing"] for c in out["checks"]} == {
         "looked": [2],
         "rule": [10],

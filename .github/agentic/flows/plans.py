@@ -286,7 +286,7 @@ class Disposition(BaseModel):
     machines: list[str] = Field(default_factory=list, max_length=10)
     # MERGE: the case for it.
     case: Case | None = None
-    # KEEP on an issue: the shape of the fix.
+    # KEEP: the shape of the fix, or what it waits for.
     change: str = Field(default="", max_length=1500)
 
     @model_validator(mode="after")
@@ -305,6 +305,8 @@ class Disposition(BaseModel):
             raise ValueError(f"A {self.verdict} needs the person who needs it")
         if self.verdict == "ASK" and not self.public_note.strip():
             raise ValueError("An ASK needs its question")
+        if self.verdict == "KEEP" and not self.change.strip():
+            raise ValueError("A KEEP needs the fix or what it waits for")
         return self
 
 
@@ -804,16 +806,19 @@ work for someone else to pick up:
   conflict resolved, and nobody has pushed or said when they will in the last two days. Say
   exactly what is left to do. It closes in three days without an answer. One triage already
   asked, and that got no answer, keeps this verdict.
-- KEEP: it stays open and nobody has to do anything about it now. An issue that earns its
-  place while no pull request for it is usable: say the shape of the fix in change, for
-  whoever takes it. A breaking change that waits for a release that can take it. A pull
-  request whose CI or review is still running, or whose author pushed or said when they will
-  in the last two days. An item someone still working on it is assigned to. It is looked at
-  again later. Never use it for a doubt: CLOSE that.
+- KEEP: it stays open. change says why in one of two ways, so nobody has to wonder whose
+  move it is: what to build, when anyone may take it, or exactly what it waits for. It fits
+  an issue that earns its place while no pull request for it is usable (what to build), a
+  breaking change that needs a release that can take it, a pull request whose CI or review is
+  still running, one whose author pushed or said when they will in the last two days, or an
+  item someone still working on it is assigned to (what it waits for). It is looked at again
+  later. Never use it for a doubt: CLOSE that.
 
 A question of direction goes to a maintainer only as a MERGE, where the maintainer decides
 whatever the guide reserves for them. On an issue, answer it yourself from the guide, the
-docs and history: KEEP what clearly fits, and CLOSE the rest as not_planned with the reason.
+docs and history: KEEP what clearly fits, and CLOSE the rest as not_planned with the reason. That is for a
+question or a request. A bug someone hit never closes because its fix needs a maintainer's
+choice: KEEP it, and say in change which way you would fix it and what the choice is.
 What a maintainer already said outranks all of this. When maintainer_commented is true, find
 what they said and follow it, and don't close on judgment when you can't see it.
 

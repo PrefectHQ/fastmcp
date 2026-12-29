@@ -78,6 +78,7 @@ def disposition(number: int = 10, **overrides) -> dict:
     needed = overrides.get("verdict") in WORTH_DOING
     return {
         "needed_by": "#5: hit it running a weather server." if needed else "",
+        "change": "Keep the title." if overrides.get("verdict") == "KEEP" else "",
         "number": number,
         "verdict": "CLOSE",
         "confidence": "high",
@@ -1493,6 +1494,11 @@ def test_a_wait_for_ci_comes_up_again_soon(not_ready):
     fresh = {**target, "updated_at": kept["item_updated_at"]}
     later = NOW + timedelta(days=3)
     assert due(fresh, kept, BacklogConfig(), later) == bool(not_ready)
+
+
+def test_what_stays_open_says_what_moves_it():
+    with pytest.raises(ValueError, match="what it waits for"):
+        batch(decided(10, change=" "))
 
 
 def test_a_merge_says_why_we_want_it():

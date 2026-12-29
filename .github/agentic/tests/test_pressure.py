@@ -144,6 +144,7 @@ def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
         "confidence": "high",
         "why": "waiting on a release",
         "needed_by": "#5",
+        "change": "Wait for the release.",
         "upheld": True,
         "done": True,
         "item_updated_at": OLD,
@@ -330,7 +331,16 @@ def test_what_came_back_is_judged_first_and_remembered():
     [
         ({}, True, "stay_closed"),
         ({}, False, "reopen"),
-        ({"verdict": "KEEP", "close_reason": None, "needed_by": "#5"}, True, "reopen"),
+        (
+            {
+                "verdict": "KEEP",
+                "close_reason": None,
+                "needed_by": "#5",
+                "change": "Keep the title.",
+            },
+            True,
+            "reopen",
+        ),
     ],
 )
 def test_a_closed_item_reopens_unless_both_agents_agree_it_should_not(
