@@ -100,9 +100,11 @@ REPO_LINK = re.compile(r"https://github\.com/PrefectHQ/fastmcp/(?:pull|issues)/(
 POLICY_FILES = {
     "contributing": "docs/development/contributing.mdx",
     "releases": "docs/development/releases.mdx",
+    "triage": ".agents/skills/triage/SKILL.md",
+    "review_issue": ".agents/skills/review-issue/SKILL.md",
+    "review_pr": ".agents/skills/review-pr/SKILL.md",
     "adversarial_review": ".agents/skills/adversarial-review/SKILL.md",
 }
-POLICY_CHARS = 16000
 
 Read = Callable[[str], object]
 Pages = Callable[[str], list[dict]]
@@ -346,15 +348,15 @@ def source_sha() -> str:
 
 
 def policy(read: Read, ref: str) -> dict:
+    """The repository's rules, whole: the pass closes and assigns on them, so it stops
+    rather than judge with part of them missing."""
     texts = {}
     for name, path in POLICY_FILES.items():
         found = read(f"{ROOT}/contents/{path}?ref={ref}")
         content = found.get("content") if isinstance(found, dict) else None
-        texts[name] = (
-            trim(base64.b64decode(content).decode("utf-8", "replace"), POLICY_CHARS)
-            if content
-            else "unavailable"
-        )
+        if not content:
+            raise RuntimeError(f"Couldn't read {path} at {ref}")
+        texts[name] = base64.b64decode(content).decode()
     return texts
 
 
