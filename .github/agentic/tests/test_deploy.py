@@ -554,6 +554,43 @@ def test_deploy_keeps_a_setting_changed_while_it_waited(stack):
     assert config["pr_review"]["plan"]["version_id"] == "version-of-pr_review-flow"
 
 
+def retire_a_setting(state: Path) -> dict:
+    config = json.loads((state / "config.json").read_text())
+    live = config["value"]
+    config["value"] = {**live, "github_writes": {"backlog": "on", "sweep": "secret"}}
+    (state / "config.json").write_text(json.dumps(config))
+    return {**live, "github_writes": {"backlog": "on"}}
+
+
+def test_deploy_removes_the_settings_nothing_reads(stack):
+    commit, deploy, state, _ = stack
+    commit("flows/settings.py", (ROOT / "flows/settings.py").read_text())
+    kept = retire_a_setting(state)
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads((state / "config.json").read_text())["value"] == kept
+    assert "removed unused setting github_writes.sweep\n" in result.stdout
+    assert "secret" not in result.stdout + result.stderr
+
+
+def test_a_rollback_keeps_the_settings_later_commits_read(stack):
+    commit, deploy, state, _ = stack
+    older = commit("flows/settings.py", (ROOT / "flows/settings.py").read_text())
+    newer = commit("later.txt", "")
+    git(state.parent / "repo", "checkout", "-q", older)
+    for name in TRIGGERS:
+        deploy.pin(name, newer)
+    retire_a_setting(state)
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    value = json.loads((state / "config.json").read_text())["value"]
+    assert "sweep" in value["github_writes"]
+
+
 def test_deploy_refuses_a_changed_review_plan_without_a_flow(stack):
     commit, deploy, state, _ = stack
     commit(REVIEW_PLAN, '{"changed": "pr"}')
