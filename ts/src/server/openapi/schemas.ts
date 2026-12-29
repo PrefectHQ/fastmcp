@@ -10,7 +10,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterMapping, ResponseInfo } from './types'
-import { deepEqual, isPlainObject, truthy } from './internal'
+import { deepEqual, isJsonMediaType, isPlainObject, truthy } from './internal'
 import { acceptsNull, convertOpenAPISchemaToJsonSchema } from './jsonSchema'
 
 export const EXTERNAL_REF_MESSAGE = 'External or non-local reference not supported'
@@ -40,9 +40,10 @@ export function replaceRefWithDefs(info: JsonSchema, description?: string): Json
     }
   } else if (truthy(schema.properties)) {
     const properties = schema.properties as Record<string, unknown>
-    if ('$ref' in properties) {
-      // A property literally named "$ref": the Python implementation treats the
-      // whole properties map as one schema in this case. Same here, for parity.
+    if (typeof properties.$ref === 'string') {
+      // A string `$ref` directly under `properties` is a reference standing in
+      // for the properties map. A property merely *named* `$ref` holds a
+      // schema, so it is rewritten like any other property.
       schema.properties = replaceRefWithDefs(properties as JsonSchema)
     } else {
       schema.properties = Object.fromEntries(
@@ -376,14 +377,26 @@ export function combineSchemasAndMapParams(
   }
 
   // Decided on the converted schema, where OpenAPI 3.0 `nullable` is already
-  // a JSON Schema null type. Only a JSON body can carry an explicit null;
-  // elsewhere null means "omitted", since clients often send null for
-  // optional arguments they did not set (Python parity, fastmcp#5633).
-  const contentType = Object.keys(requestBody?.contentSchema ?? {})[0] ?? ''
-  const mediaType = contentType.split(';')[0].trim().toLowerCase()
-  const isJsonBody = mediaType === 'application/json' || mediaType.endsWith('+json')
+  // a JSON Schema null type. Only a JSON body, query parameter or header can
+  // carry an explicit null; elsewhere null means "omitted", since clients often
+  // send null for optional arguments they did not set (Python parity,
+  // fastmcp#5633).
+  const isJsonBody = isJsonMediaType(Object.keys(requestBody?.contentSchema ?? {})[0])
   const flatProperties = isPlainObject(result.properties) ? result.properties : {}
   const defs = isPlainObject(result.$defs) ? result.$defs : {}
+  const jsonParams = new Set(
+    route.parameters
+      .filter((p) => ['query', 'header'].includes(p.location) && isJsonMediaType(p.contentType))
+      .map((p) => `${p.location}:${p.name}`),
+  )
+  for (const [name, mapping] of Object.entries(parameterMap)) {
+    if (
+      jsonParams.has(`${mapping.location}:${mapping.openapiName}`) &&
+      acceptsNull(flatProperties[name], defs)
+    ) {
+      mapping.sendsNull = true
+    }
+  }
   for (const name of bodyArgNames) {
     parameterMap[name] = {
       location: 'body',

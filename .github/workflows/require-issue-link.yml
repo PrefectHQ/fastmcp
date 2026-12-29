@@ -74,7 +74,7 @@ jobs:
     # this guard the job would also fire there — `github.event.pull_request` is
     # null on an issues event, so `...draft == false` coerces to true and the
     # script then dereferences a missing PR and crashes. Beyond the event type,
-    # skip drafts, bots, and already-bypassed/trusted PRs, and allow the primary
+    # skip drafts, bots, and already-bypassed PRs, and allow the primary
     # actions plus the one maintainer-override action we care about (removing
     # the missing-issue-link label).
     if: >-
@@ -82,7 +82,7 @@ jobs:
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.draft == false &&
       !endsWith(github.actor, '[bot]') &&
-      !contains(github.event.pull_request.labels.*.name, 'trusted-contributor') &&
+      github.event.pull_request.user.type != 'Bot' &&
       !contains(github.event.pull_request.labels.*.name, 'bypass-issue-check') &&
       (
         (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
@@ -238,7 +238,6 @@ jobs:
                   if (
                     pr.draft ||
                     pr.user.type === 'Bot' ||
-                    names.includes('trusted-contributor') ||
                     names.includes('bypass-issue-check')
                   ) continue;
                   found.push(pr);
@@ -459,8 +458,8 @@ jobs:
                 owner, repo, issue_number: prNumber,
               });
               const liveNames = liveLabels.map(l => l.name);
-              if (liveNames.includes('trusted-contributor') || liveNames.includes('bypass-issue-check')) {
-                console.log('PR carries trusted-contributor or bypass-issue-check — clearing any prior enforcement');
+              if (liveNames.includes('bypass-issue-check')) {
+                console.log('PR carries bypass-issue-check — clearing any prior enforcement');
                 await clearEnforcement();
                 return;
               }
@@ -523,8 +522,8 @@ jobs:
               // for everyone. It's how maintainers advertise "the reporter
               // isn't implementing this, we'd take a PR from anyone" without
               // having to assign a specific person up front. Unlike the
-              // PR-level `trusted-contributor` / `bypass-issue-check` escapes,
-              // this one lives on the *issue* and is set ahead of time.
+              // PR-level `bypass-issue-check` escape, this one lives on the
+              // *issue* and is set ahead of time.
               const MAX_ISSUES = 5;
               const allNumbers = [...new Set(matches.map(m => parseInt(m[1], 10)))];
               const numbers = allNumbers.slice(0, MAX_ISSUES);

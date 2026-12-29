@@ -20,9 +20,9 @@ it in the final merged commit. See the contributor-credit policy in the guide. -
 
 ## Checklist
 
-- [ ] This PR addresses an existing issue (or fixes a self-evident bug)
+- [ ] This PR links an existing issue that I'm assigned to, or that is labeled `prs welcome`
 - [ ] I have read [CONTRIBUTING.md](https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md)
 - [ ] I have added tests that cover my changes
-- [ ] I have run `uv run prek run --all-files` and all checks pass
+- [ ] I have run `uv run prek run` on the files I changed and all checks pass
 - [ ] I have self-reviewed my changes
 - [ ] If I used an LLM, it followed the repo's contributing conventions (not generic output)

@@ -4,7 +4,14 @@ from copy import deepcopy
 
 from flows.assessment import Item, evidence_revision
 from flows.github import route_intake
-from flows.item import find_settled, is_settled, keep_settled, revision
+from flows.item import (
+    find_settled,
+    is_settled,
+    keep_settled,
+    reviewed_heads,
+    revision,
+    same_changes_revision,
+)
 from flows.plans import REPAIR_PREFIX
 
 BOT = "fastmcp-triage-reviewer[bot]"
@@ -12,7 +19,6 @@ HEAD = "a" * 40
 
 
 SETTINGS = {
-    "publish_reviews": True,
     "reviewer_app": {
         "app_id": 1,
         "slug": "fastmcp-triage-reviewer",
@@ -152,8 +158,6 @@ def test_triage_code_does_not_change_the_settled_revision():
         ),
     ):
         assert revision(value, route, asked, SETTINGS) != key
-    # Publishing or not is part of the ask.
-    assert revision(value, route, requested, {"publish_reviews": False}) != key
 
 
 def test_triage_area_label_does_not_change_the_settled_revision():
@@ -193,27 +197,45 @@ def test_only_actionable_outcomes_settle():
     assert not is_settled("evidence", flagged)
     asked = outcome(question=f"{REPAIR_PREFIX}: recheck the reproduction")
     assert not is_settled("decisions", asked)
-    failed = outcome(review_delivery={"status": "failed"})
-    assert not is_settled("existing_review", failed)
 
 
 def test_settled_outcome_is_found_only_on_its_revision():
     from prefect.testing.utilities import prefect_test_harness
 
     with prefect_test_harness():
-        result = outcome(
-            review_delivery={"posted": [{"review_id": 1}]},
-            published_reviews=[{"review_id": 1}],
-        )
-        keep_settled(6731, "rev-1", "existing_review", result, "c" * 40, "run-1")
+        keep_settled(6731, "rev-1", "existing_review", outcome(), "c" * 40, "run-1")
         assert find_settled(6731, "rev-2") is None
         found = find_settled(6731, "rev-1")
         assert found is not None and found["destination"] == "existing_review"
         assert found["controller_run_id"] == "run-1"
         assert found["baseline_sha"] == "c" * 40
-        # Delivery receipts stay with the run that posted them.
-        assert "review_delivery" not in found["result"]
-        assert "published_reviews" not in found["result"]
         # An outcome that isn't settled is never recorded.
         keep_settled(6732, "rev-1", "operational", outcome(), "c" * 40, "run-2")
         assert find_settled(6732, "rev-1") is None
+
+
+def test_catching_up_with_main_finds_the_settled_outcome(monkeypatch):
+    before = evidence()
+    pr = before["prs"][0]
+    pr["timeline"].append({"event": "committed"})
+    route, asked = {"route": "triage"}, Item(issue_number=6731)
+    kept = same_changes_revision(before, route, asked, SETTINGS)
+    after = deepcopy(before)
+    own_review(after, 1)
+    after["prs"][0].update(head_sha="f" * 40, base_sha="e" * 40)
+    after["prs"][0]["timeline"].append({"event": "committed"})
+    assert revision(after, route, asked, SETTINGS) != revision(
+        before, route, asked, SETTINGS
+    )
+
+    same = {"answer": True}
+    monkeypatch.setattr("flows.item.still_stands", lambda *args: same["answer"])
+    heads = reviewed_heads(None, after, BOT)
+    assert heads == {7097: HEAD}
+    assert same_changes_revision(after, route, asked, SETTINGS, heads) == kept
+    same["answer"] = False
+    assert reviewed_heads(None, after, BOT) == {}
+    # New commits and new comments still get a new look.
+    assert same_changes_revision(after, route, asked, SETTINGS) != kept
+    after["comments"].append({"id": 8, "body": "A repro", "user": {"login": "x"}})
+    assert same_changes_revision(after, route, asked, SETTINGS, heads) != kept

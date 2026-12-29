@@ -65,6 +65,8 @@ def prefect_file() -> dict:
     config.pop("definitions", None)
     pins = requirements()
     for deployment in config["deployments"]:
+        # A deploy that cut this job paused it, and Cloud keeps that unless told.
+        deployment["paused"] = False
         variables = deployment["work_pool"]["job_variables"]
         if variables["pip_packages"] == PINS:
             variables["pip_packages"] = pins

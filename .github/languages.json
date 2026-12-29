@@ -17,6 +17,12 @@
       "^docs/.*\\.(md|mdx)$",
       "^docs/python-sdk-pages\\.json$"
     ],
+    "library": [
+      "fastmcp_slim/",
+      "fastmcp_tasks/",
+      "fastmcp_events/",
+      "fastmcp_remote/"
+    ],
     "tests": "^tests/(.+/)?test_[^/]+\\.py$",
     "skill": ".agents/skills/python-tests/SKILL.md"
   },
@@ -30,6 +36,7 @@
       "^\\.github/workflows/ts-ci\\.yml$"
     ],
     "docs": [],
+    "library": ["ts/src/"],
     "tests": "^ts/tests/(.+/)?[^/]+\\.test\\.ts$",
     "skill": ".agents/skills/ts-tests/SKILL.md"
   }

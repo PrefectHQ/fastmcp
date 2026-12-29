@@ -8,6 +8,7 @@ from typing import Any, cast
 import anyio
 import httpx2
 import pytest
+from exceptiongroup import BaseExceptionGroup
 from mcp import ClientSession, MCPError
 from mcp_types import CONNECTION_CLOSED, INTERNAL_ERROR, TextContent
 
@@ -22,6 +23,7 @@ from fastmcp.client.transports.base import (
     TransportOptions,
     VersionAwareClientSession,
 )
+from fastmcp.utilities.tests import temporary_settings
 
 
 class _FailingTransport(ClientTransport):
@@ -411,3 +413,50 @@ class TestKeepAliveSessionsRespectClientOptions:
                 )
 
             assert transport._connect_task is not None
+
+
+class _ClosedStreamTeardownTransport(ClientTransport):
+    """Teardown hits a stream the session already closed, as the SDK's SSE reader can.
+
+    The SDK raises it from a task group, so it can also arrive as an exception group.
+    """
+
+    def __init__(self, server: FastMCP, *, grouped: bool = False) -> None:
+        self._inner = FastMCPTransport(server)
+        self._grouped = grouped
+
+    @asynccontextmanager
+    async def connect_session(
+        self, **session_kwargs: Any
+    ) -> AsyncGenerator[ClientSession, None]:
+        try:
+            async with self._inner.connect_session(**session_kwargs) as session:
+                yield session
+        finally:
+            if self._grouped:
+                raise BaseExceptionGroup("teardown", [anyio.BrokenResourceError()])
+            raise anyio.BrokenResourceError
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("flatten", [True, False])
+class TestClosedStreamDuringRequestedStop:
+    @pytest.fixture(autouse=True)
+    def _flatten(self, flatten: bool):
+        with temporary_settings(client_raise_first_exceptiongroup_error=flatten):
+            yield
+
+    async def test_exit_does_not_raise_it(self, fastmcp_server, grouped: bool):
+        transport = _ClosedStreamTeardownTransport(fastmcp_server, grouped=grouped)
+        client = Client(transport=transport)
+        async with client:
+            await client.list_tools()
+
+    async def test_error_from_the_context_still_propagates(
+        self, fastmcp_server, grouped: bool
+    ):
+        transport = _ClosedStreamTeardownTransport(fastmcp_server, grouped=grouped)
+        client = Client(transport=transport)
+        with pytest.raises(MCPError, match="timed out"):
+            async with client:
+                raise MCPError(code=INTERNAL_ERROR, message="timed out")

@@ -45,8 +45,15 @@ only-include = []
 exclude = ["/*"]
 
 [tool.hatch.build.targets.sdist]
-# The TypeScript package in ts/ ships to npm, not in the Python sdist.
-exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json"]
+# The TypeScript package in ts/ ships to npm, not in the Python sdist, and
+# triage-floor/ is a website.
+exclude = [
+    "/ts",
+    "/.changeset",
+    "/package.json",
+    "/package-lock.json",
+    "/triage-floor",
+]
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -288,6 +295,8 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 [tool.codespell]
 # Words after "te" come from ts/: test hooks and identifiers (afterAll, clientA,
 # optIn), a deliberate typo under test (ture), and words that are spelled as meant.
-ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
+# From "dout" on they are names in triage-floor/.
+ignore-words-list = "asend,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable,dout,inout,tread"
 ignore-regex = "caf%C3%A9|prompts/get's"
-skip = "package-lock.json"
+# three.js is vendored into triage-floor/ as published.
+skip = "package-lock.json,*/vendor/three-*,*/three.module.min.js"

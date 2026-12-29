@@ -358,18 +358,14 @@ def test_backfill_assesses_from_the_listing_then_looks_up_affiliations():
     bob = graph.standing("bob", now=NOW)
     assert bob["standing"] == "vouched"
     assert bob["until"] is not None
-    again = sync_graph(store, items, read, CONFIG, NOW, complete=True)
-    assert again["assessed"] == 0
 
 
-def test_reassess_writes_only_edges_that_change():
+def test_a_backfill_writes_only_edges_that_change():
     store = MemoryStore()
     items = steady(ALICE) + [merged(40, BOB)]
     sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
     before = len(store.records())
-    again = sync_graph(
-        store, items, lambda path: {}, CONFIG, NOW, complete=True, reassess=True
-    )
+    again = sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
     assert again["assessed"] == 2
     assert again["vouches"] == 0
     assert len(store.records()) == before
@@ -519,14 +515,12 @@ def test_skeptical_authors_get_the_heavy_review():
 
 
 @pytest.mark.parametrize("days", [7, 180])
-def test_reassess_moves_a_merge_vouch_when_its_length_changes(days):
+def test_a_backfill_moves_a_merge_vouch_when_its_length_changes(days):
     store = MemoryStore()
     items = [merged(40, BOB)]
     sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
     changed = CONFIG.model_copy(update={"merge_vouch_days": days})
-    again = sync_graph(
-        store, items, lambda path: {}, changed, NOW, complete=True, reassess=True
-    )
+    again = sync_graph(store, items, lambda path: {}, changed, NOW, complete=True)
     assert again["vouches"] == 1
     ends = datetime(2026, 11, 22, tzinfo=UTC) + timedelta(days=days)
     assert Graph(store.records()).triage_edge(2)["expiresAt"] == stamp(ends)

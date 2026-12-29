@@ -129,20 +129,24 @@ The Inspector speaks the legacy (2025) protocol era only. A fastmcp server pins 
 
 ## Install into editors and clients
 
-`fastmcp install` writes a server into a client's MCP configuration so that editor or app launches it automatically. This is how you hand a finished server to the tools that consume it — Claude Code, Claude Desktop, Cursor, Gemini, Goose, or a project-local `mcp.json`.
+Use `fastmcp install <target> <NAME> <COMMAND>` to tell a client how to launch a stdio server. Every target requires a name for the configuration entry (`good`) and an executable (`node`). Pass the script path and any arguments to the script in one quoted string with `--args`.
+
+Choose your target and replace `/path/to/server.mjs` with the absolute path to your script so the client can start it from any directory. Use a path without spaces because the CLI splits `--args` on whitespace.
 
 ```bash
-fastmcp install claude-code server.ts
-fastmcp install claude-desktop server.ts
-fastmcp install cursor server.ts
-fastmcp install gemini server.ts
-fastmcp install goose server.ts
-fastmcp install mcp-json server.ts      # project-local mcp.json
+fastmcp install claude-code good node --args "/path/to/server.mjs"
+fastmcp install claude-desktop good node --args "/path/to/server.mjs"
+fastmcp install cursor good node --args "/path/to/server.mjs"
+fastmcp install gemini good node --args "/path/to/server.mjs"
+fastmcp install goose good node --args "/path/to/server.mjs"
+fastmcp install mcp-json good node --args "/path/to/server.mjs demo" --env "MODE=demo,TAG=blue"
 ```
 
-Pass `--args` (comma-separated) and `--env` (comma-separated `KEY=VALUE`) to configure the entry that gets written. When a target already has an entry for the server, the CLI confirms before overwriting it.
+The last command writes a project-local `mcp.json`. It passes `demo` to the script and sets two environment variables using a comma-separated list of `KEY=VALUE` pairs in `--env`.
 
-`install` registers a source file on this machine. To distribute a server, [ship it as a package](/servers/running#ship-as-a-package) that hosts launch with `npx`.
+In an interactive terminal, the CLI asks for confirmation before overwriting an entry with the same name.
+
+To distribute a server, [ship it as a package](/servers/running#ship-as-a-package) that hosts launch with `npx`.
 
 ## Discover configured servers
 
