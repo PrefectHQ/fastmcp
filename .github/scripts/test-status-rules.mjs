@@ -45,12 +45,19 @@ test("the page shows the guide's rules", async () => {
   for (const rule of rules.children) assert.doesNotMatch(rule.text, /\]\(|\*\*|`/);
 });
 
+test("a rule that opens in bold has a title", async () => {
+  const { rules } = await page("### The rules triage follows\n\n- **Short name.** What it `means`.\n");
+  const [title, text] = rules.children[0].children[0].children;
+  assert.equal(title.textContent, "Short name");
+  assert.equal(text.text, "What it means.");
+});
+
 test("only the list under the heading is shown, with links resolved", async () => {
   const { rules } = await page(
-    "- no\n### The rules triage follows\n\nintro\n\n- **One** [link](#x)\n  goes on\n- Two\n\nafter\n\n- no\n",
+    "- no\n### The rules triage follows\n\nintro\n\n- One **bold** [link](#x)\n  goes on\n- Two\n\nafter\n\n- no\n",
   );
-  assert.deepEqual(rules.children.map((rule) => rule.text), ["One link goes on", "Two"]);
-  const link = rules.children[0].children[0].children.find((kid) => kid.href);
+  assert.deepEqual(rules.children.map((rule) => rule.text), ["One bold link goes on", "Two"]);
+  const link = rules.children[0].children[0].children[0].children.find((kid) => kid.href);
   assert.equal(link.href, "https://gofastmcp.com/development/contributing#x");
 });
 

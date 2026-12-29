@@ -59,16 +59,17 @@ jobs:
           done
           echo "site is not serving $sha after 5 minutes" >&2
           exit 1
-      - name: Forward the floor's old address
+      - name: Forward the floor's two old addresses
         env:
-          # the account the floor used to be on, which still publishes its records
-          WISPCTL_APP_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
+          FLOOR_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
+          SITE_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
           WISPCTL_NO_KEYCHAIN: "1"
         run: |
           old="$RUNNER_TEMP/old-floor"
           mkdir -p "$old/map" "$old/history"
           for page in . map history; do cp status-site/moved/index.html "$old/$page/"; done
-          wispctl deploy fastmcp-triage.prefect.io --path "$old" --site triage-floor --yes --quiet
+          WISPCTL_APP_PASSWORD="$FLOOR_PASSWORD" wispctl deploy fastmcp-triage.prefect.io --path "$old" --site triage-floor --yes --quiet
+          WISPCTL_APP_PASSWORD="$SITE_PASSWORD" wispctl deploy prefect.io --path "$old" --site triage-floor --yes --quiet
 
   check:
     needs: deploy

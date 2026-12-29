@@ -33,6 +33,18 @@ li {
   font-size: 16px;
   counter-increment: rule;
 }
+h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+li p {
+  margin: 0;
+}
+h2 + p {
+  color: var(--text);
+  font-size: 14px;
+}
 li::before {
   content: counter(rule);
   color: var(--dim);

@@ -11,8 +11,8 @@ The rules page shows the list under "The rules triage follows" in the
 [contributing guide](../docs/development/contributing.mdx), read from main in the
 browser. Change a rule there and nowhere else.
 
-The site used to be at <https://prefecthq.github.io/fastmcp/>, and the floor at an
-address of its own. Both forward here with `moved/index.html`.
+The site used to be at <https://prefecthq.github.io/fastmcp/>, and the floor at
+addresses of its own. They all forward here with `moved/index.html`.
 
 The landing page reads `backlog.json`; automation health remains at
 `operations.html` and reads `status.json`. Both use raw GitHub data in production

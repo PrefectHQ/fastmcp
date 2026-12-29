@@ -21,11 +21,19 @@
     return rules;
   }
 
-  // Markdown links become links, and bold and code marks are dropped. All of it goes in as text.
+  // A rule that opens in bold has a title, and the rest of it goes underneath. Markdown
+  // links become links, and other bold and code marks are dropped. All of it goes in as text.
   function write(li, rule) {
-    const text = document.createElement("span");
+    const [, title, rest] = rule.match(/^\*\*(.+?)\*\*:?\s*(.*)$/) ?? [null, "", rule];
+    const box = document.createElement("div");
+    const text = document.createElement("p");
+    if (title) {
+      const heading = document.createElement("h2");
+      heading.textContent = title.replace(/\.$/, "");
+      box.append(heading);
+    }
     const plain = (s) => s.replace(/\*\*|`/g, "");
-    for (const part of rule.split(/(\[[^\]]+\]\([^)\s]+\))/)) {
+    for (const part of rest.split(/(\[[^\]]+\]\([^)\s]+\))/)) {
       const match = part.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
       if (!match) {
         text.append(plain(part));
@@ -37,7 +45,8 @@
       a.textContent = plain(match[1]);
       text.append(a);
     }
-    li.append(text);
+    box.append(text);
+    li.append(box);
   }
 
   async function show() {
