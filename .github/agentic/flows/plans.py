@@ -428,6 +428,8 @@ ITEM_ROLES = frozenset({"assess", "reproduce", "triage_review"})
 # Conditions Prefect Cloud checks on a role's output before the node succeeds; a
 # miss retries the node. Cloud judges these from the output and the agent's session,
 # so each one names something the output itself has to show.
+# A run whose output misses one of these fails. The backlog pass has none: one weak entry
+# would throw away the rest of its batch, so its challenger refuses that entry instead.
 EXPECTATIONS = {
     "pr_review": {
         "checks_named": "The checks field lists at least one check by name (a command, "
@@ -444,21 +446,6 @@ EXPECTATIONS = {
         "next_action_is_concrete": "The next_action field names the issue or pull "
         "request it is about and one concrete next step, not a general request to "
         "investigate or review. Judge only the text, not whether the step is right.",
-    },
-    "backlog": {
-        "work_names_a_person": "The needed_by field of every MERGE, TAKEOVER, GUIDE, "
-        "ASSIGN and FIX links the issue, pull request or comment where someone says they "
-        "need it, and says who and what they were doing or asked for. A description of "
-        "code or a setup that would break is not a person. It may instead say the problem "
-        "is about security or lost or wrong data. True when there are no such verdicts. "
-        "Judge only the text, not whether it is true.",
-        "picks_were_attacked": "The case.attacked field of every MERGE and DECIDE states "
-        "a concrete argument or check against the pick, and its result. True when there "
-        "are none. Judge only the text, not whether the result is true.",
-        "questions_are_plain": "The ask, today, after and because fields of every case can "
-        "be followed by someone who uses FastMCP and has never read its code: no file "
-        "names, internal function names, item numbers or unexplained jargon. True when "
-        "there are none.",
     },
     "waiting": {
         "every_conversation_answered": "There is exactly one answer for every number in "
@@ -952,7 +939,10 @@ someone replied, so uphold it only when the reply asks for nothing. Check the ev
 when you tried and couldn't break it, and say in why what you checked. A public note
 that is wrong, rude, or names other products is a reason not to uphold, and so is a
 change or case that judges a person or hints at a security problem: both are public. So is a
-case whose today or after isn't what really happens, or that needs the item to be understood.
+case whose today or after isn't what really happens, or that someone who uses FastMCP but
+never read its code or the item couldn't follow: file names, function internals, item
+numbers, jargon nobody explains. A case whose attacked names no concrete argument or check
+against pick, and its result, is one too. Refuse only the decision at fault.
 For a MERGE, attack its case first: look for the supported setup it changes that
 after leaves out, and for a reason nobody needs it. Don't refuse one for lack of
 tests on the latest main: that comes after. An account in machines

@@ -28,6 +28,7 @@ from flows.backlog import (
     record,
     select,
     summary,
+    usable,
 )
 from flows.github import BurstConfig
 from flows.plans import (
@@ -1564,3 +1565,11 @@ def test_a_wait_for_ci_comes_up_again_soon(not_ready):
 def test_a_merge_says_why_we_want_it():
     with pytest.raises(ValueError, match="needs its case"):
         batch(disposition(verdict="MERGE", close_reason=None, canonical=None))
+
+
+def test_one_unusable_verdict_leaves_the_rest_of_the_batch_standing():
+    nobody = disposition(11, verdict="FIX", close_reason=None, needed_by="")
+    answer = {"items": [disposition(10), nobody], "why": "read"}
+    assert [d.number for d in usable(answer).items] == [10]
+    with pytest.raises(ValidationError, match="the person who needs it"):
+        usable({**answer, "items": [nobody]})
