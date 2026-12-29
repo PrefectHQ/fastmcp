@@ -19,6 +19,7 @@ from flows.backlog import (
     due,
     gather,
     plan_writes,
+    without_writes,
 )
 from flows.plans import Challenges, Dispositions
 from flows.pressure import measure, per_run, pushed_back, releases, revisit_after
@@ -200,6 +201,45 @@ def test_other_closes_use_up_the_room_first():
     assert {p["disposition"].number: p["act"] for p in plans} == {1: None, 2: "close"}
 
 
+def test_a_close_counts_again_what_other_runs_closed():
+    targets = [item(1), item(2)]
+    state = {f"{ROOT}/issues/{t['number']}": t for t in targets}
+    left = [102]
+
+    def request(path, body=None, *, method=None):
+        if method == "PATCH":
+            state[path] = {**state[path], **body}
+            left[0] -= 1
+            # Another run closes one at the same time.
+            left[0] -= 1
+
+    plans = judged(targets, pressure(102, 0))
+    assert [plan["act"] for plan in plans] == ["close", "close"]
+    records, decisions = deliver_plans(
+        plans,
+        "on",
+        request,
+        state.get,
+        {1: "issue", 2: "issue"},
+        NOW,
+        lambda kind: left[0] > 100,
+    )
+    assert [r["done"] for r in records] == [True, None] and len(decisions) == 1
+    assert "than the goal allows" in records[1]["held"]
+    assert state[f"{ROOT}/issues/2"]["state"] == "open"
+
+
+def test_a_reply_waits_while_writes_are_off():
+    plans = [
+        *judged([item(1, state="closed")], None),
+        *judged([item(2, state="closed")], None, upheld=False),
+        *judged([item(3)], pressure(900, 0)),
+    ]
+    kept = without_writes(plans)
+    assert [e["disposition"].number for e in kept] == [3]
+    assert kept[0]["act"] is None
+
+
 def test_nothing_closes_as_not_now_until_the_setting_is_on():
     [plan] = judged([item(1)], None)
     assert plan["act"] is None and "than the goal allows" in plan["held"]
@@ -370,7 +410,9 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
         return {"id": 77}
 
     plans = judged([item(1)], pressure(200, 0))
-    records, _ = deliver_plans(plans, "on", request, {}.get, {1: "issue"}, NOW)
+    records, _ = deliver_plans(
+        plans, "on", request, {}.get, {1: "issue"}, NOW, lambda kind: True
+    )
     assert WAY_BACK in sent[0][1]["body"]
     assert sent[-1] == (f"{ROOT}/issues/comments/77", None, "DELETE")
     assert records[0]["done"] is False
