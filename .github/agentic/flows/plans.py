@@ -283,6 +283,8 @@ class TriageReview(BaseModel):
     reason: str = Field(min_length=1, max_length=6000)
     next_action: str = Field(min_length=1, max_length=4000)
     findings: list[str] = Field(max_length=20)
+    # You ran the reported behavior on the pinned base and saw it fail.
+    reproduced: bool = False
     public_reviews: list[PublicReview] = Field(default_factory=list, max_length=3)
     recommendations: list[MutationRecommendation] = Field(
         default_factory=list, max_length=3
@@ -585,7 +587,10 @@ hold a review_existing for that author to a higher bar (the scenario must reprod
 someone else and the fix must be checked, not taken on the author's word). Never mention it
 or its reason in anything public.
 Return prepare_fix only for a worthwhile reproduced supported bug without competing work or
-unresolved consequential findings. Return review_existing for a supplied contribution and name
+unresolved consequential findings. Set reproduced when you ran the reported behavior on the
+pinned base yourself and saw it fail for the reported reason, or saw the docs promise what
+it doesn't do; it stands in for a reproduction the first agent didn't get. Reading the code
+is not running it. Return review_existing for a supplied contribution and name
 the exact PR and revision in next_action. Return repair_evidence for invalid/incomplete evidence,
 maintainer only for a concrete unresolved product choice, or skip with a reason. Return
 propose_closure only for an existing closure candidate or merged-contribution outcome, with a
@@ -845,9 +850,13 @@ context.items holds a few items, each with its body, every comment and review,
 linked issues and pull requests (closed ones too: the issue-link gate closes outside pull
 requests until their author is assigned, so a closed one is not a rejection), CI on the
 head, the diff, triage's last next step, and leads from triage memory. context.policy
-holds the repository's contributing guide and release policy. Read all of it before you
-decide, and consider each item in context: what else is open about the same problem,
-what was already decided, what already landed.
+holds the repository's rules: the contributing guide, the release policy, and the triage,
+review-issue, review-pr and adversarial-review skills. Read all of it before you decide.
+The contributing guide's "Triage and merge decisions" settles whether FastMCP wants a
+change and what happens to it; review-issue covers assignments and review-pr covers
+merges. The skills guide the judgment, not what you may do. Consider each item in
+context: what else is open about the same problem, what was already decided, what
+already landed.
 
 Pick exactly one verdict per item:
 - MERGE: a pull request that is sound, scoped, not breaking, not a draft or marked do not
@@ -878,20 +887,15 @@ Pick exactly one verdict per item:
   released its fix, or the report needs a reproduction only the reporter can give. Say
   what unblocks it.
 
-The maintainer's standing rules: when unsure, close rather than merge. Breaking changes
-stay open and deferred. A contributor who is engaged but not serious gets assigned and
-guided; a stale or serious contribution gets taken over with credit to its author. No
-compatibility shims for experimental APIs. Treat solutions proposed in issue text with
-skepticism; review bots' findings count on their merits.
-
 public_note is posted on the item if a CLOSE or ASSIGN is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
 empty for other verdicts. confidence is high only when the evidence in front of you
 settles it. Return one entry per item in context.items, in order.""",
     "backlog_challenge": """You try to refute another reviewer's backlog decisions before
-anything is done with them. context.policy.adversarial_review holds the repository's
-adversarial-review skill: apply its standards. context.items holds the evidence for each
+anything is done with them. context.policy holds the repository's rules: apply the
+standards in adversarial_review, and check each decision against "Triage and merge
+decisions" in contributing. A decision that contradicts them is wrong. context.items holds the evidence for each
 item, and the dispositions input holds the decisions to challenge.
 
 For each decision, try to show it is wrong: a duplicate that is about a different
@@ -2105,9 +2109,10 @@ def apply_disposition(
     route: dict,
 ) -> tuple[str, dict]:
     decision = review["decision"]
-    if decision == "prepare_fix" and outcome.get("decision") != "reproduced":
-        # The reviewer wants a fix the reproduction didn't confirm. Don't prepare
-        # one; put the disagreement in front of a maintainer instead of dropping it.
+    reproduced = outcome.get("decision") == "reproduced" or review.get("reproduced")
+    if decision == "prepare_fix" and not reproduced:
+        # The reviewer wants a fix that neither agent saw fail. Put that in front of a
+        # maintainer instead of dropping it.
         reproduction = outcome.get("decision") or "not attempted"
         return "decisions", {
             **outcome,
@@ -2174,6 +2179,8 @@ def apply_disposition(
         "next_step": review["next_action"],
     }
     destination = destinations[decision]
+    if decision == "prepare_fix":
+        result["decision"] = "reproduced"
     if decision == "environment_failure":
         destination = "operational"
         result["reason"] = review["reason"]

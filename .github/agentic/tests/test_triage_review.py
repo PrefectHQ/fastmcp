@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from flows.github import action
 from flows.plans import (
     apply_disposition,
     build_plans,
@@ -128,6 +129,28 @@ def test_prepare_disposition_carries_scope_controls_to_preparation():
     )
     assert category == "decisions"
     assert result["question"].startswith("Reviewer proposes closure without")
+
+
+@pytest.mark.parametrize("first", ["evidence_needed", "maintainer"])
+def test_a_reviewer_who_reproduced_the_bug_confirms_the_fix(first: str):
+    # #8005 and #8003: the reviewer reproduced both, and both still went to the
+    # maintainer as unconfirmed because the first agent hadn't.
+    review = {
+        "decision": "prepare_fix",
+        "reason": "Reproduced at the pinned base",
+        "next_action": "Resolve Retry in the foreground",
+        "findings": [],
+        "reproduced": True,
+    }
+    category, result = apply_disposition(
+        "decisions",
+        {"issue_number": 8005, "decision": first},
+        review,
+        "review-run",
+        {"route": "triage"},
+    )
+    assert (category, result["decision"]) == ("evidence", "reproduced")
+    assert action(category, result) == "reproduced: Resolve Retry in the foreground"
 
 
 def test_review_existing_accepts_contributions_found_at_intake():
