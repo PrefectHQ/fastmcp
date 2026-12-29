@@ -1,0 +1,1461 @@
+{
+  "generated_with": "fastmcp 4.2.8",
+  "cases": [
+    {
+      "name": "active",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "inactive",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": false
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "no active",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "active as a string",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": "false",
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": "false",
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "active zero",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": 0,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "status 201",
+      "verifier": {},
+      "status": 201,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "status 401",
+      "verifier": {},
+      "status": 401,
+      "body": {
+        "error": "invalid_client"
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "not json",
+      "verifier": {},
+      "status": 200,
+      "body": null,
+      "raw": "<html>",
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "not an object",
+      "verifier": {},
+      "status": 200,
+      "body": null,
+      "raw": "[1]",
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "expired",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 946684800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "exp true",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": true
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "exp false",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": false
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 0,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": false
+        }
+      }
+    },
+    {
+      "name": "exp zero",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 0
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 0,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 0
+        }
+      }
+    },
+    {
+      "name": "exp float",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800.5
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800.5
+        }
+      }
+    },
+    {
+      "name": "exp string",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": "4102444800"
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "exp empty string",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": ""
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "exp null",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": null
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": null,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": null
+        }
+      }
+    },
+    {
+      "name": "no exp",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write"
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": null,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write"
+        }
+      }
+    },
+    {
+      "name": "client id from sub",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "user-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id empty falls to sub",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "user-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id unknown",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "unknown",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": null,
+        "claims": {
+          "active": true,
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id from null sub",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "sub": null,
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "None",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": null,
+        "claims": {
+          "active": true,
+          "sub": null,
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id number",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": 7,
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "7",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": 7,
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "sub number",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": 7,
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "sub empty",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope list",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": [
+          "a",
+          "b"
+        ],
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "a",
+          "b"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": [
+            "a",
+            "b"
+          ],
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope list with numbers and blanks",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": [
+          "a",
+          1,
+          "",
+          0,
+          null,
+          2.5,
+          true
+        ],
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "a",
+          "1",
+          "2.5",
+          "True"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": [
+            "a",
+            1,
+            "",
+            0,
+            null,
+            2.5,
+            true
+          ],
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope number",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": 5,
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": 5,
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope null",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": null,
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": null,
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope with odd whitespace",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": " a\tb\u2003c\u001fd ",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": " a\tb\u2003c\u001fd ",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "required scopes present",
+      "verifier": {
+        "required_scopes": [
+          "read"
+        ]
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "required scopes missing",
+      "verifier": {
+        "required_scopes": [
+          "admin"
+        ]
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience matches",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": "https://api.example.com/mcp"
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800,
+          "aud": "https://api.example.com/mcp"
+        }
+      }
+    },
+    {
+      "name": "audience in a list",
+      "verifier": {
+        "audience": [
+          "y",
+          "https://api.example.com/mcp"
+        ]
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": [
+          "x",
+          "https://api.example.com/mcp"
+        ]
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800,
+          "aud": [
+            "x",
+            "https://api.example.com/mcp"
+          ]
+        }
+      }
+    },
+    {
+      "name": "audience missing",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience wrong",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": "https://evil.example"
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience empty list",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": []
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience list with a number",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": [
+          "https://api.example.com/mcp",
+          1
+        ]
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience list with an empty string",
+      "verifier": {
+        "audience": "https://api.example.com/mcp"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": [
+          "https://api.example.com/mcp",
+          ""
+        ]
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "audience not checked",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800,
+        "aud": 7
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800,
+          "aud": 7
+        }
+      }
+    },
+    {
+      "name": "post credentials",
+      "verifier": {
+        "client_auth_method": "client_secret_post"
+      },
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": null,
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token&client_id=resource-server&client_secret=s3cret%3Awith%2Fodd+chars"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id list",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": [
+          "a"
+        ],
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "['a']",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": [
+            "a"
+          ],
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "client id empty list falls to sub",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": [],
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "user-1",
+        "scopes": [
+          "read",
+          "write"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": [],
+          "sub": "user-1",
+          "scope": "read write",
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "scope list with a list",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": [
+          "a",
+          [
+            "b"
+          ]
+        ],
+        "exp": 4102444800
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": {
+        "client_id": "client-1",
+        "scopes": [
+          "a",
+          "['b']"
+        ],
+        "expires_at": 4102444800,
+        "subject": "user-1",
+        "claims": {
+          "active": true,
+          "client_id": "client-1",
+          "sub": "user-1",
+          "scope": [
+            "a",
+            [
+              "b"
+            ]
+          ],
+          "exp": 4102444800
+        }
+      }
+    },
+    {
+      "name": "exp list",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": [
+          4102444800
+        ]
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    },
+    {
+      "name": "exp empty list",
+      "verifier": {},
+      "status": 200,
+      "body": {
+        "active": true,
+        "client_id": "client-1",
+        "sub": "user-1",
+        "scope": "read write",
+        "exp": []
+      },
+      "raw": null,
+      "request": {
+        "method": "POST",
+        "url": "https://idp.example.com/introspect",
+        "authorization": "Basic cmVzb3VyY2Utc2VydmVyOnMzY3JldDp3aXRoL29kZCBjaGFycw==",
+        "content_type": "application/x-www-form-urlencoded",
+        "accept": "application/json",
+        "form": "token=opaque-token&token_type_hint=access_token"
+      },
+      "expect": null
+    }
+  ]
+}
