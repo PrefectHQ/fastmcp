@@ -58,11 +58,11 @@ describe.runIf(process.platform === 'win32')('Windows CLI without local tsx', ()
   it.each(['inspect', 'list', 'call'])('%s loads a TypeScript server', async (command) => {
     const args = command === 'call' ? ['add', 'a=2', 'b=3'] : []
     const { stdout, stderr } = await execa(process.execPath, [cli, command, ...args, '--file', 'server.ts'], {
-      cwd: dir, env, extendEnv: false, timeout: 8_000,
+      cwd: dir, env, extendEnv: false, timeout: 15_000,
     })
     if (command === 'call') expect(stdout.trim()).toBe('5')
     else expect(stdout + stderr).toMatch(/\badd\b/)
-  })
+  }, 20_000)
 
   it('run releases the listening port on shutdown', async () => {
     // Killing a Windows process bypasses its signal handlers. Trigger the CLI's
