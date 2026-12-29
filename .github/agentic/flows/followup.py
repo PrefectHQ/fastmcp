@@ -611,8 +611,7 @@ def waiting_shas(
 
     Held runs pile up (each push adds one per workflow), so read every page up to
     `pages`; a head on a later page would otherwise look approved. Only fork runs
-    count: a run whose head is this repository (a review-event workflow such as
-    "Minimize Resolved Reviews") is not the contributor's CI and nobody can
+    count: a run whose head is this repository is not the contributor's CI and nobody can
     approve it from the fork's side.
     """
     found: dict[str, datetime] = {}

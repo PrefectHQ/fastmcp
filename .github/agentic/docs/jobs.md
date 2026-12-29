@@ -107,15 +107,6 @@ Indexes changed issues, pull requests and comments so agents can search them, an
 - **changes:** Nothing on GitHub.
 - **next:** Nobody.
 
-### stats
-
-Counts downloads for the status page.
-
-- **runs as:** `fastmcp-stats`
-- **starts:** Daily, at 10:15 UTC.
-- **changes:** Nothing.
-- **next:** Nobody.
-
 ### contributor-reassess
 
 Works out every contributor's standing again.
@@ -171,15 +162,6 @@ Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a ma
 - **starts:** Daily at 9:00 UTC, and on each comment.
 - **changes:** Comments on, closes and reopens issues, and removes assignees.
 - **next:** The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass.
-
-### resolved-reviews
-
-Folds away review comments that are resolved.
-
-- **runs as:** [minimize-resolved-reviews.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/minimize-resolved-reviews.yml)
-- **starts:** A review or comment on a pull request.
-- **changes:** Hides comments.
-- **next:** Nobody.
 
 ### backlog-history
 

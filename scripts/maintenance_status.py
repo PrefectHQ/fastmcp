@@ -76,13 +76,6 @@ AUTOMATIONS = [
         "workflows": ["close-unanswered-issues.yml"],
     },
     {
-        "id": "maintainer-commands",
-        "name": "maintainer commands",
-        "what": "hides resolved review threads on a PR; `/tidy` does it on demand",
-        "cadence": "on each PR review, and on a maintainer's `/tidy` comment",
-        "workflows": ["minimize-resolved-reviews.yml"],
-    },
-    {
         "id": "upgrade-checks",
         "name": "upgrade checks",
         "what": "runs the test suite against the newest dependency releases and opens an issue when it fails",
