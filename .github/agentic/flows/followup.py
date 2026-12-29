@@ -267,7 +267,11 @@ def workflow_starts(
 def setting_problems(raw: object) -> list[Problem]:
     """Mistakes in the settings, which would otherwise quietly run on the defaults."""
     return [
-        {"key": f"setting:{path}", "what": f"The triage setting {path} {why}."}
+        {
+            "key": f"setting:{path}",
+            "what": f"The triage setting {path} {why}."
+            + (" The next deploy removes it." if why == settings.UNUSED else ""),
+        }
         for path, why in sorted(settings.problems(raw).items())
     ]
 
@@ -415,6 +419,9 @@ def office_hours(now: datetime) -> bool:
     return local.weekday() < 5 and local.hour in OFFICE_HOURS
 
 
+CLEARED = " (Found overnight; cleared since.)"
+
+
 def announce(
     current: list[Problem],
     told: dict[str, str],
@@ -444,7 +451,7 @@ def announce(
         return [], remembered, {**held, **{p["key"]: p for p in fresh}}
     open_keys = {problem["key"] for problem in current}
     overnight = [
-        {**problem, "what": problem["what"] + " (Found overnight; cleared since.)"}
+        {**problem, "what": problem["what"] + CLEARED}
         for key, problem in held.items()
         if key not in open_keys and key not in remembered
     ]
@@ -459,13 +466,21 @@ def announce(
 
 
 def report(new: list[Problem]) -> str:
-    lines = [
-        "Triage health check found "
-        + ("a new problem:" if len(new) == 1 else f"{len(new)} new problems:")
-    ]
-    lines += [
-        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new
-    ]
+    def listed(problems: list[Problem]) -> list[str]:
+        return [
+            f"• {p['what'].removesuffix(CLEARED)}"
+            + (f" {p['link']}" if p.get("link") else "")
+            for p in problems
+        ]
+
+    cleared = [p for p in new if p["what"].endswith(CLEARED)]
+    open_now = [p for p in new if p not in cleared]
+    lines = []
+    if open_now:
+        count = "a problem" if len(open_now) == 1 else f"{len(open_now)} problems"
+        lines += [f"Triage has {count}:", *listed(open_now)]
+    if cleared:
+        lines += ["Went wrong overnight and has cleared since:", *listed(cleared)]
     lines.append(
         "Nothing for you to do: the weekday triage check fixes these and asks you "
         "only if it needs a decision."

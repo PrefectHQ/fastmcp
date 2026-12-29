@@ -5,7 +5,8 @@
 Triage reads these from the `fastmcp_triage_config` variable on Prefect Cloud, a JSON
 object with one key per section. Every run reads it again, so a change needs no
 deploy. The health check reports a key that isn't here or a value that isn't
-allowed, and a section with a mistake runs on its defaults.
+allowed, and a section with a mistake runs on its defaults. A deploy removes the
+keys that aren't here.
 
 How many open issues and pull requests are okay is in
 [`.github/goals.json`](../../goals.json), and each job's schedule is in

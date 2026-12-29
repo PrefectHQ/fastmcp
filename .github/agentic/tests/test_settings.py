@@ -73,6 +73,21 @@ def test_problems_never_repeat_what_was_configured():
     assert "private-org" not in str(found) and "secret" not in str(found)
 
 
+def test_only_the_keys_nothing_reads_are_dropped():
+    kept = {
+        "github_writes": {"backlog": "on"},
+        "pr_review": REVIEW,
+        "vouch": {"orgs": {"an-org": "trusted"}},
+        "fix_batch": {"parked": {"7": "not yet"}},
+        "backlog": {"per_run": 99},
+    }
+    raw = {**kept, "digests": {"mode": "on"}}
+    raw["github_writes"] = {"backlog": "on", "sweep": "on"}
+    raw["pr_review"] = {**REVIEW, "app": {**REVIEW["app"], "x": 1}}
+    assert settings.used(raw) == kept
+    assert settings.used({"github_writes": "on"}) == {"github_writes": "on"}
+
+
 def test_every_setting_says_what_it_does():
     assert set(settings.SECTIONS) == set(Settings.model_fields)
     for model in settings.SECTIONS.values():

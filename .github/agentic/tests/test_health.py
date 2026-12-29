@@ -352,8 +352,21 @@ def test_announce_posts_overflow_in_the_next_hour():
 
 def test_report_names_the_problem_and_says_who_acts():
     text = report([{"key": "a", "what": "#5 (Some bug): broke", "link": "https://x"}])
-    assert "a new problem" in text and "#5 (Some bug): broke https://x" in text
+    assert "Triage has a problem:" in text and "#5 (Some bug): broke https://x" in text
     assert "Nothing for you to do" in text and "cleared" not in text
+
+
+def test_report_keeps_what_cleared_overnight_apart_from_what_is_wrong_now():
+    a, b = {"key": "a", "what": "A."}, {"key": "b", "what": "B."}
+    _, told, held = announce([a, b], {}, {}, NOW)
+    new, _, _ = announce([a], told, held, MORNING)
+    lines = report(new).splitlines()
+    assert lines[:4] == [
+        "Triage has a problem:",
+        "• A.",
+        "Went wrong overnight and has cleared since:",
+        "• B.",
+    ]
 
 
 def test_waiting_shas_reads_every_page():
@@ -437,4 +450,7 @@ def test_a_mistyped_setting_is_reported_by_name():
     assert setting_problems({"memory": {"mode": "on"}}) == []
     found = setting_problems({"burst": {"max_item": 3}, "sweep": {}})
     assert [p["key"] for p in found] == ["setting:burst.max_item", "setting:sweep"]
-    assert found[1]["what"] == "The triage setting sweep isn't a setting."
+    assert found[1]["what"] == (
+        "The triage setting sweep does nothing, because triage has no setting by "
+        "that name. The next deploy removes it."
+    )

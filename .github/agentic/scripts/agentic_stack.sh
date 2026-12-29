@@ -167,6 +167,22 @@ publish_review_plan() {
   echo "published $REVIEW_PLAN to $flow as $version"
 }
 
+# Take the settings this checkout no longer reads out of the live config, so removing a
+# setting's last reader is all it takes to retire it. A rollback keeps them: the commits
+# after it still read them.
+drop_unused_settings() {
+  local work=$1 config=$1/settings.json current=$2 revision=$3
+  git merge-base --is-ancestor "$current" "$revision" || return 0
+  grep -qs '^def used' flows/settings.py || return 0
+  api GET /variables/name/fastmcp_triage_config > "$config"
+  jq .value "$config" | uv run --locked python -m flows.settings used > "$work/used.json"
+  jq -e --slurpfile used "$work/used.json" '.value != $used[0]' "$config" >/dev/null || return 0
+  jq '{value: .}' "$work/used.json" > "$work/settings-patch.json"
+  api PATCH /variables/name/fastmcp_triage_config --data "@$work/settings-patch.json" >/dev/null
+  jq -r --slurpfile used "$work/used.json" '.value | paths | select(. as $path
+    | ($used[0] | getpath($path[:-1]) | has($path[-1]) | not)?) | "removed unused setting \(join("."))"' "$config"
+}
+
 # Distinct source_sha values pinned by the two triage automations, as a JSON list.
 live_sources() {
   jq -ec --argjson names "$(json_list "${TRIGGERS[@]}")" '
@@ -238,6 +254,8 @@ case "${1:-}" in
     if [[ -n $review_changed ]]; then
       publish_review_plan "$scratch"
     fi
+    # Before the repin, so a deploy that stops here is retried whole.
+    drop_unused_settings "$scratch" "$current" "$revision"
     # Intake used to take a controller id and pinned agent plans. A rollback to a commit
     # that still does needs both again; it checks that they are there and reads neither.
     needs_pins=$(grep -q controller_id flows/triage.py 2>/dev/null && echo true || echo false)
