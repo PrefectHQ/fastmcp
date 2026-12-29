@@ -539,6 +539,12 @@ def sections(record: dict, now: datetime) -> list[dict]:
     out = []
     for section in SECTIONS:
         entry = {key: section[key] for key in ("id", "name", "what", "acts", "groups")}
+        shown = ("flow", "workflow", "starts", "does")
+        entry["jobs"] = [
+            {"id": job}
+            | {key: ENTRIES[job][key] for key in shown if key in ENTRIES[job]}
+            for job in section["jobs"]
+        ]
         mine = broken.intersection(section["jobs"])
         entry["problems"] = sorted(
             mine | (general if "health" in section["jobs"] else set())

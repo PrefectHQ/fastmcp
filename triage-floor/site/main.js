@@ -1,11 +1,10 @@
 import { T, Rig, Rides, U, cornersOf } from "./engine.js";
-import { groupOf, byNumber, parts, crew, piles, quiet, colorOf, D, flow, owners, groups, heat, weight, offFloor, spots, update, setPlan } from "./model.js";
+import { groupOf, byNumber, parts, sections, jobs, piles, quiet, colorOf, groups, heat, spots, working, update } from "./model.js";
 import { alerts, findAlerts } from "./alerts.js";
 import { build } from "./iso.js";
 import { ui, paint, say } from "./ui.js";
 import { state } from "./data.js";
 import { loadFeed, listen } from "./feed.js";
-import { readPlan } from "./plan.js";
 await Promise.all([document.fonts.load('700 96px "Fira Sans"'), document.fonts.load('800 96px "Fira Sans"')]);
 const canvas = document.getElementById("view"), stage = document.getElementById("stage"), header = document.querySelector("header"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -26,13 +25,13 @@ function open(keep = false) {
 }
 function size(snap, keep) { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; r.setSize(w, h, false); if (!rig) return; rig.resize(w, h); const ph = pinPx(); S.marks?.forEach((m) => { const k = (ph * 2 * Math.tan((S.fov * Math.PI) / 360)) / h; m.scale.set(k * 0.8 * m.k, k * m.k, 1); }); rig.inset = { t: header.offsetHeight + 6, b: 6, l: 4, r: 4 }; S.group.traverse((o) => o.material?.uniforms?.asp && (o.material.uniforms.asp.value = w / h)); if (!keep) frame(); if (snap) rig.step(0, true); dirty = true; }
 function frame() {
-  const b = sel?.kind === "part" ? [S.boxes[sel.id]] : sel?.kind === "crew" ? [S.crewBoxes[sel.id], ...(S.crewFrame?.(sel.id) || [])] : sel?.kind === "owner" && S.boxes[`owner:${sel.id}`] ? [S.boxes[`owner:${sel.id}`]] : sel?.kind === "item" ? [S.boxes[spots.get(+sel.id)]] : null;
-  if (b?.[0]) rig.frame(b.filter(Boolean).flatMap(cornersOf), { ...S.close, ...(sel.kind === "crew" ? { pad: S.close.crewPad || 1.15, az: S.home.az, el: S.home.el } : {}) }); else rig.frame(S.home.points, { az: S.home.az, el: S.home.el, pad: S.home.pad || 1 });
+  const k = sel?.kind === "item" ? spots.get(+sel.id) : sel?.kind === "part" ? sel.id : sel?.kind === "group" ? groups.find((g) => g.id === sel.id)?.at : sel?.kind === "job" ? jobs.get(sel.id)?.at : null, b = [S.boxes[k], S.boxes[`${k}_y`]].filter(Boolean);
+  if (b.length) rig.frame(b.flatMap(cornersOf), S.close); else rig.frame(S.home.points, { az: S.home.az, el: S.home.el, pad: S.home.pad || 1 });
   rig.near = S.near || 8; rig.cam.near = S.near ? S.near / 3 : 0.5; rig.cam.updateProjectionMatrix(); rig.far = Math.max(rig.want.d * 1.2, rig.far0 || 0); if (!sel) rig.far0 = rig.want.d * 1.1;
 }
 function apply() {
-  S.select(sel?.kind === "crew" || sel?.kind === "part" ? sel.id : null);
-  const test = sel?.kind === "owner" ? (x) => groupOf.get(x.n)?.owner === sel.id : sel?.kind === "group" ? (x) => groupOf.get(x.n)?.id === sel.id : sel?.kind === "pressure" ? (x) => x.pr === (sel.id === "prs") : sel?.kind === "item" ? (x) => x.n === +sel.id : null; S.crates.forEach((c) => c.pickOut(test)); dirty = true;
+  S.select(sel?.kind === "part" ? sel.id : null);
+  const test = sel?.kind === "part" && piles[sel.id] ? (x) => spots.get(x.n) === sel.id : sel?.kind === "group" ? (x) => groupOf.get(x.n)?.id === sel.id : sel?.kind === "pressure" ? (x) => x.pr === (sel.id === "prs") : sel?.kind === "item" ? (x) => x.n === +sel.id : null; S.crates.forEach((c) => c.pickOut(test)); dirty = true;
 }
 function pick(s) { sel = s; face.show(s); const u = new URL(location.href); if (s) u.searchParams.set("d", `${s.kind}:${s.id}`); else u.searchParams.delete("d"); history.replaceState(null, "", u); apply(); size(); }
 new ResizeObserver(() => { if (!S) return; if (isUp() !== upright) open(); else size(); }).observe(stage); 
@@ -52,8 +51,7 @@ function hit(e) {
   if (!S) return null; const b = canvas.getBoundingClientRect(); ray.setFromCamera(new T.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), rig.cam);
   let near = 26, mark = null; for (const m of S.marks || []) { tmp.copy(m.position).project(rig.cam); const d = Math.hypot(b.left + ((tmp.x + 1) / 2) * b.width - e.clientX, b.top + ((1 - tmp.y) / 2) * b.height - pinPx() * 0.6 * m.k - e.clientY); if (d < near) near = d, mark = m.to; } if (mark) return mark;
   const best = { d: 1e9, s: null }, test = (box, s, slack = 0) => { const q = ray.ray.intersectBox(box.clone().expandByScalar(slack), tmp); if (q) { const d = q.distanceTo(ray.ray.origin) - slack * 2; if (d < best.d) Object.assign(best, { d, s }); } };
-  for (const k in S.crewBoxes) test(S.crewBoxes[k], { kind: "crew", id: k }, 0);
-  if (best.s) return best.s; for (const k in S.boxes) test(S.boxes[k], k.includes(":") ? { kind: "owner", id: k.split(":")[1] } : { kind: "part", id: k });
+  for (const k in S.boxes) test(S.boxes[k], { kind: "part", id: k.replace(/_y$/, "") });
   const px = (S.crates[0].places[0].s * b.height) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); if (px > (e.pointerType === "mouse" ? 14 : 30)) for (const c of S.crates) { const q = ray.intersectObject(c)[0]; if (q) return { kind: "item", id: String(c.places[q.instanceId].item.n) }; }
   return best.s;
 }
@@ -74,8 +72,9 @@ r.setAnimationLoop((now) => {
 // the floor is redrawn only when something on it changed; the words are redrawn every time
 function refresh() {
   const was = new Map(spots), had = new Map(byNumber); update(); findAlerts(); paint(); say(); move(was, had);
-  const now = JSON.stringify([Object.values(piles).map((l) => l.map((x) => [x.n, x.labels, quiet(x)])), Object.values(parts).map((p) => p.n), crew["fix-batch"].n, owners, alerts.map((a) => [a.id, a.level]), D.plan, flow.edges, [...spots], heat, weight]);
-  if ((sel?.kind === "item" && !byNumber.has(+sel.id)) || (sel?.kind === "group" && !groups.some((g) => g.id === sel.id))) sel = null;
+  const now = JSON.stringify([Object.values(piles).map((l) => l.map((x) => [x.n, x.labels, quiet(x)])), Object.entries(parts).map(([k, p]) => [k, p.name, p.n]), alerts.map((a) => [a.at, a.level]), heat]);
+  const gone = { item: () => !byNumber.has(+sel.id), group: () => !groups.some((g) => g.id === sel.id), part: () => !parts[sel.id], job: () => !jobs.has(sel.id) };
+  if (gone[sel?.kind]?.()) sel = null;
   face.show(sel, true);
   if (now !== drawn) { drawn = now; open(!!S); }
 }
@@ -95,16 +94,17 @@ function move(was, had) {
   news.clear(); rides.hide(); dirty = true;
 }
 document.addEventListener("visibilitychange", () => { if (document.hidden) news.clear(), rides.clear(); });
-// ?d= opens a card: kind:id, or a link from the old floor (station:, yard:, item:)
+// ?d= opens a card: kind:id
 function linked() {
-  const [kind, id = ""] = (new URLSearchParams(location.search).get("d") || "").split(":"), k = { store: "issues", queue: "ready", gated: "gate", press: "merged", recycle: "closed" }[id] || id;
-  if (["part", "crew", "station", "yard"].includes(kind)) return crew[k] ? { kind: "crew", id: k } : parts[k] ? { kind: "part", id: k } : null;
+  const [kind, id = ""] = (new URLSearchParams(location.search).get("d") || "").split(":");
+  if (kind === "part") return parts[id] ? { kind, id } : null;
   if (kind === "item") return byNumber.has(+id) ? { kind, id } : null;
-  if (kind === "owner") return owners[id] ? { kind, id } : null;
+  // a link from the floor before this one: whose move it was
+  if (kind === "owner") { const s = sections.find((x) => x.acts === id); return s ? { kind: "part", id: s.id } : null; }
   if (kind === "group") return groups.some((g) => g.id === id) ? { kind, id } : null;
   if (kind === "pressure") return ["prs", "issues"].includes(id) ? { kind, id } : null;
-  if (kind === "job") return offFloor[id] ? { kind, id } : null;
-  return ["alerts", "waiting", "latest", "crewlist", "key"].includes(kind) ? { kind, id: "" } : null;
+  if (kind === "job" || kind === "crew") return jobs.has(id) ? { kind: "job", id } : null;
+  return ["alerts", "waiting", "latest", "jobs", "key"].includes(kind) ? { kind, id: "" } : null;
 }
 if (new URLSearchParams(location.search).has("t")) location.replace(`./history/${location.search}`);
 for (let wait = 5e3; ; wait = Math.min(60e3, wait * 2)) {
@@ -114,7 +114,7 @@ refresh(); const first = linked(); if (first) pick(first);
 listen({
   onEvent: (e, isNews) => { if (isNews && e.kind === "release" && !still) S.poke("pad"); if (isNews) heard(e.num, e.kind); else soon(); },
   onSignal: (run, isNews) => { if (isNews) for (const n of run?.numbers || []) heard(n, "run"); soon(); },
-  onStatus: say, onSnapshot: soon, onPlan: (rec) => { const next = readPlan(rec); if (next) setPlan(next), soon(); },
+  onStatus: say, onSnapshot: soon,
 });
 setInterval(soon, 6e4); setInterval(say, 1e4);
 window.floor = { pick, rides, get S() { return S; }, get rig() { return rig; }, r };

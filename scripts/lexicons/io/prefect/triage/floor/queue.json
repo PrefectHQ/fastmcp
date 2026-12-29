@@ -120,7 +120,8 @@
         "id",
         "name",
         "acts",
-        "groups"
+        "groups",
+        "jobs"
       ],
       "properties": {
         "id": {
@@ -193,6 +194,14 @@
           "type": "integer",
           "minimum": 0,
           "description": "Items past that limit."
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#job"
+          },
+          "description": "The jobs that do its work."
         }
       }
     },
@@ -217,6 +226,47 @@
         "at": {
           "type": "string",
           "format": "datetime"
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "description": "One of triage's jobs, as .github/agentic/jobs.toml describes it.",
+      "required": [
+        "id",
+        "starts",
+        "does"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "Its name."
+        },
+        "flow": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "Its flow on Prefect Cloud."
+        },
+        "workflow": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "Its GitHub Actions file."
+        },
+        "starts": {
+          "type": "string",
+          "maxGraphemes": 2000,
+          "maxLength": 20000,
+          "description": "What starts it."
+        },
+        "does": {
+          "type": "string",
+          "maxGraphemes": 2000,
+          "maxLength": 20000,
+          "description": "What it does."
         }
       }
     }

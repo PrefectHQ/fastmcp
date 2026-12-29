@@ -519,6 +519,16 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
     assert set(record["left"][0]) == set(defs["left"]["required"])
 
 
+def test_each_section_says_what_its_jobs_do():
+    sections = queue.sections(queue.queue_record([], {}, None, NOW) | {"left": []}, NOW)
+    said = {job["id"]: job for section in sections for job in section["jobs"]}
+    assert said.keys() == queue.ENTRIES.keys()
+    assert said["goals"] == {
+        "id": "goals",
+        **{key: queue.ENTRIES["goals"][key] for key in ("flow", "starts", "does")},
+    }
+
+
 def test_a_renamed_section_changes_nothing_but_its_name(monkeypatch):
     items = [row(1), row(2)]
     groups = {1: ("decision", None), 2: ("guide", None)}
