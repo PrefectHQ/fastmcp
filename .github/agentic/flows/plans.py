@@ -954,7 +954,8 @@ already landed.
 
 Pick exactly one verdict per item:
 - MERGE: a pull request that is sound, scoped, not breaking, not a draft or marked do not
-  merge, with CI green on its head and every real review finding fixed or answered.
+  merge, with CI green on its head, a triage review of that same head, and every real
+  review finding fixed or answered.
 - TAKEOVER: worth landing but needs changes, and the author has gone quiet for more than
   two days after review, or the change needed is serious. Say exactly what to change.
   On a pull request, triage asks its author whether they still want to finish it, so
