@@ -41,7 +41,7 @@ Decides what should happen to each item nothing else is moving, and has a second
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
-- **changes:** When the second agent agrees, closes and reopens issues and pull requests, assigns authors, asks authors and reporters for what is missing, and flags duplicates (`github_writes`: `backlog`).
+- **changes:** When the second agent agrees, closes and reopens issues and pull requests, assigns authors, and asks authors and reporters for what is missing (`github_writes`: `backlog`).
 - **next:** The digest asks the maintainer about the merges it recommends.
 
 ### digest
@@ -111,7 +111,7 @@ Adds the type and the languages, and asks for any part the format requires.
 
 ### unanswered-issues
 
-Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it.
+Closes an issue 7 days after its reporter was asked for a reproduction and didn't answer. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it.
 
 - **runs as:** [close-unanswered-issues.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml)
 - **starts:** Daily at 9:00 UTC, and on each comment.

@@ -546,6 +546,9 @@ def admit(
         pending = admitted + [
             item for item in pending if item["issue_number"] not in targets
         ]
+    # A cheap check that turns away spam and junk belongs here, before an item run reads
+    # the issue at length. It would go by the contributing guide and SECURITY.md, and
+    # leave anything it isn't sure of to the run.
     selected = pending[: config.max_items]
     batch = None
     handoff: dict[str, str] = {}
