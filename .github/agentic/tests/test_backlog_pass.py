@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -8,7 +10,8 @@ from pydantic import ValidationError
 from flows import backlog
 from flows.audit import outcome
 from flows.backlog import (
-    MAX_WRITES,
+    POLICY_FILES,
+    WAY_BACK,
     BacklogConfig,
     asks,
     assign_checker,
@@ -16,6 +19,7 @@ from flows.backlog import (
     deliver_plans,
     gather,
     plan_writes,
+    policy,
     select,
     summary,
 )
@@ -154,6 +158,25 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     }
     chosen = select(items, records, {7}, BacklogConfig(per_run=8), NOW)
     assert [i["number"] for i in chosen] == [8, 2, 1]
+
+
+def test_a_flagged_duplicate_is_left_to_its_clock():
+    # One reporter got the same notice twice, an hour apart (#7898).
+    flagged = issue(1, labels=[{"name": "potential-duplicate"}])
+    chosen = select([flagged, issue(2)], {}, set(), BacklogConfig(), NOW)
+    assert [i["number"] for i in chosen] == [2]
+
+
+def test_an_answered_question_is_picked_up_before_older_items():
+    question = {
+        "verdict": "DECIDE",
+        "upheld": True,
+        "item_updated_at": OLD,
+        "at": "2026-12-10T00:00:00Z",
+    }
+    items = [issue(1), issue(2, updated_at="2026-12-13T00:00:00Z"), issue(3)]
+    chosen = select(items, {2: question, 3: question}, set(), BacklogConfig(), NOW)
+    assert [i["number"] for i in chosen] == [2, 1]
 
 
 def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
@@ -300,7 +323,10 @@ def test_low_value_close_tells_github_it_is_not_planned():
     records, _ = deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
     assert records[0]["done"]
     assert sent == [
-        (f"{ROOT}/issues/10/comments", {"body": "Nothing to change here."}),
+        (
+            f"{ROOT}/issues/10/comments",
+            {"body": f"Nothing to change here.\n\n{WAY_BACK}"},
+        ),
         (f"{ROOT}/issues/10", {"state": "closed", "state_reason": "not_planned"}),
     ]
 
@@ -380,7 +406,7 @@ def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
     assert "holding it back" in plans[0]["held"]
 
 
-def test_writes_stop_at_the_run_bound_and_other_verdicts_are_never_carried_out():
+def test_every_upheld_close_is_carried_out_and_other_verdicts_never_are():
     numbers = list(range(10, 15))
     state = {f"{ROOT}/issues/5": issue(5)}
     targets = []
@@ -405,7 +431,7 @@ def test_writes_stop_at_the_run_bound_and_other_verdicts_are_never_carried_out()
         set(),
         NOW,
     )
-    assert sum(1 for p in plans if p["act"]) == MAX_WRITES
+    assert all(plan["act"] for plan in plans[:-1])
     assert plans[-1]["act"] is None and plans[-1]["held"] is None
 
 
@@ -530,7 +556,7 @@ def test_on_comments_closes_and_records_a_decision():
     )
     assert calls[0] == (
         f"{ROOT}/issues/10/comments",
-        {"body": "Fixed by #5, which has merged."},
+        {"body": f"Fixed by #5, which has merged.\n\n{WAY_BACK}"},
         None,
     )
     assert calls[1] == (
@@ -774,7 +800,7 @@ def test_a_note_that_links_this_repo_is_posted_with_short_links():
     )
     assert plans[0]["held"] is None
     deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
-    assert calls[0][1] == {"body": "Fixed by #5."}
+    assert calls[0][1] == {"body": f"Fixed by #5.\n\n{WAY_BACK}"}
 
 
 def test_a_note_naming_the_company_is_still_held():
@@ -819,6 +845,34 @@ def test_a_huge_pull_request_gives_bounded_evidence():
     assert evidence["files_left_out"] == 1197
 
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+
+
+def repository_files(path: str) -> dict | None:
+    """GitHub's answer for a file in this checkout, and nothing for anything else."""
+    name, found, _ = path.removeprefix(f"{ROOT}/contents/").partition("?ref=")
+    if not found:
+        return None
+    return {"content": base64.b64encode((REPOSITORY_ROOT / name).read_bytes()).decode()}
+
+
+def test_the_judge_reads_every_rule_whole():
+    # The guide outgrew a length limit on 2026-12-24, and its last section, the rules
+    # for deciding whether FastMCP wants a change, stopped reaching the judge.
+    texts = policy(repository_files, "main")
+    assert texts == {
+        name: (REPOSITORY_ROOT / path).read_text()
+        for name, path in POLICY_FILES.items()
+    }
+    # The prompts send both agents to this section by name.
+    assert "### Triage and merge decisions" in texts["contributing"]
+
+
+def test_the_judge_never_runs_without_its_rules():
+    with pytest.raises(RuntimeError, match="contributing.mdx"):
+        policy(lambda path: None, "main")
+
+
 def test_the_pass_leaves_out_what_something_else_decides():
     fix = issue(1, pull_request={}, body="Fixes #2")
     items = [fix, issue(2), issue(3), issue(4, pull_request={}), issue(5)]
@@ -827,7 +881,7 @@ def test_the_pass_leaves_out_what_something_else_decides():
     chosen = select(items, {}, {3}, config, NOW)
     assert [i["number"] for i in chosen] == [1, 4, 5]
     found = gather(
-        lambda path: None,
+        repository_files,
         lambda path: items if "state=open" in path else [],
         NOW,
         config,
@@ -873,3 +927,145 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
     at = records[6]["at"]
     assert [a["number"] for a in asks(records, items, {6: at}, {5})] == [1]
     assert len(asks(records, items, {6: "2020-01-01T00:00:00+00:00"}, {5})) == 2
+
+
+def guided_issue(comments: list[dict]) -> tuple[dict, dict]:
+    target = issue(10)
+    target_context = context(target)
+    target_context["items"][0]["fix_pulls"] = {"11": {"head_sha": "a" * 40}}
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/11/comments?per_page=100": comments,
+    }
+    return target_context, state
+
+
+GUIDE = disposition(
+    verdict="GUIDE",
+    close_reason=None,
+    canonical=None,
+    pr=11,
+    assignee="dev",
+    public_note="Keep the retry when the timeout is unset, and test that case.",
+)
+
+
+def test_the_author_of_a_gate_closed_fix_is_told_what_to_change_once():
+    gathered, state = guided_issue([])
+    arguments = (batch(GUIDE), challenges(10), reader(state))
+    plans = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    calls = []
+    records, decisions = deliver_plans(
+        plans,
+        "on",
+        lambda path, body, method=None: calls.append((path, body)),
+        reader(state),
+        {10: "issue"},
+        NOW,
+    )
+    ((path, posted),) = calls
+    # On the pull request: its author is notified, and the issue doesn't look changed.
+    assert path == f"{ROOT}/issues/11/comments"
+    assert posted["body"].startswith("@dev ")
+    assert "Keep the retry when the timeout is unset" in posted["body"]
+    assert records[0]["done"] is True and decisions == []
+
+    gathered, state = guided_issue([posted])
+    arguments = (batch(GUIDE), challenges(10), reader(state))
+    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    assert (plan["act"], plan["held"]) == (None, "its author was already told")
+    # Still carried out, so the floor keeps waiting on the author.
+    (kept,), _ = deliver_plans([plan], "on", None, reader(state), {10: "issue"}, NOW)
+    assert kept["done"] is True
+
+
+ASK = disposition(
+    verdict="ASK",
+    close_reason=None,
+    canonical=None,
+    public_note="Which transport is this on, and what does the server log?",
+)
+
+
+def test_a_reporter_is_asked_once_and_the_clock_starts():
+    target = issue(10)
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": [],
+        f"{ROOT}/issues/10/comments?per_page=100": [],
+    }
+    arguments = (batch(ASK), challenges(10), reader(state))
+    plans = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
+    calls = []
+
+    def request(path, body, method=None):
+        calls.append((path, body))
+        if path.endswith("/labels"):
+            state[f"{ROOT}/issues/10"] = {**target, "labels": [{"name": "needs MRE"}]}
+
+    records, decisions = deliver_plans(
+        plans, "on", request, reader(state), {10: "issue"}, NOW
+    )
+    (_, posted), (path, labels) = calls
+    assert "Which transport is this on" in posted["body"]
+    assert "closes in seven days" in posted["body"]
+    assert (path, labels) == (f"{ROOT}/issues/10/labels", {"labels": ["needs MRE"]})
+    assert records[0]["done"] is True and decisions == []
+
+
+def test_a_question_whose_label_failed_is_not_posted_again():
+    target = issue(10)
+    comments = []
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": [],
+        f"{ROOT}/issues/10/comments?per_page=100": comments,
+    }
+    down = True
+
+    def request(path, body, method=None):
+        if path.endswith("/comments"):
+            comments.append(body)
+        elif down:
+            raise RuntimeError("502")
+        else:
+            state[f"{ROOT}/issues/10"] = {**target, "labels": [{"name": "needs MRE"}]}
+
+    done = []
+    for down in (True, False):
+        arguments = (batch(ASK), challenges(10), reader(state))
+        plans = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
+        records, _ = deliver_plans(
+            plans, "on", request, reader(state), {10: "issue"}, NOW
+        )
+        done.append(records[0]["done"])
+    assert done == [False, True] and len(comments) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "events", "why"),
+    [
+        ({"labels": [{"name": "needs MRE"}]}, [], "its reporter was already asked"),
+        ({}, [{"label": {"name": "needs MRE"}}], "its reporter was asked before"),
+        ({"author_association": "MEMBER"}, [], "a maintainer opened it"),
+        ({"assignees": [{"login": "dev"}]}, [], "someone is assigned to it"),
+    ],
+)
+def test_a_reporter_is_left_alone(change: dict, events: list, why: str):
+    target = issue(10, **change)
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": events,
+    }
+    arguments = (batch(ASK), challenges(10), reader(state))
+    (plan,) = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
+    assert (plan["act"], plan["held"]) == (None, why)
+
+
+def test_guidance_passes_the_checks_an_assignment_does():
+    gathered, state = guided_issue([])
+    arguments = (batch(GUIDE), challenges(10), reader(state))
+    (plan,) = plan_writes(
+        gathered, *arguments, lambda *_: "the PR changed since the review", set(), NOW
+    )
+    assert (plan["act"], plan["held"]) == (None, "the PR changed since the review")

@@ -211,7 +211,26 @@ def test_verification_is_reviewed_and_a_main_move_keeps_it(steps):
     assert result["pending"]["result"]["status"] == "verification_recorded"
 
 
-def test_a_push_during_verification_makes_it_stale(steps):
+def test_a_label_a_bot_adds_during_verification_keeps_it(steps):
+    value = evidence([contribution()])
+    labeled = deepcopy(value)
+    labeled["timeline"].append(
+        {
+            "event": "labeled",
+            "label": {"name": "server"},
+            "actor": {"login": "fastmcp-triage[bot]", "type": "Bot"},
+        }
+    )
+    steps["current"] = labeled
+    checked = {
+        "assessment": assessment("existing_review", verification_prs=[7530]),
+        "verification": [verified()],
+    }
+    result = item.settle(state(value, "review_existing"), checked=checked)
+    assert result["pending"]["result"]["status"] == "verification_recorded"
+
+
+def test_a_push_during_verification_runs_again_without_a_reviewer(steps):
     value = evidence([contribution()])
     pushed = deepcopy(value)
     pushed["prs"][0]["head_sha"] = "f" * 40
@@ -221,7 +240,9 @@ def test_a_push_during_verification_makes_it_stale(steps):
         "verification": [verified()],
     }
     result = item.settle(state(value, "review_existing"), checked=checked)
-    assert result["pending"]["result"]["status"] == "stale"
+    assert "review_request" not in result
+    assert result["done"]["destination"] == "operational"
+    assert result["done"]["result"]["status"] == "stale"
 
 
 def test_a_verification_that_could_not_run_is_operational(steps):

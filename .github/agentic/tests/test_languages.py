@@ -40,11 +40,12 @@ def test_every_language_testing_skill_reaches_the_roles_that_run_tests():
 
 
 def test_typescript_roles_can_install_the_verifier_node_release():
-    from flows.plans import NODE_SETUP, OBJECTIVES
+    from flows.plans import COMMON, NODE_SETUP, OBJECTIVES
     from flows.verification import install_tools
 
     for role in ("reproduce", "pr_review"):
         assert NODE_SETUP in OBJECTIVES[role]
-    assert "NODE_SETUP" not in "".join(OBJECTIVES.values())
+    prompts = COMMON + "".join(OBJECTIVES.values())
+    assert "NODE_SETUP" not in prompts and "TIME_BUDGET" not in prompts
     assert "node-v22.24.0-linux-x64" in inspect.getsource(install_tools)
     assert "node-v22.24.0-linux-x64" in NODE_SETUP

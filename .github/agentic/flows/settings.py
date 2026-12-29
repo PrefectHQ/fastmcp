@@ -56,7 +56,8 @@ class GitHubWrites(Section):
         "dry_run", description="Closing issues from people maintainers denounced."
     )
     backlog: WriteMode = Field(
-        "dry_run", description="The backlog pass's closes, assignments and duplicates."
+        "dry_run",
+        description="The backlog pass's closes, assignments, guidance, questions to reporters and duplicates.",
     )
 
     @model_validator(mode="before")
@@ -95,12 +96,23 @@ class PrReviewConfig(Section):
 class BacklogConfig(Section):
     """The backlog pass."""
 
-    per_run: int = Field(4, ge=1, le=8, description="Items decided in one run.")
+    per_run: int = Field(
+        4,
+        ge=1,
+        le=8,
+        description="Items decided in one run while no more is open than the goals "
+        "allow. It rises with how far over they are.",
+    )
     revisit_days: int = Field(
         14,
         ge=1,
         description="Days before a decided item is looked at again, even if nothing "
-        "about it changed.",
+        "about it changed. It shrinks with how far over the goals are.",
+    )
+    close_toward_goal: bool = Field(
+        False,
+        description="While more is open than the goals allow, close what nothing "
+        "shows is needed now.",
     )
 
 
@@ -211,6 +223,26 @@ class VouchConfig(Section):
     )
 
 
+class WaitingConfig(Section):
+    """The Slack message when a real person is waiting for a maintainer's answer."""
+
+    mode: Switch = Field("off", description="Whether triage looks for them.")
+    slack_block: str | None = Field(
+        None, description="The Slack Webhook block it posts through."
+    )
+    mention: str | None = Field(
+        None,
+        pattern=r"^[UW][A-Z0-9]+$",
+        description="The Slack member ID it notifies.",
+    )
+
+    @model_validator(mode="after")
+    def can_reach_someone(self) -> WaitingConfig:
+        if self.mode == "on" and not (self.slack_block and self.mention):
+            raise ValueError("needs slack_block and mention")
+        return self
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -223,6 +255,7 @@ class Settings(BaseModel):
     memory_server: MemoryServerConfig = MemoryServerConfig()
     work: WorkConfig = WorkConfig()
     vouch: VouchConfig = VouchConfig()
+    waiting: WaitingConfig = WaitingConfig()
 
     @property
     def reviewer(self) -> str:

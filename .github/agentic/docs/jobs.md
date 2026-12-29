@@ -46,11 +46,11 @@ Sends an issue back through intake when its state changed after the hand-off, it
 
 ### backlog
 
-Decides what should happen to the oldest items nothing else is moving, and has a second agent argue against each decision.
+Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies.
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
-- **changes:** Closes issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
+- **changes:** Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
 - **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
 
 ### fix-batch
@@ -80,6 +80,15 @@ Compares how much is open with the goals in `.github/goals.json`. When a goal ha
 - **changes:** Nothing.
 - **next:** Undecided items go to the front of the backlog pass, and the digest opens with what the agent found.
 
+### waiting
+
+Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer.
+
+- **runs as:** `fastmcp-waiting`
+- **starts:** Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time.
+- **changes:** Nothing on GitHub (`waiting` turns it on).
+- **next:** The maintainer, who gets a Slack mention naming the person and the question.
+
 ### health
 
 Checks that every job here ran and that no open item was dropped.
@@ -87,7 +96,7 @@ Checks that every job here ran and that no open item was dropped.
 - **runs as:** `fastmcp-triage-health`
 - **starts:** Hourly, at :20.
 - **changes:** Nothing.
-- **next:** New problems go to Slack in Chicago office hours.
+- **next:** Problems go to Slack in Chicago office hours, and again each day they are still there.
 
 ### memory-sync
 
@@ -156,12 +165,12 @@ Adds the pull request's type and language.
 
 ### unanswered-issues
 
-Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it.
+Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it.
 
 - **runs as:** [close-unanswered-issues.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml)
 - **starts:** Daily at 9:00 UTC, and on each comment.
-- **changes:** Comments on, closes and reopens issues.
-- **next:** The reporter, if they disagree.
+- **changes:** Comments on, closes and reopens issues, and removes assignees.
+- **next:** The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass.
 
 ### resolved-reviews
 

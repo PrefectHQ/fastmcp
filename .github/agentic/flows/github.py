@@ -673,6 +673,11 @@ def burst_line(found: dict) -> str:
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
 
 
+# A recorded next step holds the whole question or change: the digest, the floor and the
+# backlog pass read it from the record, and cut it to fit where they show it.
+STEP_LENGTH = 400
+
+
 def clip(text: object, limit: int) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -735,7 +740,7 @@ def review_action(item: dict, live: Live | None) -> str:
         who = f"@{author}" if author else "its author"
         return f"PR #{number} is gate-closed: assign {who} to reopen it, or decline"
     return "linked PRs are closed: " + clip(
-        first_sentence(item.get("next_step") or "decide on the issue"), 60
+        first_sentence(item.get("next_step") or "decide on the issue"), STEP_LENGTH
     )
 
 
@@ -753,7 +758,7 @@ def evidence_action(item: dict) -> str:
         prefix += f", @{offered} offered a fix"
     if not detail:
         return prefix
-    return f"{prefix}: " + clip(first_sentence(detail), 70)
+    return f"{prefix}: " + clip(first_sentence(detail), STEP_LENGTH)
 
 
 def duplicate_of(item: dict) -> int | None:
@@ -780,11 +785,13 @@ def action(name: str, item: dict, live: Live | None = None) -> str:
         canonical = duplicate_of(item)
         if canonical is not None:
             return f"possible duplicate of #{canonical}: close it?"
-        return "close? " + clip(first_sentence(item.get("reason")), 60)
+        return "close? " + clip(first_sentence(item.get("reason")), STEP_LENGTH)
     if name == "evidence":
         return evidence_action(item)
     detail = first_sentence(item.get("next_step") or item.get("reason") or "")
-    return clip(item.get("question") or detail or "needs a maintainer decision", 60)
+    return clip(
+        item.get("question") or detail or "needs a maintainer decision", STEP_LENGTH
+    )
 
 
 def still_open(live: Live | None, number: int) -> bool:

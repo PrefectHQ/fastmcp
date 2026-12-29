@@ -13,8 +13,14 @@ verdict the backlog pass settled on wins, because it read the whole item. What t
 no record and no `needs:triage` label lands in "no next step recorded", which is itself
 a problem the floor shows.
 
-Only numbers, group names and timestamps are published: never the text of a
-record or a review.
+Each item also says what it needs, in triage's words: the question and the answer
+triage recommends, or the change it settled on (`needs`). Anyone can pick an item up
+from that (.agents/skills/triage). An item whose text might touch on security, name
+another product or repeat private notes about a person is published without it.
+
+The record also says how much is open against the goals in `.github/goals.json`, which
+is what decides how readily triage closes things, and what triage's hourly health check
+found wrong (`health`): the kind of problem and the job, workflow or item it is on.
 
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
@@ -33,6 +39,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from backlog_status import declared_goals  # noqa: E402
 from triage_floor_feed import (  # noqa: E402
     GATE_LABEL,
     ITEM_PLAN,
@@ -65,6 +72,15 @@ ITEM_RUNS = 60
 TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
 REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
 REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
+
+# Text that stays out of the public record. It errs toward leaving out: the item is
+# published either way, and reads like any other item without text.
+KEPT_PRIVATE = re.compile(
+    r"(?i)secure|security|vulnerab|exploit|\bGHSA\b|\bCVE\b|disclos|\bprivate(ly)?\b|\bpublicly\b"
+    r"|\bleak|horizon|prefect|skeptical|contributor graph|reputation|\bspam"
+)
+REPO_LINK = re.compile(rf"https://github\.com/{REPO}/(?:pull|issues)/(\d+)\b", re.I)
+NEEDS_LENGTH = 1500
 
 # Who acts next. "follows" groups wait on another open item and are shown last.
 OWNERS = ("maintainer", "triage", "contributor", "follows")
@@ -106,6 +122,11 @@ GROUPS = {
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
     ),
+    "merge": (
+        "maintainer",
+        "PRs triage would merge",
+        "say yes to merging it, or say what's wrong",
+    ),
     "takeover": (
         "maintainer",
         "outside PRs worth landing that their author won't finish",
@@ -120,6 +141,11 @@ GROUPS = {
         "maintainer",
         "issues whose contributor fix needs changes first",
         "tell the author what to change",
+    ),
+    "ask": (
+        "maintainer",
+        "issues missing something only their reporter has",
+        "ask the reporter for it",
     ),
     "decision": (
         "maintainer",
@@ -197,6 +223,16 @@ GROUPS = {
         "issues assigned to a contributor",
         "the contributor opens or finishes a PR",
     ),
+    "asked": (
+        "contributor",
+        "issues only their reporter can move",
+        "the reporter answers; the issue closes after seven days without a reply",
+    ),
+    "guided": (
+        "contributor",
+        "issues whose contributor was told what to change",
+        "the contributor pushes the change and comments on the issue",
+    ),
     "drafts": (
         "contributor",
         "outside draft PRs",
@@ -234,10 +270,10 @@ def issue_group(line: str, open_prs: set[int]) -> str:
     """The group for an issue from its next-step line."""
     if "is gate-closed: assign" in line:
         return "gate-assign"
-    if line.startswith("Reviewer found the triage record needs repair") or (
-        line.startswith("Reviewer recommends a fix, but reproduction")
-    ):
+    if line.startswith("Reviewer found the triage record needs repair"):
         return "repair"
+    if line.startswith("Reviewer recommends a fix, but reproduction"):
+        return "decision"
     if line.startswith("Assigned work requires coordination"):
         return "assigned"
     if line.startswith("reproduced:"):
@@ -291,16 +327,51 @@ ISSUE_VERDICT_GROUPS = {
     "FIX": "reproduced",
     "ASSIGN": "gate-assign",
     "GUIDE": "guide",
+    "ASK": "ask",
     "WAIT": "waiting",
 }
+
+
+def needs(
+    row: dict, group: str, fix: dict | None = None, verdict: dict | None = None
+) -> str | None:
+    """What this item needs, in the words of the record that chose its group.
+
+    Only fields the agents are told are public. A disposition's `why` and `challenge`
+    are private notes and never leave the record.
+    """
+    fix, verdict = fix or {}, verdict or {}
+    if group.startswith("batch-"):
+        judged = fix.get("verdict") or {}
+        text = judged.get("question") or fix.get("why")
+    elif verdict.get("upheld") and group == (
+        "merge"
+        if verdict.get("verdict") == "MERGE"
+        else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
+    ):
+        text = verdict.get("question") or verdict.get("change")
+        if group == "close":
+            text = verdict.get("public_note")
+    else:
+        return None
+    text = REPO_LINK.sub(r"#\1", (text or "").strip())
+    if not text or KEPT_PRIVATE.search(f"{row.get('t') or ''}\n{text}"):
+        return None
+    return text if len(text) <= NEEDS_LENGTH else text[: NEEDS_LENGTH - 1] + "…"
 
 
 def verdict_group(
     verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
 ) -> tuple[str, str | None] | None:
     """The group an upheld backlog verdict puts an item in, if it decides one."""
-    if not verdict or not verdict.get("upheld") or verdict.get("done"):
+    if not verdict or not verdict.get("upheld"):
         return None
+    if verdict.get("done"):
+        # Triage told the author or asked the reporter. Its other finished verdicts are visible on GitHub.
+        told = {"GUIDE": "guided", "ASK": "asked"}.get(verdict.get("verdict") or "")
+        return (told, verdict.get("at")) if told and "GUIDE" in groups else None
+    if verdict.get("close_reason") == "not_now":
+        return None  # triage closes these itself or leaves them; it asks nobody
     group = groups.get(verdict.get("verdict") or "")
     return (group, verdict.get("at")) if group else None
 
@@ -331,6 +402,12 @@ def pr_group(
             return group, fix.get("at")
     if found := verdict_group(verdict):
         return found
+    # A merge needs a clean review of the latest commit, so a new push takes it back.
+    latest = detail or {}
+    unready = row["draft"] or latest.get("conflicts")
+    if not unready and latest.get("review") == "no_findings":
+        if found := verdict_group(verdict, {"MERGE": "merge"}):
+            return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
     if row["draft"]:
@@ -432,6 +509,43 @@ def records(kind: str) -> dict[int, dict]:
         if len(page) < 200:
             return out
         offset += 200
+
+
+def pressure(rows: list[dict], goals: dict) -> dict:
+    """How many issues and PRs are open, against how many are okay."""
+    prs = sum(bool(row["pr"]) for row in rows)
+    return {
+        "issues": {"open": len(rows) - prs, "goal": goals["issues"]["goal"]},
+        "prs": {"open": prs, "goal": goals["prs"]["goal"]},
+    }
+
+
+def health(report: dict | None, shown: set[int]) -> dict | None:
+    """What the hourly health check found, without its words.
+
+    A problem's text can quote an error, so only its kind goes out, with the job or
+    workflow it is on, or the item when the floor shows that item.
+    """
+    if not report:
+        return None
+    problems = []
+    for problem in report["problems"]:
+        kind, on = (problem["key"].split(":") + [""])[:2]
+        if on.isdigit():
+            if int(on) in shown:
+                problems.append({"kind": kind, "n": int(on)})
+        else:
+            problems.append({"kind": kind, "on": on})
+    return {"checkedAt": stamp(report["checked_at"]), "problems": problems}
+
+
+def health_report() -> dict | None:
+    """The health check's latest report."""
+    found = prefect(
+        "artifacts/latest/filter",
+        {"artifacts": {"key": {"any_": ["fastmcp-triage-health"]}}, "limit": 1},
+    )
+    return found[0]["data"] if found else None
 
 
 def on_hold() -> set[int]:
@@ -545,8 +659,11 @@ def queue_record(
     groups: dict[int, tuple[str, str | None]],
     previous: dict | None,
     now: datetime,
+    fixes: dict[int, dict] | None = None,
+    verdicts: dict[int, dict] | None = None,
 ) -> dict:
     """The published record. An item keeps its `since` while its group holds."""
+    fixes, verdicts = fixes or {}, verdicts or {}
     before: dict[int, tuple[str, str]] = {}
     for group in (previous or {}).get("groups", []):
         for item in group.get("items", []):
@@ -562,7 +679,10 @@ def queue_record(
             since = stamp(start) or stamp(row["updated"]) or stamp(row["created"])
             # a wait can't start before the item existed
             since = max(since, stamp(row["created"]))  # type: ignore[type-var]
-        by_group[gid].append({"n": n, "since": since})
+        item = {"n": n, "since": since}
+        if text := needs(row, gid, fixes.get(n), verdicts.get(n)):
+            item["needs"] = text
+        by_group[gid].append(item)
     out = []
     for gid, items in by_group.items():
         if not items:
@@ -630,7 +750,11 @@ def main() -> int:
         if row["pr"]
         and not row["bot"]
         and not row["draft"]
-        and (row["as"] not in MAINTAINERS or row["n"] in fixes)
+        and (
+            row["as"] not in MAINTAINERS
+            or row["n"] in fixes
+            or verdicts.get(row["n"], {}).get("verdict") == "MERGE"
+        )
         and GATE_LABEL not in row["labels"]
     }
     groups = classify(
@@ -656,8 +780,14 @@ def main() -> int:
         if pds and did
         else None
     )
-    record = queue_record(open_items, groups, (current or {}).get("value"), now)
+    previous = (current or {}).get("value")
     shown = {row["n"] for row in open_items}
+    record = {
+        **queue_record(open_items, groups, previous, now, fixes, verdicts),
+        "pressure": pressure(snap["open"], declared_goals()),
+    }
+    if checked := health(health_report(), shown):
+        record["health"] = checked
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0

@@ -167,13 +167,14 @@ def claim_work(
         yield
 
 
-def change_kind(original: dict, current: dict) -> str:
-    if review_revision(original) == review_revision(current):
-        return "unchanged"
-    pinned = {**current, "base_sha": original["base_sha"]}
-    if review_revision(original) == review_revision(pinned):
-        return "baseline_changed"
-    return "stale"
+def change_kind(original: dict, current: dict, reviewer: str | None = None) -> str:
+    """Whether a run's evidence still holds, by the rule that decides if a settled
+    outcome is reused (`evidence_revision`). With two rules, a label triage's own bot
+    added would throw a run away, and the next run would find nothing new."""
+    if evidence_revision(original, reviewer) != evidence_revision(current, reviewer):
+        return "stale"
+    same = original["base_sha"] == current["base_sha"]
+    return "unchanged" if same else "baseline_changed"
 
 
 def revalidate(

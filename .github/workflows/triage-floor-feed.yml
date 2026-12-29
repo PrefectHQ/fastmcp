@@ -43,6 +43,9 @@ jobs:
             scripts/triage_floor_feed.py
             scripts/triage_floor_queue.py
             scripts/triage_floor_jobs.py
+            scripts/backlog_status.py
+            .github/goals.json
+            .github/languages.json
             .github/agentic/code-plans/item.json
             .github/agentic/jobs.toml
           sparse-checkout-cone-mode: false

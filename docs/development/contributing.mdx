@@ -130,21 +130,40 @@ Much of the first response to an issue or PR is automated. [Every job is listed]
 - **Triage reads your issue** within minutes. It tries to reproduce a bug, runs the tests of a PR that fixes it with and without the change, and has a second agent try to refute the result. It pauses for someone who opens more than five items in a day.
 - **Every ready PR into `main` or a release branch gets a comment-only review** from the triage reviewer: a contributor's PR along with the issue it fixes, and a maintainer's after each new commit. A new review folds away the earlier ones. A PR isn't merged until the latest review covers its latest commit.
 - **A closed PR can be reopened by triage.** If it finds that the PR the gate closed is a sound fix, it assigns the author, which reopens the PR. It does this for accounts at least 30 days old, or with a good record here, that hold fewer than three open assignments.
-- **Older items are looked at again.** An hourly pass picks up issues and PRs nothing else is moving. When a second agent agrees, it can close one that is resolved, superseded, a duplicate, or not worth doing, or assign its author.
-- **Unanswered requests close the issue**: three days after it is marked a duplicate, or seven days after a maintainer asks for a reproduction. Reply on the issue and it stays open, or reopens.
+- **Every open item gets a decision.** An hourly pass picks up issues and PRs nothing else is moving. When a second agent agrees, it can close one that is resolved, superseded, a duplicate, not worth doing, or [not needed now](#how-much-stays-open), or assign its author. If your closed PR is worth landing with a change, it tells you there what to change. Reply on something it closed and it is looked at again within about an hour, and reopened unless your reply asks for nothing.
+- **Unanswered requests close the issue**: three days after it is marked a duplicate, or seven days after triage or a maintainer asks for a reproduction. Reply on the issue and it stays open, or reopens.
+- **A quiet assignment is let go** 14 days after your last comment or activity on a pull request for the issue. An open pull request keeps it. If you're still working on it, open the pull request and triage can assign you again.
 
 Automation never approves or merges a PR. Maintainers decide merge readiness, changes to supported behavior or APIs, releases, and security-report classification, and they can overrule anything triage did. If triage got yours wrong, say so on the issue or PR. Release publishing and docs deployment run automatically after the corresponding maintainer actions; see [Releases](/development/releases#creating-releases).
 
 For maintainers: merging a change to triage doesn't deploy it. Run the [Deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml) workflow afterward. Each kind of write triage makes can be turned off without a deploy; [the settings](https://github.com/PrefectHQ/fastmcp/blob/main/.github/agentic/docs/settings.md) say how.
 
+### Pick up what triage left open
+
+Triage ends each item in one of a few ways: it closes it, hands it back to its author, or leaves it for a person with the question or the change already written down. The [triage floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/) shows every open item grouped by who acts next. The same list prints in a terminal, with no credentials:
+
+```bash
+python .agents/skills/triage/scripts/open_work.py
+```
+
+A coding agent can work through it with you. Ask it to use the [triage skill](https://github.com/PrefectHQ/fastmcp/blob/main/.agents/skills/triage/SKILL.md), which says what each group needs and which procedure to follow. Anyone can check a claim, add a missing reproduction, or point out that triage is wrong. Fixes from outside the maintainer team still need [assignment](#issues-and-assignment), and only maintainers answer the questions, merge, or close.
+
+An answer belongs on the issue or PR itself. When a maintainer replies there, the hourly pass reads the reply ahead of everything else and moves the item to its next step. Nothing needs to be recorded anywhere else.
+
 ### How much stays open
 
 [`.github/goals.json`](https://github.com/PrefectHQ/fastmcp/blob/main/.github/goals.json) declares how many open issues and PRs are okay, as a shared number plus an allowance for each SDK, so the goal grows when an SDK is added. An hourly check compares it with what is open. When a goal has been missed for most of 12 hours, an agent sorts what is open by cause, such as a gap in the library or a flood from outside, sends undecided items to the front of the backlog pass, and puts what it found in the maintainers' next summary. It never closes or comments on anything itself.
+
+How strong the case for keeping an item open has to be follows how far over the goal we are. At the goal, an item closes only when it is resolved, a duplicate, or not worth doing. Over it, an item can also close because nothing shows it is needed now, and several times over, whatever isn't obviously good, correct, and necessary goes. That is safe while the released versions work without the change: something people need comes back, and one reply reopens it. It never applies to security, a regression, lost or wrong data, a part of a released version that is broken, or an item that has already come back once.
 
 ### Triage and merge decisions
 
 Decide whether FastMCP wants a change before verifying it. Name who hits the problem in supported, realistic usage, what merging commits the project to carrying, and whether a docs fix, a smaller fix elsewhere, or closing is the better answer. A correct, tested, green patch can still be declined.
 
 Labels such as `high-priority` and confident diagnoses from bots or commenters are claims, not evidence. Before treating an issue as a bug, confirm its current state, since a fix may already be merged or reverted, and check whether the behavior is a decision already made in maintainer comments, closed PRs, upgrade guides, or docs. Close a settled decision with that history linked; leave a deferred design open as its tracker. When intended behavior surprises users, fix the docs or the behavior rather than adding a warning.
+
+When it stays unclear whether a change is worth carrying, close it with the reason rather than merge it. A change that breaks working code stays open until a release can take it. Experimental APIs change directly, without compatibility shims. When the same kind of bug comes back a third time, remove what lets it happen instead of fixing another instance.
+
+A contributor who is still engaged gets the issue assigned and is told exactly what to change. When the author has gone quiet after review, or the change still needed is serious, a maintainer finishes it and credits them.
 
 When PRs compete for one issue, prefer the reporter's, then the one fixing the right layer with a real regression test, then the smaller one. Before merging several PRs together, verify their composition on current `main` with relevant tests and applicable static checks, and confirm full CI actually ran on the combined revision. Fork PR runs can wait for approval, and runs older than a month cannot be re-run, so update the branch instead.

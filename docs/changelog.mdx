@@ -6,6 +6,221 @@ rss: true
 tag: NEW
 ---
 
+<Update label="v4.2.12" description="2026-12-28">
+
+**[v4.2.12: Depends Who's Asking](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.12)**
+
+This release ships a security fix for saved OAuth logins in the client, fixes FastAPI dependencies that a client could fill in, makes HTTP servers clean up when they are stopped, and fixes many OpenAPI, proxy, OAuth and CLI bugs. It also adds `AWSCognitoMCPProvider`, and `JWTVerifier(algorithms=[...])` for accepting several signing algorithms. If a FastMCP tool, resource or prompt gets a parameter only from FastAPI's `Depends(function)`, it now fails to register, so check for that before you upgrade.
+
+**Saved OAuth logins.** The client now saves each refresh token together with the token endpoint that issued it, and only sends it back there. A login saved by 4.2.10 or earlier may not say where it came from, and then the client asks you to log in once more after you upgrade. If you pass a `client_id`, set `issuer=` to your authorization server to skip that login. A client that runs unattended can't finish a browser login, so set `issuer=` or log in again before you deploy. If you saved a login with 4.2.11, delete the client's stored tokens and log in again: the upgrade protects new logins, but can't fully protect one that 4.2.11 already saved. In-memory token storage, the default, isn't affected.
+
+**FastAPI's `Depends(function)` on a FastMCP component is now an error at registration.** FastMCP has never run FastAPI's dependencies, so a parameter like `user: Annotated[str, Depends(current_user)]` was an ordinary argument, and a client could send any user it liked. Add `Depends(function)` from `fastmcp.dependencies` next to FastAPI's, or remove FastAPI's if the client should supply the value. In a `FileSystemProvider`, a tool like this drops its whole file with a logged warning. FastMCP's own `Depends`, `@mcp.tool` stacked on a FastAPI route, and `from_fastapi()` work as before.
+
+**Stopping an HTTP server now runs its lifespan cleanup.** Before, SIGTERM or Ctrl+C ended the process first. The process now waits for the cleanup to finish, so slow cleanup should fit within your platform's stop timeout.
+
+**Empty filters match nothing.** `enable()`, `disable()`, `ctx.enable_components()` and `ctx.disable_components()` used to ignore an empty `tags` or `components` set. `disable(tags=set(), components={"tool"})` used to hide every tool and now hides none. If you build these sets at runtime and relied on that, leave the argument out instead.
+
+**OpenAPI.** Output schemas keep the required fields of tagged union variants, so a call fails validation when the API leaves one out. Pass `validate_output=False` to `from_openapi()` to turn that off. Resources with YAML, `+xml` or NDJSON content are read as text instead of a blob. A copied or transformed tool no longer sends defaults that the caller left out.
+
+**Proxies.** Clients that share one backend connection now get their own logs, progress and input requests. When calls from different clients overlap on that connection, the proxy drops log messages and refuses input requests, because it can't tell whose they are. Reading an empty resource through a proxy returns no contents instead of an error.
+
+**Input requests.** When a tool, resource or prompt asks for input that the client didn't declare support for, the server now returns error `-32021` with the missing capabilities instead of sending the request. Clients that answer these requests have to declare `elicitation`, `sampling` or `roots`.
+
+`CodeMode`, which is experimental, now lets sandboxed code read the server's resources and prompts as well as call its tools, and `max_tool_calls` counts all three. `cache_ttl` now also applies to `skills/list` and `skills/get`. The `apps` extra requires `prefab-ui` 0.22.0 or newer.
+
+TypeScript changes in the list below ship separately, in `@prefecthq/fastmcp-ts`.
+
+Thanks to our 65 contributors, including 41 first-time contributors.
+
+### Enhancements ✨
+* Deploy the status page to wisp from main, with SDK conformance by [@zzstoatzz](https://github.com/zzstoatzz) in [#7632](https://github.com/PrefectHQ/fastmcp/pull/7632)
+* Accept streaming Redis credential providers on redis 8.2.1 by [@zzstoatzz](https://github.com/zzstoatzz), [@vinod-codes](https://github.com/vinod-codes), and [@nazarii-plebanskyi-rf](https://github.com/nazarii-plebanskyi-rf) in [#7694](https://github.com/PrefectHQ/fastmcp/pull/7694)
+* Configure app display modes, titles and icons with Prefab 0.22 by [@jlowin](https://github.com/jlowin) in [#7358](https://github.com/PrefectHQ/fastmcp/pull/7358)
+* Return bad tool arguments as an isError result that names the field (TypeScript) by [@zzstoatzz](https://github.com/zzstoatzz) and [@noamn99](https://github.com/noamn99) in [#7711](https://github.com/PrefectHQ/fastmcp/pull/7711)
+* Allow JWTVerifier to accept multiple signing algorithms by [@Larry-Osakwe](https://github.com/Larry-Osakwe) in [#7229](https://github.com/PrefectHQ/fastmcp/pull/7229)
+* Name the server in the consent page tooltip by [@zzstoatzz](https://github.com/zzstoatzz) and [@amir-mic-lin](https://github.com/amir-mic-lin) in [#7320](https://github.com/PrefectHQ/fastmcp/pull/7320)
+* Add AWSCognitoMCPProvider for Cognito user pools with DCR and CIMD by [@ItsSpirax](https://github.com/ItsSpirax) in [#7299](https://github.com/PrefectHQ/fastmcp/pull/7299)
+* Let Code Mode read resources and render prompts by [@zzstoatzz](https://github.com/zzstoatzz) in [#7334](https://github.com/PrefectHQ/fastmcp/pull/7334)
+* Add ClientGroup to the TypeScript client by [@andreivince](https://github.com/andreivince) in [#7745](https://github.com/PrefectHQ/fastmcp/pull/7745)
+* Route MultiServerClient calls to the server that listed the item by [@zzstoatzz](https://github.com/zzstoatzz) and [@andreivince](https://github.com/andreivince) in [#7829](https://github.com/PrefectHQ/fastmcp/pull/7829)
+* Publish events from a TypeScript server by [@zzstoatzz](https://github.com/zzstoatzz) in [#7790](https://github.com/PrefectHQ/fastmcp/pull/7790)
+* Add client group cases to the conformance suite by [@zzstoatzz](https://github.com/zzstoatzz) in [#7830](https://github.com/PrefectHQ/fastmcp/pull/7830)
+* Run TypeScript tools as background tasks by [@zzstoatzz](https://github.com/zzstoatzz) in [#7791](https://github.com/PrefectHQ/fastmcp/pull/7791)
+* Advertise SEP-2106 keywords in the TS conformance fixture by [@zzstoatzz](https://github.com/zzstoatzz) in [#7840](https://github.com/PrefectHQ/fastmcp/pull/7840)
+* Wait for background tasks in the TypeScript client by [@zzstoatzz](https://github.com/zzstoatzz) in [#7793](https://github.com/PrefectHQ/fastmcp/pull/7793)
+* Stop MCP clients from filling in FastAPI dependencies by [@zzstoatzz](https://github.com/zzstoatzz) in [#7969](https://github.com/PrefectHQ/fastmcp/pull/7969)
+### Fixes 🐞
+* Match `{&...}` query continuations in TS resource templates by [@Mov305](https://github.com/Mov305) in [#7462](https://github.com/PrefectHQ/fastmcp/pull/7462)
+* Close late MultiServerClient connections after connect fails by [@jay23606](https://github.com/jay23606) and [@wufei-png](https://github.com/wufei-png) in [#7485](https://github.com/PrefectHQ/fastmcp/pull/7485)
+* Keep tools when TS Anthropic sampling `toolChoice` is `none` by [@Mov305](https://github.com/Mov305) in [#7497](https://github.com/PrefectHQ/fastmcp/pull/7497)
+* [TS] Leave the progress token out of the CachingMiddleware key by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7504](https://github.com/PrefectHQ/fastmcp/pull/7504)
+* Preserve allowed JSON types in the TypeScript CLI when a tool also accepts strings by [@noamn99](https://github.com/noamn99) in [#7422](https://github.com/PrefectHQ/fastmcp/pull/7422)
+* [TS] Generate a tool's inputSchema from the input side of a Zod schema by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7594](https://github.com/PrefectHQ/fastmcp/pull/7594)
+* Keep a colon in the first path segment of TS OpenAPI requests by [@Mov305](https://github.com/Mov305) in [#7347](https://github.com/PrefectHQ/fastmcp/pull/7347)
+* Match resource URIs with fragments in the TypeScript server by [@zzstoatzz](https://github.com/zzstoatzz), [@Christian-Sidak](https://github.com/Christian-Sidak), [@noamn99](https://github.com/noamn99), and [@its-amann](https://github.com/its-amann) in [#7627](https://github.com/PrefectHQ/fastmcp/pull/7627)
+* Return structured results from TypeScript tools with non-object outputs by [@zzstoatzz](https://github.com/zzstoatzz), [@wufei-png](https://github.com/wufei-png), and [@tahzeer](https://github.com/tahzeer) in [#7628](https://github.com/PrefectHQ/fastmcp/pull/7628)
+* Build TypeScript OpenAPI requests only from declared parameters by [@zzstoatzz](https://github.com/zzstoatzz) in [#7633](https://github.com/PrefectHQ/fastmcp/pull/7633)
+* Release fastmcp-ts 1.20.1 by [@zzstoatzz](https://github.com/zzstoatzz) in [#7635](https://github.com/PrefectHQ/fastmcp/pull/7635)
+* Preserve JSON encoding for OpenAPI query parameters by [@ar-ramchandra](https://github.com/ar-ramchandra) in [#6575](https://github.com/PrefectHQ/fastmcp/pull/6575)
+* Support fractional bounds and multipleOf on integer schemas in json_schema_to_type by [@asasemahmed](https://github.com/asasemahmed) and [@lalith0407](https://github.com/lalith0407) in [#6641](https://github.com/PrefectHQ/fastmcp/pull/6641)
+* Resolve escaped and percent-encoded JSON Pointers in OpenAPI references by [@josephaxisa](https://github.com/josephaxisa) in [#6900](https://github.com/PrefectHQ/fastmcp/pull/6900)
+* Treat HTTP URL schemes case-insensitively in client transports by [@YigitEfe-DEV](https://github.com/YigitEfe-DEV) in [#7342](https://github.com/PrefectHQ/fastmcp/pull/7342)
+* Close uvicorn's listening sockets when run_http_async is cancelled by [@lukemiloszewski](https://github.com/lukemiloszewski) in [#7413](https://github.com/PrefectHQ/fastmcp/pull/7413)
+* fix(cli): accept leading whitespace in positional JSON by [@askadityapandey](https://github.com/askadityapandey) in [#7420](https://github.com/PrefectHQ/fastmcp/pull/7420)
+* Fix generate-cli emitting None | None for optional null-typed params by [@shob0902](https://github.com/shob0902) and [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#7530](https://github.com/PrefectHQ/fastmcp/pull/7530)
+* Handle 204 responses with a JSON content type in OpenAPI resources by [@asts-top](https://github.com/asts-top) in [#7579](https://github.com/PrefectHQ/fastmcp/pull/7579)
+* Keep a listed tool callable when a rename has no matching source by [@Fangwangye](https://github.com/Fangwangye) and [@soapwong](https://github.com/soapwong) in [#7605](https://github.com/PrefectHQ/fastmcp/pull/7605)
+* fix(cli): render oneOf unions in format_tool_signature by [@raghuvendra34](https://github.com/raghuvendra34) and [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#7547](https://github.com/PrefectHQ/fastmcp/pull/7547)
+* [Python] Preserve other servers in mcp.json during fastmcp install by [@body-cmd](https://github.com/body-cmd) and [@z4forzubair](https://github.com/z4forzubair) in [#7634](https://github.com/PrefectHQ/fastmcp/pull/7634)
+* Keep assistant text alongside tool calls in OpenAI sampling by [@wufei-png](https://github.com/wufei-png) in [#7637](https://github.com/PrefectHQ/fastmcp/pull/7637)
+* Restore strict event models from emitted JSON before subscription filtering by [@wufei-png](https://github.com/wufei-png) in [#7639](https://github.com/PrefectHQ/fastmcp/pull/7639)
+* Preserve empty resource reads through proxies by [@wufei-png](https://github.com/wufei-png) and [@LeeSwallow](https://github.com/LeeSwallow) in [#7656](https://github.com/PrefectHQ/fastmcp/pull/7656)
+* Send a kept-alive backend's callbacks to the current proxy caller by [@zzstoatzz](https://github.com/zzstoatzz), [@alpaylan](https://github.com/alpaylan), and [@c2-07](https://github.com/c2-07) in [#7692](https://github.com/PrefectHQ/fastmcp/pull/7692)
+* Keep search transforms from sharing the list cache by [@zzstoatzz](https://github.com/zzstoatzz) and [@N3ffus](https://github.com/N3ffus) in [#7693](https://github.com/PrefectHQ/fastmcp/pull/7693)
+* Stop the server when fastmcp run is stopped (TypeScript) by [@zzstoatzz](https://github.com/zzstoatzz) in [#7710](https://github.com/PrefectHQ/fastmcp/pull/7710)
+* Let the TypeScript client types check without the sampling SDKs by [@zzstoatzz](https://github.com/zzstoatzz) in [#7712](https://github.com/PrefectHQ/fastmcp/pull/7712)
+* Say invalid_token when a bearer token is rejected (TypeScript) by [@zzstoatzz](https://github.com/zzstoatzz) in [#7714](https://github.com/PrefectHQ/fastmcp/pull/7714)
+* Load the TypeScript package in CommonJS projects by [@zzstoatzz](https://github.com/zzstoatzz) in [#7715](https://github.com/PrefectHQ/fastmcp/pull/7715)
+* Match TS resource templates with a literal `?` in the URI by [@Mov305](https://github.com/Mov305) in [#7663](https://github.com/PrefectHQ/fastmcp/pull/7663)
+* Fix reference counting after concurrent TypeScript client connections fail by [@wufei-png](https://github.com/wufei-png) in [#7678](https://github.com/PrefectHQ/fastmcp/pull/7678)
+* Preserve string arguments when the TypeScript CLI calls a prompt by [@wufei-png](https://github.com/wufei-png) in [#7682](https://github.com/PrefectHQ/fastmcp/pull/7682)
+* Keep text alongside tool calls in Anthropic sampling by [@abdulahadalikhan12](https://github.com/abdulahadalikhan12) in [#7684](https://github.com/PrefectHQ/fastmcp/pull/7684)
+* Read empty 204 JSON OpenAPI resources as empty text (TypeScript) by [@Mov305](https://github.com/Mov305) in [#7730](https://github.com/PrefectHQ/fastmcp/pull/7730)
+* [TS] Infer a tool's name and description from its handler by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7668](https://github.com/PrefectHQ/fastmcp/pull/7668)
+* Resolve escaped and percent-encoded JSON Pointers in OpenAPI refs (TypeScript) by [@Mov305](https://github.com/Mov305) in [#7765](https://github.com/PrefectHQ/fastmcp/pull/7765)
+* Prevent cached inline results from bypassing background task creation by [@wufei-png](https://github.com/wufei-png) in [#7681](https://github.com/PrefectHQ/fastmcp/pull/7681)
+* Submit the values of FormInput forms by [@aliamanatali](https://github.com/aliamanatali) and [@asasemahmed](https://github.com/asasemahmed) in [#7690](https://github.com/PrefectHQ/fastmcp/pull/7690)
+* Keep dependency-owned arguments out of background tool calls by [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7727](https://github.com/PrefectHQ/fastmcp/pull/7727)
+* Install servers with spaces or dots in their names in Claude Code by [@mkhaleghian](https://github.com/mkhaleghian) in [#7741](https://github.com/PrefectHQ/fastmcp/pull/7741)
+* Parse CLI JSON unions after leading whitespace by [@Fangwangye](https://github.com/Fangwangye) in [#7755](https://github.com/PrefectHQ/fastmcp/pull/7755)
+* Keep required fields of tagged union variants in OpenAPI tools by [@CodingMava](https://github.com/CodingMava) in [#7776](https://github.com/PrefectHQ/fastmcp/pull/7776)
+* Close TypeScript clients that are closed while connecting by [@zzstoatzz](https://github.com/zzstoatzz) in [#7788](https://github.com/PrefectHQ/fastmcp/pull/7788)
+* Show None defaults in fastmcp list by [@zzstoatzz](https://github.com/zzstoatzz) and [@remote-controlled-man](https://github.com/remote-controlled-man) in [#7809](https://github.com/PrefectHQ/fastmcp/pull/7809)
+* Print a one-line summary for audio prompts in the CLI by [@zzstoatzz](https://github.com/zzstoatzz) and [@dsmolchanov](https://github.com/dsmolchanov) in [#7811](https://github.com/PrefectHQ/fastmcp/pull/7811)
+* Stop asking for async Python when a Code Mode sandbox is synchronous by [@zzstoatzz](https://github.com/zzstoatzz) and [@rishid](https://github.com/rishid) in [#7810](https://github.com/PrefectHQ/fastmcp/pull/7810)
+* Explain that disabling CIMD blocks stored CIMD clients after upgrading by [@zzstoatzz](https://github.com/zzstoatzz) and [@cyrus-awx](https://github.com/cyrus-awx) in [#7803](https://github.com/PrefectHQ/fastmcp/pull/7803)
+* Accept numbers and booleans in stdio config env values by [@zzstoatzz](https://github.com/zzstoatzz) and [@YigitEfe-DEV](https://github.com/YigitEfe-DEV) in [#7808](https://github.com/PrefectHQ/fastmcp/pull/7808)
+* Keep nested $ref siblings and referenced $defs when inlining schemas by [@zzstoatzz](https://github.com/zzstoatzz) and [@GEM-ICE](https://github.com/GEM-ICE) in [#7799](https://github.com/PrefectHQ/fastmcp/pull/7799)
+* Let ArgTransform reuse a model the parent tool already has by [@zzstoatzz](https://github.com/zzstoatzz), [@rs8bits](https://github.com/rs8bits), and [@SarthakB11](https://github.com/SarthakB11) in [#7800](https://github.com/PrefectHQ/fastmcp/pull/7800)
+* Keep webhook delivery working when an endpoint stays down for hours by [@zzstoatzz](https://github.com/zzstoatzz) and [@chaitanya0305](https://github.com/chaitanya0305) in [#7807](https://github.com/PrefectHQ/fastmcp/pull/7807)
+* Send progress to the call that asked for it on stateful proxies by [@zzstoatzz](https://github.com/zzstoatzz), [@gansuddd](https://github.com/gansuddd), and [@playb0t](https://github.com/playb0t) in [#7806](https://github.com/PrefectHQ/fastmcp/pull/7806)
+* Apply cache_ttl to skills/list and skills/get by [@zzstoatzz](https://github.com/zzstoatzz), [@Echolonius](https://github.com/Echolonius), and [@juanluisdb](https://github.com/juanluisdb) in [#7805](https://github.com/PrefectHQ/fastmcp/pull/7805)
+* Apply response caching settings to tools called from app interfaces by [@zzstoatzz](https://github.com/zzstoatzz), [@Harsh23Kashyap](https://github.com/Harsh23Kashyap), and [@czTangt](https://github.com/czTangt) in [#7804](https://github.com/PrefectHQ/fastmcp/pull/7804)
+* Match camelCase tool names by their words in BM25 search by [@andreivince](https://github.com/andreivince) and [@carcangar02](https://github.com/carcangar02) in [#7746](https://github.com/PrefectHQ/fastmcp/pull/7746)
+* Stop OAuth callback_handler waiting when the callback server exits by [@cavalcanticampos](https://github.com/cavalcanticampos) and [@jmoreno11](https://github.com/jmoreno11) in [#7744](https://github.com/PrefectHQ/fastmcp/pull/7744)
+* Keep OAuth proxy sign-ins usable when a storage write fails by [@zzstoatzz](https://github.com/zzstoatzz), [@Fangwangye](https://github.com/Fangwangye), and [@wendehals](https://github.com/wendehals) in [#7802](https://github.com/PrefectHQ/fastmcp/pull/7802)
+* Accept JSON values for parameters that declare strictness by [@zzstoatzz](https://github.com/zzstoatzz) and [@JiachenJasonZhong](https://github.com/JiachenJasonZhong) in [#7801](https://github.com/PrefectHQ/fastmcp/pull/7801)
+* Apply the original tool's own defaults in copied tools by [@zzstoatzz](https://github.com/zzstoatzz) and [@KrishKoria](https://github.com/KrishKoria) in [#7332](https://github.com/PrefectHQ/fastmcp/pull/7332)
+* Read YAML, +xml and NDJSON OpenAPI resources as text by [@zzstoatzz](https://github.com/zzstoatzz) and [@DavitGamtenadze](https://github.com/DavitGamtenadze) in [#7798](https://github.com/PrefectHQ/fastmcp/pull/7798)
+* Let CallTool(fn) find app tools registered under a custom name by [@zzstoatzz](https://github.com/zzstoatzz) and [@mcjabbor](https://github.com/mcjabbor) in [#7333](https://github.com/PrefectHQ/fastmcp/pull/7333)
+* Run lifespan teardown when an HTTP server is stopped by SIGTERM or Ctrl+C by [@zzstoatzz](https://github.com/zzstoatzz) and [@Aztec03hub](https://github.com/Aztec03hub) in [#6728](https://github.com/PrefectHQ/fastmcp/pull/6728)
+* Return every streamed chunk from the TypeScript GoogleSamplingAdapter by [@zzstoatzz](https://github.com/zzstoatzz) and [@HYYAlex](https://github.com/HYYAlex) in [#7812](https://github.com/PrefectHQ/fastmcp/pull/7812)
+* Drop expired responses from the TypeScript CachingMiddleware by [@zzstoatzz](https://github.com/zzstoatzz) and [@wufei-png](https://github.com/wufei-png) in [#7813](https://github.com/PrefectHQ/fastmcp/pull/7813)
+* Keep mounted TypeScript servers in sync with their parent by [@zzstoatzz](https://github.com/zzstoatzz) and [@wufei-png](https://github.com/wufei-png) in [#7814](https://github.com/PrefectHQ/fastmcp/pull/7814)
+* Keep a tool's result when the server fails to list its tools by [@zzstoatzz](https://github.com/zzstoatzz) in [#7786](https://github.com/PrefectHQ/fastmcp/pull/7786)
+* Correct the conformance checks that expected too much by [@zzstoatzz](https://github.com/zzstoatzz) in [#7787](https://github.com/PrefectHQ/fastmcp/pull/7787)
+* Don't ask a client for input it didn't declare by [@zzstoatzz](https://github.com/zzstoatzz) in [#7785](https://github.com/PrefectHQ/fastmcp/pull/7785)
+* Let clients sign in through the TypeScript OAuth proxy by [@zzstoatzz](https://github.com/zzstoatzz) in [#7832](https://github.com/PrefectHQ/fastmcp/pull/7832)
+* Name every server that failed when a client group can't connect by [@zzstoatzz](https://github.com/zzstoatzz) in [#7841](https://github.com/PrefectHQ/fastmcp/pull/7841)
+* Fix $ref rewriting when a schema has a property named $ref by [@willowquant](https://github.com/willowquant) and [@IhateStomachProblems](https://github.com/IhateStomachProblems) in [#7876](https://github.com/PrefectHQ/fastmcp/pull/7876)
+* Raise the server's error when it rejects a `call_tool_task` call by [@JiachenJasonZhong](https://github.com/JiachenJasonZhong) in [#7871](https://github.com/PrefectHQ/fastmcp/pull/7871)
+* Name the tool's function in argument errors from task tools by [@JiachenJasonZhong](https://github.com/JiachenJasonZhong) in [#7869](https://github.com/PrefectHQ/fastmcp/pull/7869)
+* Preserve plain text from TypeScript OpenAPI tools after discovery by [@wufei-png](https://github.com/wufei-png) in [#7853](https://github.com/PrefectHQ/fastmcp/pull/7853)
+* Refresh proxied prompts when their arguments or description change by [@wufei-png](https://github.com/wufei-png) in [#7850](https://github.com/PrefectHQ/fastmcp/pull/7850)
+* fix: preserve empty tags and components filters in visibility rules by [@Poboking](https://github.com/Poboking), [@czTangt](https://github.com/czTangt), and [@jay23606](https://github.com/jay23606) in [#7837](https://github.com/PrefectHQ/fastmcp/pull/7837)
+* Refresh saved OAuth logins only where they were issued by [@zzstoatzz](https://github.com/zzstoatzz) and [@Dappzx](https://github.com/Dappzx) in [#8000](https://github.com/PrefectHQ/fastmcp/pull/8000)
+### Docs 📚
+* Document that the status page lives on wisp by [@zzstoatzz](https://github.com/zzstoatzz) in [#7631](https://github.com/PrefectHQ/fastmcp/pull/7631)
+* Say when a security fix gets an advisory and a CVE by [@zzstoatzz](https://github.com/zzstoatzz) in [#7629](https://github.com/PrefectHQ/fastmcp/pull/7629)
+* Fix what the TypeScript docs say server.address returns by [@zzstoatzz](https://github.com/zzstoatzz) in [#7713](https://github.com/PrefectHQ/fastmcp/pull/7713)
+* Correct the stdio command examples in the TypeScript CLI guide by [@wufei-png](https://github.com/wufei-png) in [#7638](https://github.com/PrefectHQ/fastmcp/pull/7638)
+* Correct what the contributing guide says about triage by [@zzstoatzz](https://github.com/zzstoatzz) in [#7820](https://github.com/PrefectHQ/fastmcp/pull/7820)
+* Document prefixed resource URIs in the TypeScript composition guide by [@wufei-png](https://github.com/wufei-png) in [#7848](https://github.com/PrefectHQ/fastmcp/pull/7848)
+* Rewrite the FastAPI integration page around app.mcp() by [@zzstoatzz](https://github.com/zzstoatzz) in [#7967](https://github.com/PrefectHQ/fastmcp/pull/7967)
+* Point the docs at current MCP practice by [@zzstoatzz](https://github.com/zzstoatzz) in [#7976](https://github.com/PrefectHQ/fastmcp/pull/7976)
+### Dependencies 📦
+* Bump hono from 4.13.18 to 4.13.28 in the npm_and_yarn group across 1 directory by @dependabot[bot] in https://github.com/PrefectHQ/fastmcp/pull/7696
+### Other Changes 🦾
+* Add redirects for pages returning 404 by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7417
+* docs: Note Gemini project settings override user servers in discovery by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7418
+* chore(deps): Update dependency prefect to v3.9.8 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7349
+* chore(deps): Update github actions by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7350
+* chore(deps): Update dependency arktype to v3 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7351
+* chore(deps): Update dependency jsdom to v31 by @prefect-renovate[bot] in https://github.com/PrefectHQ/fastmcp/pull/7353
+* Install triage's locked versions in production by [@zzstoatzz](https://github.com/zzstoatzz) in [#7698](https://github.com/PrefectHQ/fastmcp/pull/7698)
+* Check every SDK against one list of conformance cases by [@zzstoatzz](https://github.com/zzstoatzz) in [#7700](https://github.com/PrefectHQ/fastmcp/pull/7700)
+* Release fastmcp-ts by @marvin-context-protocol[bot] in https://github.com/PrefectHQ/fastmcp/pull/7685
+* Fix broken links by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7457
+* docs: note the OpenAI sampling adapter needs openai 5 by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7763
+* docs: say mcp.json env values can be numbers or booleans by @mintlify[bot] in https://github.com/PrefectHQ/fastmcp/pull/7855
+
+## New Contributors
+* @Mov305 made their first contribution in [#7462](https://github.com/PrefectHQ/fastmcp/pull/7462)
+* @noamn99 made their first contribution in [#7422](https://github.com/PrefectHQ/fastmcp/pull/7422)
+* @josephaxisa made their first contribution in [#6900](https://github.com/PrefectHQ/fastmcp/pull/6900)
+* @YigitEfe-DEV made their first contribution in [#7342](https://github.com/PrefectHQ/fastmcp/pull/7342)
+* @lukemiloszewski made their first contribution in [#7413](https://github.com/PrefectHQ/fastmcp/pull/7413)
+* @shob0902 made their first contribution in [#7530](https://github.com/PrefectHQ/fastmcp/pull/7530)
+* @Fangwangye made their first contribution in [#7605](https://github.com/PrefectHQ/fastmcp/pull/7605)
+* @raghuvendra34 made their first contribution in [#7547](https://github.com/PrefectHQ/fastmcp/pull/7547)
+* @body-cmd made their first contribution in [#7634](https://github.com/PrefectHQ/fastmcp/pull/7634)
+* @abdulahadalikhan12 made their first contribution in [#7684](https://github.com/PrefectHQ/fastmcp/pull/7684)
+* @mkhaleghian made their first contribution in [#7741](https://github.com/PrefectHQ/fastmcp/pull/7741)
+* @CodingMava made their first contribution in [#7776](https://github.com/PrefectHQ/fastmcp/pull/7776)
+* @Larry-Osakwe made their first contribution in [#7229](https://github.com/PrefectHQ/fastmcp/pull/7229)
+* @willowquant made their first contribution in [#7876](https://github.com/PrefectHQ/fastmcp/pull/7876)
+* @Poboking made their first contribution in [#7837](https://github.com/PrefectHQ/fastmcp/pull/7837)
+* @amir-mic-lin made their first contribution in [#7320](https://github.com/PrefectHQ/fastmcp/pull/7320)
+* @Aztec03hub made their first contribution in [#6728](https://github.com/PrefectHQ/fastmcp/pull/6728)
+* @c2-07 made their first contribution in [#7692](https://github.com/PrefectHQ/fastmcp/pull/7692)
+* @carcangar02 made their first contribution in [#7746](https://github.com/PrefectHQ/fastmcp/pull/7746)
+* @chaitanya0305 made their first contribution in [#7807](https://github.com/PrefectHQ/fastmcp/pull/7807)
+* @cyrus-awx made their first contribution in [#7803](https://github.com/PrefectHQ/fastmcp/pull/7803)
+* @czTangt made their first contribution in [#7804](https://github.com/PrefectHQ/fastmcp/pull/7804)
+* @dsmolchanov made their first contribution in [#7811](https://github.com/PrefectHQ/fastmcp/pull/7811)
+* @Echolonius made their first contribution in [#7805](https://github.com/PrefectHQ/fastmcp/pull/7805)
+* @gansuddd made their first contribution in [#7806](https://github.com/PrefectHQ/fastmcp/pull/7806)
+* @GEM-ICE made their first contribution in [#7799](https://github.com/PrefectHQ/fastmcp/pull/7799)
+* @HYYAlex made their first contribution in [#7812](https://github.com/PrefectHQ/fastmcp/pull/7812)
+* @jmoreno11 made their first contribution in [#7744](https://github.com/PrefectHQ/fastmcp/pull/7744)
+* @KrishKoria made their first contribution in [#7332](https://github.com/PrefectHQ/fastmcp/pull/7332)
+* @lalith0407 made their first contribution in [#6641](https://github.com/PrefectHQ/fastmcp/pull/6641)
+* @LeeSwallow made their first contribution in [#7656](https://github.com/PrefectHQ/fastmcp/pull/7656)
+* @mcjabbor made their first contribution in [#7333](https://github.com/PrefectHQ/fastmcp/pull/7333)
+* @N3ffus made their first contribution in [#7693](https://github.com/PrefectHQ/fastmcp/pull/7693)
+* @playb0t made their first contribution in [#7806](https://github.com/PrefectHQ/fastmcp/pull/7806)
+* @remote-controlled-man made their first contribution in [#7809](https://github.com/PrefectHQ/fastmcp/pull/7809)
+* @rs8bits made their first contribution in [#7800](https://github.com/PrefectHQ/fastmcp/pull/7800)
+* @soapwong made their first contribution in [#7605](https://github.com/PrefectHQ/fastmcp/pull/7605)
+* @tahzeer made their first contribution in [#7628](https://github.com/PrefectHQ/fastmcp/pull/7628)
+* @wendehals made their first contribution in [#7802](https://github.com/PrefectHQ/fastmcp/pull/7802)
+* @z4forzubair made their first contribution in [#7634](https://github.com/PrefectHQ/fastmcp/pull/7634)
+* @Dappzx made their first contribution in [#8000](https://github.com/PrefectHQ/fastmcp/pull/8000)
+
+**Full Changelog**: [v4.2.11...v4.2.12](https://github.com/PrefectHQ/fastmcp/compare/v4.2.11...v4.2.12)
+
+</Update>
+
+<Update label="v3.4.18" description="2026-12-28">
+
+**[v3.4.18: Return to Issuer](https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.18)**
+
+This release ships a security fix for saved OAuth logins in the client. The client now saves each refresh token together with the token endpoint that issued it, and only sends it back there.
+
+**You may have to log in once after upgrading.** A login saved by 3.4.16 or earlier doesn't say where it came from, so the client asks you to log in again. If you pass a `client_id`, set `issuer=` to your authorization server to skip that login. A client that runs unattended can't finish a browser login, so set `issuer=` or log in again before you deploy. If you saved a login with 3.4.17, delete the client's stored tokens and log in again: the upgrade protects new logins, but can't fully protect one that 3.4.17 already saved. In-memory token storage, the default, isn't affected.
+
+Thanks to our 2 contributors, including 1 first-time contributor.
+
+### Fixes 🐞
+* [3.x] Refresh saved OAuth logins only where they were issued by [@zzstoatzz](https://github.com/zzstoatzz) and [@Dappzx](https://github.com/Dappzx) in [#8001](https://github.com/PrefectHQ/fastmcp/pull/8001)
+
+## New Contributors
+* @Dappzx made their first contribution in [#8001](https://github.com/PrefectHQ/fastmcp/pull/8001)
+
+**Full Changelog**: [v3.4.17...v3.4.18](https://github.com/PrefectHQ/fastmcp/compare/v3.4.17...v3.4.18)
+
+</Update>
+
 <Update label="v4.2.11" description="2026-12-22">
 
 **[v4.2.11: Mistaken Identity](https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.11)**
