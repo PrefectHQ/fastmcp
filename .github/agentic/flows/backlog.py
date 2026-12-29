@@ -98,7 +98,7 @@ SECURITY_TEXT = re.compile(
 # Never closed or assigned by automation, whatever the verdict.
 PROTECTED_LABELS = frozenset({"breaking change"})
 # Closes that rest on judgment instead of another item. Never for one that came back.
-JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "nobody_hit"})
+JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "not_shown"})
 STATE_REASON = {
     "duplicate": "not_planned",
     "already_fixed": "completed",
@@ -106,7 +106,7 @@ STATE_REASON = {
     "not_planned": "not_planned",
     "low_value": "not_planned",
     "not_now": "not_planned",
-    "nobody_hit": "not_planned",
+    "not_shown": "not_planned",
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."

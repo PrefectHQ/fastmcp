@@ -368,13 +368,13 @@ def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
         ({"pull_request": {"merged_at": None}}, {}, None),
         ({"assignees": [{"login": "someone"}]}, {}, None),
         ({}, {"linked": [{"kind": "pr", "state": "open"}]}, None),
-        ({}, {"came_back": "nobody_hit"}, "came back"),
+        ({}, {"came_back": "not_shown"}, "came back"),
         ({}, {"maintainer_commented": True}, None),
         ({"author_association": "MEMBER"}, {}, "a maintainer opened it"),
         ({"labels": [{"name": "security"}]}, {}, "security"),
     ],
 )
-def test_a_bug_nobody_hit_closes_with_its_pull_request_at_any_backlog(
+def test_a_bug_not_shown_closes_with_its_pull_request_at_any_backlog(
     item, gathered, held
 ):
     target = issue(10, **item)
@@ -385,7 +385,7 @@ def test_a_bug_nobody_hit_closes_with_its_pull_request_at_any_backlog(
         f"{ROOT}/pulls/10": {"draft": False, "labels": [], "title": "x"},
     }
     proposal = disposition(
-        close_reason="nobody_hit",
+        close_reason="not_shown",
         canonical=None,
         public_note="We wait until someone runs into this.",
     )
@@ -406,12 +406,12 @@ def test_a_bug_nobody_hit_closes_with_its_pull_request_at_any_backlog(
 
 
 @pytest.mark.parametrize("verdict", sorted(WORTH_DOING))
-def test_nothing_is_worth_work_until_it_names_who_needs_it(verdict):
+def test_nothing_is_worth_work_until_it_shows_the_need(verdict):
     proposal = disposition(
         verdict=verdict, close_reason=None, pr=11, assignee="dev", case=CASE
     )
     batch(proposal)
-    with pytest.raises(ValidationError, match="needs the person who needs it"):
+    with pytest.raises(ValidationError, match="needs what shows it is needed"):
         batch({**proposal, "needed_by": " "})
 
 

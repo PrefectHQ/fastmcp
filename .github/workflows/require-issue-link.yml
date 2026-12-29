@@ -588,8 +588,8 @@ jobs:
 
                 const newIssue = `https://github.com/${owner}/${repo}/issues/new/choose`;
                 const next = kind === 'no-link'
-                  ? `If it fixes something you ran into, [open an issue](${newIssue}) that says what you were doing when it happened, then add \`Fixes #<issue>\` to this description. We read every issue, and we'll look at this change along with yours.`
-                  : `We'll read ${linked.map(n => `#${n}`).join(' and ')} and look at this change along with it. If you hit the problem yourself, telling us there what you were doing helps most.`;
+                  ? `If it fixes a bug, [open an issue](${newIssue}) with a small example of normal use that breaks, then add \`Fixes #<issue>\` to this description. We read every issue, and we'll look at this change along with yours.`
+                  : `We'll read ${linked.map(n => `#${n}`).join(' and ')} and look at this change along with it. A small example there of normal use that breaks helps most, or what you were doing if you hit it yourself.`;
 
                 const commentBody = [
                   MARKER,

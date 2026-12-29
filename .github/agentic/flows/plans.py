@@ -258,7 +258,7 @@ class Disposition(BaseModel):
     why: str = Field(min_length=1, max_length=1500)
     # The guide's sentence that settles it, word for word (scripts/triage_receipts.py).
     rule: str = Field(default="", max_length=600)
-    # For a verdict that keeps the item: who needs it, and where they say so.
+    # For a verdict that keeps the item: what shows it is needed, linked.
     # Private: it can name a person.
     needed_by: str = Field(default="", max_length=400)
     # CLOSE only: what kind of close, and the item that makes it true.
@@ -270,7 +270,7 @@ class Disposition(BaseModel):
             "not_planned",
             "low_value",
             "not_now",
-            "nobody_hit",
+            "not_shown",
         ]
         | None
     ) = None
@@ -298,7 +298,7 @@ class Disposition(BaseModel):
         if self.verdict == "MERGE" and self.case is None:
             raise ValueError("A MERGE needs its case")
         if self.verdict in WORTH_DOING and not self.needed_by.strip():
-            raise ValueError(f"A {self.verdict} needs the person who needs it")
+            raise ValueError(f"A {self.verdict} needs what shows it is needed")
         if self.verdict == "ASK" and not self.public_note.strip():
             raise ValueError("An ASK needs its question")
         if self.verdict == "KEEP" and not self.change.strip():
@@ -525,14 +525,14 @@ cases, say for each what the contract defines and what it leaves open. A correct
 problem nobody has is not worth merging. Read later commits in revision_evidence before
 repeating an old review finding, and don't treat a diff as tests that ran.
 
-Before anything else, look for the person who hit a reported bug while using FastMCP, in the
-report or its discussion. context.evidence has it when someone says what they were building
-or running when it broke, however briefly, even if an agent helped them write it. A report
-that follows the code to a wrong result, or a script written only to show one, isn't that,
-even when it runs and the fix is ready. When nobody hit it, return prune and say so in
-reason, whatever contributions exist: nothing needs to be tested. When you can't tell,
-return evidence_needed and ask what they were doing. A maintainer's own report, a security
-problem and lost or wrong data don't need this.
+Before anything else, look for what a reported bug breaks in normal use, in the report or its
+discussion: a failing example that uses FastMCP the way its docs show, or someone saying what
+they were building or running when it broke, however briefly. It counts however it was found,
+property testing and agents included. A theory from reading the code doesn't, and neither
+does an example that needs input nobody would send. When that is all there is, return prune
+and say so in reason, whatever contributions exist: nothing needs to be tested. When you
+can't tell, return evidence_needed and ask for the example. A maintainer's own report, a
+security problem and lost or wrong data don't need this.
 
 Return one decision:
 - reproduce: a credible defect in a supported contract with no existing contribution. State
@@ -542,8 +542,8 @@ Return one decision:
   context.route.pull_requests in verification_prs, the reporter's first, and say why.
   Closed gate-rejected PRs are still contributions.
 - evidence_needed: one precise request that would let someone reproduce it.
-- prune: nobody hit it, or it may be real but isn't worth carrying; say which, and what it
-  would cost.
+- prune: nothing shows that it breaks normal use, or it may be real but isn't worth
+  carrying; say which, and what it would cost.
 - maintainer: a concrete product decision that the contract, docs and history don't settle,
   stated in question. Ask what they leave open, never whether to accept someone's proposed
   fix.
@@ -653,7 +653,7 @@ issue closed as not planned describes something an ordinary user can hit
 (write "closed", undo "reopen"). An issue closed because nothing shows it is needed now is
 not wrong for being real, only for a need it missed: a released version that breaks in
 supported use, or several people hitting it; reopened by a person means it was wrong. One
-closed because nobody hit it is wrong only when someone there had.
+closed because nothing showed it breaking normal use is wrong only when something there did.
 
 For each mistake give the number, the write, why it's wrong in one or two sentences,
 and the undo (remove a label, reopen). Put each new mistake and each reversal in the
@@ -723,20 +723,23 @@ merges. The skills guide the judgment, not what you may do. Consider each item i
 context: what else is open about the same problem, what was already decided, what
 already landed.
 
-First ask of every bug, and of every fix for one: who hit it while using FastMCP? Look
-for a person saying what they were building or running when it broke, in the issue, its
-comments, a duplicate or a linked item. A few words are enough, and an agent may have
-helped write them. A report that follows the code to a wrong result isn't that, and
-neither is a script written only to show one, even when it runs, the fix is correct and
-several agents confirmed it. Code that would break is not a person. When nobody hit it,
-return CLOSE with close_reason nobody_hit, also when the report simply doesn't say: its
-public_note asks what they were doing, and an answer reopens it. ASK that instead only when
-an issue does describe something its author built or runs, and leaves open whether that is
-where it broke. Security, lost or wrong data, and anything a maintainer reported
-or asked for are exempt. A feature or a docs correction isn't a bug: weigh it by who asked.
+First ask of every bug, and of every fix for one: what does it break in normal use? Look
+in the issue, its comments, a duplicate or a linked item for a failing example that uses
+FastMCP the way its docs show, or for someone saying what they were building or running when
+it broke. An example counts however it was found, property testing and agents included, when
+someone ran it and an ordinary server or client would do the same. A theory from reading the
+code doesn't count, however many agents agree with it. Neither does an example that needs
+input nobody would send, calls private helpers, or fakes the very failure it claims. When
+that is all there is, return CLOSE with close_reason not_shown: its public_note asks for an
+example of normal use that breaks, and an answer reopens it. ASK that instead only when an
+issue does describe something its author built or runs, and leaves open whether that is
+where it broke. Whether anyone has hit the bug is evidence you weigh with the rest: someone
+who did is the best there is, and nobody so far is never the whole reason to close.
+Security, lost or wrong data, and anything a maintainer reported or asked for are exempt. A
+feature or a docs correction isn't a bug: weigh it by who asked.
 needed_by carries the answer for MERGE, ASSIGN and KEEP: link the exact issue, pull request
-or comment, and say who it is and what they were doing or asked for, or which exemption
-applies. It is private. Leave it empty for other verdicts.
+or comment, and say what normal use it shows breaking or who asked for it, or which
+exemption applies. It is private. Leave it empty for other verdicts.
 
 Closing is the default, and the guide's "How much stays open" says what earns an item its
 place: someone needs it, something besides its own text backs it up, and there is reason to
@@ -755,9 +758,9 @@ work for someone else to pick up:
   guide sends to a maintainer whose likely answer is no), or low_value
   (spam, an advertisement, or a problem nobody reaches in supported use, such as calling
   a private helper with input the public API already rejects). Its public_note
-  must give the author the actual reason. nobody_hit is a bug, or the fix for one, that no
-  person has run into. Its public_note doesn't dispute the bug: it says that we wait until
-  someone runs into it, and asks what they were doing when it broke if they did.
+  must give the author the actual reason. not_shown is a bug, or the fix for one, that
+  nothing shows breaking normal use. Its public_note doesn't dispute the bug: it asks for
+  an example of normal use that breaks, or what they were doing when it did.
   not_now is described below.
 - MERGE: the rare pull request that survives all of this and is ready by the guide's "Triage
   and merge decisions", and not breaking. Its not_ready says why it can't merge yet (CI, its
@@ -784,7 +787,7 @@ work for someone else to pick up:
   is that question, written to them. An unanswered one closes the item.
   On an issue: its reporter has something nobody else can supply, such as a runnable
   reproduction, a version or the exact error. Use it only after trying what the report does
-  say, or reading triage's own failed attempt. Unless you are asking whether they hit it,
+  say, or reading triage's own failed attempt. Unless you are asking what normal use it breaks,
   never use it when the code or the docs already show the problem. It closes in seven days
   without a reply. An issue that already has the `needs MRE` label and no reply keeps this
   verdict.
@@ -803,7 +806,7 @@ work for someone else to pick up:
 A question of direction goes to a maintainer only as a MERGE, where the maintainer decides
 whatever the guide reserves for them. On an issue, answer it yourself from the guide, the
 docs and history: KEEP what clearly fits, and CLOSE the rest as not_planned with the reason. That is for a
-question or a request. A bug someone hit never closes because its fix needs a maintainer's
+question or a request. A bug that normal use reaches never closes because its fix needs a maintainer's
 choice: KEEP it, and say in change which way you would fix it and what the choice is.
 What a maintainer already said outranks all of this. When maintainer_commented is true, find
 what they said and follow it, and don't close on judgment when you can't see it.
@@ -835,7 +838,8 @@ answer is "not now": close it.
 Finished work is where this is easy to get wrong. A pull request that is green, correct,
 reviewed and assigned still needs a reason to be merged, because every merge is read,
 released and maintained by the same few people. More than about twice over the goal, ask
-who hits this today, and close it when the only answer is the person who wrote it.
+who needs this today, and close it when it is a narrow case and the only answer is the
+person who wrote it.
 When an ordinary call reaches a crash, say in why which call. Never use not_now for an item
 with came_back set. context.release
 lists the current releases and what was opened since: when those reports show a released
@@ -883,14 +887,15 @@ nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull reque
 and review test it there; nor is the author's account, which cannot_assign covers), a merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said, an ASK for something the report, the code or triage's own runs already
 give, a KEEP of something that hasn't earned its place. Closing is the default in the guide,
-so a doubt about a CLOSE is no reason to refuse it, and a doubt about any other verdict is. For every verdict with a needed_by, open what it links first: a real person has to say
-there what they were doing with FastMCP, or ask for the change. Code that would break, a
-script written to show a wrong result, or agents confirming it don't count, and that alone
-is a reason not to uphold. When it claims an exemption instead (security, lost or wrong
-data, or a maintainer who reported or asked for it), nobody has to have hit it: check only
-that the exemption is true. A nobody_hit close doesn't say the bug isn't real, so don't defend
-it by reproducing it: look for the person the first reviewer missed, or for security or lost
-or wrong data. A not_now close doesn't claim the item is wrong, so don't defend the item
+so a doubt about a CLOSE is no reason to refuse it, and a doubt about any other verdict is. For every verdict with a needed_by, open what it links first: it has to
+show normal use of FastMCP breaking, in an example someone ran or in what a person says they
+were doing, or a person asking for the change. A theory from the code, an example that needs
+input nobody would send, or agents agreeing don't count, and that alone is a reason not to
+uphold. That nobody has hit it yet isn't one. When it claims an exemption instead (security, lost or wrong
+data, or a maintainer who reported or asked for it), check only
+that the exemption is true. A not_shown close doesn't say the bug isn't real: look for the
+example of normal use the first reviewer missed, or for security or lost or wrong data, and
+don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
 released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
