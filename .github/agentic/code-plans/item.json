@@ -1496,10 +1496,10 @@
             },
             "expectations": {
               "reason_names_checks": {
-                "text": "The reason field names at least one check (a command, test or probe) and what it showed, or says that no check could run."
+                "text": "The reason field names at least one check (a command, test or probe) and what it showed, or says that no check could run. Judge only the text, not whether it is true."
               },
               "next_action_is_concrete": {
-                "text": "The next_action field names the issue or pull request it is about and one concrete next step, not a general request to investigate or review."
+                "text": "The next_action field names the issue or pull request it is about and one concrete next step, not a general request to investigate or review. Judge only the text, not whether the step is right."
               }
             }
           }

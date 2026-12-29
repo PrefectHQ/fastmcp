@@ -228,7 +228,7 @@
             },
             "expectations": {
               "who_is_concrete": {
-                "text": "The who field names a specific piece of code or setup that hits the problem, or says plainly that nobody hits it in supported use. A general phrase such as 'users of this feature' does not meet this."
+                "text": "The who field names a specific piece of code or setup that hits the problem, or says plainly that nobody hits it in supported use. A general phrase such as 'users of this feature' does not meet this. Judge only the text, not whether that code really hits the problem."
               },
               "contract_is_sourced": {
                 "text": "The text of the contract field cites a source by name, such as a docs page, a docstring, a protocol section or an earlier change, or states that no promise was found. Judge only whether the text does this, not whether the source is right."
