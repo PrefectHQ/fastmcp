@@ -24,6 +24,7 @@ import type {
   Tool,
 } from './results.js'
 import { normalizeCallToolResult } from './results.js'
+import { assertFiniteArguments } from './nonfinite.js'
 import { TaskCaller, takeTasksOptIn } from './tasks.js'
 import type { McpConfig, McpServerValue } from './transports.js'
 import { resolveEntryTransport } from './transports.js'
@@ -295,6 +296,7 @@ export class MultiServerClient implements IClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
+    assertFiniteArguments(name, args)
     const { serverName, localName } = await this._routeName(name, this._toolRoutes, (server) =>
       this._listServerTools(server, options),
     )

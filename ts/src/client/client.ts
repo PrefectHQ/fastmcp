@@ -36,6 +36,7 @@ import type {
   Tool,
 } from './results.js'
 import { normalizeCallToolResult } from './results.js'
+import { assertFiniteArguments } from './nonfinite.js'
 import { preflightSkill, readManifestSkill, skillFilePath } from './skill-files'
 import type { Skill as SkillSnapshot } from '../skills/skill'
 import { SKILLS_EXTENSION_ID, SkillsClient } from '@modelcontextprotocol/client/ext/skills'
@@ -442,6 +443,7 @@ export class Client implements IClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
+    assertFiniteArguments(name, args)
     const sdkOptions = this._toSdkOptions(
       options,
       options?.onProgress,

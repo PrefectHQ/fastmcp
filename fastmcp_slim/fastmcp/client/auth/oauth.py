@@ -59,6 +59,11 @@ def _format_callback_host_for_url(host: str) -> str:
     return host
 
 
+def _same_origin(a: str, b: str) -> bool:
+    x, y = httpx2.URL(a), httpx2.URL(b)
+    return (x.scheme, x.host, x.port) == (y.scheme, y.host, y.port)
+
+
 class ClientNotFoundError(Exception):
     """Raised when OAuth client credentials are not found on the server."""
 
@@ -97,11 +102,24 @@ async def check_if_auth_required(
             return True
 
 
+class _StoredToken(OAuthToken):
+    """A token saved together with where it came from.
+
+    One record, so a crash or another client on the same store can't pair a token
+    with the wrong server. Earlier versions ignore the extra fields.
+    """
+
+    token_endpoint: str | None = None
+    # mcp 2.4 adds these to `OAuthToken`; declared here so mcp 2.3 keeps them too.
+    bound_issuer: str | None = None
+    bound_client_id: str | None = None
+
+
 class TokenStorageAdapter(TokenStorage):
     _server_url: str
     _cache_namespace: str | None
     _key_value_store: AsyncKeyValue
-    _storage_oauth_token: PydanticAdapter[OAuthToken]
+    _storage_oauth_token: PydanticAdapter[_StoredToken]
     _storage_client_info: PydanticAdapter[OAuthClientInformationFull]
 
     def __init__(
@@ -113,10 +131,13 @@ class TokenStorageAdapter(TokenStorage):
         self._server_url = server_url
         self._cache_namespace = cache_namespace
         self._key_value_store = async_key_value
-        self._storage_oauth_token = PydanticAdapter[OAuthToken](
+        # Where the token being saved came from, set by `OAuth`.
+        self.token_endpoint: str | None = None
+        self.token_client_id: str | None = None
+        self._storage_oauth_token = PydanticAdapter[_StoredToken](
             default_collection="mcp-oauth-token",
             key_value=async_key_value,
-            pydantic_model=OAuthToken,
+            pydantic_model=_StoredToken,
             raise_on_validation_error=True,
         )
         self._storage_client_info = PydanticAdapter[OAuthClientInformationFull](
@@ -161,6 +182,10 @@ class TokenStorageAdapter(TokenStorage):
 
     @override
     async def get_tokens(self) -> OAuthToken | None:
+        stored = await self.get_stored_token()
+        return OAuthToken.model_validate(stored.model_dump()) if stored else None
+
+    async def get_stored_token(self) -> _StoredToken | None:
         return await self._storage_oauth_token.get(key=self._get_token_cache_key())
 
     @override
@@ -170,7 +195,13 @@ class TokenStorageAdapter(TokenStorage):
         # provider handles actual token expiry/refresh logic.
         await self._storage_oauth_token.put(
             key=self._get_token_cache_key(),
-            value=tokens,
+            value=_StoredToken.model_validate(
+                {
+                    "bound_client_id": self.token_client_id,
+                    **tokens.model_dump(),
+                    "token_endpoint": self.token_endpoint,
+                }
+            ),
             ttl=60 * 60 * 24 * 365,  # 1 year
         )
         # Store absolute expiry so reloads don't misinterpret the stale
@@ -194,6 +225,7 @@ class TokenStorageAdapter(TokenStorage):
         return None
 
     async def set_token_issuer(self, issuer: str) -> None:
+        """Record the issuer for versions that don't read `token_endpoint`."""
         await self._key_value_store.put(
             key=self._get_token_issuer_cache_key(),
             value={"issuer": issuer},
@@ -239,11 +271,12 @@ class _OAuthContext(OAuthContext):
     The SDK refreshes at whatever endpoint the last discovery left behind, or at
     the MCP server's own `/token` without one. A discovery for a login that never
     finished may have named another server, so the endpoint has to be the one the
-    current token came from. It is unknown for a token loaded from storage.
+    current token came from. `OAuth._prepare_refresh` sets it for a token loaded
+    from storage, once discovery has found the server that issued it.
     """
 
     token_endpoint: str | None = None
-    token_issuer: str | None = None
+    token_client_id: str | None = None
 
     def current_token_endpoint(self) -> str:
         """Where the SDK would send a token request now."""
@@ -258,8 +291,9 @@ class _OAuthContext(OAuthContext):
     def can_refresh_token(self) -> bool:
         if self.token_endpoint != self.current_token_endpoint():
             return False
-        if self.token_issuer is None or not issuers_match(
-            self.token_issuer, self.current_issuer()
+        if (
+            self.client_info is None
+            or self.token_client_id != self.client_info.client_id
         ):
             return False
         return super().can_refresh_token()
@@ -436,17 +470,33 @@ class OAuth(OAuthClientProvider):
         )
         self.context: _OAuthContext = _OAuthContext(**vars(self.context))
 
+        self._stored_token: _StoredToken | None = None
+        self._recorded_issuer: str | None = None
         self._bound = True
 
     async def _initialize(self) -> None:
         """Load stored tokens and client info, properly setting token expiry."""
-        await super()._initialize()
+        self._stored_token = None
+        self._recorded_issuer = None
         self.context.token_endpoint = None
-        self.context.token_issuer = await self.token_storage_adapter.get_token_issuer()
+        self.context.token_client_id = None
+        # Discovery for a login that failed may have named another server.
+        self.context.auth_server_url = None
+        self.context.oauth_metadata = None
+        await super()._initialize()
+        # The SDK sets this too early: an interrupted load has to start over.
+        self._initialized = False
+        # Issuer first: a login finishing in between saves a token that names its
+        # own server, so this can't pair an old token with a newer issuer.
+        self._recorded_issuer = await self.token_storage_adapter.get_token_issuer()
+        stored = await self.token_storage_adapter.get_stored_token()
+        self._stored_token = stored
+        self.context.current_tokens = (
+            OAuthToken.model_validate(stored.model_dump()) if stored else None
+        )
 
         if self._static_client_info is not None:
             self.context.client_info = self._static_client_info
-            await self.token_storage_adapter.set_client_info(self._static_client_info)
 
         if self.context.current_tokens and self.context.current_tokens.expires_in:
             stored_expiry = await self.token_storage_adapter.get_token_expiry()
@@ -454,18 +504,50 @@ class OAuth(OAuthClientProvider):
                 self.context.token_expiry_time = stored_expiry
             else:
                 self.context.update_token_expiry(self.context.current_tokens)
+        self._initialized = True
+
+        if self._static_client_info is not None:
+            await self.token_storage_adapter.set_client_info(self._static_client_info)
 
     async def _handle_token_response(self, response: httpx2.Response) -> None:
-        await super()._handle_token_response(response)
-        self.context.token_endpoint = self.context.current_token_endpoint()
-        # A failed refresh asks for a reload, but the context is current again.
-        self._initialized = True
+        endpoint, client_id = self._note_token_source()
+        previous = self.context.current_tokens
+        try:
+            await super()._handle_token_response(response)
+        finally:
+            # A failed login keeps the previous token. One that only couldn't be
+            # saved has replaced it, and still works for this client.
+            if self.context.current_tokens is not previous:
+                self.context.token_endpoint = endpoint
+                self.context.token_client_id = client_id
+                # A failed refresh asks for a reload, but the context is current.
+                self._initialized = True
         await self._record_token_issuer()
 
+    async def _handle_refresh_response(self, response: httpx2.Response) -> bool:
+        self._note_token_source()
+        refreshed = await super()._handle_refresh_response(response)
+        if refreshed:
+            await self._record_token_issuer()
+        return refreshed
+
+    def _note_token_source(self) -> tuple[str, str | None]:
+        """Tell the storage where the token in the current response comes from."""
+        client_info = self.context.client_info
+        endpoint = self.context.current_token_endpoint()
+        client_id = client_info.client_id if client_info else None
+        self.token_storage_adapter.token_endpoint = endpoint
+        self.token_storage_adapter.token_client_id = client_id
+        return endpoint, client_id
+
     async def _record_token_issuer(self) -> None:
-        issuer = self.context.current_issuer()
-        self.context.token_issuer = issuer
-        await self.token_storage_adapter.set_token_issuer(issuer)
+        # Without metadata, the request went to the MCP server's own `/token`.
+        metadata = self.context.oauth_metadata
+        await self.token_storage_adapter.set_token_issuer(
+            str(metadata.issuer)
+            if metadata
+            else self.context.get_authorization_base_url(self.context.server_url)
+        )
 
     async def _prepare_refresh(self) -> None:
         """Find the authorization server before refreshing a reloaded token.
@@ -494,15 +576,45 @@ class OAuth(OAuthClientProvider):
                 return
             except OAuthFlowError as exc:
                 logger.debug("Authorization server discovery failed: %s", exc)
-            if self.context.oauth_metadata is None:
+            if self.context.oauth_metadata is None or not self._issued_here():
                 self.context.current_tokens = tokens.model_copy(
                     update={"refresh_token": None}
                 )
                 return
             self.context.token_endpoint = self.context.current_token_endpoint()
-            if self.context.token_issuer is None:
-                # Stored before issuers were recorded.
-                await self._record_token_issuer()
+            self.context.token_client_id = self.context.client_info.client_id
+
+    def _issued_here(self) -> bool:
+        """Whether the stored token came from the server discovery found."""
+        stored = self._stored_token
+        client_info = self.context.client_info
+        metadata = self.context.oauth_metadata
+        if stored is None or client_info is None or metadata is None:
+            return False
+        if stored.bound_client_id not in (None, client_info.client_id):
+            return False
+        if stored.token_endpoint is not None:
+            return stored.token_endpoint == self.context.current_token_endpoint()
+        # An MCP server that is its own issuer can name any endpoint, so there the
+        # issuer alone doesn't show where the token came from.
+        issuer = self.context.current_issuer()
+        if _same_origin(issuer, self.context.server_url) and not _same_origin(
+            self.context.current_token_endpoint(), self.context.server_url
+        ):
+            return False
+        if stored.bound_issuer is not None:
+            return issuers_match(stored.bound_issuer, str(metadata.issuer))
+
+        # Saved by an earlier version, which kept the issuer in its own record, if
+        # at all, and could record a server that hadn't issued the token.
+        recorded = self._recorded_issuer
+        if recorded is None:
+            # The stored client is no evidence: an unfinished login replaces it.
+            return self._issuer is not None and issuers_match(self._issuer, issuer)
+        registered = client_info.issuer
+        return issuers_match(recorded, issuer) and (
+            registered is None or issuers_match(registered, issuer)
+        )
 
     async def _discover_authorization_server(self) -> None:
         """Load authorization server metadata as the SDK does after a 401."""
@@ -533,15 +645,10 @@ class OAuth(OAuthClientProvider):
                     break
 
             issuer = self._expected_issuer()
-            recorded = self.context.token_issuer
-            if recorded is not None and not issuers_match(recorded, issuer):
-                return
-            # A CIMD client ID works at any authorization server, but a refresh
-            # token belongs to the one that issued it. For a token stored before
-            # that was recorded, the registration's issuer is the only evidence.
-            portable_client = self._client_metadata_url if recorded else None
             if self.context.client_info is None or not credentials_match_issuer(
-                self.context.client_info, issuer, client_metadata_url=portable_client
+                self.context.client_info,
+                issuer,
+                client_metadata_url=self._client_metadata_url,
             ):
                 return
 

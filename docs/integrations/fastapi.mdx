@@ -101,9 +101,7 @@ def check_stock(item: str, stock: Stock) -> int:
     return stock.get(item, 0)
 ```
 
-<Warning>
-A tool parameter with only FastAPI's `Depends()` becomes an argument that the client fills in. If that parameter is the current user, a client can claim to be anyone.
-</Warning>
+A tool parameter with only FastAPI's `Depends(get_stock)` raises `TypeError` when you register the tool. FastMCP doesn't run FastAPI's dependencies, so the client would supply the value instead, and could claim to be any user.
 
 ### Deploying
 
@@ -323,4 +321,4 @@ mcp = FastMCP.from_fastapi(
 )
 ```
 
-Every MCP client then acts with this token, so give the server its own [authentication](/servers/auth/authentication).
+Every MCP client then acts with this token's permissions. Give the server its own [authentication](/servers/auth/authentication), and limit the token to what all of its callers are allowed to do.

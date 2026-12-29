@@ -13,7 +13,7 @@ Every outcome except operational failures reaches you: reproductions, contributi
 
 - **The contract.** Establish what FastMCP promises from the protocol, released docs, history, and maintainer decisions. Existing code and tests show behavior, not intent. A surprising result is not automatically a bug.
 - **The evidence.** Prove the observed failure is the reported bug and not setup. For a reproduction, apply the exact regression patch in a clean checkout, then run the focused regression and a neighboring control. Machine patch validation proves the test materializes, not that it is correct.
-- **Existing contributions.** Judge the exact verified head, its regressions, and the bot discussion. Recommend the next specific review or repair instead of a competing fix. An old review or a closed, gate-rejected PR is not current implementation evidence.
+- **Existing contributions.** Judge the exact verified head, its regressions, and the bot discussion. Recommend the next specific review or repair instead of a competing fix. An old review is not evidence about the current head. A PR the gate closed gets the same bar as an open one.
 - **Maintainer questions.** Is the question real, concrete, and unresolved after investigation? Ordinary uncertainty that more reading would settle is not a maintainer decision.
 - **Evidence requests.** Is the request fair to the reporter and precise enough to answer? An environment failure is operational work, never a request that someone reproduce the bug for us.
 - **Skips.** Is leaving the issue alone justified, or is there a sound contribution, a duplicate, or a fix that already landed?
@@ -38,7 +38,7 @@ These come from maintainer reviews in this repository ("fm") and in PrefectHQ/pr
 2. **Fix the cause that makes the bug possible.** Side channels and special cases that leave the cause in place are suspect. (fm #5236; pf #11998 #17266)
 3. **Put the concept where it lives, and keep dependencies one-way.** Policy belongs on the object that owns the decision, not as a permanent kwarg on a stable surface. (fm #4932 #5788; pf #16496 #16850 #17031)
 4. **Stable surfaces cost forever.** Internals stay private with a `_` prefix, top-level exports stay minimal, and nothing gets renamed for looks. (fm #5188; pf #15864 #16242 #16288)
-5. **Deprecate, don't yank.** Pass calls through to the new thing, point the docs at the new path, and set a removal date about six months out. (pf #9881 #9930 #9944 #14197 #15426)
+5. **Deprecate, don't yank.** Pass calls through to the new thing, point the docs at the new path, and follow the deprecation window in the [release policy](../../../docs/development/releases.mdx#breaking-changes). (pf #9881 #9930 #9944 #14197 #15426)
 6. **Import cost and sprawl are bugs.** No overeager `__init__` re-exports and no heavy imports on hot paths. (fm AGENTS.md; pf #16628 #17537)
 7. **No implicit magic and no invented jargon.** Flag names say what they do. (fm #4572; pf #10081 #16254 #18465)
 8. **Repro beats diagnosis.** Get an MRE first, and be skeptical of solutions the reporter proposes. (fm #511 #533; pf #15591 #16062)
@@ -61,4 +61,4 @@ Check the outcome against these.
 
 ### Escalate to a maintainer
 
-Return `maintainer` instead of deciding these yourself: renames, removals, and deprecations of released public surface; a new default-on behavior on the wire; core vs integration package; protocol-era policy; security disclosure; and releases. Naming, draft status, and defaults of unreleased surface are reversible implementation calls: decide them with a recommendation and say what you picked.
+Return `maintainer` for what the guide says [goes to a maintainer](../../../docs/development/contributing.mdx#triage-and-merge-decisions). Naming, draft status, and defaults of unreleased surface are reversible implementation calls: decide them with a recommendation and say what you picked.

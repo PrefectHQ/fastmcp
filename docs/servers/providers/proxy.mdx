@@ -74,7 +74,7 @@ A common use case is bridging transports between servers:
 from fastmcp.server import create_proxy
 
 # Bridge HTTP server to local stdio
-http_proxy = create_proxy("http://example.com/mcp/sse", name="HTTP-to-stdio")
+http_proxy = create_proxy("http://example.com/mcp", name="HTTP-to-stdio")
 
 # Run locally via stdio for Claude Desktop
 if __name__ == "__main__":

@@ -135,6 +135,61 @@ async def test_optional_json_parameter_distinguishes_null_from_omission(
     assert received == [expected]
 
 
+@pytest.mark.parametrize(
+    ("arguments", "name"),
+    [
+        (["--scale", "nan"], "scale"),
+        (["--threshold", "1e400"], "threshold"),
+        (["--metrics", '{"readings": [1, Infinity]}'], "metrics.readings[1]"),
+        (["--samples", "1.5", "--samples=-inf"], "samples[1]"),
+    ],
+)
+async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
+    arguments: list[str], name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server = FastMCP("Monitor")
+    called = False
+
+    @server.tool
+    def record(
+        scale: float = 1.0,
+        threshold: float | None = 10.0,
+        metrics: dict[str, list[float | None]] | None = None,
+        samples: list[float] = Field(default_factory=list),
+    ) -> None:
+        nonlocal called
+        called = True
+
+    namespace = await generated_cli(server)
+    with pytest.raises(SystemExit) as exc:
+        await namespace["app"].run_async(
+            ["call-tool", "record", *arguments], result_action="return_value"
+        )
+
+    assert exc.value.code == 1
+    output = " ".join(capsys.readouterr().out.split())
+    assert f"Error: Argument '{name}' of tool 'record' is" in output
+    assert "JSON cannot represent NaN or Infinity" in output
+    assert not called
+
+
+async def test_generated_cli_preserves_finite_numbers_null_and_literal_nan() -> None:
+    server = FastMCP("Monitor")
+    received: list[list[float | str | None]] = []
+
+    @server.tool
+    def record(readings: list[float | str | None]) -> None:
+        received.append(readings)
+
+    namespace = await generated_cli(server)
+    await namespace["app"].run_async(
+        ["call-tool", "record", "--readings", '[0.5, null, "NaN"]'],
+        result_action="return_value",
+    )
+
+    assert received == [[0.5, None, "NaN"]]
+
+
 async def test_json_parameters_do_not_collide_with_argument_dictionary() -> None:
     server = FastMCP("Profiles")
     received: list[tuple[dict[str, str] | None, str]] = []

@@ -36,11 +36,11 @@ def test_a_section_with_a_mistake_runs_on_its_defaults_and_leaves_the_rest_alone
 
 
 def test_github_writes_takes_one_mode_or_one_per_kind_of_write():
-    assert settings.read({"github_writes": "on"}).github_writes.assign == "on"
-    each = settings.read({"github_writes": {"labels": "on", "assign": "off"}})
+    assert settings.read({"github_writes": "on"}).github_writes.backlog == "on"
+    each = settings.read({"github_writes": {"labels": "on", "backlog": "off"}})
     assert each.github_writes.labels == "on"
-    assert each.github_writes.assign == "off"
-    assert each.github_writes.backlog == "dry_run"
+    assert each.github_writes.backlog == "off"
+    assert each.github_writes.ignore == "dry_run"
     typo = settings.read({"github_writes": "sure"})
     assert typo.github_writes.labels == "dry_run"
 
@@ -54,7 +54,7 @@ def test_github_writes_takes_one_mode_or_one_per_kind_of_write():
         ({"digests": {}}, {"digests"}),
         ({"backlog": {"per_runs": 2}}, {"backlog.per_runs"}),
         ({"backlog": {"per_run": 20}}, {"backlog.per_run"}),
-        ({"github_writes": {"assign": "sure"}}, {"github_writes.assign"}),
+        ({"github_writes": {"backlog": "sure"}}, {"github_writes.backlog"}),
         (
             {"pr_review": {**REVIEW, "app": {**REVIEW["app"], "app_id": 0, "x": 1}}},
             {"pr_review.app.app_id", "pr_review.app.x"},

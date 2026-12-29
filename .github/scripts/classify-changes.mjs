@@ -6,7 +6,8 @@
 // file drives the language labels on issues and PRs and the triage workflow, so
 // adding a language there (and a job for it in ci.yml) is all CI needs. A change
 // to a path that no language owns (CI config, shared scripts, unknown files)
-// tests every language, so an unclassified file can never skip coverage.
+// tests every language, so an unclassified file can never skip coverage. The
+// exceptions are the paths in UNTESTED, which no language's tests read.
 
 import { readFileSync } from "node:fs";
 
@@ -26,6 +27,11 @@ export const LANGUAGES = Object.fromEntries(
 const PYTHON_DOCS = LANGUAGE_CONFIG.python.docs.map(
   (pattern) => new RegExp(pattern),
 );
+
+const UNTESTED = [
+  /^triage-floor\//,
+  /^\.github\/workflows\/triage-floor-page\.yml$/,
+];
 
 // The languages a set of changed paths belongs to, for the `lang:` labels.
 // Documentation counts for its language. Paths no language owns count for none,
@@ -52,6 +58,7 @@ const ALL = Object.fromEntries(
 export function classifyPaths(paths) {
   const result = Object.fromEntries(Object.keys(ALL).map((key) => [key, false]));
   for (const path of paths) {
+    if (UNTESTED.some((pattern) => pattern.test(path))) continue;
     if (PYTHON_DOCS.some((pattern) => pattern.test(path))) {
       result["python-docs"] = true;
       continue;

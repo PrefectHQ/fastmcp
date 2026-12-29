@@ -188,6 +188,8 @@ A subscription retries network failures and transient server errors, and keeps d
 
 ## Error handling
 
+JSON cannot represent `NaN` or `Infinity`. When an argument contains one, `callTool()` throws a `TypeError` that names the argument, and the tool does not run.
+
 `callTool()` throws a `ToolCallError` when the server returns `isError: true`. The error carries the server's content blocks on its `content` field:
 
 ```typescript

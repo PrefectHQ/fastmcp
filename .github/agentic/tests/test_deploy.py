@@ -51,7 +51,11 @@ elif path == "/automations/filter":
     print(json.dumps(automations))
 elif path == "/flow_runs/filter":
     (state / "active-filter.json").write_text(json.dumps(body))
-    print(os.environ.get("ACTIVE_RUNS", "[]"))
+    if (state / "edited-config.json").exists():
+        (state / "edited-config.json").replace(state / "config.json")
+    asked = (state / "calls.jsonl").read_text().count(path)
+    busy = asked <= int(os.environ["BUSY_CHECKS"])
+    print(os.environ["ACTIVE_RUNS"] if busy else "[]")
 elif method == "POST" and path == "/flows/":
     print(json.dumps({"id": "flow-" + body["name"]}))
 elif method == "POST" and path.endswith("/execution-plan/versions"):
@@ -61,7 +65,7 @@ elif path.endswith("/activate"):
 elif method == "GET" and path.endswith("/execution-plan/schedules"):
     # Each flow already has one schedule the file keeps and one it dropped.
     print(json.dumps({"schedules": [
-        {"id": "kept", "name": "morning" if "digest" in path else "daily"},
+        {"id": "kept", "name": "morning" if "digest" in path else "previous"},
         {"id": "stale", "name": "retired-schedule"},
     ]}))
 elif "/execution-plan/schedules" in path:
@@ -199,7 +203,11 @@ def stack(tmp_path):
                 item["actions"][0]["parameters"]["runtime"]["source_sha"] = source_sha
         (state / "automations.json").write_text(json.dumps(current))
 
-    def deploy(active_runs: list | None = None) -> subprocess.CompletedProcess:
+    def deploy(
+        active_runs: list | None = None,
+        busy_checks: int = 1000,
+        drain_wait: int = 60,
+    ) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(ROOT / "scripts/agentic_stack.sh"), "deploy"],
             env={
@@ -208,6 +216,9 @@ def stack(tmp_path):
                 "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                 "STATE": str(state),
                 "ACTIVE_RUNS": json.dumps(active_runs or []),
+                "BUSY_CHECKS": str(busy_checks),
+                "DRAIN_WAIT": str(drain_wait),
+                "DRAIN_POLL": "0.1",
                 "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
             },
             capture_output=True,
@@ -236,16 +247,13 @@ def test_deploy_registers_and_repins_both_automations(stack):
         ]
     )
     # Scheduled flows always have a run queued, so deploys don't wait on them;
-    # contributor-reassess is a manual run; a PR review clones its own
-    # pinned revision, so a deploy doesn't need to wait for one either; the
-    # stats flow never touches triage state.
+    # a PR review clones its own pinned revision, so a deploy doesn't need to wait
+    # for one either; the stats flow never touches triage state.
     assert set(names) == drained | {
         "fastmcp-stats",
         "cloud-triage-memory-sync",
-        "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-health",
-        "contributor-reassess",
     }
     # Every deployment in prefect.yaml is registered, so a new one can't be left out.
     declared = yaml.safe_load((ROOT / "prefect.yaml").read_text())["deployments"]
@@ -254,9 +262,7 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert len(puts) == 2
     for put in puts:
         body = json.loads(put.read_text())
-        assert body["actions"][0]["parameters"] == {
-            "runtime": {"source_sha": revision, "publish_reviews": True}
-        }
+        assert body["actions"][0]["parameters"] == {"runtime": {"source_sha": revision}}
         assert "id" not in body and "workspace" not in body
         AutomationCore.model_validate(body)
 
@@ -343,8 +349,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         "/flows/flow-fastmcp-stack-digest/execution-plan/versions",
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
-        "/flows/flow-fastmcp-fix-batch/execution-plan/versions",
-        "/flows/flow-fastmcp-goals/execution-plan/versions",
+        "/flows/flow-fastmcp-waiting/execution-plan/versions",
     }
     # The audit's flow was folded into the digest, so deploy removes it.
     assert {"method": "DELETE", "path": "/flows/old-audit-flow", "body": None} in calls
@@ -369,23 +374,19 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning", gains "monday" and "check"; the backlog gains
-    # and the goals check "hourly" and the fix batch "weekday". A schedule its file
-    # doesn't name is removed from each flow, so those three and the unscheduled item
-    # flow drop both existing ones.
+    # The digest keeps "morning" and gains "check"; the backlog and the waiting check
+    # gain "hourly". A schedule its file doesn't name is removed from each flow, so
+    # those two and the unscheduled item flow drop
+    # both existing ones.
     assert sorted(schedules) == sorted(
         [
             ("PATCH", "kept", "morning"),
-            ("POST", "schedules", "monday"),
             ("POST", "schedules", "check"),
             ("POST", "schedules", "hourly"),
             ("POST", "schedules", "hourly"),
-            ("POST", "schedules", "weekday"),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
-            ("DELETE", "kept", None),
-            ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
             ("DELETE", "stale", None),
@@ -465,11 +466,26 @@ def test_deploy_is_a_no_op_for_the_live_commit(stack):
     assert not (state / "deploy.json").exists()
 
 
-def test_deploy_waits_for_in_flight_runs(stack):
+def test_deploy_waits_until_no_run_is_in_flight(stack):
     commit, deploy, state, _ = stack
     commit("notes.txt", "code change\n")
 
-    result = deploy([{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}])
+    result = deploy(
+        [{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}], busy_checks=1
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Waiting for fastmcp-stack-intake-1 RUNNING" in result.stderr
+    assert (state / "deploy.json").exists()
+
+
+def test_deploy_gives_up_on_runs_that_never_finish(stack):
+    commit, deploy, state, _ = stack
+    commit("notes.txt", "code change\n")
+
+    result = deploy(
+        [{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}], drain_wait=0
+    )
 
     assert result.returncode == 1
     assert "fastmcp-stack-intake-1 RUNNING" in result.stderr
@@ -521,6 +537,21 @@ def test_deploy_publishes_activates_and_pins_a_changed_review_plan(stack):
         "version_id": "version-of-pr_review-flow",
     }
     assert config["github_writes"] == "on"
+
+
+def test_deploy_keeps_a_setting_changed_while_it_waited(stack):
+    commit, deploy, state, _ = stack
+    commit(REVIEW_PLAN, '{"changed": "pr"}')
+    edited = json.loads((state / "config.json").read_text())
+    edited["value"]["github_writes"] = "off"
+    (state / "edited-config.json").write_text(json.dumps(edited))
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    config = json.loads((state / "config.json").read_text())["value"]
+    assert config["github_writes"] == "off"
+    assert config["pr_review"]["plan"]["version_id"] == "version-of-pr_review-flow"
 
 
 def test_deploy_refuses_a_changed_review_plan_without_a_flow(stack):
