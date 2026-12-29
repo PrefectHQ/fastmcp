@@ -197,6 +197,9 @@ def select(
         and not security_related(item)
         and item["number"] not in held
         and item["number"] not in following
+        # Flagged, and closing in three days unless someone objects, which takes the
+        # label off (scripts/close_unanswered_issues.py).
+        and DUPLICATE_LABEL not in labels_of(item)
         and due(item, records.get(item["number"]), config, now, goals)
     ]
     candidates.sort(key=lambda item: (not answered(item), item.get("updated_at") or ""))
@@ -742,10 +745,13 @@ def ask_refusal(read: Read, disposition: Disposition, item: dict) -> str | None:
     return None
 
 
+QUESTION_MARK = "<!-- fastmcp-triage-question -->"
+
+
 def question_to_reporter(disposition: Disposition, login: str) -> str:
     return (
         f"@{login} {disposition.public_note.strip()}\n\nThis closes in seven days "
-        "without a reply. A later reply from you reopens it."
+        f"without a reply. A later reply from you reopens it.\n\n{QUESTION_MARK}"
     )
 
 
@@ -826,8 +832,16 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
         item = read(f"{ROOT}/issues/{number}")
         if not isinstance(item, dict):
             return False
-        body = question_to_reporter(disposition, item["user"]["login"])
-        request(f"{ROOT}/issues/{number}/comments", {"body": body})
+        # A run that posted the question and then failed left the issue without its
+        # label. This one adds it and says nothing twice.
+        comments = read(f"{ROOT}/issues/{number}/comments?per_page=100")
+        if not isinstance(comments, list):
+            return False
+        if not any(
+            QUESTION_MARK in (comment.get("body") or "") for comment in comments
+        ):
+            body = question_to_reporter(disposition, item["user"]["login"])
+            request(f"{ROOT}/issues/{number}/comments", {"body": body})
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)

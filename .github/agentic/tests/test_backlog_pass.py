@@ -160,6 +160,13 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     assert [i["number"] for i in chosen] == [8, 2, 1]
 
 
+def test_a_flagged_duplicate_is_left_to_its_clock():
+    # One reporter got the same notice twice, an hour apart (#7898).
+    flagged = issue(1, labels=[{"name": "potential-duplicate"}])
+    chosen = select([flagged, issue(2)], {}, set(), BacklogConfig(), NOW)
+    assert [i["number"] for i in chosen] == [2]
+
+
 def test_an_answered_question_is_picked_up_before_older_items():
     question = {
         "verdict": "DECIDE",
@@ -982,7 +989,11 @@ ASK = disposition(
 
 def test_a_reporter_is_asked_once_and_the_clock_starts():
     target = issue(10)
-    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/10/events?per_page=100": []}
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": [],
+        f"{ROOT}/issues/10/comments?per_page=100": [],
+    }
     arguments = (batch(ASK), challenges(10), reader(state))
     plans = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
     calls = []
@@ -1000,6 +1011,35 @@ def test_a_reporter_is_asked_once_and_the_clock_starts():
     assert "closes in seven days" in posted["body"]
     assert (path, labels) == (f"{ROOT}/issues/10/labels", {"labels": ["needs MRE"]})
     assert records[0]["done"] is True and decisions == []
+
+
+def test_a_question_whose_label_failed_is_not_posted_again():
+    target = issue(10)
+    comments = []
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/events?per_page=100": [],
+        f"{ROOT}/issues/10/comments?per_page=100": comments,
+    }
+    down = True
+
+    def request(path, body, method=None):
+        if path.endswith("/comments"):
+            comments.append(body)
+        elif down:
+            raise RuntimeError("502")
+        else:
+            state[f"{ROOT}/issues/10"] = {**target, "labels": [{"name": "needs MRE"}]}
+
+    done = []
+    for down in (True, False):
+        arguments = (batch(ASK), challenges(10), reader(state))
+        plans = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
+        records, _ = deliver_plans(
+            plans, "on", request, reader(state), {10: "issue"}, NOW
+        )
+        done.append(records[0]["done"])
+    assert done == [False, True] and len(comments) == 1
 
 
 @pytest.mark.parametrize(

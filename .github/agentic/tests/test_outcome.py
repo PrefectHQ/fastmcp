@@ -70,7 +70,7 @@ def step(name, item, live=None):
 def test_next_steps_cover_only_items_waiting_on_a_maintainer():
     assert next_steps(REVIEW) == {
         6303: "review PR #6309",
-        6316: "Should FastMCP add and maintain a supported TasksExtension…",
+        6316: REVIEW["bins"]["decisions"][0]["question"],
         6295: "Security-labeled report requires restricted review",
         6344: "close? The request is promotional rather than a FastMCP defect.",
         6400: "needs repro info: Needs a concrete reproduction",
