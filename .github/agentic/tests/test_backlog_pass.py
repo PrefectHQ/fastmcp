@@ -461,10 +461,14 @@ def test_already_fixed_needs_a_merged_fix():
     assert plans[0]["act"] == "close"
 
 
-def test_a_superseded_item_closes_unless_its_replacement_was_turned_down():
-    target = issue(10)
+def test_a_superseded_pull_request_closes_unless_its_replacement_was_turned_down():
+    target = issue(10, pull_request={"merged_at": None})
     replacement = issue(5, pull_request={"merged_at": None})
-    state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": replacement}
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/pulls/10": {"title": "Fix it", "labels": []},
+        f"{ROOT}/issues/5": replacement,
+    }
     proposal = disposition(
         close_reason="superseded", public_note="Superseded by #5, which carries it."
     )
@@ -474,6 +478,31 @@ def test_a_superseded_item_closes_unless_its_replacement_was_turned_down():
     state[f"{ROOT}/issues/5"] = {**replacement, "state": "closed"}
     plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
     assert "without landing" in plans[0]["held"]
+
+
+@pytest.mark.parametrize("reason", ["superseded", "duplicate"])
+def test_an_issue_stays_open_until_the_pull_request_it_names_merges(reason):
+    replacement = {**issue(5), "pull_request": {"merged_at": None}}
+    close = batch(disposition(close_reason=reason))
+    state = {f"{ROOT}/issues/10": issue(10), f"{ROOT}/issues/5": replacement}
+
+    def held() -> str | None:
+        (plan,) = plan_writes(
+            context(issue(10)),
+            close,
+            challenges(10),
+            reader(state),
+            lambda *_: None,
+            set(),
+            NOW,
+        )
+        return plan["held"]
+
+    assert held() == "the pull request it names hasn't merged"
+    replacement.update(
+        state="closed", pull_request={"merged_at": "2026-12-12T00:00:00Z"}
+    )
+    assert held() is None
 
 
 def test_every_upheld_close_is_carried_out_and_a_merge_waits_for_a_yes():

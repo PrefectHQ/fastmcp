@@ -641,7 +641,13 @@ def close_refusal(
     merged = bool((canonical.get("pull_request") or {}).get("merged_at"))
     if reason == "already_fixed":
         return None if merged else "the fix it names hasn't merged"
-    if canonical.get("state") == "open" or merged:
+    if merged:
+        return None
+    if canonical.get("state") == "open":
+        # A pull request can give way to a better one, but an issue stays until its
+        # fix lands.
+        if is_pr(canonical) and not is_pr(item):
+            return "the pull request it names hasn't merged"
         return None
     if canonical.get("state_reason") == "completed" and not is_pr(canonical):
         return None
@@ -833,7 +839,8 @@ def plan_writes(
 
 # The person already has this on GitHub, so the verdict counts as carried out.
 ALREADY_ASKED = "it was already asked"
-# Their time is up, so the pull request closes.
+# Their time is up, so the pull request closes. That holds for one that came back after
+# an earlier close too: nothing is judged here, and a reply reopens it.
 NO_ANSWER = "its author didn't answer"
 UNANSWERED = {
     "verdict": "CLOSE",
