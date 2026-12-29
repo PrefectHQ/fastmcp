@@ -686,7 +686,9 @@ class WorkClaims:
 
     `call(tool, arguments) -> dict` is the MCP call; None turns claims off. If
     the server can't be reached the run carries on without claims (Prefect's
-    issue leases still keep triage runs apart) and stops trying.
+    issue leases still keep triage runs apart) and stops trying. Only a claim
+    someone else holds makes a run step aside: a server that can't take claims,
+    for any reason, never costs an issue its triage.
     """
 
     def __init__(self, call: Callable[[str, dict], dict] | None, worker: str) -> None:
@@ -705,7 +707,7 @@ class WorkClaims:
             return None
 
     def claim(self, number: int) -> dict | None:
-        """None when we hold the issue (or claims are off), else who holds it."""
+        """Who else holds the issue, or None when the run should go ahead."""
         result = self._try(
             "claim_work",
             {"target": f"issue:{number}", "worker": self.worker, "agent": "triage"},
@@ -715,7 +717,12 @@ class WorkClaims:
         if result.get("claimed"):
             self.fences[number] = result["fence"]
             return None
-        return result.get("held_by") or {"reason": result.get("reason", "")}
+        held_by = result.get("held_by")
+        if held_by is None:
+            logger.warning(
+                "Issue %s could not be claimed: %s", number, result.get("reason")
+            )
+        return held_by
 
     def progress(self, number: int, phase: str) -> None:
         if number in self.fences:

@@ -394,3 +394,43 @@ def test_an_issue_whose_author_was_told_waits_on_the_author():
     at = "2026-12-06T00:00:00Z"
     verdicts = {1: {"verdict": "GUIDE", "upheld": True, "done": True, "at": at}}
     assert queue.classify([row(1)], {}, {}, verdicts=verdicts) == {1: ("guided", at)}
+
+
+def test_pressure_counts_what_is_open_against_the_goals():
+    goals = {"issues": {"goal": 1, "slack": 0}, "prs": {"goal": 10, "slack": 2}}
+    rows = [row(1), row(2), row(3, pr=True)]
+    assert queue.pressure(rows, goals) == {
+        "issues": {"open": 2, "goal": 1},
+        "prs": {"open": 1, "goal": 10},
+    }
+
+
+def test_health_names_the_problem_and_never_quotes_it():
+    report = {
+        "checked_at": "2026-12-08T04:20:00+00:00",
+        "problems": [
+            {"key": "runs-bad:goals:Failed", "what": "First message: a private error"},
+            {"key": "actions-failed:backlog-status.yml", "what": "failed"},
+            {"key": "pr-unreviewed:3", "what": "not reviewed"},
+            {"key": "handoff-missing:9", "what": "an item the floor doesn't show"},
+        ],
+    }
+    assert queue.health(report, {3}) == {
+        "checkedAt": "2026-12-08T04:20:00Z",
+        "problems": [
+            {"kind": "runs-bad", "on": "goals"},
+            {"kind": "actions-failed", "on": "backlog-status.yml"},
+            {"kind": "pr-unreviewed", "n": 3},
+        ],
+    }
+    assert queue.health(None, {3}) is None
+
+
+def test_the_workflow_checks_out_everything_the_queue_reads():
+    workflow = (SCRIPTS.parent / ".github/workflows/triage-floor-feed.yml").read_text()
+    for path in (
+        "scripts/backlog_status.py",
+        ".github/goals.json",
+        ".github/languages.json",
+    ):
+        assert f"            {path}\n" in workflow

@@ -18,6 +18,10 @@ triage recommends, or the change it settled on (`needs`). Anyone can pick an ite
 from that (.agents/skills/triage). An item whose text might touch on security, name
 another product or repeat private notes about a person is published without it.
 
+The record also says how much is open against the goals in `.github/goals.json`, which
+is what decides how readily triage closes things, and what triage's hourly health check
+found wrong (`health`): the kind of problem and the job, workflow or item it is on.
+
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
 
@@ -35,6 +39,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from backlog_status import declared_goals  # noqa: E402
 from triage_floor_feed import (  # noqa: E402
     GATE_LABEL,
     ITEM_PLAN,
@@ -501,6 +506,43 @@ def records(kind: str) -> dict[int, dict]:
         offset += 200
 
 
+def pressure(rows: list[dict], goals: dict) -> dict:
+    """How many issues and PRs are open, against how many are okay."""
+    prs = sum(bool(row["pr"]) for row in rows)
+    return {
+        "issues": {"open": len(rows) - prs, "goal": goals["issues"]["goal"]},
+        "prs": {"open": prs, "goal": goals["prs"]["goal"]},
+    }
+
+
+def health(report: dict | None, shown: set[int]) -> dict | None:
+    """What the hourly health check found, without its words.
+
+    A problem's text can quote an error, so only its kind goes out, with the job or
+    workflow it is on, or the item when the floor shows that item.
+    """
+    if not report:
+        return None
+    problems = []
+    for problem in report["problems"]:
+        kind, on = (problem["key"].split(":") + [""])[:2]
+        if on.isdigit():
+            if int(on) in shown:
+                problems.append({"kind": kind, "n": int(on)})
+        else:
+            problems.append({"kind": kind, "on": on})
+    return {"checkedAt": stamp(report["checked_at"]), "problems": problems}
+
+
+def health_report() -> dict | None:
+    """The health check's latest report."""
+    found = prefect(
+        "artifacts/latest/filter",
+        {"artifacts": {"key": {"any_": ["fastmcp-triage-health"]}}, "limit": 1},
+    )
+    return found[0]["data"] if found else None
+
+
 def on_hold() -> set[int]:
     """The PRs the maintainer put on hold (`fastmcp_triage_config.fix_batch.parked`)."""
     value = prefect("variables/name/fastmcp_triage_config")["value"]
@@ -734,8 +776,13 @@ def main() -> int:
         else None
     )
     previous = (current or {}).get("value")
-    record = queue_record(open_items, groups, previous, now, fixes, verdicts)
     shown = {row["n"] for row in open_items}
+    record = {
+        **queue_record(open_items, groups, previous, now, fixes, verdicts),
+        "pressure": pressure(snap["open"], declared_goals()),
+    }
+    if checked := health(health_report(), shown):
+        record["health"] = checked
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0

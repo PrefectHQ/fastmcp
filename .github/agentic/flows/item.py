@@ -422,7 +422,9 @@ def verify(assessment: dict, state: dict) -> dict:
     return {"checked": {"assessment": checked, "verification": results}}
 
 
-def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str, dict]:
+def verified_review(
+    item: dict, results: list[dict], current: dict, login: str | None = None
+) -> tuple[str, dict]:
     evidence = item["evidence"]
     status = "verification_recorded" if results else "history_review_recorded"
     next_step = (
@@ -452,7 +454,8 @@ def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str
         )
     # A run judges one snapshot. A move of main alone keeps the result (the
     # snapshot's baseline is recorded with it); any other change is stale.
-    if change_kind(evidence, current) not in {"unchanged", "baseline_changed"}:
+    stale = change_kind(evidence, current, login) == "stale"
+    if stale:
         status, next_step = "stale", "The issue or a contribution changed during triage"
     review = {
         "issue_number": evidence["issue"]["number"],
@@ -467,7 +470,8 @@ def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str
         review["status"] = "environment_failure"
         review["reason"] = "Contribution verification could not execute successfully"
         return "operational", review
-    return "existing_review", review
+    # Intake runs a stale item again, so asking the reviewer about it buys nothing.
+    return "operational" if stale else "existing_review", review
 
 
 def check_regression(reproduction: dict) -> dict:
@@ -518,6 +522,7 @@ def settle(
                     {**item, "assessment": checked["assessment"]},
                     checked["verification"],
                     current,
+                    reviewer(state.get("settings") or {}),
                 )
                 outcome = result["status"]
         elif assessment is not None:
