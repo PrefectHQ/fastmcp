@@ -15,6 +15,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 
 from flows import pressure, settings
@@ -69,6 +70,13 @@ from flows.triage import DECISION_TYPE, live_refusal
 # closes it after seven days without an answer (scripts/close_unanswered_issues.py).
 # And so is a TAKEOVER of an open pull request: its author is asked whether they still
 # want to finish it, and three days without an answer hand it to the fix writer (`fixes.py`).
+#
+# Some accounts only carry an agent's words, and several can end up on one issue, each
+# promising work. The agents name the ones they are sure of from what GitHub shows
+# (`accounts`), the way the waiting check tells people apart; anyone unsure, vouched for
+# or merged here counts as a person. Machines share one clock per issue (`to_release`),
+# and where two or more overlap, their pull requests close (`competing`) or triage
+# finishes the best one without asking (`at_once`).
 #
 # Merges, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
@@ -384,6 +392,51 @@ def bundle(
     return evidence
 
 
+# Enough to tell who is on an item, and few enough to look up.
+MOST_ACCOUNTS = 6
+
+
+def accounts(evidence: dict, look_up: Callable[[str], dict]) -> list[dict]:
+    """What is publicly known about each outside account on an item, and its part."""
+    parts: dict[str, list[str]] = {}
+
+    def add(login: str | None, part: str) -> None:
+        if login and not login.endswith("[bot]"):
+            parts.setdefault(login, []).append(part)
+
+    add(evidence["author"], "wrote it")
+    for login in evidence["assignees"]:
+        add(login, "is assigned")
+    for other in evidence["linked"]:
+        if other["kind"] == "pr" and not other["merged"]:
+            add(other["author"], f"opened #{other['number']}, {other['state']}")
+        elif evidence["kind"] == "pr":
+            for login in other["assignees"]:
+                add(login, f"is assigned to #{other['number']}")
+    for login in evidence["people"]:
+        add(login, "commented")
+    found = []
+    for login, part in parts.items():
+        if len(found) == MOST_ACCOUNTS:
+            break
+        known = look_up(login)
+        if not known.get("maintainer"):
+            found.append({**known, "part": part})
+    return found
+
+
+def machines(disposition: Disposition, evidence: dict) -> set[str]:
+    """The accounts on an item the agents call machines and nothing here contradicts."""
+    return {
+        account["login"]
+        for account in evidence.get("accounts") or []
+        if account["login"] in disposition.machines
+        and account.get("standing") != "vouched"
+        and not account.get("merged_here")
+        and "unavailable" not in account
+    }
+
+
 def source_sha() -> str:
     """The commit this code was downloaded at (a code node unpacks it into
     `fastmcp-<sha>/`), or main when run from a checkout."""
@@ -417,6 +470,7 @@ def gather(
     ready_fix: Callable[[dict], bool] = lambda item: False,
     goals: dict | None = None,
     returned: list[int] | None = None,
+    look_up: Callable[[str], dict] | None = None,
 ) -> dict:
     """What the agents read. `goals` turns on closing toward the goal, and `returned`
     is what triage closed and someone has replied to, judged before anything else."""
@@ -456,6 +510,8 @@ def gather(
         evidence["came_back"] = record.get("came_back") or pressure.closed_by_triage(
             record
         )
+        if look_up:
+            evidence["accounts"] = accounts(evidence, look_up)
         items.append(evidence)
     return {
         "now": now.isoformat(),
@@ -525,6 +581,62 @@ def judgment_refusal(
     return None
 
 
+def competing_refusal(
+    disposition: Disposition, item: dict, gathered: dict
+) -> str | None:
+    """Why one of several machines' pull requests can't be closed, or None."""
+    if not is_pr(item):
+        return "only pull requests are closed as competing"
+    found = machines(disposition, gathered)
+    if len(found) < 2 or item["user"]["login"] not in found:
+        return "it isn't one of several accounts with nobody behind them"
+    if gathered.get("came_back"):
+        return "it came back after triage closed it"
+    if gathered.get("maintainer_commented"):
+        return "a maintainer has commented on it"
+    return None
+
+
+# A machine's whole time on an issue, shared with any others that follow it. The same
+# five days everyone gets in scripts/close_unanswered_issues.py, but words don't add to it.
+MACHINE_DAYS = 5
+
+
+def machine_since(read: Read, number: int, found: set[str]) -> datetime | None:
+    """When the first of these accounts was assigned to an issue."""
+    events = read(f"{ROOT}/issues/{number}/events?per_page=100")
+    if not isinstance(events, list):
+        return None
+    return min(
+        (
+            parse_time(event["created_at"])
+            for event in events
+            if event.get("event") == "assigned"
+            and (event.get("assignee") or {}).get("login") in found
+        ),
+        default=None,
+    )
+
+
+def to_release(
+    read: Read, disposition: Disposition, gathered: dict, now: datetime
+) -> list[str]:
+    """The assignees whose time on an issue is over: every one is a machine and none has
+    an open pull request for it."""
+    found = machines(disposition, gathered)
+    assigned = gathered.get("assignees") or []
+    if gathered.get("kind") != "issue" or not assigned or not set(assigned) <= found:
+        return []
+    if any(
+        other["kind"] == "pr" and other["state"] == "open"
+        for other in gathered.get("linked") or []
+    ):
+        return []
+    since = machine_since(read, gathered["number"], found)
+    over = since is not None and now - since >= timedelta(days=MACHINE_DAYS)
+    return assigned if over else []
+
+
 def close_refusal(
     read: Read,
     disposition: Disposition,
@@ -543,6 +655,8 @@ def close_refusal(
         hold = hold_reason(pull)
         if hold and hold != "it is a draft":
             return f"the author is holding it back: {hold}"
+    if reason == "competing":
+        return competing_refusal(disposition, item, gathered)
     if reason in JUDGMENT_CLOSES:
         return judgment_refusal(disposition, item, gathered)
     if reason == "abandoned":
@@ -616,6 +730,9 @@ def plan_writes(
             "came_back": (evidence.get(number) or {}).get("came_back"),
             "over_goal": number in evidence
             and pressure.is_over(goals, evidence[number]["kind"]),
+            "release": [],
+            # The author isn't asked first: they are one of several machines.
+            "at_once": False,
         }
         plans.append(entry)
         if (evidence.get(number) or {}).get("state") == "closed":
@@ -626,6 +743,10 @@ def plan_writes(
             if agreed:
                 entry["came_back"] = None
             continue
+        gathered = evidence.get(number) or {}
+        found = machines(disposition, gathered) if entry["upheld"] else set()
+        if found and number not in held:
+            entry["release"] = to_release(read, disposition, gathered, now)
         # A pull request's author already has the triage reviewer's findings on it.
         # The one behind an issue was closed by the gate and has heard nothing.
         guides = (
@@ -633,10 +754,10 @@ def plan_writes(
             and disposition.pr is not None
             and (evidence.get(number) or {}).get("kind") == "issue"
         )
-        takes_over = (
-            disposition.verdict == "TAKEOVER"
-            and (evidence.get(number) or {}).get("kind") == "pr"
-        )
+        takes_over = disposition.verdict == "TAKEOVER" and gathered.get("kind") == "pr"
+        if takes_over and len(found) > 1 and gathered.get("author") in found:
+            entry["at_once"] = True
+            continue
         if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not (
             guides or takes_over
         ):
@@ -679,6 +800,10 @@ def plan_writes(
                 why = assign_protected(item) or assign_refusal(
                     disposition, evidence[number], assigned.get(login, 0)
                 )
+                if not why and disposition.assignee in found:
+                    since = machine_since(read, number, found)
+                    if since and now - since >= timedelta(days=MACHINE_DAYS):
+                        why = "accounts like it already had their time on this"
         except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
             why = f"a lookup failed ({type(error).__name__})"
         if why:
@@ -937,6 +1062,22 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
     return isinstance(current, dict) and current.get("state") == "closed"
 
 
+RELEASED = (
+    "I'm taking the assignment off, since this has been assigned for a while without a "
+    "pull request to show for it. The issue stays open."
+)
+
+
+def release(entry: dict, request: Callable[..., object]) -> None:
+    """Free an issue. That changes it, so the next run judges it as unassigned."""
+    root = f"{ROOT}/issues/{entry['disposition'].number}"
+    try:
+        request(f"{root}/assignees", {"assignees": entry["release"]}, method="DELETE")
+        request(f"{root}/comments", {"body": RELEASED})
+    except (OSError, ValueError) as error:
+        print(f"#{entry['disposition'].number}: not released: {error}")
+
+
 def duplicate_notice(disposition: Disposition) -> str:
     """The comment the duplicate lifecycle recognizes ("possible duplicate issue")."""
     return (
@@ -959,6 +1100,7 @@ def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
         "held": entry["held"],
         "came_back": entry["came_back"],
         "over_goal": entry["over_goal"],
+        "at_once": entry["at_once"],
         "mode": mode,
         "done": done,
     }
@@ -1032,7 +1174,8 @@ def asks(
         if (
             r is None
             or r.get("verdict") not in ASKED
-            or r.get("close_reason") == "not_now"  # triage's own to do or leave
+            or r.get("close_reason")
+            in ("not_now", "competing")  # triage's own to do or leave
             or not r.get("upheld")
             or r.get("done")
             or number in parked | following
@@ -1102,6 +1245,8 @@ def deliver_plans(
     records, decisions = [], []
     for entry in plans:
         done = True if entry["held"] in (ALREADY_TOLD, ALREADY_ASKED) else None
+        if entry["release"] and mode == "on" and request is not None:
+            release(entry, request)
         if entry["act"] and mode == "on" and request is not None:
             kind = kinds.get(entry["disposition"].number, "issue")
             try:
@@ -1217,6 +1362,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
     from flows.digest import artifacts, next_key
     from flows.github import GitHub
     from flows.runtime import secret_sync
+    from flows.vouch import load_standing
+    from flows.waiting import Maintainers, facts
 
     current = settings.load()
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
@@ -1247,6 +1394,15 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
             listed if isinstance(listed, list) else [],
             [item for item in open_items if not security_related(item)],
         )
+    standing = load_standing()
+    maintainer = Maintainers(read.request)
+
+    @cache
+    def look_up(login: str) -> dict:
+        if maintainer({"user": {"login": login}}):
+            return {"login": login, "maintainer": True}
+        return facts(login, read.request, standing)
+
     context = gather(
         read.request,
         read.pages,
@@ -1262,6 +1418,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         pressure.pushed_back(
             pressure.recent_comments(read.pages, REPOSITORY, now), records
         ),
+        # Without the contributor graph nobody can be told apart, so nobody is.
+        look_up if standing else None,
     )
     if release:
         context["release"] = release
@@ -1277,6 +1435,8 @@ def foreseen(entry: dict) -> dict:
         "challenge": entry["challenge"],
         "act": entry["act"],
         "held": entry["held"],
+        "release": entry["release"],
+        "at_once": entry["at_once"],
     }
 
 

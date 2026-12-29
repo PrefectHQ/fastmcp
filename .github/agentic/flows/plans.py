@@ -358,6 +358,7 @@ class Disposition(BaseModel):
             "not_planned",
             "low_value",
             "not_now",
+            "competing",
         ]
         | None
     ) = None
@@ -368,6 +369,8 @@ class Disposition(BaseModel):
     # Posted when a CLOSE, an ASSIGN, an ASK, an issue's GUIDE or a pull request's
     # TAKEOVER is carried out.
     public_note: str = Field(default="", max_length=400)
+    # Accounts with nobody behind them. For triage's own use, never published.
+    machines: list[str] = Field(default_factory=list, max_length=10)
     # DECIDE: the yes/no question and the recommended answer.
     question: str = Field(default="", max_length=600)
     # TAKEOVER, GUIDE, FIX: what has to change.
@@ -652,6 +655,22 @@ publish, comment, assign, label, merge, release, run other workflows, or monitor
 TIME_BUDGET Full tests/static checks belong to deterministic validation.
 Keep tool output focused. Return explicit unavailable evidence rather than guessing.
 """
+# How to tell a person from an account that only carries an agent's words.
+WHO_IS_BEHIND = """- person: they are taking part themselves. Signs: they ran into this in their own work
+  and say how; they respond to what someone just said, change their mind, or say what
+  they don't know; their other comments are about a few things they use; they have a
+  history of merged work, a named employer or projects people use; the project vouches
+  for them. No single one of these is needed.
+- machine: an agent is taking part and the account only carries its words. Signs: the
+  same shape of comment on many unrelated projects in a day; a finished diagnosis, with
+  file and line numbers, of an issue they have no stake in; answers that restate the
+  question and agree with everything; an account that says it is an agent or is run for
+  a product it promotes.
+- unsure: the signs are missing or point both ways.
+Polished English, help from an agent, saying so, a new account or an empty profile are
+not signs of a machine: plenty of real people write that way, many because English isn't
+their first language. Rough English alone doesn't prove a person either. Weigh what they
+say here, together with what they do elsewhere."""
 OBJECTIVES = {
     "triage_review": """Adversarially review this issue's retained triage outcome using the
 adversarial-review skill in instructions.files; it holds the review standards. Return an
@@ -956,7 +975,7 @@ Pick exactly one verdict per item:
   a private helper with input the public API already rejects). A bug an ordinary user
   can hit is never low_value, however small or badly written up. An issue closed as
   not_planned or low_value with high confidence is closed for real, so its public_note
-  must give the reporter the actual reason. not_now is described below.
+  must give the reporter the actual reason. not_now and competing are described below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
   any competing pull request.
@@ -988,9 +1007,17 @@ something in the evidence shows it is obviously good, correct and necessary, and
 everything else goes. That includes an enhancement no maintainer asked for: don't ask a
 question whose likely answer is "not now". What shows a need: it breaks supported use of
 a released version, several people hit it or ask for it (reactions, people, related and
-linked items), a maintainer wants it, a sound fix is already finished and proven, or its
-author was assigned the issue it fixes and is still working on it.
-Never use not_now for a regression, lost or wrong data, a crash in ordinary use,
+linked items), or a maintainer wants it. A report shows someone hit it when it says what
+they were doing, not when it traces how the code would behave.
+Finished work is where this is easy to get wrong. A pull request that is green, correct,
+reviewed and assigned still needs a reason to be merged, because every merge is read,
+released and maintained by the same few people. Up to about twice the goal, a finished
+and proven fix to supported behavior is reason enough. Beyond that it isn't: ask who hits
+this today, and close it when the only answer is the person who wrote it. Restoring a
+documented contract, matching the other SDK or completing a set doesn't answer that.
+When you return MERGE for a kind that far over its goal, why names who hits it.
+Never use not_now for a regression, for lost or wrong data or a crash that an ordinary
+call reaches (say in why which call),
 anything that might be a security problem, or an item with came_back set. context.release
 lists the current releases and what was opened since: when those reports show a released
 version is broken in some area, that area is where the need is, so close nothing in it
@@ -999,6 +1026,24 @@ the more came back, the surer you have to be. Its public_note says plainly that 
 shows a need for it right now, and why, without calling the report wrong. Code refuses a
 not_now close of an item with an assignee, a maintainer's comment or an open pull request
 linked to it, so give those another verdict. Without context.pressure, never use not_now.
+
+context.items[].accounts, when it is there, is what is publicly known about the people
+outside the project who are part of an item: who wrote it, is assigned to it, opened a
+pull request for it or offered to. Put in machines the logins of those that only carry an
+agent's words:
+"""
+    + WHO_IS_BEHIND
+    + """
+List only the ones you are sure about. An unsure one counts as a person, and so does
+anyone who has work merged here. machines is private; no public field may hint at it.
+- What a machine says is not progress: an offer, a promise, a plan or thanks changes
+  nothing, only work does. Don't WAIT for one, and don't ASSIGN one when another was
+  assigned before and left nothing usable.
+- When two or more machines are on the same item, or have competing pull requests for the
+  same issue, don't guide them. If the fix is worth having, return TAKEOVER for the best
+  pull request, or FIX on the issue, and triage finishes it at once. CLOSE the other pull
+  requests, or all of them, as competing. public_note says only that several pull
+  requests for this overlap and none is ready, so this one closes.
 
 An item whose state is closed is one triage closed and someone has replied to since. Give
 it the verdict it deserves now, reply included. CLOSE keeps it closed, and is right only
@@ -1024,13 +1069,14 @@ For each decision, try to show it is wrong: a duplicate that is about a differen
 problem, a fix that hasn't actually landed or doesn't cover this report, an abandoned
 pull request whose author is still active, a close that discards a sound contribution, a
 not_planned or low_value close of something the public API lets an ordinary user hit, an
-assignment that skips an earlier or better pull request or rewards generated filler, a
+assignment that skips an earlier or better pull request or rewards generated filler (that
+nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
+and review test it there), an account in machines that might be a person, a
 merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said, an ASK for something the report, the code or triage's own runs already
 give. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
-released version that breaks, other people hitting it, a maintainer who wants it, a
-finished and proven fix, a report in context.release of the same area breaking. Then ask
+released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
@@ -1174,21 +1220,9 @@ or how something is meant to be used, or they ask again after silence. It is fal
   you prefer").
 
 who is about the one person in login, the one whose question it is:
-- person: they are taking part themselves. Signs: they ran into this in their own work
-  and say how; they respond to what someone just said, change their mind, or say what
-  they don't know; their other comments are about a few things they use; they have a
-  history of merged work, a named employer or projects people use; the project vouches
-  for them. No single one of these is needed.
-- machine: an agent is taking part and the account only carries its words. Signs: the
-  same shape of comment on many unrelated projects in a day; a finished diagnosis, with
-  file and line numbers, of an issue they have no stake in; answers that restate the
-  question and agree with everything; an account that says it is an agent or is run for
-  a product it promotes.
-- unsure: the signs are missing or point both ways.
-Polished English, help from an agent, saying so, a new account or an empty profile are
-not signs of a machine: plenty of real people write that way, many because English isn't
-their first language. Rough English alone doesn't prove a person either. Weigh what they
-say here, together with what they do elsewhere.
+"""
+    + WHO_IS_BEHIND
+    + """
 
 on is the maintainer they named or replied to when that isn't the project's lead,
 zzstoatzz, and null otherwise.

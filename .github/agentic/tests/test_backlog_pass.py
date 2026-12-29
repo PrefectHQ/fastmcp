@@ -13,11 +13,13 @@ from flows.backlog import (
     POLICY_FILES,
     WAY_BACK,
     BacklogConfig,
+    accounts,
     asks,
     assign_checker,
     bundle,
     deliver_plans,
     gather,
+    machines,
     plan_writes,
     policy,
     select,
@@ -1029,6 +1031,127 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     target["author_association"] = "MEMBER"
     (kept,) = run()
     assert kept["held"] == "its author maintains the project"
+
+
+def account(login: str, **known) -> dict:
+    return {"login": login, "standing": "unknown", "merged_here": 0, **known}
+
+
+@pytest.mark.parametrize(
+    "known, contradicted",
+    [
+        ({}, False),
+        ({"standing": "vouched"}, True),
+        ({"merged_here": 1}, True),
+        ({"unavailable": "HTTPError"}, True),
+    ],
+)
+def test_an_account_we_know_or_cannot_look_up_is_never_a_machine(known, contradicted):
+    verdict = batch(disposition(machines=["a", "elsewhere"])).items[0]
+    found = machines(verdict, {"accounts": [account("a", **known), account("b")]})
+    assert found == (set() if contradicted else {"a"})
+
+
+def machine_pull(verdict: dict, others: list[dict]) -> dict:
+    """What is planned for a pull request two accounts are on."""
+    target = issue(10, pull_request={}, user={"login": "a", "id": 7, "type": "User"})
+    gathered = context(target)
+    gathered["items"][0].update(
+        author="a", pull={"head_sha": "a" * 40}, accounts=[account("a"), *others]
+    )
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/issues/10/comments?per_page=100": [],
+        f"{ROOT}/pulls/10": {"title": "x", "labels": [], "body": ""},
+    }
+    arguments = (batch(verdict), challenges(10), reader(state))
+    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    return plan
+
+
+def test_pull_requests_of_several_machines_close_or_are_finished_at_once():
+    close = disposition(
+        close_reason="competing",
+        canonical=None,
+        public_note="Several pull requests for this overlap and none is ready.",
+        machines=["a", "b"],
+    )
+    take = disposition(
+        verdict="TAKEOVER",
+        close_reason=None,
+        canonical=None,
+        public_note="It needs a test.",
+        machines=["a", "b"],
+    )
+    both = [account("b")]
+    assert machine_pull(close, both)["act"] == "close"
+    assert machine_pull(take, both)["at_once"]
+    # One machine on its own is asked like anyone, and so is a person among them.
+    for others in ([], [account("b", merged_here=2)]):
+        assert machine_pull(close, others)["act"] is None
+        plan = machine_pull(take, others)
+        assert (plan["act"], plan["at_once"]) == ("takeover", False)
+
+
+def test_machines_share_one_clock_on_an_issue():
+    def assigned(login: str, day: int) -> dict:
+        at = (NOW - timedelta(days=day)).isoformat()
+        return {"event": "assigned", "assignee": {"login": login}, "created_at": at}
+
+    def released(events: list[dict], assignees: list[str], linked=()) -> list[str]:
+        verdict = disposition(
+            verdict="FIX", close_reason=None, canonical=None, machines=["a", "b"]
+        )
+        target = issue(10)
+        gathered = context(target)
+        gathered["items"][0].update(
+            assignees=assignees,
+            linked=list(linked),
+            accounts=[account("a"), account("b"), account("kim")],
+        )
+        state = {f"{ROOT}/issues/10/events?per_page=100": events}
+        arguments = (batch(verdict), challenges(10), reader(state))
+        (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+        return plan["release"]
+
+    # The second one turned up yesterday. That doesn't start the time over.
+    assert released([assigned("a", 6), assigned("b", 1)], ["b"]) == ["b"]
+    assert released([assigned("b", 4)], ["b"]) == []
+    assert released([assigned("kim", 9), assigned("b", 1)], ["b"]) == []
+    assert released([assigned("a", 6)], ["a", "kim"]) == []
+    work = {"kind": "pr", "state": "open", "number": 11}
+    assert released([assigned("a", 6)], ["a"], [work]) == []
+
+
+def test_everyone_on_an_item_is_looked_up_with_their_part():
+    evidence = {
+        "kind": "issue",
+        "author": "kim",
+        "assignees": ["a"],
+        "linked": [
+            {
+                "kind": "pr",
+                "merged": False,
+                "number": 11,
+                "state": "closed",
+                "author": "a",
+            },
+            {
+                "kind": "pr",
+                "merged": True,
+                "number": 12,
+                "state": "closed",
+                "author": "x",
+            },
+        ],
+        "people": ["nate", "b"],
+    }
+    found = accounts(evidence, lambda login: account(login, maintainer=login == "nate"))
+    assert {a["login"]: a["part"] for a in found} == {
+        "kim": ["wrote it"],
+        "a": ["is assigned", "opened #11, closed"],
+        "b": ["commented"],
+    }
 
 
 ASK = disposition(

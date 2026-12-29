@@ -46,7 +46,8 @@ from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 #   pull requests (`.github/goals.json`), longest-waiting first. At or over the goal it
 #   writes nothing: a pile of finished fixes nobody has merged doesn't need more.
 #   It also takes over pull requests worth landing (TAKEOVER) whose author was asked
-#   three days ago whether they want to finish and hasn't answered. The new pull request
+#   three days ago whether they want to finish and hasn't answered, or who is one of
+#   several accounts with nobody behind them. The new pull request
 #   replaces theirs and credits them, so these don't wait for room.
 # - `write` reads the issue, the decision and the repository's skills, fixes the cause
 #   and adds a test.
@@ -250,6 +251,9 @@ def unfinished(
             continue
         pull = left(github, number)
         if not nobody_else(issue, closing[issue["number"]], pull):
+            continue
+        if record.get("at_once"):
+            found.append((issue, pull))
             continue
         asked = asked_author(
             github.pages(f"{ROOT}/issues/{number}/comments")
