@@ -342,15 +342,34 @@ async def _relay_read_resource(
     return await _relay_modern_call(client, ctx, read)
 
 
+def _resource_item_uri(item_uri: str, backend_uri: str) -> str | None:
+    """Use the same HTTP URI spelling as the proxy's resource listing.
+
+    Fixed resources are validated by AnyUrl when listed. Normalize the
+    HTTP(S) item the same way before namespace projection, including
+    equivalent spellings of the requested URI. Leave other schemes (notably
+    namespaced file URIs with double slashes) as supplied by the backend.
+    """
+    if item_uri == backend_uri:
+        return None
+    if item_uri.lower().startswith(("http://", "https://")):
+        try:
+            item_uri = str(AnyUrl(item_uri))
+            if item_uri == str(AnyUrl(backend_uri)):
+                return None
+        except ValidationError:
+            pass
+    return item_uri if item_uri != backend_uri else None
+
+
 def _resource_contents_from_backend(
     result: mcp_types.ReadResourceResult,
     backend_uri: str,
 ) -> list[ResourceContent]:
     """Convert a backend read's wire contents, preserving per-item URIs.
 
-    An item whose URI differs from the backend request keeps its own URI, so
-    a multi-resource read keeps the identity of each child item. An item that
-    repeats the request URI leaves ``uri`` unset, keeping the request-URI
+    A distinct item keeps its identity using the proxy listing's HTTP URI
+    spelling. An item that repeats the request URI leaves ``uri`` unset, keeping the request-URI
     fallback on the wire.
     """
     contents: list[ResourceContent] = []
@@ -361,7 +380,7 @@ def _resource_contents_from_backend(
                     content=item.text,
                     mime_type=item.mime_type,
                     meta=item.meta,
-                    uri=str(item.uri) if str(item.uri) != backend_uri else None,
+                    uri=_resource_item_uri(str(item.uri), backend_uri),
                 )
             )
         elif isinstance(item, BlobResourceContents):
@@ -370,7 +389,7 @@ def _resource_contents_from_backend(
                     content=base64.b64decode(item.blob),
                     mime_type=item.mime_type,
                     meta=item.meta,
-                    uri=str(item.uri) if str(item.uri) != backend_uri else None,
+                    uri=_resource_item_uri(str(item.uri), backend_uri),
                 )
             )
         else:

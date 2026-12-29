@@ -191,7 +191,9 @@ class Namespace(Transform):
     async def list_resources(self, resources: Sequence[Resource]) -> Sequence[Resource]:
         """Add namespace path segment to resource URIs."""
         return [
-            r.model_copy(update={"uri": self._transform_uri(str(r.uri))})
+            r.model_copy(
+                update={"uri": self._transform_uri(str(r.uri))}
+            )._with_result_transform(self._transform_resource_result)
             for r in resources
         ]
 
@@ -222,7 +224,9 @@ class Namespace(Transform):
     ) -> Sequence[ResourceTemplate]:
         """Add namespace path segment to template URIs."""
         return [
-            t.model_copy(update={"uri_template": self._transform_uri(t.uri_template)})
+            t.model_copy(
+                update={"uri_template": self._transform_uri(t.uri_template)}
+            )._with_result_transform(self._transform_resource_result)
             for t in templates
         ]
 

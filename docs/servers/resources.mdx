@@ -200,7 +200,7 @@ def get_users() -> ResourceResult:
 
 **`meta`** - Optional metadata dictionary that will be included in the MCP response's `meta` field. Use this for runtime metadata like Content Security Policy headers, caching hints, or other client-specific data.
 
-**`uri`** - Optional per-item URI. Set it on each item of a multi-item read so clients can tell which child resource each item belongs to; unset items fall back to the URI of the read. Proxies preserve each backend item's URI automatically, and namespace transforms project preserved URIs into their prefix.
+**`uri`** - Optional per-item URI. Set it on each item of a multi-item read so clients can tell which child resource each item belongs to; unset items fall back to the URI of the read. Proxies preserve each backend item's URI identity automatically, using the same normalized HTTP(S) URI spelling as the resource listing. Namespace transforms project preserved URIs into their prefix.
 
 For simple cases, you can pass `str` or `bytes` directly to `ResourceResult`:
 

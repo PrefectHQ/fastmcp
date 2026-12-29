@@ -96,3 +96,111 @@ async def test_read_returned_child_uris_through_same_mount(
                 child = await client.read_resource(str(returned.uri))
                 assert len(child) == 1
                 assert child[0].model_dump() == returned.model_dump()
+
+
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+async def test_returned_http_resource_uri_matches_canonical_listing(mode: str) -> None:
+    raw_parent = "http://EXAMPLE.test//docs"
+    raw_child = "http://EXAMPLE.test//docs/child"
+    parent_uri = "http://example.test//docs"
+    child_uri = "http://example.test//docs/child"
+
+    async def list_resources(
+        ctx: Any, params: mcp_types.PaginatedRequestParams | None
+    ) -> mcp_types.ListResourcesResult:
+        return mcp_types.ListResourcesResult(
+            resources=[
+                mcp_types.Resource(name="parent", uri=raw_parent),
+                mcp_types.Resource(name="child", uri=raw_child),
+            ]
+        )
+
+    async def read_resource(
+        ctx: Any, params: mcp_types.ReadResourceRequestParams
+    ) -> mcp_types.ReadResourceResult:
+        if str(params.uri) == parent_uri:
+            uris = [(raw_parent, "parent"), (raw_child, "child")]
+        elif str(params.uri) == child_uri:
+            uris = [(raw_child, "child")]
+        else:
+            raise AssertionError(f"unexpected request: {params.uri}")
+        return mcp_types.ReadResourceResult(
+            contents=[
+                mcp_types.TextResourceContents(
+                    uri=uri, text=value, mime_type="text/plain"
+                )
+                for uri, value in uris
+            ]
+        )
+
+    backend = Server(
+        "canonical-http-backend",
+        on_list_resources=list_resources,
+        on_read_resource=read_resource,
+    )
+    app = backend.streamable_http_app(stateless_http=True)
+    async with run_asgi_lifespan(app):
+        upstream = ASGIServer("http://127.0.0.1:8000/mcp", app, "http")
+        gateway = FastMCP("gateway")
+        gateway.mount(create_proxy(upstream.transport()), "api")
+        async with Client(gateway, mode=mode) as client:
+            parent = "http://api/example.test//docs"
+            child = "http://api/example.test//docs/child"
+            listed = {str(r.uri) for r in await client.list_resources()}
+            assert {parent, child} <= listed
+            result = await client.read_resource(parent)
+            assert [str(item.uri) for item in result] == [parent, child]
+            assert [item.text for item in result] == ["parent", "child"]
+            fetched = await client.read_resource(str(result[1].uri))
+            assert [item.model_dump() for item in fetched] == [result[1].model_dump()]
+
+
+@pytest.mark.parametrize("template", [False, True])
+async def test_hidden_parent_mounted_twin_projects_returned_uris(
+    template: bool,
+) -> None:
+    from fastmcp.resources import ResourceContent, ResourceResult
+
+    child = FastMCP("child")
+    gateway = FastMCP("gateway")
+
+    def contents() -> ResourceResult:
+        return ResourceResult(
+            contents=[ResourceContent("visible", uri="data://bundle/child")]
+        )
+
+    if template:
+
+        @gateway.resource("data://api/collection/{name}")
+        def hidden_template(name: str) -> str:
+            raise AssertionError("hidden parent template must not be called")
+
+        @child.resource("data://collection/{name}", tags={"visible"})
+        def visible_template(name: str) -> ResourceResult:
+            return contents()
+
+        request = "data://api/collection/demo"
+    else:
+
+        @gateway.resource("data://api/bundle")
+        def hidden_resource() -> str:
+            raise AssertionError("hidden parent resource must not be called")
+
+        @child.resource("data://bundle", tags={"visible"})
+        def visible_resource() -> ResourceResult:
+            return contents()
+
+        request = "data://api/bundle"
+
+    @child.resource("data://bundle/child", tags={"visible"})
+    def visible_child() -> str:
+        return "visible"
+
+    gateway.mount(child, "api")
+    gateway.enable(tags={"visible"}, only=True)
+    async with Client(gateway) as client:
+        result = await client.read_resource(request)
+        assert [str(item.uri) for item in result] == ["data://api/bundle/child"]
+        assert result[0].text == "visible"
+        fetched = await client.read_resource(str(result[0].uri))
+        assert [item.model_dump() for item in fetched] == [result[0].model_dump()]
