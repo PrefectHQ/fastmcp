@@ -922,6 +922,41 @@ def test_the_pass_leaves_out_what_something_else_decides():
     assert found["items"][0]["not_ready"] == "CI isn't green"
 
 
+def test_the_judge_sees_which_authors_cannot_be_assigned_before_it_decides():
+    pull = {"user": {"login": "sam"}, "head": {"sha": "a" * 40}, "state": "closed"}
+    fix = issue(2, pull_request={}, state="closed")
+    linked = {"event": "cross-referenced", "source": {"issue": fix}}
+    asked = []
+
+    def read(path: str) -> dict | None:
+        found = {f"{ROOT}/issues/2": fix, f"{ROOT}/pulls/2": pull}
+        return found.get(path) or repository_files(path)
+
+    def pages(path: str) -> list[dict]:
+        if "state=open" in path:
+            return [issue(1)]
+        return [linked] if path.endswith("/issues/1/timeline") else []
+
+    def cannot_assign(number: int, pr: str, evidence: dict) -> str:
+        asked.append((number, pr, evidence["author"], evidence["head_sha"]))
+        return "the author already holds 3 open assignments"
+
+    found = gather(
+        read,
+        pages,
+        NOW,
+        BacklogConfig(),
+        {},
+        set(),
+        lambda number: None,
+        lambda item: [],
+        cannot_assign=cannot_assign,
+    )
+    assert asked == [(1, "2", "sam", "a" * 40)]
+    told = found["items"][0]["fix_pulls"]["2"]["cannot_assign"]
+    assert told == "the author already holds 3 open assignments"
+
+
 def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
     def verdict(number: int, kind: str, days: float, **changes) -> dict:
         return {

@@ -775,7 +775,10 @@ Pick exactly one verdict per item:
   must give the reporter the actual reason. not_now and competing are described below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
-  any competing pull request.
+  any competing pull request. Code has checked the author and the pull request: when that
+  pull request's cannot_assign in fix_pulls gives a reason, neither ASSIGN nor GUIDE can be
+  carried out, so a fix worth having is a TAKEOVER, and without a usable one it is a FIX.
+  When it is null, both can. The reason is private.
 - FIX: a real, reproducible bug with no usable pull request. Say the shape of the fix.
 - DECIDE: a question the guide sends to a maintainer, including a fix that changes a
   default users rely on and a do-not-merge hold nothing in context explains.
@@ -838,8 +841,7 @@ context.items[].last_verdict, when it is there, is what you decided before and n
 came of. held says what stopped it, if anything did, and challenge what the second reviewer
 said, who refused it when upheld is false. Both are private. Return a verdict that was
 stopped or refused only when you can show the reason is wrong or gone. Otherwise pick one
-that can be carried out: when the author can't be assigned or told, a fix worth having is a
-TAKEOVER, and a bug without a usable one is a FIX.
+that can be carried out.
 
 An item whose state is closed is one triage closed and someone has replied to since. Give
 it the verdict it deserves now, reply included. CLOSE keeps it closed, and is right only
@@ -872,7 +874,7 @@ pull request whose author is still active, a close that discards a sound contrib
 not_planned or low_value close of something the public API lets an ordinary user hit, an
 assignment that skips an earlier or better pull request or rewards generated filler (that
 nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
-and review test it there), a merge with an unaddressed finding or red CI, a decision that ignores something a
+and review test it there; nor is the author's account, which cannot_assign covers), a merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said, an ASK for something the report, the code or triage's own runs already
 give. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
@@ -913,6 +915,8 @@ or how something is meant to be used, or they ask again after silence. It is fal
 - a question another contributor has already settled, or one put to another contributor.
 - a question the comment answers itself, or asks only out of form ("happy to adjust if
   you prefer").
+- a request to list, link or integrate the person's own product. The contribution policy
+  already answers it: third-party integrations belong in their own package.
 
 who is about the one person in login, the one whose question it is:
 """

@@ -111,7 +111,7 @@ Adds the type and the languages, and asks for any part the format requires.
 
 ### unanswered-issues
 
-Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it.
+Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it.
 
 - **runs as:** [close-unanswered-issues.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml)
 - **starts:** Daily at 9:00 UTC, and on each comment.

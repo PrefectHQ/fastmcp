@@ -206,7 +206,8 @@ def context(*numbers: int, **changes) -> dict:
                 "number": n,
                 "people": ["ada"],
                 "last": n * 10,
-                "unanswered_since": at(5),
+                "unanswered_since": at(500),
+                "last_wrote": {"ada": at(5)},
             }
             for n in numbers
         ],
@@ -227,6 +228,12 @@ def test_only_someone_from_the_conversation_can_be_waiting():
     records = settle([answer(1), answer(2, login="eve")], context(1, 2))
     assert records["1"]["waiting"] and not records["2"]["waiting"]
     assert records["1"]["last"] == 10
+
+
+def test_each_person_has_waited_since_they_last_wrote():
+    rows = [said(1, 30), said(1, 20, "bob"), said(1, 2)]
+    entry = waiting.describe(item(1, hours=500), rows, rows, maintainer)
+    assert entry["last_wrote"] == {"ada": at(2), "bob": at(20)}
 
 
 def test_a_conversation_the_agent_skipped_is_asked_about_again():
