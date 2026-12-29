@@ -56,6 +56,15 @@ elif path == "/flow_runs/filter":
     asked = (state / "calls.jsonl").read_text().count(path)
     busy = asked <= int(os.environ["BUSY_CHECKS"])
     print(os.environ["ACTIVE_RUNS"] if busy else "[]")
+elif path == "/flows/flow-fastmcp-stack-backlog-preview/execution-plan/runs":
+    print(json.dumps({"id": "run-1"}))
+elif path == "/flow_runs/run-1/execution-plan":
+    asked = (state / "calls.jsonl").read_text().count(f'"{path}"')
+    output = {"status": "available" if asked > 1 else "pending"}
+    print(json.dumps({"status": os.environ["RUN_ENDS"], "outputs": [output]}))
+elif path == "/flow_runs/run-1/execution-plan/outputs/result":
+    items = [{"number": 7}]
+    print(json.dumps({"delivery": {"mode": "preview", "items": items}}))
 elif method == "POST" and path == "/flows/":
     print(json.dumps({"id": "flow-" + body["name"]}))
 elif method == "POST" and path.endswith("/execution-plan/versions"):
@@ -204,9 +213,11 @@ def stack(tmp_path):
         active_runs: list | None = None,
         busy_checks: int = 1000,
         drain_wait: int = 60,
+        command: tuple[str, ...] = ("deploy",),
+        run_ends: str = "completed",
     ) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["bash", str(ROOT / "scripts/agentic_stack.sh"), "deploy"],
+            ["bash", str(ROOT / "scripts/agentic_stack.sh"), *command],
             env={
                 **os.environ,
                 "FASTMCP_AGENTIC_DIR": str(agentic),
@@ -216,6 +227,7 @@ def stack(tmp_path):
                 "BUSY_CHECKS": str(busy_checks),
                 "DRAIN_WAIT": str(drain_wait),
                 "DRAIN_POLL": "0.1",
+                "RUN_ENDS": run_ends,
                 "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
             },
             capture_output=True,
@@ -325,6 +337,44 @@ def test_servers_accept_the_locked_versions():
     for line in declared:
         requirement = Requirement(line)
         assert requirement.specifier.contains(locked[requirement.name]), line
+
+
+def test_a_preview_leaves_everything_live_alone(stack):
+    commit, stack_script, state, _ = stack
+    revision = commit("notes.txt", "code change\n")
+    out = state / "preview.json"
+
+    result = stack_script(command=("preview", "[7, 8]", str(out)))
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(out.read_text()) == {"run": "run-1", "items": [{"number": 7}]}
+    calls = [
+        json.loads(line) for line in (state / "calls.jsonl").read_text().splitlines()
+    ]
+    flow = "/flows/flow-fastmcp-stack-backlog-preview/execution-plan"
+    assert [(c["method"], c["path"]) for c in calls if c["method"] != "GET"] == [
+        ("POST", "/flows/"),
+        ("POST", f"{flow}/versions"),
+        (
+            "POST",
+            f"{flow}/versions/version-of-flow-fastmcp-stack-backlog-preview/activate",
+        ),
+        ("POST", f"{flow}/runs"),
+    ]
+    published = next(c["body"] for c in calls if c["path"] == f"{flow}/versions")
+    assert f'SOURCE_SHA = \\"{revision}\\"' in json.dumps(published)
+    run = next(c["body"] for c in calls if c["path"] == f"{flow}/runs")
+    assert run["parameters"] == {"numbers": [7, 8], "preview": True}
+
+
+def test_a_preview_whose_run_fails_says_so(stack):
+    _, stack_script, state, _ = stack
+    out = state / "preview.json"
+    command = ("preview", "[7]", str(out))
+    result = stack_script(command=command, run_ends="failed")
+    assert result.returncode == 1
+    assert "ended failed" in result.stderr
+    assert not out.exists()
 
 
 def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):

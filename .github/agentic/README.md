@@ -35,6 +35,11 @@ production installs the exact versions in `uv.lock`: the deploy writes them into
 deployment and code node. to change a version, change the lockfile (`uv lock --upgrade`) and
 deploy.
 
+to see what a pull request's version of the backlog pass would decide, run
+[preview agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/preview-agentic.yml)
+with its number and a few open items. it answers on the pull request and changes nothing else.
+the branch has to be in this repository.
+
 merging doesn't deploy. run [deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml)
 to deploy the tip of `main`, or pass an older commit as `ref` to roll back.
 
