@@ -197,6 +197,9 @@ def select(
         and not security_related(item)
         and item["number"] not in held
         and item["number"] not in following
+        # Flagged, and closing in three days unless someone objects, which takes the
+        # label off (scripts/close_unanswered_issues.py).
+        and DUPLICATE_LABEL not in labels_of(item)
         and due(item, records.get(item["number"]), config, now, goals)
     ]
     candidates.sort(key=lambda item: (not answered(item), item.get("updated_at") or ""))
