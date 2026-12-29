@@ -326,7 +326,7 @@ def verdict_group(
         # Triage told the author or asked the reporter. Its other finished verdicts are visible on GitHub.
         told = {"GUIDE": "guided", "ASK": "asked"}.get(verdict.get("verdict") or "")
         return (told, verdict.get("at")) if told and "GUIDE" in groups else None
-    if verdict.get("close_reason") in ("not_now", "competing"):
+    if verdict.get("close_reason") in ("not_now", "nobody_hit", "competing"):
         return None  # triage closes these itself or leaves them; it asks nobody
     group = groups.get(verdict.get("verdict") or "")
     return (group, verdict.get("at")) if group else None
