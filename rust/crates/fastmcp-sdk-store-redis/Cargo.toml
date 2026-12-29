@@ -1,0 +1,32 @@
+[package]
+name = "fastmcp-sdk-store-redis"
+description = "A Redis key-value store for fastmcp-sdk, in Python FastMCP's key layout."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "fastmcp_store_redis"
+
+[dependencies]
+fastmcp-sdk.workspace = true
+redis = { workspace = true, features = ["tokio-comp", "connection-manager"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+fastmcp-sdk = { workspace = true, features = ["testing"] }
+fastmcp-sdk-store-encrypted.workspace = true
+rand.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

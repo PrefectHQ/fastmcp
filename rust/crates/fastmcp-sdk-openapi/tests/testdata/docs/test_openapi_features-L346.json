@@ -1,0 +1,87 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Response Schema Test API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/users/{id}": {
+   "get": {
+    "operationId": "get_user",
+    "summary": "Get user details",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "User details retrieved successfully",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "integer"
+          },
+          "name": {
+           "type": "string"
+          },
+          "email": {
+           "type": "string"
+          },
+          "profile": {
+           "type": "object",
+           "properties": {
+            "bio": {
+             "type": "string"
+            },
+            "avatar_url": {
+             "type": "string"
+            }
+           }
+          }
+         },
+         "required": [
+          "id",
+          "name",
+          "email"
+         ]
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "User not found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "error": {
+           "type": "string"
+          },
+          "code": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

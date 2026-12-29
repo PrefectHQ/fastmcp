@@ -1,0 +1,69 @@
+{
+    "issuer": "https://clerk.clerk.com",
+    "authorization_endpoint": "https://clerk.clerk.com/oauth/authorize",
+    "token_endpoint": "https://clerk.clerk.com/oauth/token",
+    "revocation_endpoint": "https://clerk.clerk.com/oauth/token/revoke",
+    "introspection_endpoint": "https://clerk.clerk.com/oauth/token_info",
+    "userinfo_endpoint": "https://clerk.clerk.com/oauth/userinfo",
+    "jwks_uri": "https://clerk.clerk.com/.well-known/jwks.json",
+    "scopes_supported": [
+        "profile",
+        "email",
+        "openid",
+        "offline_access",
+        "user:org:read",
+        "application_domains:manage",
+        "application_domains:read",
+        "application_logs:read",
+        "applications:manage",
+        "applications:read",
+        "organizations:read",
+        "support_tickets:manage",
+        "users:manage",
+        "users:read"
+    ],
+    "response_types_supported": [
+        "code"
+    ],
+    "response_modes_supported": [
+        "form_post",
+        "query"
+    ],
+    "grant_types_supported": [
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:token-exchange"
+    ],
+    "subject_types_supported": [
+        "public"
+    ],
+    "id_token_signing_alg_values_supported": [
+        "RS256"
+    ],
+    "token_endpoint_auth_methods_supported": [
+        "client_secret_basic",
+        "none",
+        "client_secret_post"
+    ],
+    "claims_supported": [
+        "aud",
+        "email",
+        "email_verified",
+        "exp",
+        "family_name",
+        "given_name",
+        "iat",
+        "iss",
+        "name",
+        "picture",
+        "preferred_username",
+        "sub",
+        "org_id"
+    ],
+    "code_challenge_methods_supported": [
+        "S256"
+    ],
+    "backchannel_logout_supported": false,
+    "frontchannel_logout_supported": false,
+    "authorization_response_iss_parameter_supported": true
+}

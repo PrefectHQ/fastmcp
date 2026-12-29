@@ -1,0 +1,52 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /items",
+    "mimeType": "application/json",
+    "name": "items",
+    "uri": "resource://items"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /items",
+    "inputSchema": {
+     "properties": {
+      "lang": {
+       "type": "string"
+      },
+      "tag": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "items",
+    "title": "Items"
+   }
+  ]
+ }
+}

@@ -1,0 +1,52 @@
+[package]
+name = "fastmcp-sdk-tasks"
+description = "Background tasks for fastmcp-sdk servers, on docket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "fastmcp_tasks"
+
+[features]
+# Connect to rediss:// with rustls on ring.  docket's default `tls` feature
+# brings rustls with no crypto provider, so a rediss:// connection panics
+# unless some crate in the build picks one.
+tls-ring = ["docket-rs/tls-ring"]
+
+[dependencies]
+fastmcp-sdk.workspace = true
+docket-rs.workspace = true
+# The version docket-rs uses, for the scripts that change a task's record
+# on the docket's own Redis.
+redis = { workspace = true, features = ["aio", "script", "tokio-comp"] }
+base64.workspace = true
+futures.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+fastmcp-sdk = { workspace = true, features = ["client", "macros", "http-server", "http-client"] }
+# The client's peer, whose task methods the tests call one at a time.
+rmcp = { workspace = true, features = ["client"] }
+rstest.workspace = true
+schemars.workspace = true
+# Raw HTTP requests, for the headers a client would not send.
+axum.workspace = true
+http-body-util.workspace = true
+tower.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

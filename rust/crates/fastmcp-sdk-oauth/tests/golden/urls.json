@@ -1,0 +1,1635 @@
+{
+ "generated_with": "fastmcp 4.2.8, mcp 2.3.0",
+ "cases": [
+  {
+   "input": "http://localhost:3000/callback",
+   "url": "http://localhost:3000/callback",
+   "url_preserving_empty_path": "http://localhost:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:51353/callback",
+   "url": "http://localhost:51353/callback",
+   "url_preserving_empty_path": "http://localhost:51353/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost/callback",
+   "url": "http://localhost/callback",
+   "url_preserving_empty_path": "http://localhost/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:80/callback",
+   "url": "http://localhost/callback",
+   "url_preserving_empty_path": "http://localhost/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:3000",
+   "url": "http://localhost:3000/",
+   "url_preserving_empty_path": "http://localhost:3000",
+   "error": null
+  },
+  {
+   "input": "http://localhost:3000/",
+   "url": "http://localhost:3000/",
+   "url_preserving_empty_path": "http://localhost:3000/",
+   "error": null
+  },
+  {
+   "input": "http://LOCALHOST:3000/Callback",
+   "url": "http://localhost:3000/Callback",
+   "url_preserving_empty_path": "http://localhost:3000/Callback",
+   "error": null
+  },
+  {
+   "input": "HTTP://localhost:3000/callback",
+   "url": "http://localhost:3000/callback",
+   "url_preserving_empty_path": "http://localhost:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost.:3000/callback",
+   "url": "http://localhost.:3000/callback",
+   "url_preserving_empty_path": "http://localhost.:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://app.localhost:3000/callback",
+   "url": "http://app.localhost:3000/callback",
+   "url_preserving_empty_path": "http://app.localhost:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost.evil.com/callback",
+   "url": "http://localhost.evil.com/callback",
+   "url_preserving_empty_path": "http://localhost.evil.com/callback",
+   "error": null
+  },
+  {
+   "input": "http://notlocalhost/callback",
+   "url": "http://notlocalhost/callback",
+   "url_preserving_empty_path": "http://notlocalhost/callback",
+   "error": null
+  },
+  {
+   "input": "http://127.0.0.1:3000/callback",
+   "url": "http://127.0.0.1:3000/callback",
+   "url_preserving_empty_path": "http://127.0.0.1:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://127.0.0.2/callback",
+   "url": "http://127.0.0.2/callback",
+   "url_preserving_empty_path": "http://127.0.0.2/callback",
+   "error": null
+  },
+  {
+   "input": "http://127.1/cb",
+   "url": "http://127.0.0.1/cb",
+   "url_preserving_empty_path": "http://127.0.0.1/cb",
+   "error": null
+  },
+  {
+   "input": "http://0x7f.1/cb",
+   "url": "http://127.0.0.1/cb",
+   "url_preserving_empty_path": "http://127.0.0.1/cb",
+   "error": null
+  },
+  {
+   "input": "http://[::1]:3000/callback",
+   "url": "http://[::1]:3000/callback",
+   "url_preserving_empty_path": "http://[::1]:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://[::1]/callback",
+   "url": "http://[::1]/callback",
+   "url_preserving_empty_path": "http://[::1]/callback",
+   "error": null
+  },
+  {
+   "input": "http://[0:0:0:0:0:0:0:1]:3000/callback",
+   "url": "http://[::1]:3000/callback",
+   "url_preserving_empty_path": "http://[::1]:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://example.com/callback",
+   "url": "http://example.com/callback",
+   "url_preserving_empty_path": "http://example.com/callback",
+   "error": null
+  },
+  {
+   "input": "http://example.com:80/callback",
+   "url": "http://example.com/callback",
+   "url_preserving_empty_path": "http://example.com/callback",
+   "error": null
+  },
+  {
+   "input": "http://example.com:3000/callback",
+   "url": "http://example.com:3000/callback",
+   "url_preserving_empty_path": "http://example.com:3000/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/callback",
+   "url": "https://app.example.com/callback",
+   "url_preserving_empty_path": "https://app.example.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com:443/callback",
+   "url": "https://app.example.com/callback",
+   "url_preserving_empty_path": "https://app.example.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb",
+   "url": "https://app.example.com/cb",
+   "url_preserving_empty_path": "https://app.example.com/cb",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?a=1&b=2",
+   "url": "https://app.example.com/cb?a=1&b=2",
+   "url_preserving_empty_path": "https://app.example.com/cb?a=1&b=2",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?b=2&a=1",
+   "url": "https://app.example.com/cb?b=2&a=1",
+   "url_preserving_empty_path": "https://app.example.com/cb?b=2&a=1",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?tenant=acme",
+   "url": "https://app.example.com/cb?tenant=acme",
+   "url_preserving_empty_path": "https://app.example.com/cb?tenant=acme",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb#frag",
+   "url": "https://app.example.com/cb#frag",
+   "url_preserving_empty_path": "https://app.example.com/cb#frag",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb#",
+   "url": "https://app.example.com/cb#",
+   "url_preserving_empty_path": "https://app.example.com/cb#",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/auth/callback",
+   "url": "https://app.example.com/auth/callback",
+   "url_preserving_empty_path": "https://app.example.com/auth/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/auth/deep/callback",
+   "url": "https://app.example.com/auth/deep/callback",
+   "url_preserving_empty_path": "https://app.example.com/auth/deep/callback",
+   "error": null
+  },
+  {
+   "input": "https://api.example.com/callback",
+   "url": "https://api.example.com/callback",
+   "url_preserving_empty_path": "https://api.example.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://example.com/callback",
+   "url": "https://example.com/callback",
+   "url_preserving_empty_path": "https://example.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://evil.com/x.example.com",
+   "url": "https://evil.com/x.example.com",
+   "url_preserving_empty_path": "https://evil.com/x.example.com",
+   "error": null
+  },
+  {
+   "input": "https://evil.com/.example.com/cb",
+   "url": "https://evil.com/.example.com/cb",
+   "url_preserving_empty_path": "https://evil.com/.example.com/cb",
+   "error": null
+  },
+  {
+   "input": "https://evil.com\\.example.com/cb",
+   "url": "https://evil.com/.example.com/cb",
+   "url_preserving_empty_path": "https://evil.com/.example.com/cb",
+   "error": null
+  },
+  {
+   "input": "https://trusted.example.com\\@attacker.example/cb",
+   "url": "https://trusted.example.com/@attacker.example/cb",
+   "url_preserving_empty_path": "https://trusted.example.com/@attacker.example/cb",
+   "error": null
+  },
+  {
+   "input": "http://localhost\\@attacker.example/cb",
+   "url": "http://localhost/@attacker.example/cb",
+   "url_preserving_empty_path": "http://localhost/@attacker.example/cb",
+   "error": null
+  },
+  {
+   "input": "http://evil.com\\.localhost/cb",
+   "url": "http://evil.com/.localhost/cb",
+   "url_preserving_empty_path": "http://evil.com/.localhost/cb",
+   "error": null
+  },
+  {
+   "input": "http://localhost@evil.com/callback",
+   "url": "http://localhost@evil.com/callback",
+   "url_preserving_empty_path": "http://localhost@evil.com/callback",
+   "error": null
+  },
+  {
+   "input": "http://user:pass@localhost:3000/callback",
+   "url": "http://user:pass@localhost:3000/callback",
+   "url_preserving_empty_path": "http://user:pass@localhost:3000/callback",
+   "error": null
+  },
+  {
+   "input": "http://127.0.0.1@evil.com/callback",
+   "url": "http://127.0.0.1@evil.com/callback",
+   "url_preserving_empty_path": "http://127.0.0.1@evil.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/../steal",
+   "url": "https://app.example.com/steal",
+   "url_preserving_empty_path": "https://app.example.com/steal",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/%2e%2e/steal",
+   "url": "https://app.example.com/steal",
+   "url_preserving_empty_path": "https://app.example.com/steal",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/%2E%2e/steal",
+   "url": "https://app.example.com/steal",
+   "url_preserving_empty_path": "https://app.example.com/steal",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/./x",
+   "url": "https://app.example.com/cb/x",
+   "url_preserving_empty_path": "https://app.example.com/cb/x",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/..\\steal",
+   "url": "https://app.example.com/steal",
+   "url_preserving_empty_path": "https://app.example.com/steal",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/.. ",
+   "url": "https://app.example.com/",
+   "url_preserving_empty_path": "https://app.example.com/",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/oauth/callback/foo/..",
+   "url": "https://app.example.com/oauth/callback/",
+   "url_preserving_empty_path": "https://app.example.com/oauth/callback/",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/a%20b",
+   "url": "https://app.example.com/a%20b",
+   "url_preserving_empty_path": "https://app.example.com/a%20b",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/a b",
+   "url": "https://app.example.com/a%20b",
+   "url_preserving_empty_path": "https://app.example.com/a%20b",
+   "error": null
+  },
+  {
+   "input": "https://APP.Example.COM/CB",
+   "url": "https://app.example.com/CB",
+   "url_preserving_empty_path": "https://app.example.com/CB",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com./cb",
+   "url": "https://app.example.com./cb",
+   "url_preserving_empty_path": "https://app.example.com./cb",
+   "error": null
+  },
+  {
+   "input": "https://xn--bcher-kva.example/cb",
+   "url": "https://xn--bcher-kva.example/cb",
+   "url_preserving_empty_path": "https://xn--bcher-kva.example/cb",
+   "error": null
+  },
+  {
+   "input": "https://bücher.example/cb",
+   "url": "https://xn--bcher-kva.example/cb",
+   "url_preserving_empty_path": "https://xn--bcher-kva.example/cb",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb\t",
+   "url": "https://app.example.com/cb",
+   "url_preserving_empty_path": "https://app.example.com/cb",
+   "error": null
+  },
+  {
+   "input": " https://app.example.com/cb",
+   "url": "https://app.example.com/cb",
+   "url_preserving_empty_path": "https://app.example.com/cb",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb%0a",
+   "url": "https://app.example.com/cb%0a",
+   "url_preserving_empty_path": "https://app.example.com/cb%0a",
+   "error": null
+  },
+  {
+   "input": "javascript:alert(1)",
+   "url": "javascript:alert(1)",
+   "url_preserving_empty_path": "javascript:alert(1)",
+   "error": null
+  },
+  {
+   "input": "JavaScript:alert(1)//",
+   "url": "javascript:alert(1)//",
+   "url_preserving_empty_path": "javascript:alert(1)//",
+   "error": null
+  },
+  {
+   "input": "data:text/html,<script>alert(1)</script>",
+   "url": "data:text/html,<script>alert(1)</script>",
+   "url_preserving_empty_path": "data:text/html,<script>alert(1)</script>",
+   "error": null
+  },
+  {
+   "input": "file:///tmp/callback",
+   "url": "file:///tmp/callback",
+   "url_preserving_empty_path": "file:///tmp/callback",
+   "error": null
+  },
+  {
+   "input": "vbscript:msgbox(1)",
+   "url": "vbscript:msgbox(1)",
+   "url_preserving_empty_path": "vbscript:msgbox(1)",
+   "error": null
+  },
+  {
+   "input": "myapp://callback",
+   "url": "myapp://callback",
+   "url_preserving_empty_path": "myapp://callback",
+   "error": null
+  },
+  {
+   "input": "myapp:///callback",
+   "url": "myapp:///callback",
+   "url_preserving_empty_path": "myapp:///callback",
+   "error": null
+  },
+  {
+   "input": "myapp://",
+   "url": "myapp://",
+   "url_preserving_empty_path": "myapp://",
+   "error": null
+  },
+  {
+   "input": "MyApp://Callback",
+   "url": "myapp://Callback",
+   "url_preserving_empty_path": "myapp://Callback",
+   "error": null
+  },
+  {
+   "input": "com.example.app:/callback",
+   "url": "com.example.app:/callback",
+   "url_preserving_empty_path": "com.example.app:/callback",
+   "error": null
+  },
+  {
+   "input": "vscode://vscode.github-authentication/did-authenticate",
+   "url": "vscode://vscode.github-authentication/did-authenticate",
+   "url_preserving_empty_path": "vscode://vscode.github-authentication/did-authenticate",
+   "error": null
+  },
+  {
+   "input": "urn:ietf:wg:oauth:2.0:oob",
+   "url": "urn:ietf:wg:oauth:2.0:oob",
+   "url_preserving_empty_path": "urn:ietf:wg:oauth:2.0:oob",
+   "error": null
+  },
+  {
+   "input": "cursor://anysphere.cursor-retrieval/oauth/callback",
+   "url": "cursor://anysphere.cursor-retrieval/oauth/callback",
+   "url_preserving_empty_path": "cursor://anysphere.cursor-retrieval/oauth/callback",
+   "error": null
+  },
+  {
+   "input": "",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, input is empty"
+  },
+  {
+   "input": "not a url",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "/relative/path",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "http://",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "https:///cb",
+   "url": "https://cb/",
+   "url_preserving_empty_path": "https://cb",
+   "error": null
+  },
+  {
+   "input": "http://localhost:99999/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://localhost:abc/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://[::1/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv6 address"
+  },
+  {
+   "input": "http://256.256.256.256/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv4 address"
+  },
+  {
+   "input": "http://1.2.3.4.5/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv4 address"
+  },
+  {
+   "input": "http://192.168.0.1/cb",
+   "url": "http://192.168.0.1/cb",
+   "url_preserving_empty_path": "http://192.168.0.1/cb",
+   "error": null
+  },
+  {
+   "input": "http://10.0.0.1:8080/cb",
+   "url": "http://10.0.0.1:8080/cb",
+   "url_preserving_empty_path": "http://10.0.0.1:8080/cb",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com:8443/cb",
+   "url": "https://app.example.com:8443/cb",
+   "url_preserving_empty_path": "https://app.example.com:8443/cb",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?",
+   "url": "https://app.example.com/cb?",
+   "url_preserving_empty_path": "https://app.example.com/cb?",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?flag",
+   "url": "https://app.example.com/cb?flag",
+   "url_preserving_empty_path": "https://app.example.com/cb?flag",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?iss=x&iss=y",
+   "url": "https://app.example.com/cb?iss=x&iss=y",
+   "url_preserving_empty_path": "https://app.example.com/cb?iss=x&iss=y",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/%7Euser",
+   "url": "https://app.example.com/%7Euser",
+   "url_preserving_empty_path": "https://app.example.com/%7Euser",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/~user",
+   "url": "https://app.example.com/~user",
+   "url_preserving_empty_path": "https://app.example.com/~user",
+   "error": null
+  },
+  {
+   "input": "http://localhost:*",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://127.0.0.1:*",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://localhost:*/callback",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://localhost",
+   "url": "http://localhost/",
+   "url_preserving_empty_path": "http://localhost",
+   "error": null
+  },
+  {
+   "input": "http://localhost:8080/callback",
+   "url": "http://localhost:8080/callback",
+   "url_preserving_empty_path": "http://localhost:8080/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:3000/*",
+   "url": "http://localhost:3000/*",
+   "url_preserving_empty_path": "http://localhost:3000/*",
+   "error": null
+  },
+  {
+   "input": "http://[::1]:*",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://127.0.0.1/callback",
+   "url": "http://127.0.0.1/callback",
+   "url_preserving_empty_path": "http://127.0.0.1/callback",
+   "error": null
+  },
+  {
+   "input": "https://*.example.com/*",
+   "url": "https://*.example.com/*",
+   "url_preserving_empty_path": "https://*.example.com/*",
+   "error": null
+  },
+  {
+   "input": "https://*.example.com/callback",
+   "url": "https://*.example.com/callback",
+   "url_preserving_empty_path": "https://*.example.com/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/*",
+   "url": "https://app.example.com/*",
+   "url_preserving_empty_path": "https://app.example.com/*",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb/*",
+   "url": "https://app.example.com/cb/*",
+   "url_preserving_empty_path": "https://app.example.com/cb/*",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/auth/*",
+   "url": "https://app.example.com/auth/*",
+   "url_preserving_empty_path": "https://app.example.com/auth/*",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/cb?tenant=*",
+   "url": "https://app.example.com/cb?tenant=*",
+   "url_preserving_empty_path": "https://app.example.com/cb?tenant=*",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com/",
+   "url": "https://app.example.com/",
+   "url_preserving_empty_path": "https://app.example.com/",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com:*/cb",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "myapp://*",
+   "url": "myapp://*",
+   "url_preserving_empty_path": "myapp://*",
+   "error": null
+  },
+  {
+   "input": "*",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "http://localhost:3000/callback?x=1",
+   "url": "http://localhost:3000/callback?x=1",
+   "url_preserving_empty_path": "http://localhost:3000/callback?x=1",
+   "error": null
+  },
+  {
+   "input": "http://localhost:4000/callback",
+   "url": "http://localhost:4000/callback",
+   "url_preserving_empty_path": "http://localhost:4000/callback",
+   "error": null
+  },
+  {
+   "input": "http://LOCALHOST:4000/callback",
+   "url": "http://localhost:4000/callback",
+   "url_preserving_empty_path": "http://localhost:4000/callback",
+   "error": null
+  },
+  {
+   "input": "http://127.0.0.1:4000/callback",
+   "url": "http://127.0.0.1:4000/callback",
+   "url_preserving_empty_path": "http://127.0.0.1:4000/callback",
+   "error": null
+  },
+  {
+   "input": "http://[::1]:4000/callback",
+   "url": "http://[::1]:4000/callback",
+   "url_preserving_empty_path": "http://[::1]:4000/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:4000/other",
+   "url": "http://localhost:4000/other",
+   "url_preserving_empty_path": "http://localhost:4000/other",
+   "error": null
+  },
+  {
+   "input": "http://localhost:4000/callback?x=1",
+   "url": "http://localhost:4000/callback?x=1",
+   "url_preserving_empty_path": "http://localhost:4000/callback?x=1",
+   "error": null
+  },
+  {
+   "input": "http://localhost:4000/callback?x=2",
+   "url": "http://localhost:4000/callback?x=2",
+   "url_preserving_empty_path": "http://localhost:4000/callback?x=2",
+   "error": null
+  },
+  {
+   "input": "https://localhost:4000/callback",
+   "url": "https://localhost:4000/callback",
+   "url_preserving_empty_path": "https://localhost:4000/callback",
+   "error": null
+  },
+  {
+   "input": "http://user@localhost:4000/callback",
+   "url": "http://user@localhost:4000/callback",
+   "url_preserving_empty_path": "http://user@localhost:4000/callback",
+   "error": null
+  },
+  {
+   "input": "https://app.example.com:8443/callback",
+   "url": "https://app.example.com:8443/callback",
+   "url_preserving_empty_path": "https://app.example.com:8443/callback",
+   "error": null
+  },
+  {
+   "input": "http://localhost:4000/callback#x",
+   "url": "http://localhost:4000/callback#x",
+   "url_preserving_empty_path": "http://localhost:4000/callback#x",
+   "error": null
+  },
+  {
+   "input": "http://localhost:3000?x=1",
+   "url": "http://localhost:3000/?x=1",
+   "url_preserving_empty_path": "http://localhost:3000?x=1",
+   "error": null
+  },
+  {
+   "input": "http://localhost:3000#frag",
+   "url": "http://localhost:3000/#frag",
+   "url_preserving_empty_path": "http://localhost:3000#frag",
+   "error": null
+  },
+  {
+   "input": "HTTPS://Example.COM:443",
+   "url": "https://example.com/",
+   "url_preserving_empty_path": "https://example.com",
+   "error": null
+  },
+  {
+   "input": "https://example.com/",
+   "url": "https://example.com/",
+   "url_preserving_empty_path": "https://example.com/",
+   "error": null
+  },
+  {
+   "input": "https://example.com?",
+   "url": "https://example.com/?",
+   "url_preserving_empty_path": "https://example.com?",
+   "error": null
+  },
+  {
+   "input": "http:localhost:3000",
+   "url": "http://localhost:3000/",
+   "url_preserving_empty_path": "http://localhost:3000",
+   "error": null
+  },
+  {
+   "input": "http:\\\\localhost:3000",
+   "url": "http://localhost:3000/",
+   "url_preserving_empty_path": "http://localhost:3000",
+   "error": null
+  },
+  {
+   "input": "https://user:pw@example.com",
+   "url": "https://user:pw@example.com/",
+   "url_preserving_empty_path": "https://user:pw@example.com",
+   "error": null
+  },
+  {
+   "input": "http://0x7f.1/",
+   "url": "http://127.0.0.1/",
+   "url_preserving_empty_path": "http://127.0.0.1/",
+   "error": null
+  },
+  {
+   "input": "http://0177.0.0.1/",
+   "url": "http://127.0.0.1/",
+   "url_preserving_empty_path": "http://127.0.0.1/",
+   "error": null
+  },
+  {
+   "input": "http://127.1/",
+   "url": "http://127.0.0.1/",
+   "url_preserving_empty_path": "http://127.0.0.1/",
+   "error": null
+  },
+  {
+   "input": "http://4294967296/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv4 address"
+  },
+  {
+   "input": "http://1.2.3.4./",
+   "url": "http://1.2.3.4/",
+   "url_preserving_empty_path": "http://1.2.3.4/",
+   "error": null
+  },
+  {
+   "input": "http://1.2.3.4.5/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv4 address"
+  },
+  {
+   "input": "http://09.1.1.1/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv4 address"
+  },
+  {
+   "input": "http://0x/",
+   "url": "http://0.0.0.0/",
+   "url_preserving_empty_path": "http://0.0.0.0/",
+   "error": null
+  },
+  {
+   "input": "http://1.0x/",
+   "url": "http://1.0.0.0/",
+   "url_preserving_empty_path": "http://1.0.0.0/",
+   "error": null
+  },
+  {
+   "input": "http://[::1]:8080/",
+   "url": "http://[::1]:8080/",
+   "url_preserving_empty_path": "http://[::1]:8080/",
+   "error": null
+  },
+  {
+   "input": "http://[1:0:0:2::3:0]/",
+   "url": "http://[1::2:0:0:3:0]/",
+   "url_preserving_empty_path": "http://[1::2:0:0:3:0]/",
+   "error": null
+  },
+  {
+   "input": "http://[::ffff:1.2.3.4]/",
+   "url": "http://[::ffff:102:304]/",
+   "url_preserving_empty_path": "http://[::ffff:102:304]/",
+   "error": null
+  },
+  {
+   "input": "http://[1::]/",
+   "url": "http://[1::]/",
+   "url_preserving_empty_path": "http://[1::]/",
+   "error": null
+  },
+  {
+   "input": "http://[fe80::1%25eth0]/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv6 address"
+  },
+  {
+   "input": "http://[::1/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv6 address"
+  },
+  {
+   "input": "http://[zz]/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv6 address"
+  },
+  {
+   "input": "http://%41bc.example/",
+   "url": "http://abc.example/",
+   "url_preserving_empty_path": "http://abc.example/",
+   "error": null
+  },
+  {
+   "input": "http://a%2Fb/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid international domain name"
+  },
+  {
+   "input": "http://a b/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid international domain name"
+  },
+  {
+   "input": "http://exa<mple/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid international domain name"
+  },
+  {
+   "input": "http://ex%ample.com/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid international domain name"
+  },
+  {
+   "input": "http://example.com:99999/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://example.com:/",
+   "url": "http://example.com/",
+   "url_preserving_empty_path": "http://example.com/",
+   "error": null
+  },
+  {
+   "input": "http://example.com:8x/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://user@/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "http://:80/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "myapp://host:12/p?q#f",
+   "url": "myapp://host:12/p?q#f",
+   "url_preserving_empty_path": "myapp://host:12/p?q#f",
+   "error": null
+  },
+  {
+   "input": "myapp://ho st/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid domain character"
+  },
+  {
+   "input": "myapp:/opaque path",
+   "url": "myapp:/opaque%20path",
+   "url_preserving_empty_path": "myapp:/opaque%20path",
+   "error": null
+  },
+  {
+   "input": "myapp:path with space",
+   "url": "myapp:path with space",
+   "url_preserving_empty_path": "myapp:path with space",
+   "error": null
+  },
+  {
+   "input": "urn:x",
+   "url": "urn:x",
+   "url_preserving_empty_path": "urn:x",
+   "error": null
+  },
+  {
+   "input": "myapp://u:p@h/a/../b",
+   "url": "myapp://u:p@h/b",
+   "url_preserving_empty_path": "myapp://u:p@h/b",
+   "error": null
+  },
+  {
+   "input": "myapp://[::1]/",
+   "url": "myapp://[::1]/",
+   "url_preserving_empty_path": "myapp://[::1]/",
+   "error": null
+  },
+  {
+   "input": "myapp://h%zz/",
+   "url": "myapp://h%zz/",
+   "url_preserving_empty_path": "myapp://h%zz/",
+   "error": null
+  },
+  {
+   "input": "http://example.com/a/./b/../c/%2e%2E/d",
+   "url": "http://example.com/a/d",
+   "url_preserving_empty_path": "http://example.com/a/d",
+   "error": null
+  },
+  {
+   "input": "http://example.com/a/..",
+   "url": "http://example.com/",
+   "url_preserving_empty_path": "http://example.com/",
+   "error": null
+  },
+  {
+   "input": "http://example.com/a/.%2E/",
+   "url": "http://example.com/",
+   "url_preserving_empty_path": "http://example.com/",
+   "error": null
+  },
+  {
+   "input": "http://example.com/?q=a b'c",
+   "url": "http://example.com/?q=a%20b%27c",
+   "url_preserving_empty_path": "http://example.com/?q=a%20b%27c",
+   "error": null
+  },
+  {
+   "input": "myapp://h/?q=a'b",
+   "url": "myapp://h/?q=a'b",
+   "url_preserving_empty_path": "myapp://h/?q=a'b",
+   "error": null
+  },
+  {
+   "input": "http://example.com/#a b",
+   "url": "http://example.com/#a%20b",
+   "url_preserving_empty_path": "http://example.com/#a%20b",
+   "error": null
+  },
+  {
+   "input": "http://example.com/a%zzb",
+   "url": "http://example.com/a%zzb",
+   "url_preserving_empty_path": "http://example.com/a%zzb",
+   "error": null
+  },
+  {
+   "input": "HTTP://EXAMPLE.COM:80",
+   "url": "http://example.com/",
+   "url_preserving_empty_path": "http://example.com",
+   "error": null
+  },
+  {
+   "input": "http://xn--nxasmq6b.example/",
+   "url": "http://xn--nxasmq6b.example/",
+   "url_preserving_empty_path": "http://xn--nxasmq6b.example/",
+   "error": null
+  },
+  {
+   "input": "http://example.com\\path",
+   "url": "http://example.com/path",
+   "url_preserving_empty_path": "http://example.com/path",
+   "error": null
+  },
+  {
+   "input": "https:example.com",
+   "url": "https://example.com/",
+   "url_preserving_empty_path": "https://example.com",
+   "error": null
+  },
+  {
+   "input": "   ",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "http://ex ample",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid international domain name"
+  },
+  {
+   "input": "http://h:99999",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "http://h:x/y",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid port number"
+  },
+  {
+   "input": "://x",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "1http://x",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "http:///",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "http:",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "mailto:",
+   "url": "mailto:",
+   "url_preserving_empty_path": "mailto:",
+   "error": null
+  },
+  {
+   "input": "x",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, relative URL without a base"
+  },
+  {
+   "input": "http://?q",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "http://#f",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "http://\\",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, empty host"
+  },
+  {
+   "input": "a+b-c.d:x",
+   "url": "a+b-c.d:x",
+   "url_preserving_empty_path": "a+b-c.d:x",
+   "error": null
+  },
+  {
+   "input": "myapp:/..//evil.example/cb",
+   "url": "myapp:/.//evil.example/cb",
+   "url_preserving_empty_path": "myapp:/.//evil.example/cb",
+   "error": null
+  },
+  {
+   "input": "myapp:/a/..//evil.example",
+   "url": "myapp:/.//evil.example",
+   "url_preserving_empty_path": "myapp:/.//evil.example",
+   "error": null
+  },
+  {
+   "input": "file://host/x",
+   "url": "file://host/x",
+   "url_preserving_empty_path": "file://host/x",
+   "error": null
+  },
+  {
+   "input": "http://[::1]x/",
+   "url": null,
+   "url_preserving_empty_path": null,
+   "error": "Input should be a valid URL, invalid IPv6 address"
+  },
+  {
+   "input": "http://example.com/a/.",
+   "url": "http://example.com/a/",
+   "url_preserving_empty_path": "http://example.com/a/",
+   "error": null
+  },
+  {
+   "input": "http://example.com/a/%2e",
+   "url": "http://example.com/a/",
+   "url_preserving_empty_path": "http://example.com/a/",
+   "error": null
+  }
+ ],
+ "urlparse": [
+  {
+   "input": "http://h/p;a?q#f",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "/p",
+   "params": "a",
+   "query": "q",
+   "fragment": "f",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h/p;a?q#f",
+   "with_query": "http://h/p;a?a=1#f"
+  },
+  {
+   "input": "http://h/a;b/c;d",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "/a;b/c",
+   "params": "d",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h/a;b/c;d",
+   "with_query": "http://h/a;b/c;d?a=1"
+  },
+  {
+   "input": "myapp://h/p;x",
+   "scheme": "myapp",
+   "netloc": "h",
+   "path": "/p;x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "myapp://h/p;x",
+   "with_query": "myapp://h/p;x?a=1"
+  },
+  {
+   "input": "http://[::1]:80/p",
+   "scheme": "http",
+   "netloc": "[::1]:80",
+   "path": "/p",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "::1",
+   "username": null,
+   "password": null,
+   "unparse": "http://[::1]:80/p",
+   "with_query": "http://[::1]:80/p?a=1"
+  },
+  {
+   "input": "http://[fe80::1%eth0]/",
+   "scheme": "http",
+   "netloc": "[fe80::1%eth0]",
+   "path": "/",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "fe80::1%eth0",
+   "username": null,
+   "password": null,
+   "unparse": "http://[fe80::1%eth0]/",
+   "with_query": "http://[fe80::1%eth0]/?a=1"
+  },
+  {
+   "input": "http://u:p@H/",
+   "scheme": "http",
+   "netloc": "u:p@H",
+   "path": "/",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": "u",
+   "password": "p",
+   "unparse": "http://u:p@H/",
+   "with_query": "http://u:p@H/?a=1"
+  },
+  {
+   "input": "http://U@H/",
+   "scheme": "http",
+   "netloc": "U@H",
+   "path": "/",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": "U",
+   "password": null,
+   "unparse": "http://U@H/",
+   "with_query": "http://U@H/?a=1"
+  },
+  {
+   "input": "path;x",
+   "scheme": "",
+   "netloc": "",
+   "path": "path",
+   "params": "x",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "path;x",
+   "with_query": "path;x?a=1"
+  },
+  {
+   "input": "//h/p",
+   "scheme": "",
+   "netloc": "h",
+   "path": "/p",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "//h/p",
+   "with_query": "//h/p?a=1"
+  },
+  {
+   "input": "http:///p",
+   "scheme": "http",
+   "netloc": "",
+   "path": "/p",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "http:///p",
+   "with_query": "http:///p?a=1"
+  },
+  {
+   "input": "mailto:a@b",
+   "scheme": "mailto",
+   "netloc": "",
+   "path": "a@b",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "mailto:a@b",
+   "with_query": "mailto:a@b?a=1"
+  },
+  {
+   "input": "HTTP://H",
+   "scheme": "http",
+   "netloc": "H",
+   "path": "",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://H",
+   "with_query": "http://H?a=1"
+  },
+  {
+   "input": "file:///x",
+   "scheme": "file",
+   "netloc": "",
+   "path": "/x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "file:///x",
+   "with_query": "file:///x?a=1"
+  },
+  {
+   "input": "x://h",
+   "scheme": "x",
+   "netloc": "h",
+   "path": "",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "x://h",
+   "with_query": "x://h?a=1"
+  },
+  {
+   "input": "myapp:",
+   "scheme": "myapp",
+   "netloc": "",
+   "path": "",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "myapp:",
+   "with_query": "myapp:?a=1"
+  },
+  {
+   "input": "myapp:/x",
+   "scheme": "myapp",
+   "netloc": "",
+   "path": "/x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "myapp:/x",
+   "with_query": "myapp:/x?a=1"
+  },
+  {
+   "input": "myapp://",
+   "scheme": "myapp",
+   "netloc": "",
+   "path": "",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "myapp:",
+   "with_query": "myapp:?a=1"
+  },
+  {
+   "input": "http://[::1",
+   "error": true
+  },
+  {
+   "input": "http://h]/",
+   "error": true
+  },
+  {
+   "input": "1abc:x",
+   "scheme": "",
+   "netloc": "",
+   "path": "1abc:x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "1abc:x",
+   "with_query": "1abc:x?a=1"
+  },
+  {
+   "input": "a.b+c-d:x",
+   "scheme": "a.b+c-d",
+   "netloc": "",
+   "path": "x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "a.b+c-d:x",
+   "with_query": "a.b+c-d:x?a=1"
+  },
+  {
+   "input": " \thttp://h/\n",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "/",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h/",
+   "with_query": "http://h/?a=1"
+  },
+  {
+   "input": "http://h//x",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "//x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h//x",
+   "with_query": "http://h//x?a=1"
+  },
+  {
+   "input": "myapp:////x",
+   "scheme": "myapp",
+   "netloc": "",
+   "path": "//x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "myapp:////x",
+   "with_query": "myapp:////x?a=1"
+  },
+  {
+   "input": "http://h/p#f;x",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "/p",
+   "params": "",
+   "query": "",
+   "fragment": "f;x",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h/p#f;x",
+   "with_query": "http://h/p?a=1#f;x"
+  },
+  {
+   "input": "http://h?q;x",
+   "scheme": "http",
+   "netloc": "h",
+   "path": "",
+   "params": "",
+   "query": "q;x",
+   "fragment": "",
+   "hostname": "h",
+   "username": null,
+   "password": null,
+   "unparse": "http://h?q;x",
+   "with_query": "http://h?a=1"
+  },
+  {
+   "input": "a_b:x",
+   "scheme": "",
+   "netloc": "",
+   "path": "a_b:x",
+   "params": "",
+   "query": "",
+   "fragment": "",
+   "hostname": null,
+   "username": null,
+   "password": null,
+   "unparse": "a_b:x",
+   "with_query": "a_b:x?a=1"
+  }
+ ],
+ "fnmatch": [
+  {
+   "name": "/a/b",
+   "pattern": "/a/?",
+   "match": true
+  },
+  {
+   "name": "/ab",
+   "pattern": "/a?",
+   "match": true
+  },
+  {
+   "name": "/a1",
+   "pattern": "/a[0-9]",
+   "match": true
+  },
+  {
+   "name": "/ax",
+   "pattern": "/a[0-9]",
+   "match": false
+  },
+  {
+   "name": "/ax",
+   "pattern": "/a[!0-9]",
+   "match": true
+  },
+  {
+   "name": "/a1",
+   "pattern": "/a[!0-9]",
+   "match": false
+  },
+  {
+   "name": "/a]",
+   "pattern": "/a[]]",
+   "match": true
+  },
+  {
+   "name": "/a!",
+   "pattern": "/a[!]]",
+   "match": true
+  },
+  {
+   "name": "/a]",
+   "pattern": "/a[!]]",
+   "match": false
+  },
+  {
+   "name": "/a[",
+   "pattern": "/a[",
+   "match": true
+  },
+  {
+   "name": "/a[x",
+   "pattern": "/a[x",
+   "match": true
+  },
+  {
+   "name": "/a-",
+   "pattern": "/a[a-]",
+   "match": true
+  },
+  {
+   "name": "/a^",
+   "pattern": "/a[^]",
+   "match": true
+  },
+  {
+   "name": "/a\\",
+   "pattern": "/a[\\]",
+   "match": true
+  },
+  {
+   "name": "/a.b",
+   "pattern": "/a.*",
+   "match": true
+  },
+  {
+   "name": "/a(b",
+   "pattern": "/a(*",
+   "match": true
+  },
+  {
+   "name": "/a]",
+   "pattern": "/a[]",
+   "match": false
+  },
+  {
+   "name": "/a",
+   "pattern": "/a[]",
+   "match": false
+  },
+  {
+   "name": "/a!",
+   "pattern": "/a[!]",
+   "match": false
+  },
+  {
+   "name": "/ab",
+   "pattern": "/a[!]",
+   "match": false
+  },
+  {
+   "name": "/x/y/z",
+   "pattern": "/x/*",
+   "match": true
+  },
+  {
+   "name": "/\n",
+   "pattern": "/?",
+   "match": true
+  }
+ ]
+}

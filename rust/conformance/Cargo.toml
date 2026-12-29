@@ -1,0 +1,42 @@
+[package]
+name = "fastmcp-sdk-conformance"
+description = "Server and client binaries that the MCP conformance suite runs against fastmcp-sdk."
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+fastmcp-sdk = { workspace = true, features = ["macros", "http-server", "http-client"] }
+fastmcp-sdk-auth = { path = "../crates/fastmcp-sdk-auth" }
+fastmcp-sdk-events = { path = "../crates/fastmcp-sdk-events" }
+fastmcp-sdk-tasks = { path = "../crates/fastmcp-sdk-tasks" }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[[bin]]
+name = "server"
+path = "src/bin/server.rs"
+
+[[bin]]
+name = "client"
+path = "src/bin/client.rs"
+
+[[bin]]
+name = "conformance-agent"
+path = "src/bin/conformance-agent/main.rs"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["process"] }

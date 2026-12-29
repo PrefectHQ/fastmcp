@@ -1,0 +1,41 @@
+[package]
+name = "fastmcp-sdk-auth-providers"
+description = "Named identity providers for fastmcp-sdk servers, such as Auth0, Keycloak, and Supabase."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "fastmcp_auth_providers"
+
+[dependencies]
+time.workspace = true
+base64.workspace = true
+sha2.workspace = true
+url.workspace = true
+fastmcp-sdk = { workspace = true, features = ["http-server"] }
+reqwest.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+thiserror.workspace = true
+axum.workspace = true
+tower.workspace = true
+fastmcp-sdk-auth.workspace = true
+fastmcp-sdk-oauth.workspace = true
+
+[dev-dependencies]
+fastmcp-sdk-auth = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+rstest.workspace = true
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

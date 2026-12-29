@@ -1,0 +1,225 @@
+//! Which list changes and resource updates a `subscriptions/listen` stream
+//! hears: only those about components its caller may see, so that a
+//! listener cannot learn when a component hidden from it is added,
+//! replaced or removed, or when a resource it may not read changes.
+
+use std::collections::HashMap;
+
+use super::{Access, AuthChecks, Component};
+use crate::{
+    protocol,
+    providers::Namespace,
+    resources::serve::{self as resources, Listed},
+    server::{Changed, ServerHandle, changes::Event},
+};
+
+/// What a client lists of one component.
+#[derive(Clone, Debug)]
+pub(crate) enum Listing {
+    Tool(protocol::Tool),
+    Resource(Listed),
+    Prompt(protocol::Prompt),
+}
+
+/// A component as clients list it, with its checks.
+#[derive(Clone, Debug)]
+pub(crate) struct Guarded {
+    /// The component as the server whose listener hears of it lists it.
+    pub(crate) listing: Listing,
+    /// The component's own checks, which decide on it as the server it is
+    /// registered on lists it.
+    pub(crate) auth: AuthChecks,
+}
+
+impl Guarded {
+    pub(crate) fn new(listing: Listing, auth: AuthChecks) -> Self {
+        Self { listing, auth }
+    }
+
+    pub(crate) fn allowed_version(&self, access: &Access, layers: &[AuthChecks]) -> bool {
+        let component = self.component();
+        access.allows(&self.auth, component)
+            && layers.iter().all(|checks| access.allows(checks, component))
+    }
+
+    fn component(&self) -> Component<'_> {
+        self.listing.component()
+    }
+}
+
+impl Listing {
+    pub(crate) fn component(&self) -> Component<'_> {
+        match self {
+            Self::Tool(tool) => Component::Tool(tool),
+            Self::Resource(listed) => listed.component(),
+            Self::Prompt(prompt) => Component::Prompt(prompt),
+        }
+    }
+
+    /// The listing as a server that mounts this one in `namespace`, with the
+    /// tools `tool_names` maps from renamed, lists it.
+    pub(crate) fn mounted(
+        &mut self,
+        namespace: Option<&Namespace>,
+        tool_names: &HashMap<String, String>,
+    ) {
+        let name = |name: &str| namespace.map_or_else(|| name.to_owned(), |ns| ns.name(name));
+        let uri = |uri: &str| namespace.map_or_else(|| uri.to_owned(), |ns| ns.uri(uri));
+        match self {
+            Self::Tool(tool) => {
+                let renamed = tool_names
+                    .get(&*tool.name)
+                    .map_or(&*tool.name, String::as_str);
+                tool.name = name(renamed).into();
+            }
+            Self::Prompt(prompt) => prompt.name = name(&prompt.name),
+            Self::Resource(Listed::Resource(resource)) => resource.uri = uri(&resource.uri),
+            Self::Resource(Listed::Template(template)) => {
+                template.uri_template = uri(&template.uri_template);
+            }
+        }
+    }
+}
+
+/// The components that one change added, replaced or removed: for a
+/// replacement, both the one replaced and the one that replaced it.
+#[derive(Debug)]
+pub(crate) struct Touched(pub(crate) Vec<Guarded>);
+
+impl Touched {
+    pub(crate) fn new(components: impl IntoIterator<Item = Option<Guarded>>) -> Self {
+        Self(components.into_iter().flatten().collect())
+    }
+
+    /// Version filters belong to the originating registry. A parent
+    /// applies its own visibility rules to mounted names, not its filters.
+    pub(crate) fn filtered(mut self, filters: &[crate::versions::VersionFilter]) -> Self {
+        self.0.retain(|guarded| {
+            filters
+                .iter()
+                .all(|filter| filter.allows(guarded.component().version()))
+        });
+        self
+    }
+
+    /// Drop hidden entries before the change is sent or relayed. A
+    /// replacement may hide just one side, in which case it still changes
+    /// the list for callers who can see the other side.
+    pub(crate) fn visible(mut self, rules: &crate::visibility::Rules) -> Option<Self> {
+        self.0.retain(|guarded| rules.allows(guarded.component()));
+        (!self.0.is_empty()).then_some(self)
+    }
+}
+
+/// The caller of one `subscriptions/listen` stream.
+pub(crate) struct Listener {
+    server: ServerHandle,
+    access: Access,
+    context: crate::Context,
+}
+
+impl Listener {
+    pub(crate) fn new(context: crate::Context) -> Self {
+        Self {
+            server: context.server().clone(),
+            access: Access::of(&context),
+            context,
+        }
+    }
+
+    async fn visibility_changed(&self, change: &crate::visibility::Change) -> Changed {
+        super::with_caller(self.access.clone(), change.changed(&self.context)).await
+    }
+
+    /// Whether the listener hears of `event`.  A change to registered
+    /// components it hears of when it may see one of them, before or after
+    /// the change, since only then does a list it gets change.  A change to
+    /// anything else, such as an announcement or a skill, every listener
+    /// hears.  A component of a mounted server it may see when the checks
+    /// of every server the change passed through allow it, each under the
+    /// name or URI that server lists it by.
+    pub(crate) async fn changes(&self, event: &Event) -> Changed {
+        let Ok(scope) = crate::sessions::Scope::nested(&self.server, &self.context).await else {
+            return Changed::NONE;
+        };
+        scope.run(self.scoped_changes(event)).await
+    }
+
+    async fn scoped_changes(&self, event: &Event) -> Changed {
+        if let Some(change) = &event.visibility {
+            return self.visibility_changed(change).await;
+        }
+        let Some(touched) = event.touched.as_deref() else {
+            return event.changed;
+        };
+        let layers = self.layers();
+        let rules = self.server.visibility();
+        if touched.0.iter().any(|guarded| {
+            guarded.allowed_version(&self.access, &layers) && rules.allows(guarded.component())
+        }) {
+            event.changed
+        } else {
+            Changed::NONE
+        }
+    }
+
+    fn passes(&self, layers: &[AuthChecks], component: Component<'_>) -> bool {
+        layers
+            .iter()
+            .all(|checks| self.access.allows(checks, component))
+    }
+
+    /// Whether the listener hears that the resource at `uri` changed: when
+    /// it may read it, as a read through its checks would decide. A source
+    /// can change while the subscription is open, so each update needs a
+    /// fresh request catalog for this listener.
+    pub(crate) async fn hears_update(&self, uri: &str) -> bool {
+        let Ok(scope) = crate::sessions::Scope::nested(&self.server, &self.context).await else {
+            return false;
+        };
+        scope.run(self.scoped_update(uri)).await
+    }
+
+    async fn scoped_update(&self, uri: &str) -> bool {
+        // A mounted server can hide a resource that looks unregistered to
+        // this server. Resolve its URI as a read would before telling the
+        // subscriber it changed.
+        let composed = {
+            let components = self.server.read();
+            !components.providers.is_empty() || !components.transforms.is_empty()
+        };
+        let request = self
+            .context
+            .for_call(crate::context::Incoming::method("resources/read").on(uri, None));
+        if composed {
+            let lookup = resources::served(&request, &self.access, uri);
+            let listed = super::with_caller(self.access.clone(), lookup).await;
+            return listed.is_some_and(|item| self.passes(&self.layers(), item.component()));
+        }
+        if !self.access.checked() && !self.server.visibility().active() {
+            return true;
+        }
+        let layers = self.layers();
+        let lookup = resources::served(&request, &self.access, uri);
+        match super::with_caller(self.access.clone(), lookup).await {
+            Some(listed) => self.may_see(&layers, &AuthChecks::default(), listed.component()),
+            None => layers.is_empty() && !resources::registered(&self.server, uri),
+        }
+    }
+
+    /// The checks of every `AuthMiddleware` on the server, which hide from
+    /// lists what they deny.  They run user code, so they are copied out
+    /// of the registry's lock before they run.
+    fn layers(&self) -> Vec<AuthChecks> {
+        self.server.read().middleware.auth_checks()
+    }
+
+    fn may_see(&self, layers: &[AuthChecks], own: &AuthChecks, component: Component<'_>) -> bool {
+        self.server.visibility().allows(component)
+            && self.access.allows(own, component)
+            && self.passes(layers, component)
+    }
+}
+
+#[cfg(test)]
+mod tests;

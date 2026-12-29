@@ -1,0 +1,237 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Get surveys with deepObject filtering",
+    "mimeType": "application/json",
+    "name": "get_surveys",
+    "uri": "resource://get_surveys"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Update user preferences with deepObject in body",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "preferences": {
+       "description": "Nested preference object",
+       "properties": {
+        "notifications": {
+         "properties": {
+          "email": {
+           "type": "boolean"
+          },
+          "frequency": {
+           "type": "string"
+          },
+          "push": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "privacy": {
+         "properties": {
+          "analytics": {
+           "type": "boolean"
+          },
+          "profile_visible": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "theme": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "id",
+      "preferences"
+     ],
+     "type": "object"
+    },
+    "name": "update_preferences",
+    "outputSchema": {
+     "properties": {
+      "success": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update Preferences"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get surveys with deepObject filtering",
+    "inputSchema": {
+     "properties": {
+      "compact": {
+       "description": "Compact format options (explode=false)",
+       "properties": {
+        "format": {
+         "type": "string"
+        },
+        "level": {
+         "type": "integer"
+        }
+       },
+       "type": "object"
+      },
+      "filters": {
+       "description": "Additional filters",
+       "properties": {
+        "category": {
+         "type": "string"
+        },
+        "priority": {
+         "type": "integer"
+        },
+        "status": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "target": {
+       "description": "Target object for filtering",
+       "properties": {
+        "id": {
+         "description": "Target ID",
+         "type": "string"
+        },
+        "type": {
+         "description": "Target type",
+         "enum": [
+          "location",
+          "organisation"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "type",
+        "id"
+       ],
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "get_surveys",
+    "outputSchema": {
+     "properties": {
+      "surveys": {
+       "items": {
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "total": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Get Surveys"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Update user preferences with deepObject in body",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "preferences": {
+       "description": "Nested preference object",
+       "properties": {
+        "notifications": {
+         "properties": {
+          "email": {
+           "type": "boolean"
+          },
+          "frequency": {
+           "type": "string"
+          },
+          "push": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "privacy": {
+         "properties": {
+          "analytics": {
+           "type": "boolean"
+          },
+          "profile_visible": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "theme": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "id",
+      "preferences"
+     ],
+     "type": "object"
+    },
+    "name": "update_preferences",
+    "outputSchema": {
+     "properties": {
+      "success": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Update Preferences"
+   }
+  ]
+ }
+}

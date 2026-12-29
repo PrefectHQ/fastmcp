@@ -1,0 +1,5 @@
+# Check out text files with LF line endings on every OS.  Git for Windows,
+# as GitHub's Windows runners configure it, converts them to CRLF otherwise,
+# and the tests and doctests read skills and docs from the checkout, so the
+# Windows job would test different bytes from the other jobs.
+* text=auto eol=lf

@@ -1,0 +1,85 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Pet API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "paths": {
+  "/pets": {
+   "post": {
+    "operationId": "create_pet",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Cat"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Created"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Animal": {
+    "type": "object",
+    "properties": {
+     "animalId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "animalId"
+    ]
+   },
+   "Pet": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Animal"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "petType": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "petType"
+      ]
+     }
+    ]
+   },
+   "Cat": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Pet"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "meowVolume": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "meowVolume"
+      ]
+     }
+    ]
+   }
+  }
+ }
+}

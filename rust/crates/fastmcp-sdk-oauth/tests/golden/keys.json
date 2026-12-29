@@ -1,0 +1,41 @@
+{
+ "generated_with": "fastmcp 4.2.8, mcp 2.3.0",
+ "cases": [
+  {
+   "upstream_client_secret": "upstream-client-secret",
+   "signing_key": "mDusPzt0pgHJnNoduqor68Llleimv_qHiRQVGK1SM5c=",
+   "storage_key": "wRMMhcR4N_JcPSNi6baRZSE2oU7Z_ZeeFexbU_hKd3g=",
+   "storage_dir": "a98b077275f7"
+  },
+  {
+   "upstream_client_secret": "s",
+   "signing_key": "t3Xy3uqjjXOYH2yz_JjpHgyIxYwQhkIaXk1oIGT3GgI=",
+   "storage_key": "nHSYf7RsUbRdPb4SyFYDDXMkROB0P81QUSYJrpSfyNM=",
+   "storage_dir": "46042eae8978"
+  },
+  {
+   "upstream_client_secret": "ünïcödé-secret",
+   "signing_key": "m4gxbpsr4jpEDHoP2SBSHO2G7zGIM9I3BRVj4lT1-Jw=",
+   "storage_key": "CmpFDDu7MRHEKF5pQZYpnGxg2hlBTIrN7ihKHEQnT8c=",
+   "storage_dir": "dd4fd364da05"
+  },
+  {
+   "jwt_signing_key": "a-long-passphrase",
+   "signing_key": "Bizyop4yxFzQe3jyXj-qzRS2spuLPke5ZRxYiNNq2tA=",
+   "storage_key": "pD44xuicQEvnU3dLX5OjjJZI4bk1n4ax04PtXc8UtQw=",
+   "storage_dir": "3b0d65fb8b01"
+  },
+  {
+   "jwt_signing_key": "short",
+   "signing_key": "RSUY3pYgnpRwePPhzOvIirxc6lDQqF21SzjUAIrZ0i8=",
+   "storage_key": "SOfXia3BoCUzBrsOt7_L0Ydt3Fc-chyX9ZnQuvomFG8=",
+   "storage_dir": "905bc7d17bbb"
+  },
+  {
+   "jwt_signing_key_bytes": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "signing_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "storage_key": "c4rVgJ8cpjD1ErIl2YVXXglTfOvENPnT0sGL4NvB1oE=",
+   "storage_dir": "a5ac1de4bb3a"
+  }
+ ]
+}
