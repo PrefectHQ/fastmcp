@@ -73,18 +73,6 @@ deployments:
         <<: *locked
         compute_profile: small
         timeout: 1500
-  - name: contributor-reassess
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/contributors.py:contributor_reassess
-    concurrency_limit: 1
-    parameters: {}
-    # Run by hand after the graph's rules change: triage assesses every merge author again.
-    work_pool:
-      name: managed
-      job_variables:
-        <<: *locked
-        compute_profile: small
-        timeout: 1500
   - name: fastmcp-stats
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/stats.py:fastmcp_stats

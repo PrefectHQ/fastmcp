@@ -317,8 +317,8 @@ def linked(read: Read, pages: Pages, item: dict) -> list[dict]:
 
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
-# The labelers' jobs (label-pr-type.yml). They fail when GitHub or the model does, and
-# say nothing about the code.
+# The labeler's job (label.yml), and the three it replaced, which older commits still
+# carry. It fails when GitHub or the model does, and says nothing about the code.
 LABELERS = frozenset({"label", "language", "format"})
 
 

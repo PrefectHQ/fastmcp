@@ -144,13 +144,13 @@ def test_workflow_starts_flags_blocked_trigger_and_stopped_sweep():
         "conclusion": "startup_failure",
         "html_url": "u",
     }
-    runs["label-pr-type.yml"] = [blocked]
+    runs["label.yml"] = [blocked]
     runs[GATE] = [
         {**blocked, "event": "schedule", "created_at": stamp(timedelta(minutes=5))}
     ]
     keys = {p["key"] for p in workflow_starts(runs, NOW)}
     assert keys == {
-        "actions-blocked:label-pr-type.yml",
+        "actions-blocked:label.yml",
         f"actions-blocked:{GATE}",
         f"schedule-late:{GATE}",
     }
@@ -168,10 +168,10 @@ def test_workflow_starts_flags_one_that_mostly_fails():
     runs = healthy_workflows()
     bad = {"event": "schedule", "conclusion": "failure", "html_url": "u"}
     good = {"event": "schedule", "conclusion": "success"}
-    runs["backlog-status.yml"] = [bad, bad, good]
-    runs["label-pr-type.yml"] = [bad, good, good]  # one flake among good runs
+    runs["approve-contributor-ci.yml"] = [bad, bad, good]
+    runs["label.yml"] = [bad, good, good]  # one flake among good runs
     problems = workflow_starts(runs, NOW)
-    assert [p["key"] for p in problems] == ["actions-failed:backlog-status.yml"]
+    assert [p["key"] for p in problems] == ["actions-failed:approve-contributor-ci.yml"]
     assert "2 of its 3" in problems[0]["what"]
 
 

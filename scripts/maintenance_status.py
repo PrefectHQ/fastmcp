@@ -55,18 +55,11 @@ AUTOMATIONS = [
         "workflows": ["approve-contributor-ci.yml"],
     },
     {
-        "id": "pr-type-label",
-        "name": "PR labels and format",
-        "what": "gives each PR a bug/enhancement/documentation label for release notes (linked issue, template box, docs-only, title prefix, then one model call) and a language label, and flags one that doesn't follow the PR format",
-        "cadence": "on each new, edited or updated PR",
-        "workflows": ["label-pr-type.yml"],
-    },
-    {
-        "id": "issue-type-label",
-        "name": "issue labels and format",
-        "what": "labels an issue opened without a template bug, enhancement or documentation with one model call, adds the language label the form asks for, and flags one that doesn't follow the issue format",
-        "cadence": "on each new or edited issue",
-        "workflows": ["label-issue-type.yml"],
+        "id": "labels",
+        "name": "labels and format",
+        "what": "gives each issue and PR a bug/enhancement/documentation label (from the form, linked issue, template box, docs-only changes or title prefix, then one model call) and a language label, and flags one that doesn't follow the format",
+        "cadence": "on each new or edited issue or PR",
+        "workflows": ["label.yml"],
     },
     {
         "id": "auto-close",

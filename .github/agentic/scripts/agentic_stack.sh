@@ -18,13 +18,13 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
+DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health cloud-pr-review fastmcp-stats)
 # Deployments that no longer exist (replaced by code-node plans, or folded into
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
 RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
 # Flows whose code-node plan was folded into another plan or dropped; deploy removes them.
-RETIRED_FLOWS=(fastmcp-stack-audit fastmcp-fixes fastmcp-goals fastmcp-fix-batch)
+RETIRED_FLOWS=(fastmcp-stack-audit fastmcp-fixes fastmcp-goals fastmcp-fix-batch contributor-reassess)
 # The one agent plan published by itself. The others are nodes of code-plans/.
 REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
 # Runs that must finish before a deploy. Scheduled jobs always have a run queued, so

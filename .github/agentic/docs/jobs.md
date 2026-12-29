@@ -89,15 +89,6 @@ Indexes changed issues, pull requests and comments so agents can search them, an
 - **changes:** Nothing on GitHub.
 - **next:** Nobody.
 
-### contributor-reassess
-
-Works out every contributor's standing again.
-
-- **runs as:** `contributor-reassess`
-- **starts:** By hand, after the contributor graph's rules change.
-- **changes:** Nothing on GitHub.
-- **next:** Nobody.
-
 ## on GitHub Actions
 
 ### issue-link-gate
@@ -118,23 +109,14 @@ Lets CI run on a new contributor's pull request, unless it changes something und
 - **changes:** Approves held workflow runs.
 - **next:** A maintainer approves the ones that touch `.github/`. The health check names them after 6 hours.
 
-### issue-labels
+### labels
 
-Adds the issue's type and language, and asks for any part the issue form requires.
+Adds the type and the languages, and asks for any part the format requires.
 
-- **runs as:** [label-issue-type.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-issue-type.yml)
-- **starts:** An issue is opened or edited.
+- **runs as:** [label.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label.yml)
+- **starts:** An issue is opened or edited, or a pull request opens or changes.
 - **changes:** Labels, and comments once when a part is missing.
-- **next:** The reporter adds what is missing.
-
-### pr-labels
-
-Adds the pull request's type and language.
-
-- **runs as:** [label-pr-type.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/label-pr-type.yml)
-- **starts:** A pull request opens or changes.
-- **changes:** Labels.
-- **next:** Nobody. Release notes are grouped by these labels.
+- **next:** The author adds what is missing. Release notes are grouped by these labels.
 
 ### unanswered-issues
 
@@ -144,15 +126,6 @@ Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a ma
 - **starts:** Daily at 9:00 UTC, and on each comment.
 - **changes:** Comments on, closes and reopens issues, and removes assignees.
 - **next:** The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass.
-
-### backlog-history
-
-Records how many issues and pull requests are open, for the status page and the backlog pass.
-
-- **runs as:** [backlog-status.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/backlog-status.yml)
-- **starts:** Twice an hour.
-- **changes:** Nothing on GitHub.
-- **next:** The backlog pass reads the goals from it.
 
 ### floor-feed
 

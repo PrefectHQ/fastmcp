@@ -22,14 +22,10 @@ def goals(declared: dict, sdks: int) -> dict:
     """How many open issues and PRs are okay with this many SDKs in the repository.
 
     `declared` is .github/goals.json: a shared part plus a part for each SDK, so a
-    new entry in .github/languages.json raises the goals. `slack` is how far past
-    a goal the count can sit before triage looks into it.
+    new entry in .github/languages.json raises the goals.
     """
     return {
-        category: {
-            "goal": part["shared"] + part["each_sdk"] * sdks,
-            "slack": part["slack"],
-        }
+        category: {"goal": part["shared"] + part["each_sdk"] * sdks}
         for category, part in declared.items()
     }
 
