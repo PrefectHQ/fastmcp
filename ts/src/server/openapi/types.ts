@@ -53,7 +53,12 @@ export interface ResponseInfo {
 
 /** Where a flattened tool argument goes when the HTTP request is built. */
 export type ParameterMapping =
-  | { location: ParameterLocation; openapiName: string }
+  | {
+      location: ParameterLocation
+      openapiName: string
+      /** Set on a JSON query or header parameter whose schema accepts null. */
+      sendsNull?: boolean
+    }
   | {
       location: 'body'
       openapiName: string
