@@ -1261,7 +1261,7 @@ def test_one_unusable_verdict_leaves_the_rest_of_the_batch_standing():
     nobody = disposition(11, verdict="KEEP", close_reason=None, needed_by="")
     answer = {"items": [disposition(10), nobody], "why": "read"}
     assert [d.number for d in usable(answer).items] == [10]
-    with pytest.raises(ValidationError, match="the person who needs it"):
+    with pytest.raises(ValidationError, match="what shows it is needed"):
         usable({**answer, "items": [nobody]})
 
 
