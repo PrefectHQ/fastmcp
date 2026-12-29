@@ -196,8 +196,6 @@ def due(
     if item.get("updated_at") != record.get("item_updated_at"):
         return True
     kind = pressure.kind_of(item)
-    if pressure.is_over(goals, kind) and not record.get("over_goal"):
-        return True  # judged while there was room for it
     stands = pressure.revisit_after(config, goals, kind)
     if unsettled(item, record):
         stands = min(stands, UNSETTLED_AFTER)
@@ -366,6 +364,7 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
         if used >= 12000:
             break
     return {
+        "author": (pull.get("user") or {}).get("login"),
         "head_sha": head,
         "base": (pull.get("base") or {}).get("ref"),
         "draft": bool(pull.get("draft")),
@@ -513,6 +512,7 @@ def gather(
     related: Callable[[dict], list[dict]],
     numbers: list[int] | None = None,
     not_ready: Callable[[dict], str | None] = lambda evidence: None,
+    cannot_assign: Callable[[int, str, dict], str | None] = lambda *_: None,
     goals: dict | None = None,
     returned: list[int] | None = None,
     look_up: Callable[[str], dict] | None = None,
@@ -551,6 +551,8 @@ def gather(
         evidence = bundle(read, pages, item, next_steps(item["number"]), related(item))
         if is_pr(item):
             evidence["not_ready"] = not_ready(evidence)
+        for number, pull in evidence.get("fix_pulls", {}).items():
+            pull["cannot_assign"] = cannot_assign(item["number"], number, pull)
         record = records.get(item["number"]) or {}
         # Why triage closed it, when a person has brought it back since.
         evidence["came_back"] = record.get("came_back") or pressure.closed_by_triage(
@@ -828,8 +830,6 @@ def plan_writes(
             "came_back": (evidence.get(number) or {}).get("came_back"),
             "head_sha": (evidence.get(number, {}).get("pull") or {}).get("head_sha"),
             "proof": None,
-            "over_goal": number in evidence
-            and pressure.is_over(goals, evidence[number]["kind"]),
             "release": [],
         }
         plans.append(entry)
@@ -1223,7 +1223,6 @@ def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
         "came_back": entry["came_back"],
         "head_sha": entry["head_sha"],
         "proof": entry["proof"],
-        "over_goal": entry["over_goal"],
         "mode": mode,
         "done": done,
     }
@@ -1523,6 +1522,23 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
             return {"login": login, "maintainer": True}
         return facts(login, read.request, standing)
 
+    def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not pull.get("author") or not pull.get("head_sha"):
+            return "the PR is unreadable"
+        try:
+            return live_refusal(
+                read.request,
+                lambda login: standing(login)["standing"] if standing else "unknown",
+                current.burst,
+                now,
+                number=number,
+                pr_number=int(pr),
+                login=pull["author"],
+                head_sha=pull["head_sha"],
+            )
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
+            return f"a lookup failed ({type(error).__name__})"
+
     context = gather(
         read.request,
         read.pages,
@@ -1534,6 +1550,7 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         memory_leads(current),
         numbers,
         not_ready,
+        cannot_assign,
         goals,
         pressure.pushed_back(
             pressure.recent_comments(read.pages, REPOSITORY, now), records
