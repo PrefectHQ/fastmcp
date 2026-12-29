@@ -411,3 +411,33 @@ class TestKeepAliveSessionsRespectClientOptions:
                 )
 
             assert transport._connect_task is not None
+
+
+class _ClosedStreamTeardownTransport(ClientTransport):
+    """Teardown hits a stream the session already closed, as the SDK's SSE reader can."""
+
+    def __init__(self, server: FastMCP) -> None:
+        self._inner = FastMCPTransport(server)
+
+    @asynccontextmanager
+    async def connect_session(
+        self, **session_kwargs: Any
+    ) -> AsyncGenerator[ClientSession, None]:
+        try:
+            async with self._inner.connect_session(**session_kwargs) as session:
+                yield session
+        finally:
+            raise anyio.BrokenResourceError
+
+
+class TestClosedStreamDuringRequestedStop:
+    async def test_exit_does_not_raise_it(self, fastmcp_server):
+        client = Client(transport=_ClosedStreamTeardownTransport(fastmcp_server))
+        async with client:
+            await client.list_tools()
+
+    async def test_error_from_the_context_still_propagates(self, fastmcp_server):
+        client = Client(transport=_ClosedStreamTeardownTransport(fastmcp_server))
+        with pytest.raises(MCPError, match="timed out"):
+            async with client:
+                raise MCPError(code=INTERNAL_ERROR, message="timed out")

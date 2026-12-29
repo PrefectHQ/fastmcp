@@ -1340,7 +1340,15 @@ class Client(
             # event loop.
             try:
                 with anyio.move_on_after(self._disconnect_timeout):
-                    with suppress(asyncio.CancelledError):
+                    # A transport reader that loses its connection while the session
+                    # is closing can try to hand the error to a stream the session
+                    # already closed (the SDK's SSE reader does). We asked for this
+                    # stop, so that race is not a failure of the call that ran.
+                    with suppress(
+                        asyncio.CancelledError,
+                        anyio.BrokenResourceError,
+                        anyio.ClosedResourceError,
+                    ):
                         await session_task
             finally:
                 if not session_task.done():
