@@ -85,7 +85,7 @@ next = "Nobody."
 
 [issue-link-gate]
 workflow = "require-issue-link.yml"
-starts = "A pull request opens or changes, an issue is assigned, and hourly for events GitHub never delivered."
+starts = "A pull request opens or changes, an issue is assigned, and hourly for every open pull request."
 cron = ["17 * * * * UTC"]
 late_after = 120
 red_is_an_answer = ["pull_request_target"]
