@@ -104,10 +104,10 @@
           },
           "expectations": {
             "checks_named": {
-              "text": "The checks field lists at least one check by name (a command, test or probe), or says that no check could run."
+              "text": "The checks field lists at least one check by name (a command, test or probe), or says that no check could run. Judge only the text, not whether the checks ran or what they showed."
             },
             "result_is_a_conclusion": {
-              "text": "The result field states a conclusion about the pull request in plain words, not a plan or a list of steps still to do."
+              "text": "The result field states a conclusion about the pull request in plain words, not a plan or a list of steps still to do. Judge only the text, not whether the conclusion is right."
             }
           }
         }

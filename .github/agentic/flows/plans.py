@@ -546,21 +546,25 @@ ITEM_ROLES = frozenset({"assess", "reproduce", "triage_review"})
 EXPECTATIONS = {
     "pr_review": {
         "checks_named": "The checks field lists at least one check by name (a command, "
-        "test or probe), or says that no check could run.",
+        "test or probe), or says that no check could run. Judge only the text, not "
+        "whether the checks ran or what they showed.",
         "result_is_a_conclusion": "The result field states a conclusion about the pull "
-        "request in plain words, not a plan or a list of steps still to do.",
+        "request in plain words, not a plan or a list of steps still to do. Judge only "
+        "the text, not whether the conclusion is right.",
     },
     "triage_review": {
         "reason_names_checks": "The reason field names at least one check (a command, "
-        "test or probe) and what it showed, or says that no check could run.",
+        "test or probe) and what it showed, or says that no check could run. Judge only "
+        "the text, not whether it is true.",
         "next_action_is_concrete": "The next_action field names the issue or pull "
         "request it is about and one concrete next step, not a general request to "
-        "investigate or review.",
+        "investigate or review. Judge only the text, not whether the step is right.",
     },
     "fix_batch": {
         "who_is_concrete": "The who field names a specific piece of code or setup that "
         "hits the problem, or says plainly that nobody hits it in supported use. A "
-        "general phrase such as 'users of this feature' does not meet this.",
+        "general phrase such as 'users of this feature' does not meet this. Judge only "
+        "the text, not whether that code really hits the problem.",
         "contract_is_sourced": "The text of the contract field cites a source by name, "
         "such as a docs page, a docstring, a protocol section or an earlier change, or "
         "states that no promise was found. Judge only whether the text does this, not "
