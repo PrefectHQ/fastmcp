@@ -118,6 +118,7 @@ When modifying MCP functionality, changes typically need to be applied across al
 - Issues and PRs follow the format in CONTRIBUTING.md ("Issue and PR format"). An issue you file through the API or `gh` must still use the issue form's headings, starting with `### Library` answered `Python` or `TypeScript`.
 - Never apply labels manually or invent new ones — issues and PRs are auto-labeled by a bot based on title/body/code changes. Don't suggest one in the PR body either.
 - Improvements = enhancements (not features) unless specified
+- Name a branch for what it changes, with no tool or agent prefix.
 - Rebase PR branches when needed. Publish rewritten history with `--force-with-lease` against the verified remote head; use an atomic push when updating a stack. Never overwrite another contributor’s new work or rewrite shared release branches. A requested rebase includes publishing it safely; it does not require separate permission for the lease-protected push.
 - **ALWAYS** run applicable prek checks before PRs
 - **NEVER** create a release, comment on an issue, or open a PR unless specifically instructed to do so.
@@ -136,6 +137,7 @@ When modifying MCP functionality, changes typically need to be applied across al
 ### Outbound Comments and Shell Interpolation
 
 - Never pass GitHub, Linear, or Slack comment bodies inline through shell arguments when the body contains `$`, `${...}`, backticks, `$(...)`, environment-variable examples, secrets, or config interpolation examples.
+- Everything in this repository is public: code, docs, commits, PRs and comments. Leave out internal workspace, account and customer names, internal URLs, and anything that hints at an unpublished security report.
 - Use a body file or structured API payload for outbound comments, then inspect the exact outgoing text before posting. Prefer `gh ... --body-file /path/to/comment.md` over `--body "..."`.
 - When explaining environment interpolation, use placeholders and fenced code blocks. Never include raw `.env` contents in outbound comments.
 
