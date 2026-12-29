@@ -29,30 +29,14 @@ deployments:
         <<: *locked
         compute_profile: medium
         timeout: 7800
-  - name: cloud-triage-follow-through
-    version: "{{ $FASTMCP_AGENTIC_REF }}"
-    entrypoint: flows/followup.py:follow_through
-    concurrency_limit: 1
-    parameters: {}
-    schedules:
-      # Hourly: send handed-off issues whose state changed back through intake.
-      # No model runs here; it starts the intakes and PR reviews an event should have.
-      - cron: "45 * * * *"
-        timezone: UTC
-    work_pool:
-      name: managed
-      job_variables:
-        <<: *locked
-        compute_profile: small
-        timeout: 900
   - name: cloud-triage-health
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/followup.py:health_check
     concurrency_limit: 1
     parameters: {}
     schedules:
-      # Hourly: check every job ran and every open item sits somewhere. No model runs;
-      # Slack hears only when the set of problems changes.
+      # Hourly: start missed intakes and reviews, then check every job ran and nothing
+      # is stuck. No model runs here.
       - cron: "20 * * * *"
         timezone: UTC
     work_pool:
@@ -60,7 +44,7 @@ deployments:
       job_variables:
         <<: *locked
         compute_profile: small
-        timeout: 600
+        timeout: 1200
   - name: cloud-pr-review
     version: "{{ $FASTMCP_AGENTIC_REF }}"
     entrypoint: flows/pr_review.py:pr_review

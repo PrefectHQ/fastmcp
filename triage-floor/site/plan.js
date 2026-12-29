@@ -79,8 +79,7 @@ export const doesOf = (n) => DOES[n.id] || (n.agent ? "An agent step of the item
 // Triage flows that run beside the item plan: no record describes them, so
 // this list is kept by hand. Schedules are from fastmcp's .github/agentic.
 export const ROUTINES = [
-  { id: "follow-through", flow: "fastmcp-triage-follow-through", name: "follow-through", when: "hourly", does: "Restarts intake and reviews that were missed." },
-  { id: "health", flow: "fastmcp-triage-health", name: "health", when: "hourly", does: "Reports any part of triage that stopped." },
+  { id: "health", flow: "fastmcp-triage-health", name: "health", when: "hourly", does: "Starts intakes and reviews that were missed, and reports any part of triage that stopped." },
   { id: "memory-sync", flow: "triage-memory-sync", name: "memory sync", when: "every 30 min", does: "Keeps the index of past issues and PRs current." },
   { id: "pr-review", flow: "fastmcp-pr-review", name: "PR review", when: "on ready PRs", does: "Reviews the latest commit of every ready PR." },
   { id: "digest", flow: "fastmcp-stack-digest", name: "digest", when: "daily at 8am", does: "Posts what needs a maintainer, then checks in through the day." },

@@ -252,7 +252,6 @@ def test_deploy_registers_and_repins_both_automations(stack):
     assert set(names) == drained | {
         "fastmcp-stats",
         "cloud-triage-memory-sync",
-        "cloud-triage-follow-through",
         "cloud-pr-review",
         "cloud-triage-health",
     }

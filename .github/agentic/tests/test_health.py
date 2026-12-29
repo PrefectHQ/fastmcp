@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from flows import followup
 from flows.followup import (
+    GAVE_UP,
     POST_LIMIT,
     REPAIR_PREFIX,
     REPEAT,
@@ -15,6 +16,8 @@ from flows.followup import (
     WATCHED_WORKFLOWS,
     announce,
     bad_runs,
+    gave_up,
+    held_by_text,
     office_hours,
     ready_at,
     recent_runs,
@@ -23,8 +26,6 @@ from flows.followup import (
     setting_problems,
     stuck_handoffs,
     unapproved_ci,
-    unreviewed_prs,
-    untracked_issues,
     waiting_shas,
     workflow_starts,
 )
@@ -50,11 +51,11 @@ def issue(number: int, *, age=timedelta(days=2), labels=(), association="NONE"):
 def test_scheduled_jobs_flags_late_and_missing():
     finished = {name: NOW - timedelta(minutes=10) for name in SCHEDULED}
     assert scheduled_jobs(finished, NOW) == []
-    finished["follow-through"] = NOW - timedelta(hours=3)
+    finished["memory-sync"] = NOW - timedelta(hours=3)
     finished["digest"] = None
     keys = {p["key"] for p in scheduled_jobs(finished, NOW)}
     assert keys == {
-        "job-late:follow-through",
+        "job-late:memory-sync",
         "job-late:digest",
     }
 
@@ -189,20 +190,6 @@ def test_workflow_starts_unreadable_is_a_problem():
     assert [p["key"] for p in workflow_starts(runs, NOW)] == [
         "actions-unreadable:triage-floor-feed.yml"
     ]
-
-
-def test_untracked_issues_finds_burst_skipped_issues():
-    issues = [
-        issue(1),  # outside, no label, no record: lost (the 12-02 burst)
-        issue(2, labels=("needs:triage",)),
-        issue(3),  # has a triage record
-        issue(4, association="MEMBER"),
-        issue(5, age=timedelta(minutes=20)),  # intake still has time
-        issue(6, age=timedelta(days=60)),  # older than the window
-        {**issue(7), "pull_request": {}},
-    ]
-    found = untracked_issues(issues, lambda n: n == 3, NOW)
-    assert [p["key"] for p in found] == ["issue-untracked:1"]
 
 
 def test_stuck_handoffs_missing_or_broken_record():
@@ -404,56 +391,46 @@ def test_waiting_shas_ignores_runs_from_this_repository():
     assert waiting_shas(lambda path: page) == {"b": NOW - timedelta(hours=8)}
 
 
-def test_unreviewed_prs_names_holds_and_missed_reviews():
-    def pull(number, **extra):
+def test_a_pr_held_by_its_text_is_named():
+    def pull(number, title="[DNM] Try a thing", **extra):
         return {
             "number": number,
-            "title": f"PR {number}",
+            "title": title,
             "body": "",
             "labels": [],
             "draft": False,
             "base": {"ref": "main"},
             "head": {"sha": f"sha{number}"},
             "user": {"type": "User"},
-            "author_association": "MEMBER",
             **extra,
         }
 
     pulls = [
-        pull(1),  # reviewed at head
-        pull(2),  # pushed 3h ago, never reviewed
-        pull(3),  # pushed 30 minutes ago: the reviewer still has time
-        pull(4, title="[DNM] Try a thing"),
-        pull(5, title="Don't count draft time"),  # prose, not a hold
-        pull(6, draft=True),
-        pull(7, author_association="CONTRIBUTOR"),  # contributors too
-        pull(8),  # pushed before the reviewer ran: backlog
-        pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
-        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),
-        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # backports too
+        pull(1),
+        pull(2, title="Don't count draft time"),  # prose, not a hold
+        pull(3, draft=True),
+        pull(4, labels=[{"name": "DNM"}]),  # a hold label is visible already
+        pull(5, base={"ref": "release/3.x"}),
+        pull(6),  # pushed 30 minutes ago
+        pull(7),  # held for a month: whoever holds it knows
     ]
-    reviewed = {1: "sha1"}.get
-    pushed = {
-        "sha2": NOW - timedelta(hours=3),
-        "sha3": NOW - timedelta(minutes=30),
-        "sha5": NOW - timedelta(hours=3),
-        "sha4": NOW - timedelta(hours=3),
-        "sha7": NOW - timedelta(hours=3),
-        "sha8": NOW - timedelta(days=30),
-        "sha9": NOW - timedelta(hours=3),
-        "sha10": NOW - timedelta(hours=3),
-        "sha11": NOW - timedelta(hours=3),
-    }.get
-    found = unreviewed_prs(pulls, reviewed, lambda n, sha: pushed(sha), NOW)
-    assert [p["key"] for p in found] == [
-        "pr-unreviewed:2",
-        "pr-held:4",
-        "pr-unreviewed:5",
-        "pr-unreviewed:7",
-        "pr-held:10",
-        "pr-held:11",
+    ages = {"sha6": timedelta(minutes=30), "sha7": timedelta(days=30)}
+    found = held_by_text(
+        pulls, lambda sha: NOW - ages.get(sha, timedelta(hours=3)), NOW
+    )
+    assert [p["key"] for p in found] == ["pr-held:1", "pr-held:5"]
+    assert "its title says “DNM”" in found[0]["what"]
+
+
+def test_items_out_of_tries_are_one_problem():
+    held = [
+        {"number": 9, "held": GAVE_UP},
+        {"number": 4, "held": "intake in flight"},
+        {"number": 2, "held": GAVE_UP},
     ]
-    assert "its title says “DNM”" in found[1]["what"]
+    (problem,) = gave_up(held)
+    assert "2 item(s)" in problem["what"] and "#2, #9" in problem["what"]
+    assert gave_up(held[1:2]) == []
 
 
 def test_a_mistyped_setting_is_reported_by_name():

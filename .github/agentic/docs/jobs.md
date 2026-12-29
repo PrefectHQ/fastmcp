@@ -15,7 +15,7 @@ Decides which issues need a look, starts an item run for each, and labels and as
 - **runs as:** `fastmcp-triage-intake`
 - **starts:** An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it.
 - **changes:** Labels, assigns the author of a fix the issue-link check closed, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `assign`, `ignore`).
-- **next:** The item runs. A failed run is started again by follow-through.
+- **next:** The item runs. A failed run is started again by the health check.
 
 ### item
 
@@ -31,18 +31,9 @@ Reads one issue and its pull requests, reproduces the bug or runs the pull reque
 Tries to find what is wrong with a pull request.
 
 - **runs as:** `fastmcp-pr-review`
-- **starts:** A new commit on a ready pull request, or follow-through when one's latest commit has had no review for an hour.
+- **starts:** A new commit on a ready pull request, or the health check when one's latest commit has had no review for an hour.
 - **changes:** Posts a comment-only review (`pr_review`).
 - **next:** The pull request's author fixes or answers the findings.
-
-### follow-through
-
-Sends an issue back through intake when its state changed after the hand-off, its run failed or its event was missed, and starts missed pull request reviews.
-
-- **runs as:** `fastmcp-triage-follow-through`
-- **starts:** Hourly, at :45.
-- **changes:** Nothing itself.
-- **next:** Intake and the pull request reviewer.
 
 ### backlog
 
@@ -73,12 +64,12 @@ Finds conversations where someone outside the project had the last word, and has
 
 ### health
 
-Checks that every job here ran and that no open item was dropped.
+Starts intake again for an issue whose state changed after the hand-off, whose run failed or whose event was missed, and starts missed pull request reviews. Then checks that every job here ran and that nothing is stuck.
 
 - **runs as:** `fastmcp-triage-health`
 - **starts:** Hourly, at :20.
-- **changes:** Nothing.
-- **next:** Problems go to Slack in Chicago office hours, and again each day they are still there.
+- **changes:** Nothing itself.
+- **next:** Intake and the pull request reviewer. Problems go to Slack in Chicago office hours, and again each day they are still there.
 
 ### memory-sync
 

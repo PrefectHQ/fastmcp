@@ -691,7 +691,7 @@ def hold_burst(config: Intake, runtime: Runtime, owner: UUID) -> None:
     """Hold a burst's issues instead of dropping them.
 
     `needs:triage` makes each one a debt on GitHub, where the digest lists it and
-    the hourly follow-through pass triages it a few at a time. Follow-through
+    the hourly health check triages it a few at a time. It
     starts intake without a sender, so the burst guard doesn't stop it there.
     """
     write_labels(
@@ -751,7 +751,7 @@ def admit(
         try:
             handoff = handoffs(read, [row["issue_number"] for row in selected])
         except Exception as error:  # noqa: BLE001 - best effort, never blocks intake
-            # Without it the follow-through pass just looks at these issues again.
+            # Without it the health check just looks at these issues again.
             logging.getLogger(__name__).warning(
                 "Hand-off revisions unavailable: %s", error
             )
@@ -989,8 +989,8 @@ def finish(
 def commit(owner: UUID, scope: str, state: dict) -> dict:
     for receipt in state["receipts"]:
         retain(owner, f"{scope}-issue-{receipt['issue_number']}", receipt)
-        # One record per issue across every intake (event, follow-through, backlog),
-        # so the follow-through pass knows what triage last saw.
+        # One record per issue across every intake (event, health check, backlog),
+        # so the health check knows what triage last saw.
         if receipt.get("handoff_revision"):
             retain(owner, handled_key(receipt["issue_number"]), receipt)
     lines = ["# FastMCP intake coverage", "", "| Measure | Observed |", "| --- | --- |"]
@@ -1289,7 +1289,7 @@ def live_item(number: int) -> dict | None:
 
 
 # Evidence that moved during the run is requeued by `settle`, and the hourly
-# follow-through pass sees the change and starts a fresh triage, so it is not
+# health check sees the change and starts a fresh triage, so it is not
 # worth an alert.
 REQUEUED = frozenset({"stale", "baseline_changed"})
 
