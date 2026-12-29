@@ -500,10 +500,16 @@ export function buildRequest(
     if (declaredContentType === 'multipart/form-data' && isPlainObject(body)) {
       const form = new FormData()
       for (const [key, value] of Object.entries(body)) {
-        if (value instanceof Uint8Array) {
-          form.append(key, new Blob([value as BlobPart]))
-        } else {
-          form.append(key, queryScalarToStr(value))
+        // OpenAPI multipart arrays use repeated parts with the same field
+        // name. Joining them would make ["red,blue"] indistinguishable from
+        // ["red", "blue"].
+        const values = Array.isArray(value) ? value : [value]
+        for (const item of values) {
+          if (item instanceof Uint8Array) {
+            form.append(key, new Blob([item as BlobPart]))
+          } else {
+            form.append(key, queryScalarToStr(item))
+          }
         }
       }
       requestBody = form

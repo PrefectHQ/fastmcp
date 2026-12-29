@@ -294,6 +294,28 @@ describe('buildRequest', () => {
     expect(form.get('file')).toBeInstanceOf(Blob)
   })
 
+  it('sends multipart array values as repeated parts without joining commas', () => {
+    const route = makeRoute({
+      method: 'POST',
+      requestBody: {
+        required: true,
+        contentSchema: {
+          'multipart/form-data': {
+            type: 'object',
+            properties: { tags: { type: 'array', items: { type: 'string' } } },
+          },
+        },
+      },
+      parameterMap: { tags: { location: 'body', openapiName: 'tags', sendsNull: false } },
+    })
+
+    const single = buildRequest(route, { tags: ['red,blue'] }, BASE).body as FormData
+    const multiple = buildRequest(route, { tags: ['red', 'blue'] }, BASE).body as FormData
+
+    expect(single.getAll('tags')).toEqual(['red,blue'])
+    expect(multiple.getAll('tags')).toEqual(['red', 'blue'])
+  })
+
   it('builds urlencoded bodies', () => {
     const route = makeRoute({
       method: 'POST',
