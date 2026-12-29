@@ -2,7 +2,7 @@
 title: "Client"
 ---
 
-Defined in: [client/client.ts:80](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L80)
+Defined in: [client/client.ts:81](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L81)
 
 ## Implements
 
@@ -16,7 +16,7 @@ Defined in: [client/client.ts:80](https://github.com/PrefectHQ/fastmcp/blob/main
 new Client(input, options?): Client;
 ```
 
-Defined in: [client/client.ts:130](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L130)
+Defined in: [client/client.ts:131](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L131)
 
 #### Parameters
 
@@ -40,7 +40,7 @@ Defined in: [client/client.ts:130](https://github.com/PrefectHQ/fastmcp/blob/mai
 [asyncDispose](): Promise<void>;
 ```
 
-Defined in: [client/client.ts:315](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L315)
+Defined in: [client/client.ts:316](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L316)
 
 #### Returns
 
@@ -62,7 +62,7 @@ callTool<TData>(
 ): Promise<CallToolResult<TData>>;
 ```
 
-Defined in: [client/client.ts:422](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L422)
+Defined in: [client/client.ts:423](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L423)
 
 #### Type Parameters
 
@@ -104,7 +104,7 @@ callToolRaw<TData>(
 ): Promise<CallToolResult<TData>>;
 ```
 
-Defined in: [client/client.ts:440](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L440)
+Defined in: [client/client.ts:441](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L441)
 
 Returns the full result including isError without throwing.
 
@@ -140,7 +140,7 @@ Returns the full result including isError without throwing.
 close(): Promise<void>;
 ```
 
-Defined in: [client/client.ts:294](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L294)
+Defined in: [client/client.ts:295](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L295)
 
 #### Returns
 
@@ -163,7 +163,7 @@ complete(
 ): Promise<CompletionResult>;
 ```
 
-Defined in: [client/client.ts:792](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L792)
+Defined in: [client/client.ts:794](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L794)
 
 #### Parameters
 
@@ -214,7 +214,7 @@ Defined in: [client/client.ts:792](https://github.com/PrefectHQ/fastmcp/blob/mai
 connect(): Promise<void>;
 ```
 
-Defined in: [client/client.ts:170](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L170)
+Defined in: [client/client.ts:171](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L171)
 
 #### Returns
 
@@ -236,7 +236,7 @@ downloadSkill(
 ): Promise<string>;
 ```
 
-Defined in: [client/client.ts:694](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L694)
+Defined in: [client/client.ts:696](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L696)
 
 Download a verified skill into a child directory named after the skill.
 
@@ -268,7 +268,7 @@ Download a verified skill into a child directory named after the skill.
 getInstructions(): string | undefined;
 ```
 
-Defined in: [client/client.ts:395](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L395)
+Defined in: [client/client.ts:396](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L396)
 
 The server's `instructions` string, when the server provided one — from
 the legacy `initialize` result or, on a modern (2026-07-28) connection,
@@ -293,7 +293,7 @@ getPrompt(
 }>;
 ```
 
-Defined in: [client/client.ts:616](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L616)
+Defined in: [client/client.ts:618](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L618)
 
 #### Parameters
 
@@ -327,7 +327,7 @@ Defined in: [client/client.ts:616](https://github.com/PrefectHQ/fastmcp/blob/mai
 getProtocolEra(): ProtocolEra | undefined;
 ```
 
-Defined in: [client/client.ts:372](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L372)
+Defined in: [client/client.ts:373](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L373)
 
 The protocol era negotiated at connect(): `'modern'` for 2026-07-28 (per-request
 envelope), `'legacy'` for 2025-11-25 and earlier (the `initialize` handshake).
@@ -348,7 +348,7 @@ getServerCapabilities():
   | undefined;
 ```
 
-Defined in: [client/client.ts:404](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L404)
+Defined in: [client/client.ts:405](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L405)
 
 The capabilities the server advertised during connection — on the legacy
 `initialize` result, or on the `server/discover` result for a modern
@@ -371,7 +371,7 @@ getServerInfo():
   | undefined;
 ```
 
-Defined in: [client/client.ts:385](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L385)
+Defined in: [client/client.ts:386](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L386)
 
 The connected server's self-reported identity (`serverInfo`: name, version,
 and optional title / websiteUrl / icons), when it identified itself. On a
@@ -397,7 +397,7 @@ getSkill(uri, options?): Promise<{
 }>;
 ```
 
-Defined in: [client/client.ts:649](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L649)
+Defined in: [client/client.ts:651](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L651)
 
 Fetches one skill entry by the URI of its `SKILL.md` resource.
 
@@ -425,7 +425,7 @@ Fetches one skill entry by the URI of its `SKILL.md` resource.
 isConnected(): boolean;
 ```
 
-Defined in: [client/client.ts:319](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L319)
+Defined in: [client/client.ts:320](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L320)
 
 #### Returns
 
@@ -445,7 +445,7 @@ listEvents(): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:758](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L758)
+Defined in: [client/client.ts:760](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L760)
 
 **`Experimental`**
 
@@ -468,7 +468,7 @@ listPrompts(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:606](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L606)
+Defined in: [client/client.ts:608](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L608)
 
 #### Parameters
 
@@ -494,7 +494,7 @@ listResources(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:462](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L462)
+Defined in: [client/client.ts:464](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L464)
 
 #### Parameters
 
@@ -520,7 +520,7 @@ listResourceTemplates(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:472](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L472)
+Defined in: [client/client.ts:474](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L474)
 
 #### Parameters
 
@@ -547,7 +547,7 @@ listSkills(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:640](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L640)
+Defined in: [client/client.ts:642](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L642)
 
 Lists every skill the server publishes.
 
@@ -572,7 +572,7 @@ listTools(options?): Promise<{
 }[]>;
 ```
 
-Defined in: [client/client.ts:412](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L412)
+Defined in: [client/client.ts:413](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L413)
 
 #### Parameters
 
@@ -597,7 +597,7 @@ Defined in: [client/client.ts:412](https://github.com/PrefectHQ/fastmcp/blob/mai
 notifyRootsChanged(): Promise<void>;
 ```
 
-Defined in: [client/client.ts:1067](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L1067)
+Defined in: [client/client.ts:1069](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L1069)
 
 Notify the connected server that the client's roots list has changed.
 The server should re-issue a roots/list request to get the updated list.
@@ -614,7 +614,7 @@ The server should re-issue a roots/list request to get the updated list.
 ping(options?): Promise<boolean>;
 ```
 
-Defined in: [client/client.ts:358](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L358)
+Defined in: [client/client.ts:359](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L359)
 
 Liveness check. On a legacy-era connection this sends the `ping` RPC. On a
 modern (2026-07-28) connection `ping` is not a wire method — the era's
@@ -651,7 +651,7 @@ readResource(uri, options?): Promise<(
 })[]>;
 ```
 
-Defined in: [client/client.ts:482](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L482)
+Defined in: [client/client.ts:484](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L484)
 
 #### Parameters
 
@@ -685,7 +685,7 @@ readResourceRaw(uri, options?): Promise<{
 }>;
 ```
 
-Defined in: [client/client.ts:496](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L496)
+Defined in: [client/client.ts:498](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L498)
 
 Returns the raw SDK ReadResourceResult without unwrapping.
 
@@ -713,7 +713,7 @@ Returns the raw SDK ReadResourceResult without unwrapping.
 readSkill(uri, options?): Promise<SkillContents>;
 ```
 
-Defined in: [client/client.ts:658](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L658)
+Defined in: [client/client.ts:660](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L660)
 
 Reads every file of a skill, each verified against the skill's entry.
 
@@ -739,7 +739,7 @@ Reads every file of a skill, each verified against the skill's entry.
 readSkillSnapshot(uri, options?): Promise<Skill>;
 ```
 
-Defined in: [client/client.ts:680](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L680)
+Defined in: [client/client.ts:682](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L682)
 
 Read and verify a skill as a storage-neutral snapshot that can be republished.
 
@@ -765,7 +765,7 @@ Read and verify a skill as a storage-neutral snapshot that can be republished.
 setLogLevel(level, options?): Promise<void>;
 ```
 
-Defined in: [client/client.ts:821](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L821)
+Defined in: [client/client.ts:823](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L823)
 
 Sets the minimum severity level for log messages sent by the server. On a
 legacy-era connection this sends the `logging/setLevel` RPC, unchanged. On
@@ -802,7 +802,7 @@ passes one explicitly (there is no such call site in this class today).
 subscribeEvents<T>(options): Promise<EventSubscription<T>>;
 ```
 
-Defined in: [client/client.ts:771](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L771)
+Defined in: [client/client.ts:773](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L773)
 
 **`Experimental`**
 
@@ -840,7 +840,7 @@ subscribeResource(
 ): Promise<void>;
 ```
 
-Defined in: [client/client.ts:519](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L519)
+Defined in: [client/client.ts:521](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L521)
 
 Subscribes to change notifications for a resource URI. `handler` fires whenever
 the server sends a matching update, on either protocol era: on a legacy
@@ -885,7 +885,7 @@ can never fire would fail silently instead.
 supportsEvents(): boolean;
 ```
 
-Defined in: [client/client.ts:749](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L749)
+Defined in: [client/client.ts:751](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L751)
 
 **`Experimental`**
 
@@ -905,7 +905,7 @@ True when this client opted into EVENTS\_EXTENSION\_ID and the server advertises
 supportsSkills(): boolean;
 ```
 
-Defined in: [client/client.ts:635](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L635)
+Defined in: [client/client.ts:637](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L637)
 
 True when the connection is modern and both sides advertise SKILLS\_EXTENSION\_ID.
 
@@ -921,7 +921,7 @@ True when the connection is modern and both sides advertise SKILLS\_EXTENSION\_I
 syncSkills(directory, options?): Promise<string[]>;
 ```
 
-Defined in: [client/client.ts:701](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L701)
+Defined in: [client/client.ts:703](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L703)
 
 Download discoverable skills, checking every snapshot before writing any files.
 
@@ -949,7 +949,7 @@ Download discoverable skills, checking every snapshot before writing any files.
 unsubscribeResource(uri, options?): Promise<void>;
 ```
 
-Defined in: [client/client.ts:551](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L551)
+Defined in: [client/client.ts:553](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L553)
 
 #### Parameters
 
@@ -979,7 +979,7 @@ Defined in: [client/client.ts:551](https://github.com/PrefectHQ/fastmcp/blob/mai
 static connect(input, options?): Promise<MultiServerClient>;
 ```
 
-Defined in: [client/client.ts:324](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L324)
+Defined in: [client/client.ts:325](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L325)
 
 Creates a connected MultiServerClient when given a multi-entry McpConfig.
 
@@ -1003,7 +1003,7 @@ Creates a connected MultiServerClient when given a multi-entry McpConfig.
 static connect(input, options?): Promise<Client>;
 ```
 
-Defined in: [client/client.ts:326](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L326)
+Defined in: [client/client.ts:327](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/client.ts#L327)
 
 Creates a connected Client for a single-server transport. Use with `await using` for automatic cleanup.
 

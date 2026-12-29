@@ -54,6 +54,8 @@ async with client:
 
 Arguments are passed as a dictionary. For multi-server clients, tool names are automatically prefixed with the server name (e.g., `weather_get_forecast` for a tool named `get_forecast` on the `weather` server).
 
+JSON cannot represent `NaN` or `Infinity`, so `call_tool()` raises a `ValueError` naming the argument that contains one, and the tool does not run. If a missing number is meaningful to the tool, pass `None` instead.
+
 ## Execution Options
 
 The `call_tool()` method supports timeout control and progress monitoring:

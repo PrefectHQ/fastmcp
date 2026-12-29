@@ -140,8 +140,8 @@ async def test_optional_json_parameter_distinguishes_null_from_omission(
     [
         (["--scale", "nan"], "scale"),
         (["--threshold", "1e400"], "threshold"),
-        (["--metrics", '{"readings": [1, Infinity]}'], "metrics"),
-        (["--samples", "1.5", "--samples=-inf"], "samples"),
+        (["--metrics", '{"readings": [1, Infinity]}'], "metrics.readings[1]"),
+        (["--samples", "1.5", "--samples=-inf"], "samples[1]"),
     ],
 )
 async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
@@ -167,7 +167,9 @@ async def test_generated_cli_rejects_nonfinite_arguments_before_calling_tool(
         )
 
     assert exc.value.code == 1
-    assert f"Argument {name}: JSON cannot represent" in capsys.readouterr().out
+    output = " ".join(capsys.readouterr().out.split())
+    assert f"Error: Argument '{name}' of tool 'record' is" in output
+    assert "JSON cannot represent NaN or Infinity" in output
     assert not called
 
 

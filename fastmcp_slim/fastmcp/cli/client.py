@@ -3,7 +3,6 @@
 import difflib
 import hashlib
 import json
-import math
 import shlex
 import sys
 import warnings
@@ -42,6 +41,7 @@ from fastmcp.utilities.json_schema import (
     dereference_refs,
 )
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import find_nonfinite
 
 logger = get_logger("cli.client")
 console = Console()
@@ -591,20 +591,13 @@ def coerce_value(
 
 
 def _reject_nonfinite(value: Any, name: str) -> None:
-    """Reject NaN/Infinity CLI inputs.
+    """Reject NaN and Infinity in a typed elicitation answer.
 
-    JSON cannot represent them, and the JSON-RPC layer serializes a non-finite
-    float to null, so the server would silently receive None instead of the
-    value that was typed. Mirrors the tool-result guard in tools/base.py.
+    The JSON-RPC layer would serialize them to null. `Client.call_tool` does
+    this check itself for tool arguments.
     """
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"JSON cannot represent {value!r}")
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _reject_nonfinite(item, f"{name}.{key}")
-    elif isinstance(value, list | tuple):
-        for index, item in enumerate(value):
-            _reject_nonfinite(item, f"{name}[{index}]")
+    if found := find_nonfinite(value, name):
+        raise ValueError(f"JSON cannot represent {found.value!r}")
 
 
 def parse_tool_arguments(
@@ -655,15 +648,6 @@ def parse_tool_arguments(
         prop_schema = properties.get(key, {})
         try:
             result[key] = coerce_value(value, prop_schema, input_schema)
-        except ValueError as exc:
-            console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
-            )
-            sys.exit(1)
-
-    for key, value in result.items():
-        try:
-            _reject_nonfinite(value, key)
         except ValueError as exc:
             console.print(
                 f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
