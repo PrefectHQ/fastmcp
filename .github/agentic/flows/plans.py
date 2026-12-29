@@ -600,8 +600,7 @@ Use /tmp/fastmcp as the repository directory. An empty /workspace or missing ins
 is expected setup, not missing evidence or an environment failure. Only report unavailable
 source after actually trying the bounded fetch and recording its failure. Never commit, push,
 publish, comment, assign, label, merge, release, run other workflows, or monitor.
-Record a monotonic start time, bound shell commands, and return by 140 seconds of the
-180-second node limit. Full tests/static checks belong to deterministic validation.
+TIME_BUDGET Full tests/static checks belong to deterministic validation.
 Keep tool output focused. Return explicit unavailable evidence rather than guessing.
 """
 OBJECTIVES = {
@@ -736,7 +735,7 @@ paths. For configuration/docs, execute the supported
 setup and include its complete probe in observed; an empty regression_patch is then allowed.
 Do not fix source yet. Installation/import/tool failures are environment_failure. If not
 reproduced, make at most one focused version/config/history check before returning evidence.
-Bound each probe subprocess to 30 seconds. An MRE may be the final useful result.""",
+An MRE may be the final useful result.""",
     "digest": """You write the fastmcp triage workflow's Slack messages to its one maintainer.
 He reads them on his phone between other work. A message he can't act on is noise, and
 noise teaches him to ignore the channel, so most of the time the right answer is to
@@ -867,8 +866,7 @@ the whole review if they break these rules: at most 180 words together; no "uv r
 "Want:" or "Next action:"; no 40-character SHAs or run UUIDs; no "<" followed later by ">"
 (so no HTML, and write comparisons in words); no code fences. Describe commands by what
 they checked ("the lifespan tests on head and main"), not as command lines. Short inline
-code for names is fine. Record a monotonic start time, bound shell commands, and return before the
-node's time limit; an incomplete review is inconclusive, not no_findings.""",
+code for names is fine. TIME_BUDGET An incomplete review is inconclusive, not no_findings.""",
     "backlog": """You decide where each open fastmcp issue or pull request should end up.
 fastmcp has one maintainer, who reads your decisions in a short batch and says yes or no.
 Some of your closes and assignments are carried out without him once a second reviewer
@@ -1128,6 +1126,16 @@ NODE_SETUP = (
 )
 for _role in ("reproduce", "pr_review"):
     OBJECTIVES[_role] = OBJECTIVES[_role].replace("NODE_SETUP", NODE_SETUP)
+
+# Prefect puts no limit on an agent step, so the only bound is the one said here.
+TIME_BUDGET = (
+    "Nothing stops you at a set time, so finish the check that settles the answer rather"
+    " than return early. Most items take two or three minutes; stop at ten. Give every"
+    " shell command a timeout: 60 seconds, or five minutes to install a toolchain or"
+    " compile."
+)
+COMMON = COMMON.replace("TIME_BUDGET", TIME_BUDGET)
+OBJECTIVES["pr_review"] = OBJECTIVES["pr_review"].replace("TIME_BUDGET", TIME_BUDGET)
 
 # The libraries an assessment can name, from .github/languages.json.
 OBJECTIVES["assess"] = OBJECTIVES["assess"].replace(
