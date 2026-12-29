@@ -320,7 +320,7 @@ def test_a_head_with_the_same_diff_keeps_the_review():
     # One line for the newest head, and the review reads as it was posted without it.
     assert review["body"].count("Also covers") == 1
     assert normalized(review["body"].replace("\n", "\r\n")) == said
-    assert pr_review.finished_outcome(review, 7) == "no_findings"
+    assert pr_review.review_state(review["body"])[1] == "no_findings"
 
 
 BINARY = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
