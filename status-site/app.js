@@ -663,19 +663,6 @@ document.querySelectorAll("[data-kind]").forEach((button) =>
     if (data) activity();
   }),
 );
-try {
-  document.documentElement.dataset.theme =
-    localStorage.getItem("maintenance-theme") ||
-    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-} catch {}
-$("theme").addEventListener("click", () => {
-  const theme =
-    document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  document.documentElement.dataset.theme = theme;
-  try {
-    localStorage.setItem("maintenance-theme", theme);
-  } catch {}
-});
 $("refresh").addEventListener("click", refresh);
 $("data-link").href = DATA_URL;
 $("export").addEventListener("click", () => {

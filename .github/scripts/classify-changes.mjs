@@ -30,7 +30,7 @@ const PYTHON_DOCS = LANGUAGE_CONFIG.python.docs.map(
 
 const UNTESTED = [
   /^triage-floor\//,
-  /^\.github\/workflows\/triage-floor-page\.yml$/,
+  /^\.github\/workflows\/deploy-status-site\.yml$/,
 ];
 
 // The languages a set of changed paths belongs to, for the `lang:` labels.

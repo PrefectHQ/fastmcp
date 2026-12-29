@@ -1014,7 +1014,7 @@ OpenAPI tools no longer forward MCP transport headers such as `mcp-protocol-vers
 
 **To turn it off**, set `FASTMCP_ENABLE_SUBSCRIPTIONS_LISTEN=false` in the server's environment before `fastmcp` is imported, or set `fastmcp.settings.enable_subscriptions_listen = False` in code before the server is created. The server then behaves exactly as in v4.2.4: it advertises `listChanged` and `resources.subscribe` as `false`, answers `subscriptions/listen` with `-32601`, and `notify_*` does nothing. Handshake-era (2025-11-25 and earlier) connections are unaffected either way.
 
-Want to see where fixes like these come from? Watch fastmcp's issues and PRs move through triage live on the [triage floor](https://sites.wisp.place/prefect.io/triage-floor/).
+Want to see where fixes like these come from? Watch fastmcp's issues and PRs move through triage live on the [triage floor](https://sites.wisp.place/prefect.io/fastmcp/floor/).
 
 Thanks to our 25 contributors, including 6 first-time contributors.
 
