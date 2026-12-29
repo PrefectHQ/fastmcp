@@ -73,32 +73,11 @@ class Reviews:
             {"base": {"sha": BASE, "ref": "events-sources"}},
             "not based on main or a release branch",
         ),
-        (
-            {"author_association": "CONTRIBUTOR"},
-            "contributor PR, reviewed with its issue",
-        ),
+        ({"author_association": "CONTRIBUTOR"}, None),
     ],
 )
 def test_skip_reason(changes, why):
     assert pr_review.skip_reason(pr(**changes)) == why
-
-
-def test_a_maintainer_with_private_membership_is_reviewed_on_open():
-    # The review app saw #6940's author, an org member, as a contributor.
-    contributor = pr(author_association="CONTRIBUTOR")
-
-    assert pr_review.skip_reason(contributor, writes=lambda login: True) is None
-    assert pr_review.skip_reason(contributor, writes=lambda login: False) == (
-        "contributor PR, reviewed with its issue"
-    )
-
-
-def test_a_failed_write_access_lookup_counts_as_no_access():
-    class Broken:
-        def request(self, path):
-            raise OSError("504")
-
-    assert pr_review.writer(Broken(), "someone") is False
 
 
 def test_a_review_that_github_fails_to_accept_is_posted_again():
@@ -149,15 +128,6 @@ def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(pr()) == BASE
     backport = pr(base={"sha": BASE, "ref": "release/3.x"})
     assert pr_review.skills_revision(backport) == "main"
-
-
-def test_catch_up_reviews_contributor_prs_but_still_honors_holds():
-    contributor = pr(author_association="CONTRIBUTOR")
-    assert pr_review.skip_reason(contributor, catch_up=True) is None
-    held = pr(author_association="CONTRIBUTOR", title="[DNM] Fix teardown")
-    assert pr_review.skip_reason(held, catch_up=True) == "held"
-    bot = pr(user={"login": "renovate[bot]", "type": "Bot"})
-    assert pr_review.skip_reason(bot, catch_up=True) == "bot author"
 
 
 def test_review_text_carries_marker_tier_and_change():
@@ -350,7 +320,7 @@ def test_a_head_with_the_same_diff_keeps_the_review():
     # One line for the newest head, and the review reads as it was posted without it.
     assert review["body"].count("Also covers") == 1
     assert normalized(review["body"].replace("\n", "\r\n")) == said
-    assert pr_review.finished_outcome(review, 7) == "no_findings"
+    assert pr_review.review_state(review["body"])[1] == "no_findings"
 
 
 BINARY = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
@@ -384,7 +354,6 @@ def test_anything_else_gets_a_new_review(review, diffs):
     ("changes", "standing", "newer", "why"),
     [
         ({}, "unknown", DIFF, "the same changes were already reviewed"),
-        # The issue lane's reviews are kept too, though it writes the new ones.
         (
             {"author_association": "NONE", "user": {"login": "x", "type": "User"}},
             "unknown",
@@ -395,7 +364,7 @@ def test_anything_else_gets_a_new_review(review, diffs):
             {"author_association": "NONE", "user": {"login": "x", "type": "User"}},
             "unknown",
             DIFF + "+z",
-            pr_review.ISSUE_LANE,
+            None,
         ),
         ({"draft": True}, "unknown", DIFF, "draft"),
         ({}, "unknown", DIFF + "+z", None),
@@ -422,7 +391,6 @@ def test_the_flow_runs_the_agent_only_for_new_changes(
         "get_run_logger": lambda: logging.getLogger("test"),
         "review_client": lambda *args: nullcontext(github),
         "secret_sync": lambda name: "key",
-        "writer": lambda github, login: False,
         "author_standing": lambda login: standing,
         "pr_context": lambda github, pr: {"files": []},
         "previous_review": lambda *args: {},

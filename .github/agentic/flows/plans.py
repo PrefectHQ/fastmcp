@@ -20,7 +20,6 @@ from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
-    ValidationError,
     field_validator,
     model_validator,
 )
@@ -233,51 +232,6 @@ class Reproduction(BaseModel):
     source_paths: list[str] = Field(max_length=20)
 
 
-class ReviewFinding(BaseModel):
-    """Semantic identity, reused across revisions only for the same actionable defect."""
-
-    model_config = ConfigDict(extra="forbid")
-    id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,119}$")
-    severity: Literal["blocking", "non_blocking"]
-
-
-class ReviewFeedback(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    # Older pinned plans remain publishable but cannot suppress feedback.
-    outcome: Literal["no_findings", "findings", "inconclusive"] = "inconclusive"
-    finding_ids: list[ReviewFinding] = Field(default_factory=list, max_length=20)
-
-    @model_validator(mode="after")
-    def consistent_findings(self) -> ReviewFeedback:
-        ids = [finding.id for finding in self.finding_ids]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Finding identities must be distinct")
-        if (self.outcome == "findings") != bool(ids):
-            raise ValueError("Only a findings outcome has finding identities")
-        return self
-
-
-class PublicReview(ReviewFeedback):
-    """Contributor-facing feedback, separate from retained execution evidence."""
-
-    model_config = ConfigDict(extra="forbid")
-    pr_number: int = Field(gt=0)
-    summary: str = Field(min_length=1, max_length=450)
-    requested_change: str = Field(max_length=350)
-    evidence: str = Field(min_length=1, max_length=250)
-
-    @model_validator(mode="after")
-    def concise_feedback(self) -> PublicReview:
-        if self.outcome == "no_findings" and self.requested_change.strip():
-            raise ValueError("No-findings feedback cannot request a change")
-        text = "\n".join([self.summary, self.requested_change, self.evidence])
-        if len(text.split()) > 120:
-            raise ValueError("Public review exceeds 120 words")
-        if internal_text(text):
-            raise ValueError("Public review contains internal execution material")
-        return self
-
-
 class TriageReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal[
@@ -294,7 +248,6 @@ class TriageReview(BaseModel):
     findings: list[str] = Field(max_length=20)
     # You ran the reported behavior on the pinned base and saw it fail.
     reproduced: bool = False
-    public_reviews: list[PublicReview] = Field(default_factory=list, max_length=3)
     recommendations: list[MutationRecommendation] = Field(
         default_factory=list, max_length=3
     )
@@ -664,22 +617,6 @@ specific typed close_duplicate, close_completed or close_settled recommendation.
 review_existing disposition for close_pr proposals; propose_closure is for issue closure only.
 next_action must identify the target and concrete next step, with any blocking finding; it must
 not be a generic request to investigate or review.
-For review_existing, supply public_reviews with exactly one entry per verified PR, bound by
-pr_number. Set outcome to no_findings only for a completed review with no actionable findings,
-findings for actionable defects, or inconclusive for uncertain/incomplete conclusions. Supply
-finding_ids only for findings: each entry has a stable lowercase slug id and blocking or
-non_blocking severity. Reuse the id from prior bot feedback metadata for the same defect even
-when wording, line numbers, head or baseline changes. Use a new id when the impact or required
-correction materially changes; retain ids for remaining defects and omit resolved defects.
-Never use no_findings when requested_change is nonempty. These identities control duplicate
-public feedback only; each revision still requires fresh verification and independent review.
-Write a concise contributor-facing summary of the actual finding and impact,
-the requested localized change (empty if none), and a short statement of checks/results.
-Use at most 120 words total per entry. Explain each finding once. Never copy internal reason
-or next_action into public_reviews. Do not include command transcripts, setup history,
-Want/Next action prefixes, UUIDs, full SHAs, assignment/eligibility or CI gate administration,
-HTML, code fences, or generic maintainer instructions. Keep all detailed evidence in reason;
-it remains private. Public feedback may include short inline code necessary to explain a bug.
 Use recommendations for exact proposed assignments, localized PR finishing, PR review, duplicate
 PR consolidation or issue closures. Copy context.retained_intake_sha256 into each
 evidence_sha256; PR actions and assignments copy the selected PR's full head_sha/base_sha. Name
@@ -2423,7 +2360,6 @@ def apply_disposition(
 MARKER = re.compile(
     r"^<!-- fastmcp-triage-review:v1 pr:([1-9][0-9]*) head:([a-f0-9]{40}) base:([a-f0-9]{40}) -->$"
 )
-PREFIX = "<!-- fastmcp-triage-feedback:v1 "
 
 
 # What the reviewer adds to its own review when a later head has the same changes:
@@ -2442,61 +2378,6 @@ def covered_head(review: dict) -> str | None:
     """The newest head a triage review stands for."""
     found = COVERS.search((review.get("body") or "").replace("\r\n", "\n"))
     return found[1] if found else review.get("commit_id")
-
-
-def feedback_key(feedback: ReviewFeedback) -> dict:
-    return {
-        "outcome": feedback.outcome,
-        "finding_ids": sorted(
-            [finding.model_dump() for finding in feedback.finding_ids],
-            key=lambda finding: finding["id"],
-        ),
-    }
-
-
-def fingerprint(body: str, feedback: ReviewFeedback) -> str:
-    content = {"body": normalized(body), **feedback_key(feedback)}
-    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
-
-
-def attach_feedback(body: str, feedback: ReviewFeedback) -> str:
-    first, content = normalized(body).split("\n\n", 1)
-    metadata = {
-        **feedback_key(feedback),
-        "body_sha256": fingerprint(body, feedback),
-    }
-    return (
-        first
-        + "\n\n"
-        + PREFIX
-        + json.dumps(metadata, sort_keys=True)
-        + " -->\n\n"
-        + content
-    )
-
-
-def read_feedback(body: str, number: int, head: str) -> dict | None:
-    """Parse intact structured feedback; ambiguity is handled by the delivery policy."""
-    parts = normalized(body).split("\n\n", 2)
-    marker = MARKER.fullmatch(parts[0])
-    if (
-        len(parts) != 3
-        or marker is None
-        or (int(marker[1]), marker[2]) != (number, head)
-        or not parts[1].startswith(PREFIX)
-        or not parts[1].endswith(" -->")
-    ):
-        return None
-    try:
-        metadata = json.loads(parts[1][len(PREFIX) : -4])
-        expected = metadata.pop("body_sha256")
-        feedback = ReviewFeedback.model_validate(metadata)
-    except (ValueError, TypeError, KeyError, AttributeError, ValidationError):
-        return None
-    original = parts[0] + "\n\n" + parts[2]
-    if expected != fingerprint(original, feedback):
-        return None
-    return feedback_key(feedback)
 
 
 def write_plans() -> None:

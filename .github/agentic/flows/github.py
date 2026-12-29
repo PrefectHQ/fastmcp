@@ -31,11 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from flows.plans import (
     MARKER,
     Area,
-    PublicReview,
-    attach_feedback,
     digest,
     normalized,
-    read_feedback,
     same_json,
 )
 from flows.plans import keys as language_keys
@@ -376,32 +373,6 @@ def plain(value: object) -> str:
     text = re.sub(r"\s+", " ", str(value)).strip()
     text = re.sub(r"([\\`*{}\[\]()#+.!_~-])", r"\\\1", text)
     return html.escape(text, quote=False).replace("|", "&#124;")
-
-
-def published_reviews(result: dict) -> list[dict]:
-    receipts = {}
-
-    def collect(item: dict) -> None:
-        posted = [
-            *item.get("published_reviews", []),
-            *item.get("review_delivery", {}).get("posted", []),
-        ]
-        for receipt in posted:
-            identity = (receipt["pr_number"], receipt["review_id"])
-            if identity in receipts and {
-                key: value
-                for key, value in receipts[identity].items()
-                if key != "status"
-            } != {key: value for key, value in receipt.items() if key != "status"}:
-                raise ValueError("Conflicting retained public review receipts")
-            receipts[identity] = receipt
-        for retained in item.get("retained_outcomes", []):
-            collect(retained["result"])
-
-    for items in result.get("bins", {}).values():
-        for item in items:
-            collect(item)
-    return list(receipts.values())
 
 
 def retain_markdown(owner: UUID, key: str, markdown: str) -> str:
@@ -1467,42 +1438,8 @@ def settle(
 class EvidenceChanged(ValueError):
     """The issue or PR moved after review; the new revision is triaged on its own."""
 
-    def __init__(self, reason: str, posted: list[dict] | None = None):
-        super().__init__(reason)
-        self.posted = posted or []
 
-
-def before_delivery(evidence: dict, receipts: list[dict], reviewer: str) -> dict:
-    result = deepcopy(evidence)
-    for receipt in receipts:
-        for pr in result["prs"]:
-            if pr["number"] != receipt["pr_number"]:
-                continue
-            pr.pop("updated_at", None)
-            own = {
-                review["id"]
-                for review in pr.get("reviews", [])
-                if review["id"] == receipt["review_id"]
-                and review.get("user", {}).get("login") == reviewer
-                and review.get("user", {}).get("type") == "Bot"
-                and review.get("state") == "COMMENTED"
-                and review.get("commit_id") == receipt.get("head_sha")
-                and hashlib.sha256((review.get("body") or "").encode()).hexdigest()
-                == receipt.get("body_sha256")
-            }
-            pr["reviews"] = [
-                review for review in pr.get("reviews", []) if review["id"] not in own
-            ]
-            pr["timeline"] = [
-                event
-                for event in pr.get("timeline", [])
-                if not (event.get("id") in own and event.get("event") == "reviewed")
-            ]
-    return result
-
-
-# The first words of every review, whichever lane wrote it, so a reader sees the
-# verdict before anything else and both lanes read the same way.
+# The first words of every review, so a reader sees the verdict before anything else.
 VERDICTS = {
     "no_findings": "No blocking issues.",
     "findings": "Needs changes.",
@@ -1532,25 +1469,6 @@ def format_review(
             "</details>",
         ]
     )
-
-
-def review_body(number: int, head: str, baseline: str, result: dict) -> str:
-    review = result["adversarial_review"]
-    if review["decision"] != "review_existing":
-        raise ValueError("Publication requires an independent contribution review")
-    candidates = [
-        item
-        for item in review.get("public_reviews", [])
-        if item.get("pr_number") == number
-    ]
-    if len(candidates) != 1:
-        raise ValueError("Review needs one retained public-feedback entry for this PR")
-    public = PublicReview.model_validate(candidates[0])
-    summary = verdict(public.outcome) + " " + public.summary
-    if public.requested_change:
-        summary += "\n\n" + public.requested_change
-    body = format_review(number, head, baseline, summary, public.evidence)
-    return attach_feedback(body, public)
 
 
 def post_review(
@@ -1608,50 +1526,12 @@ def post_review(
         # Reconcile an accepted POST whose response was lost, without posting again.
         review = latest
     else:
-        feedback = read_feedback(body, number, head)
-        previous = (
-            read_feedback(
-                latest.get("body") or "", number, latest.get("commit_id") or ""
-            )
-            if latest and latest.get("state") == "COMMENTED"
-            else None
-        )
         guard()
         current()
-        # Unchanged findings on the head already reviewed need no new post. A new
-        # head reviewed here always gets its own post, even with the same findings: a reader
-        # (and the merge check) needs the latest review to name the latest
-        # commit, and when this lane stayed silent the PR review lane's catch-up
-        # posted a second review in its own format an hour later. Older
-        # reviews are folded instead, so the PR shows one current review.
-        if (
-            latest is not None
-            and latest.get("commit_id") == head
-            and feedback is not None
-            and feedback["outcome"] != "inconclusive"
-            and feedback == previous
-        ):
-            return {
-                "pr_number": number,
-                "status": "unchanged_feedback",
-                "verified_head_sha": head,
-                "verified_baseline_sha": baseline,
-                "reason": "Fresh review and verification found unchanged public feedback",
-                "previous_review": review_receipt(number, latest, reviewer),
-            }
-        # A review this app posted on the same head and baseline without
-        # comparable findings (the PR reviewer's format, older prose, or a human
-        # edit) already stands for this revision. Don't adopt it as this
-        # review, and don't post a second one over it: report it as kept. This
-        # used to fail delivery, and follow-through re-ran the whole triage on
-        # the unchanged revision up to three times per deploy, failing the same
-        # way each time. Structured changed findings, including resolutions, can
-        # still produce a new guarded review.
-        if (
-            latest
-            and (latest.get("body") or "").startswith(marker)
-            and (feedback is None or previous is None)
-        ):
+        # A review of this head and baseline already stands. Don't adopt it as this one,
+        # and don't post a second over it. A new head always gets its own post, even with
+        # the same findings: a merge needs the latest review to name the latest commit.
+        if latest and (latest.get("body") or "").startswith(marker):
             return {
                 "pr_number": number,
                 "status": "kept_existing_review",

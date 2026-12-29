@@ -90,7 +90,7 @@ Read = Callable[[str], object]
 
 def review_outcome(reviews: list[dict], reviewer: str, number: int, head: str) -> str:
     """What the reviewer's newest review says about this head."""
-    from flows.pr_review import finished_outcome
+    from flows.pr_review import review_state
 
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     if not mine:
@@ -98,7 +98,7 @@ def review_outcome(reviews: list[dict], reviewer: str, number: int, head: str) -
     latest = max(mine, key=lambda review: review["id"])
     if covered_head(latest) != head:
         return "stale"
-    return finished_outcome(latest, number) or "unreadable"
+    return review_state(latest.get("body") or "")[1] or "unreadable"
 
 
 def changes_requested(reviews: list[dict]) -> str | None:

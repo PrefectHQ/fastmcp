@@ -43,7 +43,7 @@ class GitHubWrites(Section):
     """What triage may change on GitHub. `dry_run` records what it would have done.
 
     One value for the whole section (`"github_writes": "off"`) sets all four. Reviews
-    aren't covered: `pr_review` and the intake automation's `publish_reviews` are.
+    aren't covered: `pr_review` is.
     """
 
     labels: WriteMode = Field("dry_run", description="Labels on issues.")

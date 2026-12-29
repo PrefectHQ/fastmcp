@@ -250,7 +250,7 @@ case "${1:-}" in
             | if $needs_pins
               then .parameters.controller_id = $id
                 | .parameters.runtime.plans = {triage_review: {flow_id: $id, version_id: $id}}
-              else del(.parameters.controller_id, .parameters.runtime.plans) end)
+              else del(.parameters.controller_id, .parameters.runtime.plans, .parameters.runtime.publish_reviews) end)
         | with_entries(select(.key | IN("name","description","enabled","tags","trigger","actions","actions_on_trigger","actions_on_resolve")))' \
         "$scratch/automations.json" > "$scratch/$name.json"
       id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id' "$scratch/automations.json")
@@ -291,7 +291,7 @@ case "${1:-}" in
       jq -n --slurpfile runtime "$runtime" --arg deployment "$deployment" --arg kind "$kind" '
         ($kind == "issue") as $issue |
         {name:("fastmcp-triage-on-github-" + $kind),
-         description:(if $issue then "Triage a new or changed issue" else "Triage the issue behind a new or changed contributor PR, and review the PR with it" end),
+         description:(if $issue then "Triage a new or changed issue" else "Triage the issue behind a new or changed contributor PR" end),
          enabled:true,
          trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
            expect:(if $issue then ["fastmcp.github.issues.opened","fastmcp.github.issues.reopened","fastmcp.github.issues.edited"]
@@ -322,14 +322,13 @@ case "${1:-}" in
     ;;
   pr-review-events)
     # Starts cloud-pr-review on each new commit of a ready PR.
-    # The flow itself skips contributor PRs, which the issue lane reviews.
     deployment=${2:?managed cloud-pr-review deployment UUID required}
     [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     jq -n --arg deployment "$deployment" '
       {name:"fastmcp-pr-review-on-github-pr",
-       description:"Review each new commit of a ready PR into main; contributors\u0027 PRs are reviewed by intake",
+       description:"Review each new commit of a ready PR into main",
        enabled:true,
        trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
          expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review"],

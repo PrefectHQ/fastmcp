@@ -1,26 +1,18 @@
-import hashlib
 import json
 import threading
-from copy import deepcopy
-from datetime import UTC, datetime, timedelta
 from http.client import RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from uuid import uuid4
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from prefect.testing.utilities import prefect_test_harness
 
 from flows.github import (
     GitHub,
     ReviewApp,
-    before_delivery,
     format_review,
     post_review,
-    review_body,
     review_client,
 )
 
@@ -145,102 +137,9 @@ def endpoint():
     thread.join()
 
 
-def body():
-    return review_body(
-        7,
-        HEAD,
-        BASE,
-        {
-            "issue_number": 1,
-            "adversarial_review": {
-                "decision": "review_existing",
-                "reason": "Base fails; head passes the supported controls.",
-                "findings": [],
-                "next_action": "Run static checks at this head.",
-                "public_reviews": [
-                    {
-                        "pr_number": 7,
-                        "summary": "The supplied value now survives rendering.",
-                        "requested_change": "",
-                        "evidence": "Focused regression and controls pass.",
-                    }
-                ],
-            },
-            "triage_review_run_id": "review-run",
-        },
-    )
-
-
-def test_review_keeps_only_public_feedback():
-    rendered = body()
-    visible, details = rendered.split("<details>", 1)
-    assert "reviewer bot" not in visible
-    assert visible.split("-->\n\n")[-1].startswith("**Couldn't finish this review.**")
-    assert "The supplied value now survives rendering." in visible
-    assert "Focused regression and controls pass." in details
-    assert "Base fails" not in rendered and "Run static checks" not in rendered
-    assert "review-run" not in rendered
-    assert rendered.count(HEAD) == rendered.count(BASE) == 1
-    assert "<details open" not in rendered
-    assert rendered.endswith("</details>")
-
-
-def incident_result():
-    return json.loads((Path(__file__).parent / "fixtures/review-5836.json").read_text())
-
-
-def test_5836_review_contains_finding_without_internal_report():
-    result = incident_result()
-    rendered = review_body(5836, HEAD, BASE, result)
-    assert len(rendered.split()) < 140
-    assert "validation_alias" in rendered and "silently use defaults" in rendered
-    assert "71 prompt-module tests pass" in rendered
-    for private in [
-        "Want:",
-        "Commands actually executed",
-        "Next action:",
-        "uv run",
-        "assignee",
-        "triage review run",
-        result["triage_review_run_id"],
-    ]:
-        assert private not in rendered
-    assert rendered.count("required arguments error") == 1
-    assert result["adversarial_review"]["reason"].startswith("Want:")
-
-
-@pytest.mark.parametrize(
-    "public",
-    [None, [], [{"pr_number": 999}], [{"pr_number": 5836}, {"pr_number": 5836}]],
-)
-def test_publication_never_falls_back_to_private_report(public):
-    result = incident_result()
-    if public is None:
-        result["adversarial_review"].pop("public_reviews")
-    else:
-        result["adversarial_review"]["public_reviews"] = public
-    with pytest.raises(ValueError):
-        review_body(5836, HEAD, BASE, result)
-
-
-@pytest.mark.parametrize(
-    "material",
-    [
-        "Want: internal",
-        "uv run pytest tests",
-        "Commands actually executed: fetch",
-        "assignee-eligibility check",
-        HEAD,
-        "06ae39c2-6165-70d7-8000-b3e275d4f1da",
-        "<details>internal</details>",
-        "word " * 121,
-    ],
-)
-def test_public_feedback_rejects_internal_material(material):
-    result = incident_result()
-    result["adversarial_review"]["public_reviews"][0]["summary"] = material
-    with pytest.raises(ValueError):
-        review_body(5836, HEAD, BASE, result)
+def body(head=HEAD, base=BASE):
+    summary = "**No blocking issues.** The supplied value now survives rendering."
+    return format_review(7, head, base, summary, "Focused regression passes.")
 
 
 def test_review_evidence_cannot_close_the_collapsed_section():
@@ -317,160 +216,8 @@ def test_changes_and_holds_prevent_posts(endpoint, change):
     assert not state["posts"]
 
 
-def retained_delivery():
-    review = {
-        "id": 1,
-        "state": "COMMENTED",
-        "commit_id": HEAD,
-        "body": "Retained review",
-        "user": {"login": BOT, "type": "Bot"},
-    }
-    receipt = {
-        "pr_number": 7,
-        "review_id": 1,
-        "reviewer_login": BOT,
-        "head_sha": HEAD,
-        "body_sha256": hashlib.sha256(review["body"].encode()).hexdigest(),
-    }
-    return review, receipt
-
-
-def test_delivery_normalization_ignores_only_acknowledged_bot_reviews():
-    original = {
-        "prs": [{"number": 7, "updated_at": "before", "reviews": [], "timeline": []}]
-    }
-    review, receipt = retained_delivery()
-    current = deepcopy(original)
-    current["prs"][0].update(
-        updated_at="after",
-        reviews=[review],
-        timeline=[
-            {
-                "id": 1,
-                "event": "reviewed",
-                "actor": {"id": None, "login": None, "type": None},
-            }
-        ],
-    )
-    receipts = [receipt]
-    assert before_delivery(current, receipts, BOT) == before_delivery(
-        original, receipts, BOT
-    )
-    current["prs"][0]["reviews"].append(
-        {"id": 2, "user": {"login": "reporter"}, "body": "The contract changed"}
-    )
-    assert before_delivery(current, receipts, BOT) != before_delivery(
-        original, receipts, BOT
-    )
-    assert len(current["prs"][0]["reviews"]) == 2
-
-
-def test_posted_review_remains_current_but_new_human_evidence_invalidates(evidence):
-    from flows.assessment import revalidate
-
-    original = {
-        **evidence,
-        "stacks": [],
-        "prs": [{"number": 7, "updated_at": "before", "reviews": [], "timeline": []}],
-    }
-    review, receipt = retained_delivery()
-    current = deepcopy(original)
-    current["prs"][0].update(
-        updated_at="after",
-        reviews=[review],
-        timeline=[
-            {
-                "id": 1,
-                "event": "reviewed",
-                "actor": {"id": None, "login": None, "type": None},
-            }
-        ],
-    )
-    number = original["issue"]["number"]
-    result = {
-        "bins": {
-            "existing_review": [
-                {
-                    "issue_number": number,
-                    "published_reviews": [receipt],
-                }
-            ],
-            "operational": [],
-        }
-    }
-    assert (
-        revalidate(result, {number: original}, {number: "main"}, lambda *_: current)
-        == result
-    )
-    current["prs"][0]["reviews"].append(
-        {"id": 2, "body": "New counterexample", "user": {"login": "reporter"}}
-    )
-    stale = revalidate(result, {number: original}, {number: "main"}, lambda *_: current)
-    assert not stale["bins"]["existing_review"]
-    assert stale["bins"]["operational"][0]["status"] == "stale"
-
-
-def test_distinct_issue_workers_share_one_pr_publication_claim(endpoint):
-    import contextvars
-    from concurrent.futures import ThreadPoolExecutor
-
-    from flows.assessment import claim_work
-
-    state, url, _ = endpoint
-    start = threading.Barrier(2)
-    with prefect_test_harness():
-
-        def publish():
-            start.wait(timeout=10)
-            with claim_work(
-                ["fastmcp-pr-7-review"],
-                uuid4(),
-                datetime.now(UTC) + timedelta(seconds=30),
-            ):
-                return post_review(
-                    GitHub("test-installation", url),
-                    7,
-                    HEAD,
-                    BASE,
-                    BOT,
-                    body(),
-                    lambda: None,
-                )
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [
-                pool.submit(contextvars.copy_context().run, publish) for _ in range(2)
-            ]
-            receipts = [f.result(timeout=40) for f in futures]
-    assert {r["status"] for r in receipts} == {"posted", "already_posted"}
-    assert len(state["reviews"]) == 1
-
-
-@pytest.mark.parametrize("change", ["dismissal", "edit"])
-def test_human_changes_to_posted_bot_review_are_not_hidden(change):
-    review, receipt = retained_delivery()
-    original = {
-        "prs": [
-            {
-                "number": 7,
-                "reviews": [review],
-                "timeline": [{"id": 1, "event": "reviewed", "actor": None}],
-            }
-        ]
-    }
-    current = deepcopy(original)
-    if change == "dismissal":
-        current["prs"][0]["reviews"][0]["state"] = "DISMISSED"
-    else:
-        current["prs"][0]["reviews"][0]["body"] = "Edited after publication"
-    assert before_delivery(original, [receipt], BOT) != before_delivery(
-        current, [receipt], BOT
-    )
-
-
 def test_existing_review_with_different_feedback_is_kept_not_adopted(endpoint):
-    # The PR reviewer and issue triage can both review one head; the second
-    # used to fail delivery, and follow-through re-ran triage until it gave up.
+    # A push event and the hourly follow-through can both start a review of one head.
     state, url, _ = endpoint
     client = GitHub("test-installation", url)
     first = post_review(client, 7, HEAD, BASE, BOT, body(), lambda: None)
@@ -490,3 +237,27 @@ def test_existing_review_with_crlf_feedback_is_adopted(endpoint):
     state["reviews"][0]["body"] = state["reviews"][0]["body"].replace("\r\n", "\n")
     receipt = post_review(client, 7, HEAD, BASE, BOT, crlf, lambda: None)
     assert receipt["status"] == "already_posted"
+
+
+def test_new_head_gets_its_own_review_and_hides_the_older_one(endpoint):
+    """One visible review per PR: the latest commit's, whatever it says."""
+    state, url, _ = endpoint
+    client = GitHub("test-installation", url)
+    first = post_review(client, 7, HEAD, BASE, BOT, body(), lambda: None)
+    head = "c" * 40
+    state["pr"]["head"]["sha"] = head
+    second = post_review(client, 7, head, BASE, BOT, body(head), lambda: None)
+    assert second["status"] == "posted" and second["head_sha"] == head
+    assert state["minimized"] == [f"PRR_{first['review_id']}"]
+
+
+def test_a_review_that_cannot_be_hidden_still_leaves_the_new_one(endpoint):
+    state, url, _ = endpoint
+    state["minimize_fails"] = True
+    client = GitHub("test-installation", url)
+    post_review(client, 7, HEAD, BASE, BOT, body(), lambda: None)
+    head = "c" * 40
+    state["pr"]["head"]["sha"] = head
+    second = post_review(client, 7, head, BASE, BOT, body(head), lambda: None)
+    assert second["status"] == "posted"
+    assert len(state["reviews"]) == 2 and state["minimized"] == []

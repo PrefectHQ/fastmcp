@@ -13,7 +13,7 @@ How many open issues and pull requests are okay is in
 
 ## github_writes
 
-What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all four. Reviews aren't covered: `pr_review` and the intake automation's `publish_reviews` are.
+What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all four. Reviews aren't covered: `pr_review` is.
 
 | key | default | what it does |
 | --- | --- | --- |
