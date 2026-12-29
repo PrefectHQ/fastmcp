@@ -378,7 +378,7 @@ def test_text_that_must_stay_private_is_left_out(title: str, question: str):
     assert queue.needs({"t": title}, "decision", None, verdict) is None
 
 
-@pytest.mark.parametrize("name", ["CLOSE", "MERGE", "DECIDE", "FIX", "GUIDE"])
+@pytest.mark.parametrize("name", ["CLOSE", "MERGE", "DECIDE", "FIX", "GUIDE", "ASK"])
 def test_private_reasoning_is_never_published(name: str):
     verdict = {
         "verdict": name,
@@ -397,10 +397,22 @@ def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
     assert queue.needs({"t": ""}, "assigned", None, verdict) is None
 
 
-def test_an_issue_whose_author_was_told_waits_on_the_author():
+@pytest.mark.parametrize(
+    ("name", "done", "group"),
+    [
+        ("GUIDE", True, "guided"),
+        ("GUIDE", None, "guide"),
+        ("ASK", True, "asked"),
+        ("ASK", None, "ask"),
+        ("ASK", False, "ask"),
+    ],
+)
+def test_an_issue_waits_on_the_contributor_once_they_were_told(
+    name: str, done: bool | None, group: str
+):
     at = "2026-12-06T00:00:00Z"
-    verdicts = {1: {"verdict": "GUIDE", "upheld": True, "done": True, "at": at}}
-    assert queue.classify([row(1)], {}, {}, verdicts=verdicts) == {1: ("guided", at)}
+    verdicts = {1: {"verdict": name, "upheld": True, "done": done, "at": at}}
+    assert queue.classify([row(1)], {}, {}, verdicts=verdicts) == {1: (group, at)}
 
 
 def test_pressure_counts_what_is_open_against_the_goals():

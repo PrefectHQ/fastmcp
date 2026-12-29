@@ -47,6 +47,7 @@ class FakeGitHub:
         self.reactions = list(reactions)
         self.edits = list(edits)
         self.broken = broken
+        self.permission = "read"
         self.writes: list[tuple] = []
         client = httpx.Client(
             base_url="https://api.github.com", transport=httpx.MockTransport(self)
@@ -65,7 +66,14 @@ class FakeGitHub:
             return httpx.Response(200, json={"data": {"repository": {"issue": edits}}})
         if request.method != "GET":
             self.writes.append((request.method, path, body))
+            if path == "issues/1" and body:
+                self.issue = {**self.issue, **body}
             return httpx.Response(200, json={"id": 77})
+        if path == "issues" and self.issue["state"] != "open":
+            return httpx.Response(200, json=[])
+        if path == "issues" and "assignee" in request.url.params:
+            assigned = self.issue.get("assignees")
+            return httpx.Response(200, json=[self.issue] if assigned else [])
         if path == "issues":
             names = {label["name"] for label in self.issue["labels"]}
             wanted = request.url.params["labels"] in names
@@ -80,6 +88,7 @@ class FakeGitHub:
                 "issues/1": self.issue,
                 "issues/1/timeline": self.timeline,
                 "issues/comments/5/reactions": self.reactions,
+                "collaborators/kim/permission": {"permission": self.permission},
             }[path],
         )
 
@@ -343,3 +352,75 @@ def test_an_issue_that_changed_after_the_reply_is_left_alone(label: str, change:
     github.issue.update(change)
     reply(github, **snapshot)
     assert github.writes == []
+
+
+KIM = {"id": 4, "type": "User", "login": "kim"}
+
+
+def assignment(*after: dict, age: float = 20, permission: str = "read") -> FakeGitHub:
+    given = did("assigned", OTHER, days_ago(age), assignee=KIM)
+    github = FakeGitHub(issue(assignees=[KIM]), [given, *after])
+    github.permission = permission
+    return github
+
+
+def pull(user: dict, state: str, updated: float) -> dict:
+    source = {
+        "user": user,
+        "state": state,
+        "updated_at": days_ago(updated),
+        "pull_request": {},
+    }
+    return did("cross-referenced", user, days_ago(18), source={"issue": source})
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        assignment(),
+        # Other people's work on it isn't theirs.
+        assignment(said(OTHER, "Any news?", days_ago(2)), pull(OTHER, "open", 1)),
+        assignment(said(KIM, "On it", days_ago(15)), pull(KIM, "closed", 16)),
+    ],
+)
+def test_a_quiet_assignment_is_let_go(github: FakeGitHub):
+    assert github.run()
+    notice = closer.UNASSIGN_NOTICE.format(login="kim", number=1)
+    assert github.writes == [
+        ("DELETE", "issues/1/assignees", {"assignees": ["kim"]}),
+        ("POST", "issues/1/comments", {"body": notice}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        assignment(age=13),
+        assignment(said(KIM, "Still on it", days_ago(3))),
+        assignment(pull(KIM, "open", 17)),
+        assignment(pull(KIM, "closed", 5)),
+        assignment(permission="write"),
+        # GitHub's record of the assignment is missing, so nothing says how old it is.
+        FakeGitHub(issue(assignees=[KIM])),
+        FakeGitHub(issue(assignees=[{**BOT, "login": "a[bot]"}])),
+    ],
+)
+def test_an_assignment_someone_works_on_is_kept(github: FakeGitHub):
+    assert github.run()
+    assert github.writes == []
+
+
+def test_an_issue_one_rule_closed_is_left_alone_by_the_others():
+    old = days_ago(20)
+    github = FakeGitHub(
+        issue("potential-duplicate", "needs MRE", assignees=[KIM]),
+        [
+            did("assigned", OTHER, old, assignee=KIM),
+            labeled("needs MRE", old),
+            said(BOT, WARNINGS[0], old, id=5),
+        ],
+    )
+    assert github.run()
+    notices = [body for _, path, body in github.writes if path == "issues/1/comments"]
+    assert notices == [{"body": closer.DUPLICATE_NOTICE}]
+    assert ("DELETE", "issues/1/assignees", {"assignees": ["kim"]}) not in github.writes

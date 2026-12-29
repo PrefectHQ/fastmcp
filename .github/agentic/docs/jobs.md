@@ -183,12 +183,12 @@ Adds the pull request's type and language.
 
 ### unanswered-issues
 
-Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it.
+Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it.
 
 - **runs as:** [close-unanswered-issues.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml)
 - **starts:** Daily at 9:00 UTC, and on each comment.
-- **changes:** Comments on, closes and reopens issues.
-- **next:** The reporter, if they disagree.
+- **changes:** Comments on, closes and reopens issues, and removes assignees.
+- **next:** The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass.
 
 ### resolved-reviews
 

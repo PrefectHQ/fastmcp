@@ -145,6 +145,11 @@ GROUPS = {
         "issues whose contributor fix needs changes first",
         "tell the author what to change",
     ),
+    "ask": (
+        "maintainer",
+        "issues missing something only their reporter has",
+        "ask the reporter for it",
+    ),
     "decision": (
         "maintainer",
         "questions only a maintainer can answer",
@@ -326,7 +331,7 @@ ISSUE_VERDICT_GROUPS = {
     "FIX": "reproduced",
     "ASSIGN": "gate-assign",
     "GUIDE": "guide",
-    "ASK": "asked",
+    "ASK": "ask",
     "WAIT": "waiting",
 }
 
