@@ -371,9 +371,10 @@ def pr_group(
             return group, fix.get("at")
     if found := verdict_group(verdict):
         return found
-    stands = detail or {}
-    unready = row["draft"] or stands.get("conflicts")
-    if not unready and stands.get("review") != "findings":
+    # A merge needs a clean review of the latest commit, so a new push takes it back.
+    latest = detail or {}
+    unready = row["draft"] or latest.get("conflicts")
+    if not unready and latest.get("review") == "no_findings":
         if found := verdict_group(verdict, {"MERGE": "merge"}):
             return found
     if row["as"] in MAINTAINERS:
@@ -681,7 +682,11 @@ def main() -> int:
         if row["pr"]
         and not row["bot"]
         and not row["draft"]
-        and (row["as"] not in MAINTAINERS or row["n"] in fixes)
+        and (
+            row["as"] not in MAINTAINERS
+            or row["n"] in fixes
+            or verdicts.get(row["n"], {}).get("verdict") == "MERGE"
+        )
         and GATE_LABEL not in row["labels"]
     }
     groups = classify(

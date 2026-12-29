@@ -313,6 +313,9 @@ def test_a_pr_triage_would_merge_waits_on_a_yes():
     # Findings or a conflict since then come first.
     found = {"head": HEAD, "review": "findings"}
     assert queue.pr_group(row(1, pr=True), found, None, verdict)[0] == "pr-findings"
+    pushed = {"head": "b" * 40, "review": None}
+    group = queue.pr_group(row(1, pr=True), pushed, None, verdict)[0]
+    assert group == "pr-unreviewed"
     conflicts = {**clean, "conflicts": True}
     assert queue.pr_group(row(1, pr=True), conflicts, None, verdict)[0] == "pr-clean"
 
