@@ -37,12 +37,12 @@ Tries to find what is wrong with a pull request.
 
 ### backlog
 
-Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies.
+Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. An item closes unless it earns its place. The further over its goals the backlog is, the more it takes on and the stronger the case for keeping an item has to be. It looks again at anything it closed once someone replies.
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
-- **changes:** Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
-- **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
+- **changes:** When the second agent agrees, closes and reopens issues and pull requests, assigns authors, and asks authors and reporters for what is missing (`github_writes`: `backlog`).
+- **next:** The digest asks the maintainer about the merges it recommends.
 
 ### digest
 
@@ -111,7 +111,7 @@ Adds the type and the languages, and asks for any part the format requires.
 
 ### unanswered-issues
 
-Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it.
+Closes an issue 7 days after its reporter was asked for a reproduction and didn't answer. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it.
 
 - **runs as:** [close-unanswered-issues.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml)
 - **starts:** Daily at 9:00 UTC, and on each comment.

@@ -52,17 +52,17 @@ def test_issue_lines_sort_into_groups():
     open_prs = {6865}
     cases = {
         "PR #6865 is gate-closed: assign @x to reopen it, or decline": "gate-assign",
-        "Should FastMCP support tasks?": "decision",
-        "Will you assign issue #7088 to someone?": "decision",
-        "close? Not an unmet need": "decision",
-        "reproduced: Prepare a localized fix": "reproduced",
+        "Should FastMCP support tasks?": "other",
+        "Will you assign issue #7088 to someone?": "other",
+        "close? Not an unmet need": "other",
+        "reproduced: Prepare a localized fix": "other",
         "Reviewer found the triage record needs repair: x": "repair",
         "Assigned work requires coordination; do not launch": "assigned",
         "review PR #6865": "has-pr",
         "review PR #1": "fix-pr-closed",
         "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
         "review the linked contribution": "fix-pr-closed",
-        "Reviewer recommends a fix, but reproduction was maintainer: x": "decision",
+        "Reviewer recommends a fix, but reproduction was maintainer: x": "other",
         "something new": "other",
     }
     for line, group in cases.items():
@@ -133,7 +133,7 @@ def test_every_open_item_lands_in_exactly_one_group():
         1: "lost",
         2: "not-assessed",
         3: "own-issues",
-        4: "decision",
+        4: "other",
         5: "bot-prs",
     }
     record = queue.queue_record(items, groups, None, NOW)
@@ -177,7 +177,7 @@ def test_an_issue_assigned_to_a_maintainer_with_nothing_open_stays_theirs():
     items = [row(1, asg=["boss"]), row(2, asg=["guest"])]
     steps = {n: {"line": "Should we?", "at": None} for n in (1, 2)}
     groups = queue.classify(items, steps, {}, {"boss"})
-    assert groups[1][0] == "decision"
+    assert groups[1][0] == "other"
     assert groups[2][0] == "assigned"
 
 
@@ -211,9 +211,9 @@ def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
 
 def test_items_waiting_on_another_item_sort_last():
     items = [row(1), row(2)]
-    groups = {1: ("has-pr", "2026-01-01T00:00:00Z"), 2: ("decision", None)}
+    groups = {1: ("has-pr", "2026-01-01T00:00:00Z"), 2: ("merge", None)}
     record = queue.queue_record(items, groups, None, NOW)
-    assert [g["id"] for g in record["groups"]] == ["decision", "has-pr"]
+    assert [g["id"] for g in record["groups"]] == ["merge", "has-pr"]
 
 
 def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
@@ -238,30 +238,37 @@ def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     assert queue.pr_group(row(9, pr=True), detail)[0] == "pr-answered"
 
 
-def test_an_accepted_takeover_stops_waiting_on_its_author():
-    verdict = {"verdict": "TAKEOVER", "upheld": True, "at": "2026-12-18T00:00:00Z"}
+@pytest.mark.parametrize(
+    ("name", "group"), [("ASK", "pr-findings"), ("KEEP", "waiting")]
+)
+def test_what_triage_did_about_a_pr_says_who_acts_next(name: str, group: str):
+    verdict = {"verdict": name, "upheld": True, "done": True, "at": "2026-12-18"}
     pr = row(1, pr=True)
-    assert queue.pr_group(pr, None, verdict)[0] == "takeover"
-    assert queue.pr_group(pr, None, {**verdict, "upheld": False})[0] != "takeover"
+    assert queue.pr_group(pr, None, verdict) == (group, "2026-12-18")
+    # Until it is done, the pull request's own state says so.
+    for undone in ({**verdict, "upheld": False}, {**verdict, "done": None}):
+        assert queue.pr_group(pr, None, undone)[0] == "pr-unreviewed"
+    own = row(1, pr=True, as_="MEMBER")
+    assert queue.pr_group(own, None, verdict)[0] == "own-prs"
 
 
-def test_a_hold_and_a_settled_question_beat_the_next_step():
+def test_a_hold_and_a_verdict_triage_carried_out_beat_the_next_step():
     items = [row(1), row(2), row(3), row(4, pr=True), row(5)]
-    steps = {n: {"line": "reproduced: fix it", "at": None} for n in (1, 2, 3, 5)}
+    steps = {n: {"line": "review PR #1", "at": None} for n in (1, 2, 3, 5)}
     at = "2026-12-06T00:00:00Z"
     verdicts = {
-        1: {"verdict": "DECIDE", "upheld": True, "at": at},
-        2: {"verdict": "CLOSE", "upheld": True, "at": at},
-        3: {"verdict": "CLOSE", "upheld": False, "at": at},
-        5: {"verdict": "WAIT", "upheld": True, "at": at},
+        1: {"verdict": "KEEP", "upheld": True, "done": True, "at": at},
+        2: {"verdict": "KEEP", "upheld": True, "at": at},
+        3: {"verdict": "ASK", "upheld": False, "at": at},
+        5: {"verdict": "ASK", "upheld": True, "done": True, "at": at},
     }
     groups = queue.classify(items, steps, {}, set(), verdicts, {4})
     assert groups == {
-        1: ("decision", at),
-        2: ("close", at),
-        3: ("reproduced", None),
+        1: ("reproduced", at),
+        2: ("fix-pr-closed", None),
+        3: ("fix-pr-closed", None),
         4: ("on-hold", None),
-        5: ("waiting", at),
+        5: ("asked", at),
     }
 
 
@@ -269,26 +276,20 @@ def test_a_verdict_beats_a_next_step_that_says_to_assign_the_author():
     line = "PR #90 is gate-closed: assign @x to reopen it, or decline"
     at = "2026-12-06T00:00:00Z"
     verdicts = {
-        n: {"verdict": verdict, "upheld": True, "at": at}
-        for n, verdict in enumerate(("FIX", "GUIDE", "WAIT", "ASSIGN"), 1)
+        1: {"verdict": "KEEP", "upheld": True, "done": True, "at": at},
+        2: {"verdict": "ASK", "upheld": True, "at": at},
+        3: {"verdict": "ASSIGN", "upheld": True, "at": at},
+        4: {"verdict": "KEEP", "upheld": False, "at": at},
     }
-    verdicts[5] = {"verdict": "FIX", "upheld": False, "at": at}
     items = [row(n) for n in verdicts]
     steps = {n: {"line": line, "at": None} for n in verdicts}
     groups = queue.classify(items, steps, {}, verdicts=verdicts)
     assert groups == {
         1: ("reproduced", at),
-        2: ("guide", at),
-        3: ("waiting", at),
-        4: ("gate-assign", at),
-        5: ("gate-assign", None),
+        2: ("ask", at),
+        3: ("gate-assign", at),
+        4: ("gate-assign", None),
     }
-
-
-def test_a_pr_the_pass_would_guide_keeps_the_group_of_its_review():
-    verdict = {"verdict": "GUIDE", "upheld": True, "at": "2026-12-06T00:00:00Z"}
-    detail = {"head": HEAD, "review": "findings"}
-    assert queue.pr_group(row(1, pr=True), detail, verdict)[0] == "pr-findings"
 
 
 def test_a_pr_triage_would_merge_waits_on_a_yes():
@@ -315,7 +316,6 @@ def case(ask: str) -> dict:
         "ask": ask,
         "today": "It fails.",
         "after": "It works.",
-        "pick": "yes",
         "because": "It's safe.",
         "attacked": "Private.",
     }
@@ -325,10 +325,14 @@ def test_items_say_what_they_need():
     at = "2026-12-06T00:00:00Z"
     link = "https://github.com/PrefectHQ/fastmcp/issues/7"
     verdicts = {
-        1: {"verdict": "DECIDE", "case": case("Should X?")},
-        2: {"verdict": "FIX", "change": f"Correct the docs, as {link} says."},
+        1: {"verdict": "ASK", "done": True, "public_note": "Which version?"},
+        2: {
+            "verdict": "KEEP",
+            "done": True,
+            "change": f"Correct the docs, as {link} says.",
+        },
         3: {"verdict": "CLOSE", "why": "A burner.", "public_note": "Repeats #9."},
-        4: {"verdict": "WAIT", "why": "Needs a reply."},
+        4: {"verdict": "KEEP", "done": True, "why": "Needs a reply."},
         5: {
             "verdict": "MERGE",
             "head_sha": HEAD,
@@ -346,9 +350,9 @@ def test_items_say_what_they_need():
         for item in group["items"]
     }
     assert said == {
-        1: "Should X? Today: It fails. After: It works. Triage would say yes: It's safe.",
+        1: None,
         2: "Correct the docs, as #7 says.",
-        3: "Repeats #9.",
+        3: None,
         4: None,
         5: "Keep a mounted tool's title? Today: It fails. After: It works. "
         "Triage would say yes: It's safe.",
@@ -364,11 +368,11 @@ def test_items_say_what_they_need():
     ],
 )
 def test_text_that_must_stay_private_is_left_out(title: str, question: str):
-    verdict = {"verdict": "DECIDE", "upheld": True, "case": case(question)}
-    assert queue.needs({"t": title}, "decision", verdict) is None
+    verdict = {"verdict": "MERGE", "upheld": True, "case": case(question)}
+    assert queue.needs({"t": title}, "merge", verdict) is None
 
 
-@pytest.mark.parametrize("name", ["CLOSE", "MERGE", "DECIDE", "FIX", "GUIDE", "ASK"])
+@pytest.mark.parametrize("name", ["CLOSE", "MERGE", "KEEP", "ASK"])
 def test_private_reasoning_is_never_published(name: str):
     verdict = {
         "verdict": name,
@@ -377,21 +381,19 @@ def test_private_reasoning_is_never_published(name: str):
         "challenge": "Its author looks automated.",
     }
     items = [row(1, pr=name == "MERGE")]
-    group = "merge" if name == "MERGE" else queue.ISSUE_VERDICT_GROUPS[name]
+    group = {"MERGE": "merge", "KEEP": "reproduced"}.get(name, "other")
     record = queue.queue_record(items, {1: (group, None)}, None, NOW, {1: verdict})
     assert record["groups"][0]["items"] == [{"n": 1, "since": "2026-12-01T00:00:00Z"}]
 
 
 def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
-    verdict = {"verdict": "DECIDE", "upheld": True, "case": case("Should X?")}
+    verdict = {"verdict": "MERGE", "upheld": True, "case": case("Should X?")}
     assert queue.needs({"t": ""}, "assigned", verdict) is None
 
 
 @pytest.mark.parametrize(
     ("name", "done", "group"),
     [
-        ("GUIDE", True, "guided"),
-        ("GUIDE", None, "guide"),
         ("ASK", True, "asked"),
         ("ASK", None, "ask"),
         ("ASK", False, "ask"),
@@ -457,17 +459,17 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
     moved = "2026-12-08T04:30:00Z"
     previous = {
         "groups": [
-            {"id": "guide", "items": [{"n": 1, "since": "2026-11-30T00:00:00Z"}]},
+            {"id": "ask", "items": [{"n": 1, "since": "2026-11-30T00:00:00Z"}]},
             {"id": "gate-assign", "items": [{"n": 2, "since": "2026-11-20T00:00:00Z"}]},
-            {"id": "decision", "items": [{"n": 9, "since": "2026-11-20T00:00:00Z"}]},
+            {"id": "merge", "items": [{"n": 9, "since": "2026-11-20T00:00:00Z"}]},
         ],
         "left": [
-            {"n": 7, "group": "decision", "at": "2026-12-07T06:00:00Z"},
-            {"n": 8, "group": "decision", "at": "2026-12-06T00:00:00Z"},
+            {"n": 7, "group": "merge", "at": "2026-12-07T06:00:00Z"},
+            {"n": 8, "group": "merge", "at": "2026-12-06T00:00:00Z"},
         ],
     }
     # 1 goes to the maintainer, 2 only changes group, 3 is new, and 9 was closed.
-    groups = {1: ("decision", moved), 2: ("guide", moved), 3: ("guide", moved)}
+    groups = {1: ("merge", moved), 2: ("ask", moved), 3: ("ask", moved)}
     record = queue.queue_record(items, groups, previous, NOW)
     record["health"] = {
         "problems": [
@@ -481,7 +483,7 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
     record["sections"] = queue.sections(record, NOW)
     by_group = {g: s for s in record["sections"] for g in s["groups"]}
 
-    decided, asked = by_group["guide"], by_group["decision"]
+    decided, asked = by_group["ask"], by_group["merge"]
     assert (decided["open"], decided["late"], decided["oldest"]) == (
         2,
         1,
@@ -518,9 +520,9 @@ def test_each_section_says_what_its_jobs_do():
 
 def test_a_renamed_section_changes_nothing_but_its_name(monkeypatch):
     items = [row(1), row(2)]
-    groups = {1: ("decision", None), 2: ("guide", None)}
+    groups = {1: ("merge", None), 2: ("ask", None)}
     record = queue.queue_record(items, groups, None, NOW)
-    record["left"] = [{"n": 3, "group": "decision", "at": "2026-12-08T04:00:00Z"}]
+    record["left"] = [{"n": 3, "group": "merge", "at": "2026-12-08T04:00:00Z"}]
     before = queue.sections(record, NOW)
     for i, section in enumerate(queue.SECTIONS):
         monkeypatch.setitem(section, "name", f"new name {i}")

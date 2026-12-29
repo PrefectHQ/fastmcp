@@ -50,7 +50,7 @@ body:
       description: >
         If applicable, please provide a self-contained,
         [minimal, reproducible example](https://stackoverflow.com/help/minimal-reproducible-example)
-        demonstrating the bug. If possible, your example should be a single-file script.
+        that shows the bug breaking normal use of FastMCP, however you found it. If possible, your example should be a single-file script.
         The placeholder is Python; for TypeScript, show the same thing with `fastmcp-ts`.
 
       placeholder: |

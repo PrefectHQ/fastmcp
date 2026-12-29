@@ -112,37 +112,21 @@ SECTION_OF = {group: section for section in SECTIONS for group in section["group
 
 # id: (what the group holds, what has to happen)
 GROUPS = {
-    "close": (
-        "issues and PRs triage would close",
-        "say yes to closing it, or keep it",
-    ),
     "merge": (
         "PRs triage would merge",
         "say yes to merging it, or say what's wrong",
-    ),
-    "takeover": (
-        "outside PRs worth landing that their author won't finish",
-        "finish the PR here, with credit to its author",
     ),
     "gate-assign": (
         "contributor fixes closed by the issue-link gate",
         "assign the author so the PR reopens, or decline it",
     ),
-    "guide": (
-        "issues whose contributor fix needs changes first",
-        "tell the author what to change",
-    ),
     "ask": (
         "issues missing something only their reporter has",
         "ask the reporter for it",
     ),
-    "decision": (
-        "questions only a maintainer can answer",
-        "answer yes or no",
-    ),
     "reproduced": (
-        "reproduced bugs nobody is fixing",
-        "write the fix or ask for one",
+        "issues worth fixing that nobody has started",
+        "open to anyone",
     ),
     "pr-clean": (
         "outside PRs the triage reviewer passed",
@@ -170,8 +154,8 @@ GROUPS = {
     ),
     "bot-prs": ("bot PRs", "merge or close"),
     "other": (
-        "issues with a next step the floor does not sort",
-        "read the issue's next step",
+        "issues triage hasn't settled yet",
+        "the hourly pass decides them",
     ),
     "lost": (
         "open issues with no next step recorded",
@@ -202,10 +186,6 @@ GROUPS = {
         "issues only their reporter can move",
         "the reporter answers; the issue closes after seven days without a reply",
     ),
-    "guided": (
-        "issues whose contributor was told what to change",
-        "the contributor pushes the change and comments on the issue",
-    ),
     "drafts": (
         "outside draft PRs",
         "the author marks them ready; triage closes a draft after 14 quiet days",
@@ -219,7 +199,7 @@ GROUPS = {
         "nothing until the hold is lifted",
     ),
     "waiting": (
-        "issues waiting on a reporter, an author or a dependency",
+        "PRs triage is keeping open for something else to land",
         "nothing until what they wait for arrives",
     ),
     "has-pr": (
@@ -239,14 +219,8 @@ def issue_group(line: str, open_prs: set[int]) -> str:
         return "gate-assign"
     if line.startswith("Reviewer found the triage record needs repair"):
         return "repair"
-    if line.startswith("Reviewer recommends a fix, but reproduction"):
-        return "decision"
     if line.startswith("Assigned work requires coordination"):
         return "assigned"
-    if line.startswith("reproduced:"):
-        return "reproduced"
-    if re.match(r"(Should|Will you|close\?)", line):
-        return "decision"
     if line == "review the linked contribution":
         # an issue with an open PR that closes it was grouped before this
         return "fix-pr-closed"
@@ -273,21 +247,16 @@ def triage_review(reviews: list[dict], head: str) -> str | None:
     return None
 
 
-# The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
+# Where an upheld verdict leaves an item: {verdict: (while triage acts, once it has)}.
+# One that isn't here leaves the item where its own state puts it.
 VERDICT_GROUPS = {
-    "DECIDE": "decision",
-    "CLOSE": "close",
-    "DEFER": "on-hold",
-    "TAKEOVER": "takeover",
+    "KEEP": (None, "waiting"),
+    "ASK": (None, "pr-findings"),
 }
-# On an issue the other verdicts say who acts next too. A PR's own state does that better.
 ISSUE_VERDICT_GROUPS = {
-    **VERDICT_GROUPS,
-    "FIX": "reproduced",
-    "ASSIGN": "gate-assign",
-    "GUIDE": "guide",
-    "ASK": "ask",
-    "WAIT": "waiting",
+    "KEEP": (None, "reproduced"),
+    "ASSIGN": ("gate-assign", None),
+    "ASK": ("ask", "asked"),
 }
 
 
@@ -298,20 +267,18 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
     are private notes and never leave the record.
     """
     verdict = verdict or {}
-    if verdict.get("upheld") and group == (
-        "merge"
-        if verdict.get("verdict") == "MERGE"
-        else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
-    ):
-        text = verdict.get("change")
+    if not verdict.get("upheld"):
+        return None
+    if verdict.get("verdict") == "MERGE" and group == "merge":
         case = verdict.get("case") or {}
-        if group == "close":
-            text = verdict.get("public_note")
-        elif "ask" in case:
-            text = (
-                f"{case['ask']} Today: {case['today']} After: {case['after']} "
-                f"Triage would say {case['pick']}: {case['because']}"
-            )
+        if "ask" not in case:
+            return None
+        text = (
+            f"{case['ask']} Today: {case['today']} After: {case['after']} "
+            f"Triage would say yes: {case['because']}"
+        )
+    elif verdict.get("verdict") == "KEEP" and group in ("reproduced", "waiting"):
+        text = verdict.get("change")
     else:
         return None
     text = REPO_LINK.sub(r"#\1", (text or "").strip())
@@ -321,18 +288,13 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
 
 
 def verdict_group(
-    verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
+    verdict: dict | None, groups: dict[str, tuple[str | None, str | None]]
 ) -> tuple[str, str | None] | None:
     """The group an upheld backlog verdict puts an item in, if it decides one."""
     if not verdict or not verdict.get("upheld"):
         return None
-    if verdict.get("done"):
-        # Triage told the author or asked the reporter. Its other finished verdicts are visible on GitHub.
-        told = {"GUIDE": "guided", "ASK": "asked"}.get(verdict.get("verdict") or "")
-        return (told, verdict.get("at")) if told and "GUIDE" in groups else None
-    if verdict.get("close_reason") in ("not_now", "nobody_hit", "competing"):
-        return None  # triage closes these itself or leaves them; it asks nobody
-    group = groups.get(verdict.get("verdict") or "")
+    acting, acted = groups.get(verdict.get("verdict") or "", (None, None))
+    group = acted if verdict.get("done") else acting
     return (group, verdict.get("at")) if group else None
 
 
@@ -349,8 +311,6 @@ def pr_group(
         return "gated", None
     if row["bot"]:
         return "bot-prs", None
-    if found := verdict_group(verdict):
-        return found
     # A merge is about one commit, so a new push takes it back.
     latest = detail or {}
     unready = row["draft"] or latest.get("conflicts")
@@ -360,10 +320,12 @@ def pr_group(
         and (verdict or {}).get("head_sha") == latest.get("head")
         and not (verdict or {}).get("held")
     ):
-        if found := verdict_group(verdict, {"MERGE": "merge"}):
+        if found := verdict_group(verdict, {"MERGE": ("merge", None)}):
             return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
+    if found := verdict_group(verdict, VERDICT_GROUPS):
+        return found
     if row["draft"]:
         return "drafts", None
     if not detail:
@@ -571,7 +533,15 @@ def receipts(
 ) -> dict:
     """Every open item, and every one triage closed today, against the receipt checks."""
     rules = guide()
-    origins = {n: behind(written.get(n, []), wrote) for n, wrote in writes.items()}
+    # Assigning the author of a fix reopens their PR, whose receipt is on the issue.
+    fixes: dict[int, list[dict]] = {}
+    for receipt in (receipt for found in written.values() for receipt in found):
+        if receipt.get("verdict") == "ASSIGN" and receipt.get("pr"):
+            fixes.setdefault(receipt["pr"], []).append(receipt)
+    origins = {
+        n: behind(written.get(n, []) + fixes.get(n, []), wrote)
+        for n, wrote in writes.items()
+    }
     open_rows = {row["n"]: row for row in rows}
     failures: dict[int, list[str]] = {}
     for group in record["groups"]:

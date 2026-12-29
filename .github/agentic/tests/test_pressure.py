@@ -140,9 +140,13 @@ def test_pace_follows_how_far_over_the_goal_each_kind_is():
 def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
     record = {
         "number": 1,
-        "verdict": "WAIT",
+        "verdict": "KEEP",
         "confidence": "high",
         "why": "waiting on a release",
+        "needed_by": "#5",
+        "change": "Wait for the release.",
+        "upheld": True,
+        "done": True,
         "item_updated_at": OLD,
         "at": "2026-12-29T00:00:00+00:00",
     }
@@ -251,8 +255,6 @@ def test_nothing_closes_as_not_now_until_the_setting_is_on():
     [
         ({}, {"came_back": "not_now"}, {}, "came back"),
         ({}, {"came_back": "not_now"}, {"close_reason": "low_value"}, "came back"),
-        ({}, {"maintainer_commented": True}, {}, "has commented"),
-        ({"assignees": [{"login": "ada"}]}, {}, {}, "assigned"),
         ({"labels": [{"name": "breaking change"}]}, {}, {}, "breaking change"),
         ({"title": "[DNM] try this"}, {}, {}, "holding it back"),
         ({"author_association": "MEMBER"}, {}, {}, "a maintainer opened it"),
@@ -265,16 +267,6 @@ def test_pressure_never_overrides_what_protects_an_item(
     target = item(1, pr="DNM" in extra.get("title", ""), **extra)
     [plan] = judged([target], pressure(900, 90), evidence=evidence, **proposal)
     assert plan["act"] is None and held in plan["held"]
-
-
-@pytest.mark.parametrize("opened, act", [(150, None), (900, "close")])
-def test_far_over_the_goal_a_likely_not_now_is_enough(opened, act):
-    [plan] = judged([item(1)], pressure(opened, 5), confidence="medium")
-    assert plan["act"] == act
-    [other] = judged(
-        [item(1)], pressure(opened, 5), confidence="medium", close_reason="low_value"
-    )
-    assert other["act"] is None and "high confidence" in other["held"]
 
 
 def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
@@ -290,7 +282,7 @@ def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
         2: closed_record(2, "superseded"),
         3: closed_record(3),
         4: closed_record(4, done=False),
-        5: {**closed_record(5), "act": "flag_duplicate"},
+        5: {**closed_record(5), "act": "keep"},
     }
     late, early = "2026-12-29T09:00:00Z", "2026-12-28T01:00:00Z"
     comments = [
@@ -339,7 +331,16 @@ def test_what_came_back_is_judged_first_and_remembered():
     [
         ({}, True, "stay_closed"),
         ({}, False, "reopen"),
-        ({"verdict": "WAIT", "close_reason": None}, True, "reopen"),
+        (
+            {
+                "verdict": "KEEP",
+                "close_reason": None,
+                "needed_by": "#5",
+                "change": "Keep the title.",
+            },
+            True,
+            "reopen",
+        ),
     ],
 )
 def test_a_closed_item_reopens_unless_both_agents_agree_it_should_not(
@@ -428,7 +429,7 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
     assert records[0]["done"] is False
 
 
-@pytest.mark.parametrize("reason", ["not_now", "nobody_hit"])
+@pytest.mark.parametrize("reason", ["not_now", "not_shown"])
 def test_a_close_for_want_of_need_is_never_the_maintainers_question(reason):
     record = closed_record(
         1, reason, done=False, upheld=True, held="someone is assigned to it"

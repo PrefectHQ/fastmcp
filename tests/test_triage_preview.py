@@ -9,7 +9,7 @@ comment = runpy.run_path(str(SCRIPT))["comment"]
 ITEM = {
     "number": 7,
     "verdict": "CLOSE",
-    "close_reason": "nobody_hit",
+    "close_reason": "not_shown",
     "confidence": "high",
     "upheld": True,
     "act": "close",
@@ -17,7 +17,6 @@ ITEM = {
     "why": "The account posts filler.",
     "challenge": "Looks automated.",
     "needed_by": "someone",
-    "machines": ["bot-account"],
     "public_note": "Thanks @dev. ```We wait``` until someone hits #9.",
 }
 
@@ -26,7 +25,7 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
     decide = {
         **ITEM,
         "number": 8,
-        "verdict": "DECIDE",
+        "verdict": "MERGE",
         "close_reason": None,
         "act": None,
         "upheld": False,
@@ -35,7 +34,6 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
             "ask": "Keep the title?",
             "today": "It's lost.",
             "after": "It fixes a security hole.",
-            "pick": "yes",
             "because": "it's safe.",
             "attacked": "Private argument.",
         },
@@ -44,13 +42,13 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
     head, block, tail = text.split("```")
     assert "run-1" in head and tail == "\n"
     assert block.splitlines()[1:] == [
-        "7: CLOSE nobody_hit, high confidence; the second agent agreed; would close",
+        "7: CLOSE not_shown, high confidence; the second agent agreed; would close",
         "  note: Thanks @dev. '''We wait''' until someone hits #9.",
-        "8: DECIDE, high confidence; the second agent refused it; would change nothing",
+        "8: MERGE, high confidence; the second agent refused it; would change nothing",
         "  ask: Keep the title?",
         "  today: It's lost.",
         "  after: (kept private)",
-        "  pick: yes, because it's safe.",
+        "  because: it's safe.",
     ]
 
 
