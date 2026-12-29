@@ -1,0 +1,58 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /{job}:cancel",
+    "inputSchema": {
+     "properties": {
+      "job": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "job"
+     ],
+     "type": "object"
+    },
+    "name": "cancel_job",
+    "title": "Cancel Job"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /{job}:cancel",
+    "inputSchema": {
+     "properties": {
+      "job": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "job"
+     ],
+     "type": "object"
+    },
+    "name": "cancel_job",
+    "title": "Cancel Job"
+   }
+  ]
+ }
+}

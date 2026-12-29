@@ -73,8 +73,17 @@ The gitleaks hook needs the `gitleaks` binary on `PATH` (`brew install gitleaks`
 | `tests/`          | Pytest suite                           |
 | `docs/`           | Mintlify docs (gofastmcp.com)          |
 | `ts/`            | FastMCP for TypeScript (`@prefecthq/fastmcp-ts` on npm), with its own docs site in `ts/docs/` |
+| `go/`            | FastMCP for Go (module `github.com/PrefectHQ/fastmcp/go`), pre-release |
+| `rust/`          | FastMCP for Rust (the `fastmcp-sdk` crates), pre-release |
+| `zig/`           | FastMCP for Zig (the `fastmcp` Zig package), pre-release |
 
 **TypeScript.** `ts/` is a separate npm package with its own tests, docs site and releases. Read `ts/AGENTS.md` before changing anything there and run npm commands from `ts/`. A PR that changes the published package needs a changeset (`npx changeset`, written to the root `.changeset/`); `ts-release.yml` publishes it to npm. The uv, pytest and Python release rules in this file don't apply to `ts/`, and the TypeScript workflows (`ts-*.yml`) don't run for Python-only changes, except the interop check when the Python client changes.
+
+**Go.** `go/` holds the Go modules, with their own tests and releases (tags `go/vX.Y.Z`). Read `go/AGENTS.md` before changing anything there and run Go commands from `go/`. `go-ci.yml` runs for changes there; the Python and TypeScript rules in this file don't apply.
+
+**Rust.** `rust/` is a Cargo workspace with its own tests and releases (release-plz, tags `rust/<crate>-vX.Y.Z`). Read `rust/AGENTS.md` before changing anything there and run cargo and `just` from `rust/`. `rust-ci.yml` runs for changes there; the Python and TypeScript rules in this file don't apply.
+
+**Zig.** `zig/` is a Zig package with its own tests and releases (tags `zig/vX.Y.Z`, published as a tarball on the GitHub release). Read `zig/AGENTS.md` before changing anything there and run `zig build` from `zig/`. `zig-ci.yml` runs for changes there; the Python and TypeScript rules in this file don't apply.
 
 ## Skills
 
@@ -89,6 +98,9 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 | Challenge a triage outcome or a PR head before anyone acts on it | `adversarial-review` |
 | Write regression tests (Python) | `python-tests` |
 | Write regression tests (TypeScript, `ts/`) | `ts-tests` |
+| Write regression tests (Go, `go/`) | `go-tests` |
+| Write regression tests (Rust, `rust/`) | `rust-tests` |
+| Write regression tests (Zig, `zig/`) | `zig-tests` |
 | Write or revise a docs page | `docs` |
 | Write or revise a page on the TypeScript docs site (`ts/docs/`) | `ts-docs` |
 | Evaluate a vulnerability report | `review-security-report` |
@@ -117,7 +129,7 @@ When modifying MCP functionality, changes typically need to be applied across al
 
 - Prek hooks are required (run automatically on commits)
 - Never amend commits to fix prek failures
-- Issues and PRs follow the format in CONTRIBUTING.md ("Issue and PR format"). An issue you file through the API or `gh` must still use the issue form's headings, starting with `### Library` answered `Python` or `TypeScript`.
+- Issues and PRs follow the format in CONTRIBUTING.md ("Issue and PR format"). An issue you file through the API or `gh` must still use the issue form's headings, starting with `### Library` answered `Python`, `TypeScript`, `Go`, `Rust` or `Zig`.
 - Never apply labels manually or invent new ones — issues and PRs are auto-labeled by a bot based on title/body/code changes. Don't suggest one in the PR body either.
 - Improvements = enhancements (not features) unless specified
 - Name a branch for what it changes, with no tool or agent prefix.

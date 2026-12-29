@@ -26,7 +26,28 @@ class Implementation:
     available: bool
     agent: list[str]
     note: str = ""
+    # Why it doesn't speak older protocol revisions, when it doesn't. The legacy
+    # lanes don't run, and a case with no other lane shows as excluded.
+    modern_only: str = ""
+    # The command that builds the agent, for a language that compiles.
+    build: str = ""
     excluded: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def built(self) -> bool:
+        return not self.build or (HERE.parent / self.agent[0]).exists()
+
+    def lanes(self, case: Case) -> list[str]:
+        """The case's lanes that this implementation can run."""
+        if not self.modern_only:
+            return case.lanes
+        return [lane for lane in case.lanes if not lane.endswith("legacy")]
+
+    def why_excluded(self, case: Case) -> str:
+        """Why the case doesn't run here, or an empty string when it does."""
+        if case.feature in self.excluded:
+            return self.excluded[case.feature]
+        return "" if self.lanes(case) else self.modern_only
 
 
 @dataclass

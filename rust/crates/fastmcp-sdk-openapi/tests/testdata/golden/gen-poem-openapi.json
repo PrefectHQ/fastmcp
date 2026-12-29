@@ -1,0 +1,454 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /pets/{id}",
+    "mimeType": "application/json; charset=utf-8",
+    "name": "GET_petsid",
+    "uriTemplate": "resource://GET_petsid/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "exclusiveMinimum": 1.0,
+       "format": "int64",
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "properties": {
+        "age": {
+         "format": "uint32",
+         "type": "integer"
+        },
+        "email": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "email"
+       ],
+       "title": "Owner",
+       "type": "object"
+      },
+      "tag": {
+       "type": "string"
+      },
+      "weight": {
+       "exclusiveMaximum": 100.0,
+       "format": "double",
+       "minimum": 0.0,
+       "type": "number"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object"
+    },
+    "name": "POST_pets",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "exclusiveMinimum": 1.0,
+       "format": "int64",
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "properties": {
+        "age": {
+         "format": "uint32",
+         "type": "integer"
+        },
+        "email": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "email"
+       ],
+       "title": "Owner",
+       "type": "object"
+      },
+      "tag": {
+       "type": "string"
+      },
+      "weight": {
+       "exclusiveMaximum": 100.0,
+       "format": "double",
+       "minimum": 0.0,
+       "type": "number"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "title": "Pet",
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Post Pets"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /upload",
+    "inputSchema": {
+     "properties": {
+      "file": {
+       "format": "binary",
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "file"
+     ],
+     "type": "object"
+    },
+    "name": "POST_upload",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Post Upload"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /pets/{id}",
+    "inputSchema": {
+     "properties": {
+      "X-Trace": {
+       "type": "string"
+      },
+      "id": {
+       "format": "int64",
+       "type": "integer"
+      },
+      "session": {
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "GET_petsid",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "exclusiveMinimum": 1.0,
+       "format": "int64",
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "properties": {
+        "age": {
+         "format": "uint32",
+         "type": "integer"
+        },
+        "email": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "email"
+       ],
+       "title": "Owner",
+       "type": "object"
+      },
+      "tag": {
+       "type": "string"
+      },
+      "weight": {
+       "exclusiveMaximum": 100.0,
+       "format": "double",
+       "minimum": 0.0,
+       "type": "number"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "title": "Pet",
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Get Petsid"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "exclusiveMinimum": 1.0,
+       "format": "int64",
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "properties": {
+        "age": {
+         "format": "uint32",
+         "type": "integer"
+        },
+        "email": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "email"
+       ],
+       "title": "Owner",
+       "type": "object"
+      },
+      "tag": {
+       "type": "string"
+      },
+      "weight": {
+       "exclusiveMaximum": 100.0,
+       "format": "double",
+       "minimum": 0.0,
+       "type": "number"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object"
+    },
+    "name": "POST_pets",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "exclusiveMinimum": 1.0,
+       "format": "int64",
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "properties": {
+        "age": {
+         "format": "uint32",
+         "type": "integer"
+        },
+        "email": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "email"
+       ],
+       "title": "Owner",
+       "type": "object"
+      },
+      "tag": {
+       "type": "string"
+      },
+      "weight": {
+       "exclusiveMaximum": 100.0,
+       "format": "double",
+       "minimum": 0.0,
+       "type": "number"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "title": "Pet",
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Post Pets"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /upload",
+    "inputSchema": {
+     "properties": {
+      "file": {
+       "format": "binary",
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "file"
+     ],
+     "type": "object"
+    },
+    "name": "POST_upload",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Post Upload"
+   }
+  ]
+ }
+}

@@ -1,0 +1,5 @@
+server:
+  # The scenario asks for input before the call becomes a task. Like
+  # Python FastMCP, the server creates the task immediately and asks for
+  # input through tasks/get and tasks/update.
+  - tasks-mrtr-composition

@@ -62,8 +62,13 @@ LABEL_PREFIX = "lang:"
 
 
 @cache
-def languages() -> dict[str, dict]:
+def configured() -> dict[str, dict]:
     return json.loads(CONFIG.read_text())
+
+
+def languages() -> dict[str, dict]:
+    """The languages triage works on: all but those marked `"triage": false`."""
+    return {k: v for k, v in configured().items() if v.get("triage", True)}
 
 
 def keys() -> tuple[str, ...]:
@@ -79,7 +84,7 @@ def label(key: str) -> str:
 
 
 def labels() -> frozenset[str]:
-    return frozenset(label(key) for key in keys())
+    return frozenset(label(key) for key in configured())
 
 
 def is_library(path: str) -> bool:

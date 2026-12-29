@@ -1,0 +1,116 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get a user",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "List items",
+    "mimeType": "application/json",
+    "name": "list_items",
+    "uri": "resource://list_items"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get a user",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object"
+    },
+    "title": "Get User"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "List items",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "list_items",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "List Items"
+   }
+  ]
+ }
+}

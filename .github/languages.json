@@ -39,5 +39,43 @@
     "library": ["ts/src/"],
     "tests": "^ts/tests/(.+/)?[^/]+\\.test\\.ts$",
     "skill": ".agents/skills/ts-tests/SKILL.md"
+  },
+  "go": {
+    "name": "Go",
+    "paths": [
+      "^go/",
+      "^\\.github/workflows/go-(ci|release)\\.yml$"
+    ],
+    "docs": [],
+    "library": ["go/"],
+    "tests": "^go/(.+/)?[^/]+_test\\.go$",
+    "skill": ".agents/skills/go-tests/SKILL.md",
+    "triage": false
+  },
+  "rust": {
+    "name": "Rust",
+    "paths": [
+      "^rust/",
+      "^\\.github/workflows/rust-(ci|release)\\.yml$",
+      "^\\.github/actions/setup-rust/"
+    ],
+    "docs": [],
+    "library": ["rust/crates/"],
+    "tests": "^rust/(.+/)?tests/[^/]+\\.rs$",
+    "skill": ".agents/skills/rust-tests/SKILL.md",
+    "triage": false
+  },
+  "zig": {
+    "name": "Zig",
+    "paths": [
+      "^zig/",
+      "^\\.github/workflows/zig-(ci|release)\\.yml$",
+      "^\\.github/actions/setup-zig/"
+    ],
+    "docs": [],
+    "library": ["zig/src/"],
+    "tests": "^zig/(src/[^/]*tests\\.zig|pbt/[^/]+\\.zig)$",
+    "skill": ".agents/skills/zig-tests/SKILL.md",
+    "triage": false
   }
 }

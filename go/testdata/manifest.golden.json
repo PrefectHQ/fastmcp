@@ -1,0 +1,343 @@
+{
+  "server": {
+    "name": "Field Desk",
+    "instructions": "Check the forecast before you plan.",
+    "version": "2.0.1",
+    "website_url": "https://example.test/docs",
+    "icons": [
+      {
+        "src": "https://example.test/server.png",
+        "mimeType": "image/png",
+        "sizes": [
+          "48x48"
+        ]
+      }
+    ],
+    "generation": 2,
+    "capabilities": {
+      "tools": {
+        "listChanged": true
+      },
+      "resources": {
+        "subscribe": false,
+        "listChanged": false
+      },
+      "prompts": {
+        "listChanged": false
+      },
+      "logging": {}
+    }
+  },
+  "environment": {
+    "fastmcp": "0.0.0-dev",
+    "mcp": "1.9.1"
+  },
+  "tools": [
+    {
+      "key": "tool:add@",
+      "name": "add",
+      "description": "Add two numbers.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "type": "integer"
+          },
+          "b": {
+            "default": 2,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "a"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "title": null,
+        "read_only_hint": true,
+        "destructive_hint": null,
+        "idempotent_hint": null,
+        "open_world_hint": false
+      },
+      "tags": [
+        "basic",
+        "math"
+      ],
+      "title": "Add",
+      "icons": [
+        {
+          "src": "https://example.test/add.png",
+          "theme": "dark"
+        }
+      ],
+      "meta": {
+        "cost": 1
+      }
+    },
+    {
+      "key": "tool:noop@",
+      "name": "noop",
+      "description": null,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "x-fastmcp-wrap-result": true
+      },
+      "annotations": {
+        "title": null,
+        "read_only_hint": false,
+        "destructive_hint": null,
+        "idempotent_hint": true,
+        "open_world_hint": null
+      },
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": null
+    },
+    {
+      "key": "tool:weather_forecast@",
+      "name": "weather_forecast",
+      "description": null,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "x-fastmcp-wrap-result": true
+      },
+      "annotations": null,
+      "tags": [
+        "sky"
+      ],
+      "title": null,
+      "icons": null,
+      "meta": {
+        "fastmcp": {
+          "tags": [
+            "sky"
+          ]
+        }
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "key": "prompt:brief@",
+      "name": "brief",
+      "description": "Brief a city.",
+      "arguments": [
+        {
+          "name": "city",
+          "title": null,
+          "description": null,
+          "required": true
+        }
+      ],
+      "tags": [
+        "writing"
+      ],
+      "title": null,
+      "icons": null,
+      "meta": null
+    },
+    {
+      "key": "prompt:weather_outlook@",
+      "name": "weather_outlook",
+      "description": null,
+      "arguments": [
+        {
+          "name": "city",
+          "title": null,
+          "description": null,
+          "required": true
+        }
+      ],
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    }
+  ],
+  "resources": [
+    {
+      "key": "resource:data://config@",
+      "uri": "data://config",
+      "name": "config",
+      "description": "The configuration.",
+      "mime_type": "application/json",
+      "annotations": {
+        "audience": [
+          "user"
+        ],
+        "priority": null,
+        "last_modified": "2026-01-02T03:04:05Z"
+      },
+      "tags": [
+        "settings"
+      ],
+      "title": null,
+      "icons": null,
+      "meta": {
+        "owner": "ops"
+      }
+    },
+    {
+      "key": "resource:data://least@",
+      "uri": "data://least",
+      "name": "data://least",
+      "description": null,
+      "mime_type": "text/plain",
+      "annotations": {
+        "audience": null,
+        "priority": 0,
+        "last_modified": null
+      },
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": null
+    },
+    {
+      "key": "resource:data://weather/cities@",
+      "uri": "data://weather/cities",
+      "name": "data://cities",
+      "description": null,
+      "mime_type": "text/plain",
+      "annotations": null,
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": {
+        "fastmcp": {
+          "tags": []
+        }
+      }
+    },
+    {
+      "key": "resource:skill://review/SKILL.md@",
+      "uri": "skill://review/SKILL.md",
+      "name": "review/SKILL.md",
+      "description": "Review code.",
+      "mime_type": "text/markdown",
+      "annotations": null,
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": null
+    },
+    {
+      "key": "resource:skill://review/_manifest@",
+      "uri": "skill://review/_manifest",
+      "name": "review/_manifest",
+      "description": "File listing for review",
+      "mime_type": "application/json",
+      "annotations": null,
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": null
+    }
+  ],
+  "templates": [
+    {
+      "key": "template:data://cities/{city}@",
+      "uri_template": "data://cities/{city}",
+      "name": "city",
+      "description": "One city.",
+      "mime_type": "text/plain",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": null
+    },
+    {
+      "key": "template:data://weather/cities/{city}@",
+      "uri_template": "data://weather/cities/{city}",
+      "name": "data://cities/{city}",
+      "description": null,
+      "mime_type": "text/plain",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "city": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "city"
+        ],
+        "type": "object"
+      },
+      "annotations": null,
+      "tags": null,
+      "title": null,
+      "icons": null,
+      "meta": {
+        "fastmcp": {
+          "owner": "sky",
+          "tags": []
+        }
+      }
+    }
+  ]
+}

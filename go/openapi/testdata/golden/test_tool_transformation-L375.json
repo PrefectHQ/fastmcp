@@ -1,0 +1,55 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "My endpoint",
+    "mimeType": "application/json",
+    "name": "my_endpoint",
+    "uriTemplate": "resource://my_endpoint/{user_id}/{version}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "My endpoint",
+    "inputSchema": {
+     "properties": {
+      "user_id": {
+       "description": "The user ID",
+       "type": "string"
+      },
+      "version": {
+       "description": "API version",
+       "type": "string"
+      }
+     },
+     "required": [
+      "version",
+      "user_id"
+     ],
+     "type": "object"
+    },
+    "name": "my_endpoint",
+    "title": "My Endpoint"
+   }
+  ]
+ }
+}

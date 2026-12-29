@@ -45,7 +45,7 @@ GROUPS = {
         "Tools",
         "tools result-wrapping tool-timeouts lax-coercion metadata visibility mount",
     ),
-    "context": ("Context", "context input-requests"),
+    "context": ("Context", "context logging input-requests"),
     "resources": ("Resources and prompts", "resources prompts completion"),
     "extensions": ("Extensions", "apps skills tasks events"),
     "transport": ("HTTP, stdio and auth", "http stdio token-verification"),
@@ -116,6 +116,22 @@ def run_http(
         return {key: outcome for part in shares for key, outcome in part.items()}
 
 
+# A field sent with its default value means the same as one left out.
+DEFAULTS: dict[str, Any] = {
+    "arguments": [],
+    "hasMore": False,
+    "idempotentHint": False,
+    "isError": False,
+    "required": False,
+    "size": 0,
+}
+
+
+def is_default(key: str, value: Any) -> bool:
+    default = DEFAULTS.get(key)
+    return type(value) is type(default) and value == default
+
+
 def normal(value: Any) -> Any:
     """Drop what a client library may add, hide or default."""
     hidden = {"_meta", "resultType", "ttlMs", "cacheScope", "nextCursor", "$schema"}
@@ -123,7 +139,7 @@ def normal(value: Any) -> Any:
         return {
             k: normal(v)
             for k, v in value.items()
-            if k not in hidden and v is not None and not (k == "isError" and v is False)
+            if k not in hidden and v is not None and not is_default(k, v)
         }
     if isinstance(value, list):
         return [normal(item) for item in value]
@@ -321,15 +337,14 @@ def source_commit() -> str:
 
 
 def cell(
-    impl: Implementation,
-    feature: str,
+    excluded: str,
     outcomes: list[dict[str, Outcome]],
     ran: bool,
     why: str = "",
 ) -> dict[str, Any]:
     """One implementation's state over some cases, for the status page."""
-    if feature in impl.excluded:
-        return {"state": "excluded", "reason": impl.excluded[feature]}
+    if excluded:
+        return {"state": "excluded", "reason": excluded}
     if not ran:
         return {"state": "unavailable"}
     results = [o for lanes in outcomes for o in lanes.values()]
@@ -408,8 +423,7 @@ def site_report(
                 "expect": case.expect,
                 "results": {
                     key: cell(
-                        impl,
-                        case.feature,
+                        impl.why_excluded(case),
                         [graded.get(key, {}).get(case.id, {})],
                         key in graded,
                         why.get((key, case.id), ""),
@@ -427,8 +441,7 @@ def site_report(
                 "scenarios": [c.id for c in cases if c.feature == feature["id"]],
                 "results": {
                     key: cell(
-                        impl,
-                        feature["id"],
+                        impl.excluded.get(feature["id"], ""),
                         [
                             graded.get(key, {}).get(c.id, {})
                             for c in cases
@@ -473,6 +486,19 @@ def main() -> int:
         for key, impl in impls.items()
         if impl.available and (not args.only or key in args.only)
     }
+    # A published table needs every language. A local run can do without one.
+    unbuilt = [impl for impl in chosen.values() if not impl.built]
+    if unbuilt:
+        for impl in unbuilt:
+            print(f"  ! {impl.name} isn't built, so it doesn't run: {impl.build}")
+        if args.out or args.only:
+            return 1
+        chosen = {key: impl for key, impl in chosen.items() if impl.built}
+
+    def lanes_of(key: str) -> list[str]:
+        modern_only = key in impls and impls[key].modern_only
+        return [x for x in LANES if not (modern_only and x.endswith("legacy"))]
+
     logs = (args.out or HERE) / "logs"
     logs.mkdir(parents=True, exist_ok=True)
 
@@ -487,7 +513,12 @@ def main() -> int:
         if remote:
             urls = remote
             graded = {key: {} for key in urls}
-            jobs = [(key, lane) for key in urls for lane in ("http", "http-legacy")]
+            jobs = [
+                (key, lane)
+                for key in urls
+                for lane in lanes_of(key)
+                if lane.startswith("http")
+            ]
         else:
             servers = {k: Server(i, logs / f"{k}-http.log") for k, i in chosen.items()}
             children += [server.process for server in servers.values()]
@@ -506,12 +537,13 @@ def main() -> int:
                     [*i.agent, "serve"], logs / f"{k}-{lane}.log", lane == "stdio"
                 )
                 for k, i in chosen.items()
-                for lane in ("stdio", "stdio-legacy")
+                for lane in lanes_of(k)
+                if lane.startswith("stdio")
             }
             children += wires.values()
             urls = {key: server.wait() for key, server in servers.items()}
             graded = {key: {} for key in chosen}
-            jobs = [(key, lane) for key in chosen for lane in LANES]
+            jobs = [(key, lane) for key in chosen for lane in lanes_of(key)]
         started = time.monotonic()
 
         def lane_job(key: str, lane: str) -> tuple[str, dict[str, dict[str, Outcome]]]:
@@ -529,8 +561,8 @@ def main() -> int:
             return key, run_server_lane(wires[key, lane], lane, mine)
 
         def cases_for(key: str) -> list[Case]:
-            excluded = impls[key].excluded if key in impls else {}
-            return [case for case in cases if case.feature not in excluded]
+            impl = impls.get(key)
+            return [c for c in cases if not (impl and impl.why_excluded(c))]
 
         def ending_job(key: str, lane: str, case: Case) -> None:
             answer = (
@@ -585,7 +617,7 @@ def main() -> int:
                             for key in chosen
                             for case in cases_for(key)
                             if case.ends_process
-                            for lane in case.lanes
+                            for lane in impls[key].lanes(case)
                         ],
                     )
                 )

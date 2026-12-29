@@ -1,0 +1,42 @@
+# FastMCP for Go
+
+> FastMCP for Go builds Model Context Protocol (MCP) servers and clients in Go, on the official MCP Go SDK. It speaks MCP protocol version 2026-07-28 only.
+
+These pages ship in the module's `docs/` directory, so they match the version a project builds with. The API reference is `go doc github.com/PrefectHQ/fastmcp/go` and its subpackages `client`, `skills`, `fastmcptest`, `auth`, `auth/authtest`, `auth/ssrf`, `events`, `tasks`, and `store` with its own subpackages, and of the separate modules `github.com/PrefectHQ/fastmcp/go/oauth`, with its subpackage `oauth/providers`, and `github.com/PrefectHQ/fastmcp/go/otel`.
+
+## Servers
+
+- [Quickstart](quickstart.md): Install fastmcp-go, write a server with one tool, test it, and run it.
+- [Tools](tools.md): Expose Go functions as operations that a model can call, with schemas built from Go types.
+- [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
+- [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
+- [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
+- [Context](context.md): Log to the client, report progress, and read the request's ID, headers, _meta, and client from a handler's context, and call the server's own components.
+- [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
+- [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
+- [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own HTTP server.
+- [Server Cards](server-cards.md): Publish a JSON document that tells a client where a server is and how to connect, before the client opens a connection.
+- [Authorization](auth.md): Require bearer tokens on HTTP, verify JWTs and opaque tokens, and tell clients where to get a token.
+- [Authorization server](oauth.md): Make a server its own OAuth authorization server, which registers clients and issues the tokens it then accepts.
+- [Identity providers](providers.md): Protect a server with GitHub, Google, Azure, Auth0, Keycloak, and other identity providers, configured with their endpoints, scopes, and token rules.
+- [Visibility and versions](visibility.md): Enable and disable components at runtime, register several versions of one component, and limit the versions a server serves.
+- [Sessions](sessions.md): Keep state across requests on stateless MCP connections, per user or per session the client creates, and show each caller its own set of components.
+- [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
+- [Middleware](middleware.md): Run code around every request the server receives, to log, time, authorize, filter lists, or answer a request itself.
+- [Telemetry](telemetry.md): Record OpenTelemetry traces of a server's requests and a client's calls, with the span names and attributes Python FastMCP records, and a histogram of request durations.
+- [Extending](extending.md): Add protocol extensions with their own methods and lifespan, serve components from providers, mount other servers, and run handlers after the request has ended.
+- [Proxy](proxy.md): Serve another MCP server's tools, resources, and prompts through this one, reached by URL, as a program on stdio, or over any transport, with its progress, logs, and requests for input passed through.
+- [OpenAPI](openapi.md): Serve an HTTP API from its OpenAPI document.
+- [Events](events.md): Offer event types that clients subscribe to, and deliver each event by poll, by push over an open stream, or by webhook, from your code, an upstream reader, or a background source.
+- [Background tasks](tasks.md): Run long tool calls as background tasks that a client polls, answers input for, and cancels, with the tasks extension that Python FastMCP's fastmcp-tasks serves.
+- [Transforms](transforms.md): Rename, reshape, hide, or add tools, and serve prompts, resources, and tool search as tools, by changing what a server or a mounted server serves.
+- [Storage](storage.md): Keep server-side state, such as OAuth registrations and tokens, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP uses.
+
+## Clients and testing
+
+- [Client](client.md): Connect to an MCP server from Go, call its tools, read its resources, and render its prompts.
+- [Testing](testing.md): Test a server through a real client, in memory or over stdio and HTTP, with the fastmcptest package.
+
+## Concepts
+
+- [Protocol](protocol.md): FastMCP for Go 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.

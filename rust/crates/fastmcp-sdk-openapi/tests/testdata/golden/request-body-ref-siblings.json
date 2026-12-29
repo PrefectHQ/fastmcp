@@ -1,0 +1,86 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /things",
+    "inputSchema": {
+     "properties": {
+      "local": {
+       "type": "string"
+      },
+      "middle": {
+       "type": "integer"
+      },
+      "name": {
+       "allOf": [
+        {
+         "type": "string"
+        },
+        {
+         "minLength": 2
+        }
+       ]
+      }
+     },
+     "required": [
+      "name",
+      "local"
+     ],
+     "type": "object"
+    },
+    "name": "make_thing",
+    "title": "Make Thing"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /things",
+    "inputSchema": {
+     "properties": {
+      "local": {
+       "type": "string"
+      },
+      "middle": {
+       "type": "integer"
+      },
+      "name": {
+       "allOf": [
+        {
+         "type": "string"
+        },
+        {
+         "minLength": 2
+        }
+       ]
+      }
+     },
+     "required": [
+      "name",
+      "local"
+     ],
+     "type": "object"
+    },
+    "name": "make_thing",
+    "title": "Make Thing"
+   }
+  ]
+ }
+}

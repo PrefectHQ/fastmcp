@@ -1,0 +1,163 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "conformance", "examples"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# docket-rs, which fastmcp-sdk-tasks builds on, needs 1.99, and one MSRV for
+# the whole workspace keeps CI to one MSRV job.  See the "Minimum supported
+# Rust version" section of CONTRIBUTING.md before raising it.
+rust-version = "1.99"
+license = "Apache-2.0"
+authors = ["Prefect Technologies, Inc."]
+repository = "https://github.com/PrefectHQ/fastmcp"
+keywords = ["mcp", "model-context-protocol", "llm", "ai", "agents"]
+categories = ["development-tools", "network-programming", "asynchronous"]
+
+[workspace.dependencies]
+# Default features off, so that a companion crate turns on only the
+# features it uses, and an application that turns fastmcp-sdk's defaults off
+# does not get them back through a companion crate.
+fastmcp-sdk = { path = "crates/fastmcp-sdk", version = "0.1.0", default-features = false }
+# The macros crate expands to code that calls into fastmcp-sdk, so the two
+# always release together and fastmcp-sdk pins the exact macros version.
+fastmcp-sdk-macros = { path = "crates/fastmcp-sdk-macros", version = "=0.1.0" }
+fastmcp-sdk-auth = { path = "crates/fastmcp-sdk-auth", version = "0.1.0" }
+fastmcp-sdk-auth-providers = { path = "crates/fastmcp-sdk-auth-providers", version = "0.1.0" }
+fastmcp-sdk-events = { path = "crates/fastmcp-sdk-events", version = "0.1.0" }
+fastmcp-sdk-openapi = { path = "crates/fastmcp-sdk-openapi", version = "0.1.0" }
+fastmcp-sdk-otel = { path = "crates/fastmcp-sdk-otel", version = "0.1.0" }
+fastmcp-sdk-tasks = { path = "crates/fastmcp-sdk-tasks", version = "0.1.0" }
+png = "0.18"
+fastmcp-sdk-oauth = { path = "crates/fastmcp-sdk-oauth", version = "0.1.0" }
+fastmcp-sdk-store-file = { path = "crates/fastmcp-sdk-store-file", version = "0.1.0" }
+fastmcp-sdk-store-encrypted = { path = "crates/fastmcp-sdk-store-encrypted", version = "0.1.0" }
+proc-macro2 = "1.0.107"
+proc-macro-crate = "3.5.0"
+quote = "1.0.47"
+syn = { version = "3.0.10", features = ["full"] }
+
+# The rmcp features each fastmcp-sdk feature needs are named in
+# crates/fastmcp-sdk/Cargo.toml.
+rmcp = { version = "3.13.0", default-features = false }
+tokio = { version = "1.54.1", default-features = false }
+tokio-util = { version = "0.7.20", default-features = false }
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+futures = "0.3.34"
+# Deeply nested in-process requests can exhaust the stack before the depth limit.
+stacker = "0.1.23"
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+sha2 = "0.11.3"
+base64 = "0.23.1"
+yaml_serde = "0.10.7"
+regex = { version = "1.13.2", default-features = false, features = ["std"] }
+unicode-normalization = "0.1.26"
+rand = "0.10.5"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+http = "1.6.0"
+http-body-util = "0.1.5"
+bytes = "1.12.2"
+tower-service = "0.3.3"
+
+# Rate limiting.  Default features off: the keyed limiter needs only `std`
+# and `dashmap`, and the monotonic clock needs no extra crate.
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
+
+# Background tasks.  The `memory` feature runs an in-process Redis (Lua 5.4,
+# built from C), so tasks work with no server and the tests run everywhere.
+docket-rs = { version = "0.7.1", features = ["memory"] }
+
+# Authentication.  jsonwebtoken and reqwest use aws-lc-rs, the provider
+# rustls already uses here; fastmcp-sdk-jwt-backends checks that turning on
+# jsonwebtoken's rust_crypto beside it still builds.
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+hkdf = "0.13.0"
+pbkdf2 = "0.13.0"
+hmac = "0.13.0"
+# The authorization server parses URLs with the same crate pydantic's AnyUrl
+# uses, so it normalizes a redirect URI exactly as Python FastMCP does.
+url = "2.5.9"
+uuid = { version = "1.26.1", features = ["v4"] }
+percent-encoding = "2.3.2"
+subtle = "2.6.1"
+httpdate = "1.0.3"
+# The registrable domain of a client ID metadata document's host, which
+# caps how many of its fetches run at once.
+psl = "2.1.276"
+# The fake identity provider's RSA keys.  jsonwebtoken already builds it.
+aws-lc-rs = "1.19.0"
+
+# Stores.  redis is the version docket-rs uses, so the workspace builds one.
+redis = { version = "1.8.4", default-features = false }
+# Fernet on RustCrypto, not OpenSSL, so no system library is needed.
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+# The file store opens every path relative to a directory it holds open,
+# never following a link out of it, on Unix and on Windows.
+cap-std = "4.0.3"
+# Compares two open files by device and inode, or by volume and file index.
+same-file = "1.0.6"
+
+# Telemetry.
+opentelemetry = "0.33.1"
+# The W3C trace context propagator, which `_meta` carries.
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
+tracing-opentelemetry = "0.34.0"
+
+# OpenAPI.  oas3's default `preserve-order` turns on serde_json's
+# `preserve_order` for the whole build, which changes the key order of every
+# JSON object fastmcp-sdk writes, so it stays off.
+oas3 = { version = "0.22.0", default-features = false }
+
+# Event timestamps in RFC 3339, as the events extension sends and stores them.
+time = { version = "0.3.55", default-features = false, features = ["std", "formatting", "parsing"] }
+
+# Dev dependencies.
+rstest = "0.29.1"
+insta = { version = "1.49.0", features = ["json"] }
+tower = { version = "0.5.3", features = ["util"] }
+tempfile = "3.27.0"
+# Local TLS servers in the SSRF fetcher's tests.
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unused_lifetimes = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# must_use_candidate flags nearly every pure function.  We add #[must_use]
+# where dropping the value is a likely bug, not on every getter.
+must_use_candidate = "allow"
+# Duplicate dependency versions are policed by cargo-deny's bans check
+# (deny.toml), which can list exceptions; this lint cannot.
+multiple_crate_versions = "allow"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+exit = "warn"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "warn"
+private_intra_doc_links = "warn"
+missing_crate_level_docs = "warn"
+unescaped_backticks = "warn"

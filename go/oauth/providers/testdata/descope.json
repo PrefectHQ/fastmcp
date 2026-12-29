@@ -1,0 +1,17 @@
+{
+    "issuer": "https://api.descope.com/v1/apps/P2abc123",
+    "jwks_uri": "https://api.descope.com/P2abc123/.well-known/jwks.json",
+    "authorization_endpoint": "https://api.descope.com/oauth2/v1/apps/authorize",
+    "token_endpoint": "https://api.descope.com/oauth2/v1/apps/token",
+    "userinfo_endpoint": "https://api.descope.com/oauth2/v1/apps/userinfo",
+    "registration_endpoint": "https://api.descope.com/v1/mgmt/thirdparty/app/P2abc123/register",
+    "revocation_endpoint": "https://api.descope.com/oauth2/v1/apps/revoke",
+    "end_session_endpoint": "https://api.descope.com/oauth2/v1/apps/logout",
+    "scopes_supported": ["openid", "profile", "email", "phone", "descope.claims", "descope.custom_claims"],
+    "response_types_supported": ["code"],
+    "subject_types_supported": ["public"],
+    "id_token_signing_alg_values_supported": ["RS256"],
+    "grant_types_supported": ["authorization_code", "refresh_token"],
+    "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+    "code_challenge_methods_supported": ["S256"]
+}

@@ -1,0 +1,23 @@
+# Scenarios and checks of the MCP conformance suite that the conformance
+# server in conformance/src/bin/server.rs is expected to fail, read by the
+# suite's --expected-failures option.  `just conformance` runs the suite
+# with --requirements 2026-07-28, so only the scenarios that revision
+# requires are scored, and only they can appear here.
+#
+# The suite fails the run when a listed entry passes, so an entry comes out
+# as soon as fastmcp-sdk gains the API or the behavior it names.  The
+# conformance server uses only the fastmcp-sdk API and does not reach under
+# it to rmcp.
+#
+# The suite also runs scenarios that 2026-07-28 does not score (the tasks
+# extension, json-schema-2020-12, and http-custom-header-server-validation).
+# Their results are reported but cannot fail the run, so they are not
+# listed.  The script scores the tasks scenarios separately against
+# tasks-expected-failures.yml.
+
+server:
+  # The scenario warns that a SKILL.md resource's name SHOULD be the
+  # frontmatter name.  fastmcp-sdk names every skill file `{skill}/{path}`,
+  # as Python FastMCP does, so the ports list the same names; changing
+  # one port would break that.
+  - sep-2640-skills-manifest:sep-2640-skillmd-metadata-name

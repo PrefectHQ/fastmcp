@@ -1,0 +1,27 @@
+# Scenarios and checks of the MCP conformance suite that the conformance
+# server in internal/conformance is expected to fail, read by the suite's
+# --expected-failures option. `make conformance` runs the suite with
+# --requirements 2026-07-28, so only the scenarios that revision requires
+# are scored, and only they can appear here.
+#
+# The suite fails the run when a listed entry passes, so an entry comes out
+# as soon as fastmcp-go gains the API it names. Every entry is a gap in the
+# fastmcp-go 0.1.0 API; the conformance server uses only that API and does
+# not reach under it to the SDK server.
+#
+# The suite also runs scenarios that 2026-07-28 does not score (the tasks
+# extension and json-schema-2020-12). Their results are reported but cannot
+# fail this run, so they are not listed. The skills scenarios and
+# http-custom-header-server-validation are not part of the 2026-07-28
+# requirements either, but conformance/run.sh names each of them, so they
+# are scored and can appear here. run.sh names each tasks-* scenario too,
+# and scores it against conformance/tasks-expected-failures.yml.
+#
+# An entry is a scenario, or a scenario and one of its checks as
+# scenario:check.
+
+server:
+  # AddSkill names the SKILL.md resource "<skill>/SKILL.md", as Python
+  # FastMCP does, and the check wants it to be the frontmatter name alone.
+  # The three ports match Python here, so this changes with Python.
+  - sep-2640-skills-manifest:sep-2640-skillmd-metadata-name

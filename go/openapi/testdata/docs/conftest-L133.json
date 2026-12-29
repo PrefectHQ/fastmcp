@@ -1,0 +1,47 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "DeepObject Test API",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/search": {
+   "get": {
+    "operationId": "search",
+    "parameters": [
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "category": {
+         "type": "string"
+        },
+        "price": {
+         "type": "object",
+         "properties": {
+          "min": {
+           "type": "number"
+          },
+          "max": {
+           "type": "number"
+          }
+         }
+        }
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Search results"
+     }
+    }
+   }
+  }
+ }
+}

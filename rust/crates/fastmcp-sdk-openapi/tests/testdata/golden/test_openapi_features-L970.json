@@ -1,0 +1,57 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /users/{id}",
+    "mimeType": "application/json",
+    "name": "get_user",
+    "uriTemplate": "resource://get_user/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /users/{id}",
+    "inputSchema": {
+     "properties": {
+      "id__path": {
+       "description": "(Path parameter)",
+       "type": "string"
+      },
+      "id__query": {
+       "description": "(Query parameter)",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id__path"
+     ],
+     "type": "object"
+    },
+    "name": "get_user",
+    "outputSchema": {
+     "type": "object"
+    },
+    "title": "Get User"
+   }
+  ]
+ }
+}

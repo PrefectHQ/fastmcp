@@ -1,0 +1,287 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /nodes/{id}",
+    "mimeType": "application/json",
+    "name": "get_node",
+    "uriTemplate": "resource://get_node/{id}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /nodes",
+    "mimeType": "application/json",
+    "name": "list_nodes",
+    "uri": "resource://list_nodes"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /nodes",
+    "inputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      },
+      "value": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_node",
+    "outputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      },
+      "value": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Node"
+    },
+    "title": "Create Node"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /nodes",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "list_nodes",
+    "outputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "result": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "List Nodes"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /nodes",
+    "inputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      },
+      "value": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "create_node",
+    "outputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      },
+      "value": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Node"
+    },
+    "title": "Create Node"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /nodes/{id}",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_node",
+    "outputSchema": {
+     "$defs": {
+      "Node": {
+       "properties": {
+        "children": {
+         "items": {
+          "$ref": "#/$defs/Node"
+         },
+         "type": "array"
+        },
+        "value": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "properties": {
+      "children": {
+       "items": {
+        "$ref": "#/$defs/Node"
+       },
+       "type": "array"
+      },
+      "value": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Node"
+    },
+    "title": "Get Node"
+   }
+  ]
+ }
+}

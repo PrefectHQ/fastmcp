@@ -1,0 +1,373 @@
+{
+ "openapi": "3.0.0",
+ "info": {
+  "title": "Comprehensive API",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://api.example.com"
+  }
+ ],
+ "components": {
+  "schemas": {
+   "User": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string",
+      "format": "email"
+     },
+     "age": {
+      "type": "integer",
+      "minimum": 0
+     }
+    },
+    "required": [
+     "name",
+     "email"
+    ]
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "integer"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "parameters": {
+   "UserId": {
+    "name": "id",
+    "in": "path",
+    "required": true,
+    "schema": {
+     "type": "integer"
+    },
+    "description": "User identifier"
+   }
+  }
+ },
+ "paths": {
+  "/users": {
+   "get": {
+    "operationId": "list_users",
+    "summary": "List all users",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 10,
+       "minimum": 1,
+       "maximum": 100
+      },
+      "description": "Number of users to return"
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 0,
+       "minimum": 0
+      },
+      "description": "Number of users to skip"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "email",
+        "age"
+       ]
+      },
+      "description": "Sort field"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of users",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/User"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "operationId": "create_user",
+    "summary": "Create a new user",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/User"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "User created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/User"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Invalid input",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/users/{id}": {
+   "parameters": [
+    {
+     "$ref": "#/components/parameters/UserId"
+    }
+   ],
+   "get": {
+    "operationId": "get_user",
+    "summary": "Get user by ID",
+    "responses": {
+     "200": {
+      "description": "User details",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/User"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "User not found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "operationId": "update_user",
+    "summary": "Update user",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/User"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "User updated",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/User"
+        }
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "operationId": "delete_user",
+    "summary": "Delete user",
+    "responses": {
+     "204": {
+      "description": "User deleted"
+     },
+     "404": {
+      "description": "User not found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/search": {
+   "get": {
+    "operationId": "search_users",
+    "summary": "Search users with complex filters",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Search query"
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "style": "deepObject",
+      "explode": true,
+      "schema": {
+       "type": "object",
+       "properties": {
+        "age": {
+         "type": "object",
+         "properties": {
+          "min": {
+           "type": "integer"
+          },
+          "max": {
+           "type": "integer"
+          }
+         }
+        },
+        "name": {
+         "type": "string"
+        },
+        "active": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     {
+      "name": "X-Request-ID",
+      "in": "header",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Request identifier for tracing"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Search results",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "results": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/User"
+           }
+          },
+          "total": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/collision/{id}": {
+   "patch": {
+    "operationId": "collision_test",
+    "summary": "Test parameter collision handling",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Resource ID"
+     },
+     {
+      "name": "version",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "default": 1
+      }
+     },
+     {
+      "name": "version",
+      "in": "header",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "integer",
+          "description": "Internal ID"
+         },
+         "version": {
+          "type": "string",
+          "description": "Data version"
+         },
+         "data": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Updated"
+     }
+    }
+   }
+  }
+ }
+}

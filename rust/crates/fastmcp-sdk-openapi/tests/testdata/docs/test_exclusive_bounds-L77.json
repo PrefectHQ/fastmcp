@@ -1,0 +1,46 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Bounds",
+  "version": "1"
+ },
+ "paths": {
+  "/items": {
+   "get": {
+    "operationId": "list_items",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "exclusiveMinimum": true,
+       "maximum": 10,
+       "exclusiveMaximum": true
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "limit": {
+           "type": "integer",
+           "minimum": 0,
+           "exclusiveMinimum": true
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

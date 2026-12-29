@@ -1,0 +1,14 @@
+{
+    "authorization_endpoint": "https://example-domain.auth.us-east-1.amazoncognito.com/oauth2/authorize",
+    "end_session_endpoint": "https://example-domain.auth.us-east-1.amazoncognito.com/logout",
+    "id_token_signing_alg_values_supported": ["RS256"],
+    "issuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX",
+    "jwks_uri": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_XXXXXXXXX/.well-known/jwks.json",
+    "response_types_supported": ["code", "token"],
+    "revocation_endpoint": "https://example-domain.auth.us-east-1.amazoncognito.com/oauth2/revoke",
+    "scopes_supported": ["openid", "email", "phone", "profile"],
+    "subject_types_supported": ["public"],
+    "token_endpoint": "https://example-domain.auth.us-east-1.amazoncognito.com/oauth2/token",
+    "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+    "userinfo_endpoint": "https://example-domain.auth.us-east-1.amazoncognito.com/oauth2/userInfo"
+}

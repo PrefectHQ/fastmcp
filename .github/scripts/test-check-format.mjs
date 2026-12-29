@@ -8,6 +8,7 @@ import {
   pullProblems,
   shouldCheck,
 } from "./check-format.mjs";
+import { LANGUAGE_CONFIG } from "./classify-changes.mjs";
 
 const FORM_BUG =
   "### Library\n\nTypeScript\n\n### What happened?\n\nThe template never matches.\n\n" +
@@ -38,6 +39,15 @@ test("an issue without the Library answer or a description is flagged", () => {
   assert.equal(issueProblems({ body: "### Library\n\n_No response_" }).length, 2);
   assert.equal(issueProblems({ body: "### Library\n\nPython\n\n### What happened?\n\n_No response_" }).length, 1);
   assert.equal(issueProblems({ body: null }).length, 2);
+});
+
+test("every library is a valid answer, and the message names them all", () => {
+  const [missing] = issueProblems({ body: NO_LIBRARY });
+  for (const { name } of Object.values(LANGUAGE_CONFIG)) {
+    const body = `### Library\n\n${name}\n\n### What happened?\n\nIt breaks.`;
+    assert.deepEqual(issueProblems({ body }), [], name);
+    assert.ok(missing.includes(`\`${name}\``), name);
+  }
 });
 
 test("an outside PR needs the template's Description", () => {

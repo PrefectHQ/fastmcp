@@ -1,0 +1,49 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /api/users/{id}/admin.txt",
+    "mimeType": "application/json",
+    "name": "get_record",
+    "uriTemplate": "resource://get_record/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /api/users/{id}/admin.txt",
+    "inputSchema": {
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_record",
+    "title": "Get Record"
+   }
+  ]
+ }
+}

@@ -1,0 +1,136 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Create a user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "description": "User's age",
+       "maximum": 150.0,
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "description": "User's email address",
+       "format": "email",
+       "type": "string"
+      },
+      "name": {
+       "description": "User's full name",
+       "type": "string"
+      },
+      "preferences": {
+       "description": "User preferences",
+       "properties": {
+        "notifications": {
+         "type": "boolean"
+        },
+        "theme": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Create User"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Create a user",
+    "inputSchema": {
+     "properties": {
+      "age": {
+       "description": "User's age",
+       "maximum": 150.0,
+       "minimum": 0.0,
+       "type": "integer"
+      },
+      "email": {
+       "description": "User's email address",
+       "format": "email",
+       "type": "string"
+      },
+      "name": {
+       "description": "User's full name",
+       "type": "string"
+      },
+      "preferences": {
+       "description": "User preferences",
+       "properties": {
+        "notifications": {
+         "type": "boolean"
+        },
+        "theme": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [
+      "name",
+      "email"
+     ],
+     "type": "object"
+    },
+    "name": "create_user",
+    "outputSchema": {
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Create User"
+   }
+  ]
+ }
+}

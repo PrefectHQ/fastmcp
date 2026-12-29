@@ -1,0 +1,302 @@
+name: Rust CI
+
+# Called by ci.yml when a change can affect FastMCP for Rust (rust/). The
+# justfile in rust/ runs the same checks locally. CI splits the tests and
+# coverage by Cargo target before linking.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: rust
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep debug assertions but omit debug symbols from CI builds.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  NEXTEST_PROFILE: ci
+  # The interop tests run Python scripts that pin their own dependencies;
+  # keep the repository root's uv settings (pyproject.toml, .python-version)
+  # away from them.
+  UV_NO_CONFIG: "1"
+  UV_PYTHON: ">=3.13"
+  # renovate: datasource=crate depName=just
+  JUST_VERSION: 1.59.0
+  # renovate: datasource=crate depName=cargo-nextest
+  NEXTEST_VERSION: 0.9.152
+  # renovate: datasource=crate depName=cargo-llvm-cov
+  LLVM_COV_VERSION: 0.9.4
+  # renovate: datasource=crate depName=cargo-hack
+  HACK_VERSION: 0.6.48
+  # renovate: datasource=crate depName=cargo-deny
+  DENY_VERSION: 0.22.3
+  # renovate: datasource=crate depName=typos-cli
+  TYPOS_VERSION: 1.53.0
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: "off"
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just fmt-check
+
+  lint:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just lint
+
+  test:
+    name: Test (${{ matrix.os }}, ${{ matrix.shard.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The last glob in each set includes every other initial, so new
+        # targets enter exactly one job. Keep each glob attached to its flag
+        # or Windows expands it against the checkout before nextest sees it.
+        shard: &shards
+          - name: unit
+            targets: --lib --bins --benches
+          - name: examples-a-n
+            targets: --example='[a-n]*'
+            cache: write
+          - name: examples-rest
+            targets: --example='[!a-n]*'
+          - name: tests-e-n
+            targets: --test='[e-n]*'
+          - name: tests-o-s
+            targets: --test='[o-s]*'
+          - name: tests-rest
+            targets: --test='[!e-s]*'
+        include:
+          - os: ubuntu-latest
+            shard: &doctests
+              name: doctests
+              recipe: doctests
+          - os: windows-latest
+            shard: *doctests
+          - os: macos-latest
+            shard:
+              name: test
+              recipe: test
+              cache: write
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          # rust-cache keys by job and OS. Only one shard needs to save.
+          cache: ${{ matrix.shard.cache || 'read-only' }}
+          tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - shell: bash
+        run: bash scripts/with-disk-space.sh just ${{ matrix.shard.recipe || 'nextest' }} ${{ matrix.shard.targets }}
+
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just msrv
+
+  features:
+    name: Feature combinations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-hack@${{ env.HACK_VERSION }}
+      - run: just features
+
+  crates:
+    name: Clippy per crate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-hack@${{ env.HACK_VERSION }}
+      - run: just crates
+
+  doc:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - run: just doc
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }},cargo-deny@${{ env.DENY_VERSION }}
+      - run: just deny
+
+  coverage:
+    name: Coverage (${{ matrix.shard.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: *shards
+    runs-on: ubuntu-latest
+    # The Redis store's tests run against this Redis.  The test job's Linux
+    # leg starts one with docker through scripts/with-redis.sh instead,
+    # because a matrix job that also runs on macOS and Windows cannot have
+    # a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: ${{ matrix.shard.cache || 'read-only' }}
+          tools: just@${{ env.JUST_VERSION }},cargo-nextest@${{ env.NEXTEST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
+      - run: bash scripts/with-disk-space.sh just cov-shard ${{ matrix.shard.name }} ${{ matrix.shard.targets }}
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.shard.name }}
+          path: rust/target/coverage/coverage-${{ matrix.shard.name }}/
+          if-no-files-found: error
+          # Rerunning one shard replaces only its own contribution.
+          overwrite: true
+          retention-days: 2
+          compression-level: 1
+
+  coverage-report:
+    name: Coverage
+    needs: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: "off"
+          tools: just@${{ env.JUST_VERSION }},cargo-llvm-cov@${{ env.LLVM_COV_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: rust/target/coverage/
+      - run: just cov-report
+
+  spell:
+    name: Spelling
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: just@${{ env.JUST_VERSION }},typos@${{ env.TYPOS_VERSION }}
+      - run: just spell
+
+  # Needs Node for the conformance suite, which npx downloads at the version
+  # pinned in the justfile.
+  conformance:
+    name: Conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: just conformance
+
+  # Needs uv, which installs the Python FastMCP version pinned in each script
+  # under interop/.
+  interop:
+    name: Python interop
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The Redis store's tests run against this Redis.  The test job's Linux
+    # leg starts one with docker through scripts/with-redis.sh instead,
+    # because a matrix job that also runs on macOS and Windows cannot have
+    # a service container.
+    services:
+      redis:
+        image: redis:8-alpine@sha256:2bde1a2433be5f310d1be735ac9024348caee9e03de84e20f17bc324d8c04177
+        ports:
+          - 127.0.0.1:6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: just@${{ env.JUST_VERSION }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.5
+          # The script pins its dependencies inline, so its contents key the
+          # uv cache; the default globs match no file in this repository.
+          cache-dependency-glob: rust/interop/*.py
+      - run: bash scripts/with-disk-space.sh just interop
+        env:
+          FASTMCP_TEST_REDIS_URL: redis://127.0.0.1:6379/0

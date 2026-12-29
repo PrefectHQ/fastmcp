@@ -1,0 +1,47 @@
+# fastmcp-sdk
+
+> fastmcp-sdk builds Model Context Protocol (MCP) servers and clients in Rust, on rmcp, the official MCP Rust SDK. It speaks MCP protocol version 2026-07-28 only.
+
+These pages ship in the repository's `docs/` directory, so they match the version a project builds with. The package is `fastmcp-sdk` and its library is `fastmcp`. The API reference is the crate's rustdoc: run `cargo doc --open -p fastmcp-sdk` in a project that depends on it.
+
+## Servers
+
+- [Quickstart](quickstart.md): Install fastmcp-sdk, write a server with one tool, test it, and run it.
+- [Tools](tools.md): Expose Rust functions as operations that a model can call, with schemas built from Rust types.
+- [Background tasks](tasks.md) covers polling, input requests, and cancellation for long tool calls.
+- [Resources](resources.md): Serve content that clients read by URI, from fixed resources and URI templates.
+- [Prompts](prompts.md): Offer reusable message templates that users pick and fill in.
+- [Completion](completion.md): Suggest values for a prompt's arguments and a resource template's variables while the user types.
+- [Skills](skills.md): Ship Agent Skills with a server, so clients can read the instructions for a task alongside the tools that do it.
+- [Context](context.md): Log to the client, report progress, read the request's ID, share values within a request, and notice when the client cancels.
+- [Elicitation](elicitation.md): Ask the user for input in the middle of a tool call, resource read, or prompt, and keep values between rounds.
+- [Apps](apps.md): Link a tool to an HTML page that an MCP Apps host shows alongside the tool's result.
+- [Events](events.md) explains how to publish typed events, share history in Redis, and deliver events by poll, stream, or signed webhook.
+- [Storage](storage.md): Keep server state in a key-value store, in memory, in files, or in Redis, encrypted with Fernet, in the formats Python FastMCP writes.
+- [Middleware](middleware.md): Run code around every request a server answers, to log it, check it, change its arguments or result, retry it, or turn its errors into others.
+- [Built-in middleware](builtin-middleware.md): Log, time, rate limit, retry, and limit the size of requests with the middleware that ships with fastmcp-sdk, the ports of Python FastMCP's own.
+- [Composition](composition.md): Mount one server on another, serve components from a provider, give them a namespace, and choose what happens to duplicate names.
+- [Component versions](versions.md) explains how to register versions, request a version, and limit the versions a server exposes.
+- [Proxy](proxy.md) shows how to serve a backend from a connected client, a program on stdio or a URL.
+- [OpenAPI](openapi.md) shows how to serve HTTP operations as tools, resources and resource templates.
+- [Transforms](transforms.md): Rename, namespace, reshape, or hide components, serve prompts and resources through tools, and list a search tool in place of many tools, the way Python FastMCP's transforms do.
+- [Visibility](visibility.md) explains how to enable or disable components by name, key, tag, kind or version while a server runs.
+- [Sessions](sessions.md) explains named sessions, user state and caller-specific visibility.
+- [Running](running.md): Build a server with its options, then serve it over stdio or Streamable HTTP, on its own or inside your own axum application.
+- [Server Cards](server-cards.md): Publish a JSON document at `<endpoint>/server-card` that tells a client or registry where the server is and which protocol versions it speaks, before any connection.
+- [Manifest](manifest.md): Describe a server as JSON, in the shape of Python FastMCP's `fastmcp inspect --format fastmcp`, to review what it offers or to compare it with its Python twin.
+- [Authentication](auth.md): Require a bearer token on every HTTP request, verify it as a JWT, by introspection, or against several sources, and serve the metadata that tells clients where to get one.
+- [Remote identity providers](remote-providers.md): Verify tokens and advertise metadata for Auth0 MCP, AuthKit, Authplane, Descope, Keycloak, PropelAuth, Scalekit and Supabase.
+- [Auth checks](auth-checks.md): Decide which tools, resources, and prompts each caller can see and use, by scope, role, tag, or a check of your own.
+- [Authorization server](authorization-server.md): Issue tokens from the MCP server itself, with the OAuth 2.1 endpoints the MCP authorization spec names, over storage you provide or in memory.
+- [OAuth proxy](oauth-proxy.md): Let MCP clients sign in through an identity provider without dynamic client registration, such as GitHub or Google, with the proxy as their authorization server.
+- [Telemetry](telemetry.md): Record a span for each request a server answers and each request a client sends, with Python FastMCP's names and attributes, and export them to OpenTelemetry with `fastmcp-sdk-otel`.
+
+## Clients and testing
+
+- [Client](client.md): Connect to an MCP server from Rust, call its tools, read its resources, and render its prompts.
+- [Testing](testing.md): Test a server through a real client, in memory or over stdio and HTTP.
+
+## Concepts
+
+- [Protocol](protocol.md): fastmcp-sdk 0.1.0 speaks MCP 2026-07-28 only; what older clients and older servers see.

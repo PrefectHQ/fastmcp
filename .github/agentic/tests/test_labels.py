@@ -192,7 +192,7 @@ def test_assessed_issues_get_a_language_label_unless_they_have_one() -> None:
                 {"issue_number": 2, "assessment": {"languages": ["ts"]}},
                 {
                     "issue_number": 3,
-                    "assessment": {"languages": ["ts", "python", "go"]},
+                    "assessment": {"languages": ["ts", "python", "cobol"]},
                 },
             ],
             "unchanged": [{"issue_number": 4, "assessment": {"languages": ["python"]}}],
@@ -212,14 +212,9 @@ def test_assessed_issues_get_a_language_label_unless_they_have_one() -> None:
 
 
 def test_assessor_must_name_languages_from_the_shared_map() -> None:
-    import json
-    from pathlib import Path
+    from flows.plans import OBJECTIVES, Assessment, languages
 
-    from flows.plans import OBJECTIVES, Assessment
-
-    configured = json.loads(
-        (Path(__file__).resolve().parents[2] / "languages.json").read_text()
-    )
+    configured = languages()
     schema = Assessment.model_json_schema()
     assert "languages" in schema["required"]
     assert schema["properties"]["languages"]["items"]["enum"] == list(configured)

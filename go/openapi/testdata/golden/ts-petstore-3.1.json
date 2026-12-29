@@ -1,0 +1,1364 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "read",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get a pet",
+    "mimeType": "application/json",
+    "name": "getPetById",
+    "uriTemplate": "resource://getPetById/{petId}"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get pet photos!",
+    "mimeType": "application/json",
+    "name": "Get_pet_photos",
+    "uriTemplate": "resource://Get_pet_photos/{petId}"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /owners/{ownerId}/pets/{petId}",
+    "mimeType": "application/json",
+    "name": "getOwnerPet",
+    "uriTemplate": "resource://getOwnerPet/{ownerId}/{petId}"
+   }
+  ],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "read"
+      ]
+     }
+    },
+    "description": "Returns every pet in the store.",
+    "mimeType": "application/json",
+    "name": "listPets",
+    "uri": "resource://listPets"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /search",
+    "mimeType": "application/json",
+    "name": "GET_search",
+    "uri": "resource://GET_search"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /reports",
+    "mimeType": "text/plain",
+    "name": "getReport",
+    "uri": "resource://getReport"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /dup-a",
+    "mimeType": "application/json",
+    "name": "duplicate_name",
+    "uri": "resource://duplicate_name"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /dup-b",
+    "mimeType": "application/json",
+    "name": "duplicate_name_2",
+    "uri": "resource://duplicate_name_2"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /headers-test",
+    "mimeType": "application/json",
+    "name": "headersTest",
+    "uri": "resource://headersTest"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /filter",
+    "mimeType": "application/json",
+    "name": "filterItems",
+    "uri": "resource://filterItems"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /content-param",
+    "mimeType": "application/json",
+    "name": "contentParam",
+    "uri": "resource://contentParam"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "write"
+      ]
+     }
+    },
+    "description": "Create a pet",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "createPet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Createpet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "pets",
+       "write"
+      ]
+     }
+    },
+    "description": "Replace a pet",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "petId": {
+       "description": "Pet id in body.",
+       "type": "integer"
+      },
+      "petId__path": {
+       "description": "Pet identifier. (Path parameter)",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId__path",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "replacePet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Replacepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "orders"
+      ]
+     }
+    },
+    "description": "Executes POST /orders",
+    "inputSchema": {
+     "properties": {
+      "note": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer"
+      },
+      "sku": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "sku",
+      "quantity"
+     ],
+     "type": "object"
+    },
+    "name": "createOrder",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "quantity": {
+       "type": "integer"
+      },
+      "sku": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Order"
+    },
+    "title": "Createorder"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "shapes"
+      ]
+     }
+    },
+    "description": "Executes POST /shapes",
+    "inputSchema": {
+     "properties": {
+      "area": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "kind": {
+       "description": "Selects the variant. Accepted values: 'circle', 'square'. 'circle' uses radius, area; 'square' uses side, area. Send only the fields belonging to the selected variant.",
+       "type": "string"
+      },
+      "label": {
+       "type": "string"
+      },
+      "radius": {
+       "type": "number"
+      },
+      "side": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object"
+    },
+    "name": "createShape",
+    "outputSchema": {
+     "properties": {
+      "kind": {
+       "type": "string"
+      },
+      "label": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Shape"
+    },
+    "title": "Createshape"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /notes",
+    "inputSchema": {
+     "properties": {
+      "note_text": {
+       "title": "Note Text",
+       "type": "string"
+      }
+     },
+     "required": [
+      "note_text"
+     ],
+     "type": "object"
+    },
+    "name": "createNote",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Createnote"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /upload",
+    "inputSchema": {
+     "properties": {
+      "description": {
+       "type": "string"
+      },
+      "file": {
+       "format": "binary",
+       "type": "string"
+      }
+     },
+     "required": [
+      "file"
+     ],
+     "type": "object"
+    },
+    "name": "uploadFile",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Uploadfile"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /audits",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "generatePetInventoryAuditReportForVeterinaryComplianceRe",
+    "outputSchema": {
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Generatepetinventoryauditreportforveterinarycompliancere"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets",
+       "read"
+      ]
+     }
+    },
+    "description": "Returns every pet in the store.",
+    "inputSchema": {
+     "properties": {
+      "limit": {
+       "default": 20,
+       "description": "Maximum number of pets to return.",
+       "type": "integer"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "listPets",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "category": {
+          "properties": {
+           "id": {
+            "type": "integer"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "name": {
+          "type": "string"
+         },
+         "status": {
+          "enum": [
+           "available",
+           "pending",
+           "sold"
+          ],
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Listpets"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets",
+       "write"
+      ]
+     }
+    },
+    "description": "Create a pet",
+    "inputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "createPet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Createpet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets",
+       "read"
+      ]
+     }
+    },
+    "description": "Get a pet",
+    "inputSchema": {
+     "properties": {
+      "petId": {
+       "description": "Pet identifier.",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "getPetById",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Getpetbyid"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets",
+       "write"
+      ]
+     }
+    },
+    "description": "Replace a pet",
+    "inputSchema": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "petId": {
+       "description": "Pet id in body.",
+       "type": "integer"
+      },
+      "petId__path": {
+       "description": "Pet identifier. (Path parameter)",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId__path",
+      "name"
+     ],
+     "type": "object"
+    },
+    "name": "replacePet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Replacepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets",
+       "write"
+      ]
+     }
+    },
+    "description": "Executes DELETE /pets/{petId}",
+    "inputSchema": {
+     "properties": {
+      "petId": {
+       "description": "Pet identifier.",
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "deletePet",
+    "title": "Deletepet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets"
+      ]
+     }
+    },
+    "description": "Get pet photos!",
+    "inputSchema": {
+     "properties": {
+      "petId": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId"
+     ],
+     "type": "object"
+    },
+    "name": "Get_pet_photos",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Get Pet Photos"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "pets"
+      ]
+     }
+    },
+    "description": "Executes GET /owners/{ownerId}/pets/{petId}",
+    "inputSchema": {
+     "properties": {
+      "ownerId": {
+       "type": "string"
+      },
+      "petId": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "petId",
+      "ownerId"
+     ],
+     "type": "object"
+    },
+    "name": "getOwnerPet",
+    "outputSchema": {
+     "properties": {
+      "category": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "available",
+        "pending",
+        "sold"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Getownerpet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /search",
+    "inputSchema": {
+     "properties": {
+      "q": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "q"
+     ],
+     "type": "object"
+    },
+    "name": "GET_search",
+    "outputSchema": {
+     "properties": {
+      "results": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Get Search"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /reports",
+    "inputSchema": {
+     "properties": {
+      "format__header": {
+       "description": "(Header parameter)",
+       "type": "string"
+      },
+      "format__query": {
+       "description": "(Query parameter)",
+       "type": "string"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "getReport",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Getreport"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "orders"
+      ]
+     }
+    },
+    "description": "Executes POST /orders",
+    "inputSchema": {
+     "properties": {
+      "note": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer"
+      },
+      "sku": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "sku",
+      "quantity"
+     ],
+     "type": "object"
+    },
+    "name": "createOrder",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "quantity": {
+       "type": "integer"
+      },
+      "sku": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Order"
+    },
+    "title": "Createorder"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "shapes"
+      ]
+     }
+    },
+    "description": "Executes POST /shapes",
+    "inputSchema": {
+     "properties": {
+      "area": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "kind": {
+       "description": "Selects the variant. Accepted values: 'circle', 'square'. 'circle' uses radius, area; 'square' uses side, area. Send only the fields belonging to the selected variant.",
+       "type": "string"
+      },
+      "label": {
+       "type": "string"
+      },
+      "radius": {
+       "type": "number"
+      },
+      "side": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object"
+    },
+    "name": "createShape",
+    "outputSchema": {
+     "properties": {
+      "kind": {
+       "type": "string"
+      },
+      "label": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Shape"
+    },
+    "title": "Createshape"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /notes",
+    "inputSchema": {
+     "properties": {
+      "note_text": {
+       "title": "Note Text",
+       "type": "string"
+      }
+     },
+     "required": [
+      "note_text"
+     ],
+     "type": "object"
+    },
+    "name": "createNote",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Createnote"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /upload",
+    "inputSchema": {
+     "properties": {
+      "description": {
+       "type": "string"
+      },
+      "file": {
+       "format": "binary",
+       "type": "string"
+      }
+     },
+     "required": [
+      "file"
+     ],
+     "type": "object"
+    },
+    "name": "uploadFile",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Uploadfile"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /audits",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "generatePetInventoryAuditReportForVeterinaryComplianceRe",
+    "outputSchema": {
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Generatepetinventoryauditreportforveterinarycompliancere"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /dup-a",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "duplicate_name",
+    "outputSchema": {
+     "properties": {},
+     "type": "object"
+    },
+    "title": "Duplicate Name"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /dup-b",
+    "inputSchema": {
+     "properties": {},
+     "required": [],
+     "type": "object"
+    },
+    "name": "duplicate_name_2",
+    "outputSchema": {
+     "properties": {},
+     "type": "object"
+    },
+    "title": "Duplicate Name 2"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /headers-test",
+    "inputSchema": {
+     "properties": {
+      "X-Request-ID": {
+       "type": "string"
+      },
+      "session": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "X-Request-ID"
+     ],
+     "type": "object"
+    },
+    "name": "headersTest",
+    "outputSchema": {
+     "properties": {
+      "ok": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Headerstest"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /filter",
+    "inputSchema": {
+     "properties": {
+      "codes": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "filter": {
+       "properties": {
+        "color": {
+         "type": "string"
+        },
+        "size": {
+         "type": "integer"
+        }
+       },
+       "type": "object"
+      },
+      "ids": {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "filterItems",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Filteritems"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /content-param",
+    "inputSchema": {
+     "properties": {
+      "payload": {
+       "properties": {
+        "id": {
+         "type": "integer"
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "contentParam",
+    "outputSchema": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Category"
+    },
+    "title": "Contentparam"
+   }
+  ]
+ }
+}

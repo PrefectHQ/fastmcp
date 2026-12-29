@@ -1,0 +1,23 @@
+# Retries stay at zero in every profile: a test that passes on a retry is a
+# flaky test, and it should fail CI until someone fixes it.
+
+[profile.default]
+retries = 0
+# Report a test as slow after 30s and kill it after 2 minutes, so a hung
+# test fails with its name instead of stalling the run until CI times out.
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+[profile.ci]
+retries = 0
+# Run every test so one CI run reports every failure.
+fail-fast = false
+failure-output = "immediate-final"
+
+# The lock times out after 30 seconds and the webhook batch takes as long
+# on Windows. Start them while other tests can still run alongside them.
+[[profile.ci.overrides]]
+filter = '''
+    test(=a_contended_put_if_absent_times_out_without_claiming_the_key)
+    | test(=deliver::a_readers_batch_is_cut_at_a_pass_with_a_gap)
+'''
+priority = 100

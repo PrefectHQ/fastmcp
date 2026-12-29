@@ -1,0 +1,63 @@
+{
+ "openapi": "3.0.1",
+ "info": {
+  "title": "Test",
+  "version": "1.0"
+ },
+ "paths": {
+  "/persons": {
+   "get": {
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PersonList"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "PersonList": {
+    "properties": {
+     "Items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Person"
+      }
+     }
+    }
+   },
+   "Person": {
+    "properties": {
+     "Name": {
+      "$ref": "#/components/schemas/Name"
+     },
+     "Job": {
+      "$ref": "#/components/schemas/Job"
+     }
+    }
+   },
+   "Name": {
+    "properties": {
+     "First": {
+      "type": "string"
+     }
+    }
+   },
+   "Job": {
+    "properties": {
+     "Company": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ }
+}

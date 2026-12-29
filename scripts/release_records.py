@@ -1,10 +1,11 @@
 """Publish fastmcp's releases as release.software records on atproto.
 
-Each PyPI and npm release becomes a `software.release.version` that points at an
-immutable `software.release.manifest` (the git commit plus every distribution
-file, pinned by sha256 CID) and at a `site.standard.document` holding the
-GitHub release notes. `software.release.channel` records say which version is
-current: `latest` and `next` for every project, and `v3` for the 3.x
+Each release of the Python, TypeScript, Go, Rust and Zig libraries becomes a
+`software.release.version` that points at an immutable
+`software.release.manifest` (the git commit plus every distribution file, pinned
+by sha256 CID) and at a `site.standard.document` holding the GitHub release
+notes. `software.release.channel` records say which version is
+current: `latest` and `next` for every project, and `v3` for Python's 3.x
 maintenance line. The lexicons live at https://release.software.
 
 The script reconciles rather than appends: it reads what the publishing repo
@@ -28,6 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -45,6 +47,10 @@ PY_PROJECTS = [
 TS_PROJECT = "fastmcp-ts"
 TS_PACKAGE = "@prefecthq/fastmcp-ts"
 NPM_TARBALLS = "https://registry.npmjs.org/@prefecthq/fastmcp-ts/-/"
+GO_MODULE = "github.com/PrefectHQ/fastmcp/go"
+GO_PROXY = "https://proxy.golang.org"
+CRATES_API = "https://crates.io/api/v1/crates"
+CRATES_FILES = "https://static.crates.io/crates"
 # Python releases before 3.0.0 predate the GitHub release notes this publishes.
 PY_FLOOR = (3, 0, 0)
 DESCRIPTION_LIMIT = 600
@@ -104,7 +110,7 @@ def channel_targets(project: str, versions: list[str]) -> dict[str, str]:
     out = {"next": max(versions, key=version_key)}
     if finals:
         out["latest"] = max(finals, key=version_key)
-    if project != TS_PROJECT and finals:
+    if project in PY_PROJECTS and finals:
         top = version_key(out["latest"])[0][0]
         for major in sorted({version_key(v)[0][0] for v in finals}):
             if major < top:
@@ -188,9 +194,50 @@ def doc_path(tag: str, repository: str) -> str | None:
 
 
 def doc_title(project: str, version: str, release_name: str | None) -> str:
-    if project == TS_PROJECT:
-        return f"fastmcp-ts {version}"
-    return release_name or f"v{version}"
+    if project in PY_PROJECTS:
+        return release_name or f"v{version}"
+    return f"{project} {version}"
+
+
+@dataclass(frozen=True)
+class TaggedVersion:
+    """A Go, Rust or Zig release, as its git tag names it."""
+
+    language: str
+    project: str
+    version: str
+    tag: str
+    package: str  # the Go module, the crate, or the Zig package
+
+
+_SEMVER_TAG = r"v(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$"
+_GO_TAG = re.compile(rf"^go/(?:(?P<directory>[a-z0-9/_-]+)/)?{_SEMVER_TAG}")
+_RUST_TAG = re.compile(rf"^rust/(?P<crate>[a-z0-9_-]+)-{_SEMVER_TAG}")
+_ZIG_TAG = re.compile(rf"^zig/{_SEMVER_TAG}")
+
+
+def parse_tag(tag: str) -> TaggedVersion | None:
+    """The Go, Rust or Zig release a tag names, or None for any other tag.
+
+    A nested Go module is its own project, named after its directory, and a
+    Rust project is named after its crate.
+    """
+    if m := _GO_TAG.match(tag):
+        parts = m["directory"].split("/") if m["directory"] else []
+        project = "-".join(["fastmcp-go", *parts])
+        module = "/".join([GO_MODULE, *parts])
+        return TaggedVersion("go", project, m["version"], tag, module)
+    if m := _RUST_TAG.match(tag):
+        return TaggedVersion("rust", m["crate"], m["version"], tag, m["crate"])
+    if m := _ZIG_TAG.match(tag):
+        return TaggedVersion("zig", "fastmcp-zig", m["version"], tag, "fastmcp")
+    return None
+
+
+def go_zip_url(module: str, version: str) -> str:
+    """Where the Go module proxy serves a version. It writes capitals as !lower."""
+    escaped = re.sub(r"[A-Z]", lambda m: "!" + m.group().lower(), module)
+    return f"{GO_PROXY}/{escaped}/@v/v{version}.zip"
 
 
 # --- network ----------------------------------------------------------------
@@ -318,6 +365,7 @@ class Release:
     """One version of one project, as the registries and GitHub describe it."""
 
     project: str
+    language: str  # as the status page's filters name it
     version: str
     revision: dict
     artifacts: list[dict]
@@ -358,7 +406,11 @@ def python_releases(
             "commit": {"algorithm": "sha1", "digest": commits[tag]},
             "ref": f"refs/tags/{tag}",
         }
-        out.append(Release(project, version, revision, artifacts, tag, notes.get(tag)))
+        out.append(
+            Release(
+                project, "python", version, revision, artifacts, tag, notes.get(tag)
+            )
+        )
     return out, set(data["releases"])
 
 
@@ -405,7 +457,15 @@ def ts_releases(commits: dict, notes: dict, wanted: set[str]) -> list[Release]:
             }
         ]
         out.append(
-            Release(TS_PROJECT, version, revision, artifacts, tag, notes.get(tag))
+            Release(
+                TS_PROJECT,
+                "typescript",
+                version,
+                revision,
+                artifacts,
+                tag,
+                notes.get(tag),
+            )
         )
     return out
 
@@ -416,6 +476,94 @@ def npm_versions() -> tuple[list[str], str | None]:
     )
     live = [v for v, m in data["versions"].items() if not m.get("deprecated")]
     return live, data.get("dist-tags", {}).get("latest")
+
+
+def tagged_file(found: TaggedVersion, notes: dict) -> dict | None:
+    """The file a Go, Rust or Zig release published, or None when its registry
+    doesn't have it (yet)."""
+    if found.language == "go":
+        url, name = go_zip_url(found.package, found.version), f"v{found.version}.zip"
+    elif found.language == "rust":
+        # Anyone can hold a crate name, so the crate has to say it is ours.
+        crate = http_json(f"{CRATES_API}/{found.package}")["crate"]
+        if (crate.get("repository") or "").removesuffix(".git") != (
+            REPO_GIT.removesuffix(".git")
+        ):
+            return None
+        name = f"{found.package}-{found.version}.crate"
+        url = f"{CRATES_FILES}/{found.package}/{name}"
+    else:
+        # Zig has no registry: zig-release.yml attaches the package to the
+        # GitHub release.
+        name = f"fastmcp-zig-{found.version}.tar.gz"
+        assets = (notes.get(found.tag) or {}).get("assets", [])
+        url = next((a["browser_download_url"] for a in assets if a["name"] == name), "")
+        if not url:
+            return None
+    digest, size = sha256_of(url)
+    return {
+        "$type": f"{P}.defs#httpArtifact",
+        "fileName": name,
+        "url": url,
+        "cid": cid_for_sha256(digest),
+        "size": size,
+        "mimeType": "application/zip" if name.endswith(".zip") else "application/gzip",
+    }
+
+
+def is_yanked(found: TaggedVersion) -> bool:
+    if found.language != "rust":
+        return False
+    url = f"{CRATES_API}/{found.package}/{found.version}"
+    return http_json(url)["version"]["yanked"]
+
+
+def tagged_releases(
+    commits: dict, notes: dict, recorded: set[str]
+) -> Iterator[tuple[TaggedVersion, Release | None]]:
+    """Every installable Go, Rust and Zig version, with its release when it
+    isn't in `recorded` yet. Their tags are the list of versions, so a new
+    module or crate needs no change here."""
+    for tag, commit in commits.items():
+        found = parse_tag(tag)
+        if found is None:
+            continue
+        try:
+            if is_yanked(found):
+                continue
+            if f"{found.project}:{found.version}" in recorded:
+                yield found, None
+                continue
+            artifact = tagged_file(found, notes)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (404, 410):
+                raise
+            artifact = None
+        if artifact is None:
+            print(f"skip {tag}: not published", file=sys.stderr)
+            continue
+        directory = tag.split("/", 1)[0]
+        if found.language == "go":
+            directory = found.package.removeprefix(GO_MODULE.removesuffix("go"))
+        revision = {
+            "$type": f"{P}.defs#gitRevision",
+            "repository": REPO_GIT,
+            "commit": {"algorithm": "sha1", "digest": commit},
+            "ref": f"refs/tags/{tag}",
+            "directory": directory,
+        }
+        yield (
+            found,
+            Release(
+                found.project,
+                found.language,
+                found.version,
+                revision,
+                [artifact],
+                tag,
+                notes.get(tag),
+            ),
+        )
 
 
 # --- reconcile --------------------------------------------------------------
@@ -434,9 +582,11 @@ def document_record(publication: str, project: str, release: Release) -> dict:
         "title": doc_title(project, release.version, gh_release.get("name")),
         "publishedAt": gh_release.get("published_at")
         or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "tags": ["fastmcp-ts", "typescript", "release"]
-        if project == TS_PROJECT
-        else ["fastmcp", "python", "release"],
+        "tags": [
+            "fastmcp" if release.language == "python" else project,
+            release.language,
+            "release",
+        ],
         "content": {
             "$type": "at.markpub.markdown",
             "flavor": "gfm",
@@ -462,7 +612,7 @@ def doc_fixups(
     publication: str, docs: dict, versions: dict, manifests: dict
 ) -> list[tuple]:
     """(rkey, new record, swap cid) for existing documents missing path/description
-    or carrying an inconsistent fastmcp-ts title. Versions link documents by
+    or carrying an inconsistent title. Versions link documents by
     plain URI, so editing a document never breaks a version record."""
     seen, out = set(), []
     for key, version in sorted(versions.items()):
@@ -555,6 +705,10 @@ def main() -> int:
     published[TS_PROJECT] = [v for v in ts_live if v in ts_have] + [
         r.version for r in missing if r.project == TS_PROJECT
     ]
+    for found, release in tagged_releases(commits, notes, set(versions)):
+        published.setdefault(found.project, []).append(found.version)
+        if release:
+            missing.append(release)
     missing.sort(key=lambda r: (r.project, version_key(r.version)))
 
     fixups = doc_fixups(publication, docs, versions, manifests) if publication else []

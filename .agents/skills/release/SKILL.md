@@ -31,7 +31,8 @@ fix merged to a public branch with no release behind it tells everyone where the
 hole is while users still have no version to upgrade to. If the private fork is
 broken and the fix has to go up as a public PR, open it only once the maintainer
 has agreed to the release that ships it, and cut that release right after it merges.
-This applies to `@prefecthq/fastmcp-ts` the same way, with npm in place of PyPI.
+This applies to every library the same way, with its own registry in place of PyPI: npm
+for TypeScript, crates.io for Rust, the release tag for Go and Zig.
 
 ## Approvals
 
@@ -212,10 +213,11 @@ item is waiting, along with one line on what approving it does.
    public in the repository and installable is a disclosed vulnerability, so a
    delay here leaves users exposed without the advisory that tells them to
    upgrade. Before publishing, check that each advisory names only the packages of
-   one language (PyPI or npm, never both), that its patched version is the one
+   one language (never PyPI and npm together), that its patched version is the one
    just released, and that the CVE is requested. Then report the advisory links.
-   The same applies to `@prefecthq/fastmcp-ts`: publish its npm advisories once
-   the version is on npm.
+   The same applies to every library: publish its advisories once the version is
+   installable, from npm for TypeScript, crates.io for Rust, and the release tag for
+   Go and Zig.
 
 8. **Publish docs** (eligible stable releases from the default-branch lineage only;
    maintenance releases leave gofastmcp.com/docs on the current major). After a

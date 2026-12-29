@@ -1,0 +1,16 @@
+# Checks of the tasks extension's scenarios (tasks-*) that the conformance
+# server in internal/conformance is expected to fail. conformance/run.sh
+# names each tasks-* scenario with --scenario, so each is scored, and
+# reads this file for them, apart from the 2026-07-28 requirements and
+# their expected-failures.yml.
+#
+# An entry is a scenario, or a scenario and one of its checks as
+# scenario:check.
+
+server:
+  # A tool gathers input over multi-round-trip rounds and only then
+  # becomes a task. The tasks extension creates a task up front for a tool
+  # whose mode says so, and the task asks for input through tasks/get and
+  # tasks/update, as Python FastMCP's does; Python lists this scenario as an
+  # expected failure for the same reason.
+  - tasks-mrtr-composition

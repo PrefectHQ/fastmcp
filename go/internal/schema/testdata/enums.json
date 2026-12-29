@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ]
+    },
+    "level": {
+      "type": "integer",
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    },
+    "order": {
+      "type": "string",
+      "default": "asc",
+      "enum": [
+        "asc",
+        "desc"
+      ]
+    }
+  },
+  "required": [
+    "sort",
+    "level"
+  ],
+  "additionalProperties": false
+}
