@@ -155,6 +155,7 @@ def assign(request, state: dict, rerun=None) -> tuple[bool, dict]:
         verdict="ASSIGN",
         confidence="high",
         why="a sound fix",
+        needed_by="#7274: hit it while deploying a server.",
         pr=7275,
         assignee="yosefther",
         public_note="Assigned @yosefther.",
