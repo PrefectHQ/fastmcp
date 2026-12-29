@@ -569,6 +569,9 @@ def close_refusal(
     return "the canonical item was closed without landing"
 
 
+WITHIN_GOAL = "no more is open than the goal allows"
+
+
 def plan_writes(
     context: dict,
     dispositions: Dispositions,
@@ -638,7 +641,7 @@ def plan_writes(
             continue
         easing = disposition.close_reason == "not_now"
         if easing and room[evidence[number]["kind"]] <= 0:
-            entry["held"] = "no more is open than the goal allows"
+            entry["held"] = WITHIN_GOAL
             continue
         try:
             item = read(f"{ROOT}/issues/{number}")
@@ -988,6 +991,17 @@ def summary(records: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def without_writes(plans: list[dict]) -> list[dict]:
+    """What is recorded while writes are off: the verdicts, with nothing to do. An item
+    whose close got a reply is left out, so its record keeps saying so until a run that
+    can act reads the reply."""
+    return [
+        {**entry, "act": None}
+        for entry in plans
+        if entry["act"] not in ("reopen", "stay_closed")
+    ]
+
+
 def deliver_plans(
     plans: list[dict],
     mode: str,
@@ -995,19 +1009,28 @@ def deliver_plans(
     read: Read,
     kinds: dict[int, str],
     now: datetime,
+    over_goal: Callable[[str], bool] = lambda kind: False,
 ) -> tuple[list[dict], list[dict]]:
-    """(disposition records, decision records) after carrying out what may be."""
+    """(disposition records, decision records) after carrying out what may be.
+
+    `over_goal` counts what is open right now. Another run can have closed items since
+    this one gathered its batch, so each `not_now` close asks again first.
+    """
     records, decisions = [], []
     for entry in plans:
         done = None
         if entry["act"] and mode == "on" and request is not None:
+            kind = kinds.get(entry["disposition"].number, "issue")
             try:
-                done = apply(
-                    entry,
-                    request,
-                    read,
-                    kinds.get(entry["disposition"].number, "issue"),
-                )
+                if (
+                    entry["act"] == "close"
+                    and entry["disposition"].close_reason == "not_now"
+                    and not over_goal(kind)
+                ):
+                    entry["act"], entry["held"] = None, WITHIN_GOAL
+                    records.append(record(entry, mode, now, None))
+                    continue
+                done = apply(entry, request, read, kind)
             except Exception as error:  # noqa: BLE001 - recorded, never fatal
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
@@ -1203,8 +1226,14 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
             entry["standing"] = standing(str(entry["disposition"].assignee))
     kinds = {item["number"]: item["kind"] for item in context.get("items") or []}
     if current == "off":
-        for entry in plans:
-            entry["act"] = None
+        plans = without_writes(plans)
+
+    def over_goal(kind: str) -> bool:
+        live = read.pages(f"{ROOT}/issues?state=open")
+        return pressure.is_over(
+            pressure.measure(pressure.fetch_goals(), live, {}), kind
+        )
+
     if current == "on" and any(entry["act"] for entry in plans):
         if config.pr_review is None:
             raise ValueError("The backlog pass writes as the reviewer's GitHub App")
@@ -1215,11 +1244,11 @@ def deliver(context: dict, dispositions: dict, challenges: dict) -> dict:
             permissions={**LABEL_PERMISSIONS, "pull_requests": "write"},
         ) as client:
             records, decisions = deliver_plans(
-                plans, current, client.request, read.request, kinds, now
+                plans, current, client.request, read.request, kinds, now, over_goal
             )
     else:
         records, decisions = deliver_plans(
-            plans, current, None, read.request, kinds, now
+            plans, current, None, read.request, kinds, now, over_goal
         )
     with get_client(sync_client=True) as client:
         for data in records:
