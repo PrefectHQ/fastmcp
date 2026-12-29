@@ -395,7 +395,9 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
     asks = []
     if morning:
         parked = settings.load().fix_batch.parked
-        asks = backlog.asks(backlog.latest_records(), open_items, set(parked))
+        pulls = read.pages(f"repos/{REPOSITORY}/pulls?state=open")
+        heads = {pull["number"]: pull["head"]["sha"] for pull in pulls}
+        asks = backlog.asks(backlog.latest_records(), open_items, set(parked), heads)
     return {
         "context": {
             "mode": mode,

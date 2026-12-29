@@ -988,17 +988,20 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
         3: verdict(3, verdict="WAIT"),
         4: verdict(4, verdict="CLOSE", done=True),
         5: verdict(5),
-        6: verdict(6, verdict="MERGE"),
+        6: verdict(6, verdict="MERGE", head_sha="new"),
         7: verdict(7),
         8: verdict(8),
     }
     items = [issue(n) for n in (1, 2, 3, 4, 5, 7)]
     items.append(issue(6, pull_request={}, body="Fixes #7"))
     # 5 is on hold, 7 follows its PR and 8 is closed.
-    found = asks(records, items, {5})
+    heads = {6: "new"}
+    found = asks(records, items, {5}, heads)
     assert [(a["number"], a["kind"]) for a in found] == [(1, "issue"), (6, "pr")]
+    # A push after the verdict, or a check that failed, takes the merge back.
+    assert [a["number"] for a in asks(records, items, {5}, {6: "newer"})] == [1]
     records[6]["held"] = "none of its tests fail on main, so no bug shown"
-    assert [a["number"] for a in asks(records, items, {5})] == [1]
+    assert [a["number"] for a in asks(records, items, {5}, heads)] == [1]
 
 
 def guided_issue(comments: list[dict]) -> tuple[dict, dict]:
@@ -1411,6 +1414,20 @@ def test_a_merge_stands_only_when_code_agrees(not_ready, proofs, held, shown):
     later = NOW + timedelta(days=3)
     fresh = {**target, "updated_at": kept["item_updated_at"]}
     assert due(fresh, kept, BacklogConfig(), later) == bool(held)
+
+
+@pytest.mark.parametrize("not_ready", ["CI isn't green (Tests: in_progress)", None])
+def test_a_wait_for_ci_comes_up_again_soon(not_ready):
+    target = issue(10, pull_request={})
+    gathered = context(target)
+    gathered["items"][0].update(not_ready=not_ready, pull={"head_sha": "a" * 40})
+    wait = disposition(verdict="WAIT", close_reason=None, canonical=None)
+    rest = (challenges(10), reader({}), never_assign, set(), NOW)
+    (plan,) = plan_writes(gathered, batch(wait), *rest)
+    kept = record(plan, "on", NOW, None)
+    fresh = {**target, "updated_at": kept["item_updated_at"]}
+    later = NOW + timedelta(days=3)
+    assert due(fresh, kept, BacklogConfig(), later) == bool(not_ready)
 
 
 def test_a_merge_says_why_we_want_it():

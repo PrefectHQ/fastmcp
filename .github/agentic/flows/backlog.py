@@ -171,12 +171,12 @@ ANSWER_TIME = timedelta(days=3)
 
 
 def unsettled(item: dict, record: dict) -> bool:
-    """Whether a verdict decided nothing: the second agent refused it, code held a merge
-    back, or triage was to assign, tell or ask someone on an issue and hasn't. Every
-    other verdict is carried out or waits on a person."""
+    """Whether a verdict decided nothing: the second agent refused it, the pull request
+    couldn't merge yet, or triage was to assign, tell or ask someone on an issue and
+    hasn't. Every other verdict is carried out or waits on a person."""
     if record.get("done"):
         return False
-    if record.get("verdict") == "MERGE" and record.get("held"):
+    if record.get("verdict") in ("MERGE", "WAIT") and record.get("held"):
         return True
     return record.get("upheld") is False or (
         not is_pr(item) and record.get("verdict") in ("ASSIGN", "GUIDE", "ASK")
@@ -848,6 +848,9 @@ def plan_writes(
                 None if shown["ok"] else shown["why"]
             )
             entry["proof"] = shown["why"] if shown["ok"] else None
+        elif disposition.verdict == "WAIT":
+            # CI finishing doesn't change the item, so nothing else would bring it back.
+            entry["held"] = gathered.get("not_ready")
         found = machines(disposition, gathered) if entry["upheld"] else set()
         if found and number not in held:
             entry["release"] = to_release(read, disposition, gathered, now)
@@ -1266,9 +1269,13 @@ ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
 
 
 def asks(
-    records: dict[int, dict], open_items: list[dict], parked: set[int]
+    records: dict[int, dict],
+    open_items: list[dict],
+    parked: set[int],
+    heads: dict[int, str],
 ) -> list[dict]:
-    """What the pass wants a yes or no on, oldest verdict first."""
+    """What the pass wants a yes or no on, oldest verdict first. `heads` is each open
+    pull request's latest commit: a merge is only recommended for the one it judged."""
     following = followed(open_items)
     found = []
     for item in open_items:
@@ -1282,7 +1289,10 @@ def asks(
             or not r.get("upheld")
             or r.get("done")
             or number in parked | following
-            or (r["verdict"] == "MERGE" and r.get("held"))
+            or (
+                r["verdict"] == "MERGE"
+                and (r.get("held") or r.get("head_sha") != heads.get(number))
+            )
             or security_related(item)
         ):
             continue
