@@ -122,6 +122,20 @@ def test_out_of_scope_pulls_never_reach_the_judge(changes):
     assert out_of_scope(pull(**changes), FixBatchConfig())
 
 
+def test_a_fix_triage_wrote_is_judged_like_anyone_elses():
+    def written(repository: str) -> dict:
+        head = {
+            "sha": HEAD,
+            "ref": "triage-fix-7-0a1b2c3d",
+            "repo": {"full_name": repository},
+        }
+        return pull(user={"login": "marvin[bot]", "type": "Bot"}, head=head)
+
+    assert out_of_scope(written("PrefectHQ/fastmcp"), FixBatchConfig()) is None
+    # Anyone can give a fork's branch the same name.
+    assert out_of_scope(written("someone/fastmcp"), FixBatchConfig())
+
+
 def test_a_parked_pull_is_not_raised_again():
     config = FixBatchConfig.model_validate({"parked": {"1": "not yet"}})
     assert out_of_scope(pull(), config) == "parked: not yet"
@@ -210,7 +224,7 @@ def test_one_rejected_review_does_not_cost_the_others(monkeypatch):
             }
         ],
     }
-    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
+    monkeypatch.setattr(fix_batch, "own_run", lambda _flow: run)
     monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
     assert list(finished_items(None, [CANDIDATE], "judge", "result")) == [1]
     assert finished_items(None, [], "judge", "result") == {}
@@ -225,7 +239,7 @@ def test_one_crashed_test_run_does_not_cost_the_others(monkeypatch):
         "snapshot": {"flow_run_id": "run"},
         "nodes": [{"node": "prove", "items": items}],
     }
-    monkeypatch.setattr(fix_batch, "own_run", lambda: run)
+    monkeypatch.setattr(fix_batch, "own_run", lambda _flow: run)
     monkeypatch.setattr("flows.runtime.api", lambda method, path: {"ok": True})
     proofs = collect([CANDIDATE, {**CANDIDATE, "number": 2}])["proofs"]
     assert proofs["1"]["ok"] and not proofs["2"]["ok"]

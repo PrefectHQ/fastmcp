@@ -57,7 +57,7 @@ Take one item at a time, and check it before you show it. Read the issue or PR a
 | `decision`, `batch-question` | A maintainer's yes or no |
 | `merge`, `batch-ready`, `pr-clean` | [review-pr](../review-pr/SKILL.md), then a maintainer's yes to that PR |
 | `close`, `batch-unwanted` | A maintainer's yes to the close, with the reason for the author |
-| `reproduced`, `takeover` | [fix-issue](../fix-issue/SKILL.md), starting from the change in `needs` |
+| `reproduced`, `takeover` | [fix-issue](../fix-issue/SKILL.md), starting from the change in `needs`. Triage writes these itself when there is room under the goal for open PRs, so claim the issue first |
 | `guide`, `batch-changes` | Telling the author the change in `needs` |
 | `gate-assign` | [review-issue](../review-issue/SKILL.md) |
 

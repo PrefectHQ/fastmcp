@@ -111,6 +111,13 @@ def test_pr_groups():
     )
 
 
+def test_a_fix_triage_wrote_waits_with_the_fixes_not_the_bots():
+    detail = {"review": "no_findings", "reviewed": None, "triage_fix": True}
+    assert queue.pr_group(row(1, pr=True, bot=True), detail)[0] == "pr-clean"
+    detail["triage_fix"] = False
+    assert queue.pr_group(row(1, pr=True, bot=True), detail)[0] == "bot-prs"
+
+
 def test_every_open_item_lands_in_exactly_one_group():
     items = [
         row(1),

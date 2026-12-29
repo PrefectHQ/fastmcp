@@ -1,0 +1,483 @@
+"""The fix writer, a scheduled plan that writes the fixes triage already decided on.
+
+    pick -> write (agent, once per issue) -> check (once per issue) -> deliver
+
+The plan is built in `plans.py`; every other step here is one of its code nodes.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+from pydantic import ValidationError
+
+from flows import pressure, settings
+from flows.backlog import (
+    MAINTAINERS,
+    bundle,
+    claimed,
+    is_bot,
+    is_pr,
+    latest_records,
+    security_related,
+)
+from flows.fix_batch import finished_items, proof
+from flows.fix_batch import problem as first_problem
+from flows.github import (
+    FIX_BRANCH,
+    REPOSITORY,
+    GitHub,
+    directly_addresses,
+    followed,
+)
+from flows.plans import FixAttempt, digest, language_of_test_file
+
+# The backlog pass answers FIX for a real, reproducible bug nobody has a usable pull
+# request for, once a second agent agrees. This plan writes that fix.
+#
+# - `pick` takes as many of those issues as there is room for under the goal for open
+#   pull requests (`.github/goals.json`), longest-waiting first. At or over the goal it
+#   writes nothing: a pile of finished fixes nobody has merged doesn't need more.
+# - `write` reads the issue, the decision and the repository's skills, fixes the cause
+#   and adds a test.
+# - `check` applies the change to main and runs its test with and without it, whatever
+#   the agent claimed: it has to fail on main and pass with the fix, and the change has
+#   to pass the linter and the type checker. Code decides this, not an agent.
+# - `deliver` keeps every attempt as a `fastmcp-fix-attempt-<n>` artifact.
+#
+# This plan can't push to the repository. `.github/workflows/open-triage-fixes.yml` opens
+# a pull request for each attempt that passed (`flows.open_fixes`). From there it is a
+# pull request like any other: CI, the triage reviewer, and the fix batch, which asks
+# again whether we want it. One that any of them turns down is closed, not left waiting.
+#
+# An issue gets one attempt until a person says something new on it or POLICY changes.
+
+ROOT = f"repos/{REPOSITORY}"
+FLOW = "fastmcp-fixes"
+ATTEMPT_TYPE = "fastmcp-fix-attempt"
+# Bump to try every issue again after changing how fixes are written.
+POLICY = 1
+# Where a fix may write. CI, triage, packaging and generated files stay out: a fix that
+# needs them is not one a person should first see finished.
+ALLOWED = (
+    "fastmcp_slim/fastmcp/",
+    "fastmcp_tasks/",
+    "fastmcp_events/",
+    "fastmcp_remote/",
+    "tests/",
+    "docs/",
+    "ts/src/",
+    "ts/tests/",
+    "ts/docs/",
+    ".changeset/",
+)
+GENERATED = (
+    "docs/python-sdk/",
+    "docs/public/schemas/",
+    "fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/schema.json",
+)
+NOT_CODE = {".toml", ".lock", ".yml", ".yaml", ".cfg", ".sh"}
+MAX_CHANGE = 150_000
+# What a public pull request never says. Code is left out of the mention check, since a
+# decorator there notifies nobody.
+NOT_PUBLIC = re.compile(r"(?i)horizon|prefect(?!hq)|<!--")
+MENTION = re.compile(r"(?<![\w/])@[A-Za-z0-9]")
+CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
+
+
+# --- pick ------------------------------------------------------------------------
+
+
+def branch_of(attempt: dict) -> str:
+    """The branch an attempt is opened from, a new one for each attempt."""
+    return f"{FIX_BRANCH}{attempt['number']}-{digest(attempt['patch'])[:8]}"
+
+
+def unopened(
+    attempts: dict[int, dict],
+    open_items: list[dict],
+    pages: Callable[[str], list[dict]],
+) -> list[dict]:
+    """Finished fixes that never became a pull request and still could."""
+    following = followed(open_items)
+    found = []
+    for item in open_items:
+        attempt = attempts.get(item["number"]) or {}
+        if (
+            attempt.get("status") != "ready"
+            or is_pr(item)
+            or item.get("assignees")
+            or item["number"] in following
+        ):
+            continue
+        head = f"{REPOSITORY.split('/')[0]}:{branch_of(attempt)}"
+        if not pages(f"{ROOT}/pulls?state=all&head={head}"):
+            found.append(attempt)
+    return found
+
+
+def heard_since(
+    pages: Callable[[str], list[dict]], number: int, attempt: dict | None
+) -> bool:
+    """Whether an issue is due an attempt: it had none, or a person wrote since."""
+    if attempt is None or attempt.get("policy") != POLICY:
+        return True
+    at = datetime.fromisoformat(attempt["at"])
+    return any(
+        not is_bot(comment.get("user"))
+        and datetime.fromisoformat(comment["created_at"]) > at
+        for comment in pages(f"{ROOT}/issues/{number}/comments")
+    )
+
+
+def wanted(
+    open_items: list[dict],
+    records: dict[int, dict],
+    held: set[int],
+) -> list[dict]:
+    """Issues whose upheld verdict is to write the fix, longest-waiting first."""
+    following = followed(open_items)
+    found = []
+    for item in open_items:
+        number = item["number"]
+        record = records.get(number) or {}
+        if (
+            is_pr(item)
+            or is_bot(item.get("user"))
+            or security_related(item)
+            or item.get("assignees")
+            or number in held
+            or number in following
+            or record.get("verdict") != "FIX"
+            or not record.get("upheld")
+            # Someone said something since. The backlog pass reads it first.
+            or record.get("item_updated_at") != item.get("updated_at")
+        ):
+            continue
+        found.append(item)
+    return sorted(found, key=lambda item: item["created_at"])
+
+
+def reporter(item: dict) -> str | None:
+    """The co-author line that credits whoever reported it, unless a maintainer did."""
+    if item.get("author_association") in MAINTAINERS:
+        return None
+    user = item["user"]
+    login = user["login"]
+    return f"Co-authored-by: {login} <{user['id']}+{login}@users.noreply.github.com>"
+
+
+def latest_attempts() -> dict[int, dict]:
+    from flows.fix_batch import latest_items
+
+    return latest_items(ATTEMPT_TYPE)
+
+
+def pick(numbers: list[int]) -> dict:
+    """The issues to write a fix for now. `numbers` picks some by hand, whatever is open;
+    everything else about them still has to hold."""
+    from flows import instructions
+    from flows.runtime import secret_sync
+
+    current = settings.load()
+    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
+    read, pages = github.request, github.pages
+    records, attempts = latest_records(), latest_attempts()
+    open_items = pages(f"{ROOT}/issues?state=open")
+    goals = pressure.measure(pressure.fetch_goals(), open_items, records)
+    room = goals["pr"]["goal"] - goals["pr"]["open"]
+    if not numbers:
+        room -= len(unopened(attempts, open_items, pages))
+    chosen: list[dict] = []
+    for item in wanted(open_items, records, claimed(current)):
+        number = item["number"]
+        if numbers:
+            if number in numbers:
+                chosen.append(item)
+        elif len(chosen) < room and heard_since(pages, number, attempts.get(number)):
+            chosen.append(item)
+    main = read(f"{ROOT}/commits/main")
+    assert isinstance(main, dict)
+    return {
+        "work": [
+            {
+                "number": item["number"],
+                "base_sha": main["sha"],
+                "credit": reporter(item),
+                "decision": {
+                    key: records[item["number"]].get(key)
+                    for key in ("why", "change", "challenge")
+                },
+                "evidence": bundle(read, pages, item, None, []),
+            }
+            for item in chosen
+        ],
+        "instructions": instructions.load(read, main["sha"])["write_fix_instructions"],
+    }
+
+
+# --- check -----------------------------------------------------------------------
+
+
+def path_problem(name: str) -> str | None:
+    path = PurePosixPath(name)
+    if str(path) != name or path.is_absolute() or ".." in path.parts:
+        return f"{name} isn't a plain path in the repository"
+    if not name.startswith(ALLOWED) or name.startswith(GENERATED):
+        return f"a fix may not change {name}"
+    if path.suffix in NOT_CODE or path.name.startswith("conftest"):
+        return f"a fix may not change {name}"
+    return None
+
+
+def apply_edits(repo: Path, attempt: FixAttempt) -> list[str]:
+    """Write the attempt's edits into a checkout; the paths it touched."""
+    if sum(len(edit.new) for edit in attempt.edits) > MAX_CHANGE:
+        raise ValueError("the change is too large to be one fix")
+    for edit in attempt.edits:
+        if why := path_problem(edit.path):
+            raise ValueError(why)
+        target = repo / edit.path
+        if any(part.is_symlink() for part in (target, *target.parents)):
+            raise ValueError(f"{edit.path} goes through a link")
+        if not edit.old:
+            if target.exists():
+                raise ValueError(f"{edit.path} already exists")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(edit.new)
+            continue
+        text = target.read_text() if target.is_file() else ""
+        if text.count(edit.old) != 1:
+            raise ValueError(f"an edit to {edit.path} doesn't match one place in it")
+        target.write_text(text.replace(edit.old, edit.new))
+    return sorted({edit.path for edit in attempt.edits})
+
+
+def lint(repo: Path, env: dict[str, str], paths: list[str]) -> str | None:
+    """Format the Python files and check them the way CI does; what failed, if any."""
+    from flows.verification import RUNNERS, execute
+
+    python = [path for path in paths if path.endswith(".py")]
+    if not python:
+        return None
+    if RUNNERS["python"].setup(repo, env)["returncode"]:
+        raise RuntimeError("Python setup failed")
+    uv = ["uv", "run", "--no-sync"]
+    execute([*uv, "ruff", "check", "--fix", *python], repo, env)
+    execute([*uv, "ruff", "format", *python], repo, env)
+    for command in (["ruff", "check", *python], ["ty", "check"]):
+        ran = execute([*uv, *command], repo, env, 900, None)
+        if ran["returncode"]:
+            return f"{' '.join(command[:2])}: {ran['output_tail'][-1500:]}"
+    return None
+
+
+def try_out(item: dict, attempt: FixAttempt, root: Path) -> dict:
+    """Commit the change on main and run its tests on both. The result to record."""
+    from flows.verification import VerificationSpec, environment, git, verify
+
+    number, base = item["number"], item["base_sha"]
+    env = environment(root / "home")
+    repo = root / "fix"
+    repo.mkdir()
+    git(repo, env, "init")
+    git(repo, env, "remote", "add", "origin", f"https://github.com/{REPOSITORY}.git")
+    git(repo, env, "fetch", "--depth=1", "origin", base)
+    git(repo, env, "checkout", "--detach", base)
+    paths = apply_edits(repo, attempt)
+    if not any(language_of_test_file(path) for path in paths):
+        return {"ok": False, "why": "it has no test"}
+    if failed := lint(repo, env, paths):
+        return {"ok": False, "why": "it doesn't pass the checks", "problem": failed}
+    git(repo, env, "add", "--", *paths)
+    git(repo, env, "commit", "-m", f"Fix #{number}")
+    git(repo, env, "config", "uploadpack.allowAnySHA1InWant", "true")
+    head = git(repo, env, "rev-parse", "HEAD").strip()
+    work = root / "work"
+    work.mkdir()
+    outcome = verify(
+        VerificationSpec(
+            issue_number=number,
+            # The check reads the commit; there is no pull request yet.
+            pr_number=number,
+            head_sha=head,
+            trunk_sha=base,
+            trunk_ref="main",
+            evidence_revision=digest(attempt.model_dump(mode="json")),
+        ),
+        work,
+        source=repo.as_uri(),
+    )
+    ok, why = proof(outcome, False)
+    if not ok:
+        return {"ok": False, "why": why, "problem": first_problem(outcome)}
+    # A file's worth of patch is longer than git() keeps, so read it whole.
+    patch = subprocess.run(
+        ["git", "diff", "--binary", base, head],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    ).stdout
+    return {
+        "ok": True,
+        "why": why,
+        "patch": patch,
+        "tests": outcome.get("changed_tests", []),
+    }
+
+
+def check(item: dict) -> dict:
+    """Prove one attempt. It never raises: one bad fix must not cost the others theirs.
+
+    The change was written from a stranger's report, so this step gets no credentials.
+    """
+    from flows.item import install_git
+    from flows.verification import install_tools
+
+    number = item["number"]
+    try:
+        attempt = FixAttempt.model_validate(item["attempt"])
+        with tempfile.TemporaryDirectory(prefix="fastmcp-fix-") as temporary:
+            root = Path(temporary)
+            install_git(root / "git")
+            install_tools.fn(root / "tools")
+            found = try_out(item, attempt, root)
+    except (ValueError, OSError) as error:
+        found = {"ok": False, "why": str(error)[:500]}
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        found = {
+            "ok": False,
+            "why": f"the check broke: {type(error).__name__}",
+            "problem": str(error)[-1500:],
+            "broke": True,
+        }
+    return {"checked": {"number": number, **found}}
+
+
+# --- sort and deliver -------------------------------------------------------------
+
+
+def attempt_record(item: dict, status: str, why: str, **details: object) -> dict:
+    return {
+        "number": item["number"],
+        "status": status,
+        "why": why,
+        "base_sha": item["base_sha"],
+        "credit": item.get("credit"),
+        "policy": POLICY,
+        "at": datetime.now(UTC).isoformat(),
+        **details,
+    }
+
+
+def unfit_to_post(attempt: FixAttempt) -> str | None:
+    """Why its title and body can't go on GitHub, or None."""
+    if attempt.outcome != "fixed":
+        return None
+    text = f"{attempt.title}\n{attempt.body}"
+    if NOT_PUBLIC.search(text) or MENTION.search(CODE.sub("", text)):
+        return "its text names something that isn't public or mentions a person"
+    numbers = {int(n) for n in re.findall(r"\d+", text)}
+    closes = {n for n in numbers if directly_addresses(text, n)}
+    if closes != {attempt.number}:
+        return f"it has to close #{attempt.number} and nothing else"
+    return None
+
+
+def sort_attempts(
+    work: list[dict], written: dict[int, dict]
+) -> tuple[list[dict], list[dict]]:
+    """(attempts to check, records of the issues that got none)."""
+    ready, given_up = [], []
+    for item in work:
+        slim = {k: v for k, v in item.items() if k != "evidence"}
+        said = written.get(item["number"])
+        if said is None:
+            # Nothing is recorded, so the next run tries again.
+            continue
+        try:
+            attempt = FixAttempt.model_validate(said)
+            if attempt.number != item["number"]:
+                raise ValueError("it is about another issue")
+            if why := unfit_to_post(attempt):
+                raise ValueError(why)
+        except ValueError as error:
+            first = (
+                error.errors()[0]["msg"]
+                if isinstance(error, ValidationError)
+                else str(error)
+            )
+            why = f"the attempt was incomplete: {first}"
+            given_up.append(attempt_record(slim, "failed", why))
+            continue
+        if attempt.outcome == "gave_up":
+            given_up.append(attempt_record(slim, "gave_up", attempt.why))
+            continue
+        ready.append({**slim, "attempt": attempt.model_dump(mode="json")})
+    return ready, given_up
+
+
+def sort(work: list, written: dict | None = None) -> dict:
+    ready, given_up = sort_attempts(
+        work, finished_items(written, work, "write", "result", FLOW)
+    )
+    return {"attempts": ready, "given_up": given_up}
+
+
+def settle(
+    attempts: list[dict], given_up: list[dict], checked: dict[int, dict]
+) -> list[dict]:
+    """Every attempt's record. One whose check broke leaves none, so it runs again."""
+    records = list(given_up)
+    for item in attempts:
+        found = checked.get(item["number"])
+        if found is None or found.get("broke"):
+            continue
+        attempt = item["attempt"]
+        records.append(
+            attempt_record(
+                item,
+                "ready" if found["ok"] else "failed",
+                found["why"],
+                title=attempt["title"],
+                body=attempt["body"],
+                patch=found.get("patch"),
+                tests=found.get("tests") or [],
+                problem=found.get("problem"),
+            )
+        )
+    return records
+
+
+def deliver(attempts: list, given_up: list, checked: dict | None = None) -> dict:
+    from prefect.client.orchestration import get_client
+    from prefect.client.schemas.actions import ArtifactCreate
+
+    records = settle(
+        attempts, given_up, finished_items(checked, attempts, "check", "checked", FLOW)
+    )
+    with get_client(sync_client=True) as client:
+        for record in records:
+            client.create_artifact(
+                ArtifactCreate(
+                    key=f"{ATTEMPT_TYPE}-{record['number']}",
+                    type=ATTEMPT_TYPE,
+                    data=record,
+                )
+            )
+    return {
+        "delivery": {
+            "attempts": [
+                {key: record[key] for key in ("number", "status", "why")}
+                for record in records
+            ]
+        }
+    }

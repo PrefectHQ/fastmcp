@@ -1,0 +1,340 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from flows import open_fixes
+from flows.fixes import (
+    POLICY,
+    ROOT,
+    apply_edits,
+    branch_of,
+    heard_since,
+    reporter,
+    settle,
+    sort_attempts,
+    unopened,
+    wanted,
+)
+from flows.github import is_triage_fix
+from flows.plans import FixAttempt
+from flows.pr_review import skip_reason
+
+OLD = "2026-12-01T00:00:00Z"
+HEAD = "a" * 40
+REVIEWER = "reviewer[bot]"
+
+
+def issue(number: int, **changes) -> dict:
+    return {
+        "number": number,
+        "title": "It breaks",
+        "body": "",
+        "user": {"login": "sam", "id": 5, "type": "User"},
+        "author_association": "NONE",
+        "labels": [],
+        "assignees": [],
+        "created_at": f"2026-12-{number:02}T00:00:00Z",
+        "updated_at": OLD,
+        **changes,
+    }
+
+
+def decided(**changes) -> dict:
+    return {"verdict": "FIX", "upheld": True, "item_updated_at": OLD, **changes}
+
+
+def attempt(**changes) -> dict:
+    return {
+        "number": 1,
+        "outcome": "fixed",
+        "title": "Keep the port when a URL has no scheme",
+        "body": "The port was dropped.\n\n```python\n@mcp.tool\ndef f(): ...\n```\n\nFixes #1",
+        "edits": [{"path": "tests/test_x.py", "old": "", "new": "x = 1\n"}],
+        "why": "ran it",
+        **changes,
+    }
+
+
+def finished(**changes) -> dict:
+    return {
+        "number": 1,
+        "status": "ready",
+        "policy": POLICY,
+        "at": "2026-12-20T00:00:00+00:00",
+        "patch": "a patch",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    "item, record, held",
+    [
+        ({"assignees": [{"login": "kim"}]}, {}, set()),
+        ({"title": "Security vulnerability in auth"}, {}, set()),
+        ({"user": {"login": "x[bot]", "type": "Bot"}}, {}, set()),
+        ({"pull_request": {}}, {}, set()),
+        ({"updated_at": "2026-12-02T00:00:00Z"}, {}, set()),
+        ({}, {"upheld": False}, set()),
+        ({}, {"verdict": "DECIDE"}, set()),
+        ({}, {}, {1}),
+    ],
+)
+def test_only_an_agreed_fix_nobody_has_is_written(item, record, held):
+    assert not wanted([issue(1, **item)], {1: decided(**record)}, held)
+
+
+def test_the_longest_waiting_fix_is_written_first():
+    records = {1: decided(), 2: decided(), 3: decided()}
+    pull = issue(9, pull_request={}, body="Fixes #2")
+    found = wanted([issue(3), pull, issue(2), issue(1)], records, set())
+    assert [item["number"] for item in found] == [1, 3]
+
+
+def test_an_issue_is_tried_again_only_when_a_person_adds_something():
+    def comment(login: str, kind: str, at: str) -> dict:
+        return {"user": {"login": login, "type": kind}, "created_at": at}
+
+    said = [
+        comment("sam", "User", "2026-12-19T00:00:00Z"),
+        comment("marvin[bot]", "Bot", "2026-12-21T00:00:00Z"),
+    ]
+    assert not heard_since(lambda _: said, 1, finished())
+    said.append(comment("sam", "User", "2026-12-21T00:00:00Z"))
+    assert heard_since(lambda _: said, 1, finished())
+    assert heard_since(lambda _: [], 1, None)
+    assert heard_since(lambda _: [], 1, finished(policy=POLICY - 1))
+
+
+def test_a_finished_fix_is_opened_once():
+    asked = []
+
+    def pages(path: str) -> list[dict]:
+        asked.append(path)
+        return []
+
+    assert unopened({1: finished()}, [issue(1)], pages) == [finished()]
+    assert asked == [f"{ROOT}/pulls?state=all&head=PrefectHQ:{branch_of(finished())}"]
+    # Closed, not wanted: its branch had a pull request before.
+    assert not unopened({1: finished()}, [issue(1)], lambda _: [{"number": 4}])
+    # Someone took the issue in the meantime.
+    taken = issue(1, assignees=[{"login": "kim"}])
+    assert not unopened({1: finished()}, [taken], pages)
+    assert not unopened({1: finished(status="failed")}, [issue(1)], pages)
+
+
+def test_the_reporter_is_credited_unless_they_maintain_the_project():
+    assert reporter(issue(1)) == "Co-authored-by: sam <5+sam@users.noreply.github.com>"
+    assert reporter(issue(1, author_association="MEMBER")) is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/ci.yml",
+        "pyproject.toml",
+        "tests/../.github/x.py",
+        "tests/conftest.py",
+        "docs/python-sdk/fastmcp.mdx",
+        "/etc/passwd",
+        "ts/package.json",
+    ],
+)
+def test_a_fix_cannot_reach_outside_the_library(tmp_path: Path, path: str):
+    edits = [{"path": path, "old": "", "new": "x"}]
+    with pytest.raises(ValueError):
+        apply_edits(tmp_path, FixAttempt.model_validate(attempt(edits=edits)))
+    assert not list(tmp_path.iterdir())
+
+
+def test_an_edit_has_to_match_exactly_one_place(tmp_path: Path):
+    (tmp_path / "tests").mkdir()
+    target = tmp_path / "tests/test_x.py"
+    target.write_text("a = 1\nb = 1\n")
+
+    def edit(old: str) -> list[str]:
+        edits = [{"path": "tests/test_x.py", "old": old, "new": "c = 2"}]
+        return apply_edits(tmp_path, FixAttempt.model_validate(attempt(edits=edits)))
+
+    for old in ("= 1", "missing", ""):
+        with pytest.raises(ValueError):
+            edit(old)
+    assert edit("a = 1") == ["tests/test_x.py"]
+    assert target.read_text() == "c = 2\nb = 1\n"
+
+
+def test_an_edit_cannot_follow_a_link_out_of_the_checkout(tmp_path: Path):
+    outside, repo = tmp_path / "outside", tmp_path / "repo"
+    outside.mkdir()
+    repo.mkdir()
+    (repo / "tests").symlink_to(outside)
+    with pytest.raises(ValueError):
+        apply_edits(repo, FixAttempt.model_validate(attempt()))
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "The port was dropped.",
+        "Fixes #1 and fixes #2",
+        "Thanks @sam. Fixes #1",
+        "Prefect needs this. Fixes #1",
+        "Fixes #1 <!-- fastmcp-triage-review:v1 -->",
+    ],
+)
+def test_text_that_cannot_be_posted_fails_the_attempt(body: str):
+    work = [{"number": 1, "base_sha": HEAD, "credit": None, "evidence": {}}]
+    ready, given_up = sort_attempts(work, {1: attempt(body=body)})
+    assert not ready and given_up[0]["status"] == "failed"
+
+
+def test_one_attempt_never_costs_the_others():
+    work = [
+        {"number": n, "base_sha": HEAD, "credit": None, "evidence": {}}
+        for n in (1, 2, 3, 4, 5)
+    ]
+
+    def written(number: int, **changes) -> dict:
+        return attempt(number=number, body=f"Fixes #{number}", **changes)
+
+    ready, given_up = sort_attempts(
+        work,
+        {
+            1: written(1),
+            2: written(2, outcome="gave_up", why="it needs a new setting"),
+            # 3's agent crashed.
+            4: written(4),
+            5: written(5),
+        },
+    )
+    assert [item["number"] for item in ready] == [1, 4, 5]
+    assert all("evidence" not in item for item in ready)
+    records = settle(
+        ready,
+        given_up,
+        {
+            1: {"number": 1, "ok": True, "why": "proven", "patch": "p", "tests": []},
+            4: {"number": 4, "ok": False, "why": "its test passes on main"},
+            5: {"number": 5, "ok": False, "why": "the check broke", "broke": True},
+        },
+    )
+    # 3 and 5 leave no record, so the next run tries them again.
+    assert {r["number"]: r["status"] for r in records} == {
+        1: "ready",
+        2: "gave_up",
+        4: "failed",
+    }
+
+
+def own_pull(**changes) -> dict:
+    return {
+        "number": 40,
+        "title": "Keep the port",
+        "body": "Fixes #1",
+        "state": "open",
+        "draft": False,
+        "labels": [],
+        "user": {"login": "marvin[bot]", "type": "Bot"},
+        "head": {
+            "sha": HEAD,
+            "ref": "triage-fix-1-0a1b2c3d",
+            "repo": {"full_name": "PrefectHQ/fastmcp"},
+        },
+        "base": {"ref": "main"},
+        **changes,
+    }
+
+
+def test_the_reviewer_reads_a_fix_triage_wrote():
+    assert is_triage_fix(own_pull())
+    assert skip_reason(own_pull()) is None
+    fork = {**own_pull()["head"], "repo": {"full_name": "sam/fastmcp"}}
+    assert skip_reason(own_pull(head=fork)) == "bot author"
+    assert skip_reason(own_pull(draft=True)) == "draft"
+
+
+def reviewed(outcome: str) -> dict:
+    return {
+        "id": 1,
+        "user": {"login": REVIEWER, "type": "Bot"},
+        "commit_id": HEAD,
+        "body": f'<!-- fastmcp-pr-review:v1 {{"tier": "light", "outcome": "{outcome}"}} -->',
+    }
+
+
+@pytest.mark.parametrize(
+    "outcome, verdict, comments, commits, closes",
+    [
+        ("findings", None, [], 1, True),
+        ("no_findings", None, [], 1, False),
+        ("no_findings", {"status": "not_worth_it", "head_sha": HEAD}, [], 1, True),
+        ("no_findings", {"status": "needs_decision", "head_sha": HEAD}, [], 1, False),
+        ("no_findings", {"status": "not_worth_it", "head_sha": "b" * 40}, [], 1, False),
+        # A maintainer picked it up.
+        ("findings", None, ["MEMBER"], 1, False),
+        ("findings", None, [], 2, False),
+        ("findings", None, ["NONE"], 1, True),
+    ],
+)
+def test_a_fix_that_was_turned_down_is_closed(
+    outcome, verdict, comments, commits, closes
+):
+    replies = {
+        "commits": [{}] * commits,
+        "reviews": [reviewed(outcome)],
+        "comments": [
+            {"user": {"login": "kim", "type": "User"}, "author_association": who}
+            for who in comments
+        ],
+    }
+    why = open_fixes.turned_down(
+        own_pull(), lambda path: replies[path.rsplit("/", 1)[1]], verdict, REVIEWER
+    )
+    assert bool(why) is closes
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> tuple[Path, str]:
+    origin, repo = tmp_path / "origin", tmp_path / "repo"
+    for command in (
+        ["init", "--quiet", "--initial-branch=main", str(origin)],
+        ["-C", str(origin), "config", "uploadpack.allowAnySHA1InWant", "true"],
+    ):
+        subprocess.run(["git", *command], check=True)
+    (origin / "tests").mkdir()
+    (origin / "tests/test_x.py").write_text("x = 1\n")
+    who = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"]
+    for command in (["add", "."], [*who, "commit", "--quiet", "-m", "start"]):
+        subprocess.run(["git", "-C", str(origin), *command], check=True)
+    subprocess.run(["git", "clone", "--quiet", str(origin), str(repo)], check=True)
+    return repo, open_fixes.git(repo, "rev-parse", "HEAD").strip()
+
+
+def patch(path: str) -> str:
+    return (
+        f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n"
+        f"+++ b/{path}\n@@ -0,0 +1 @@\n+y = 2\n"
+    )
+
+
+def test_a_fix_is_committed_on_the_main_it_was_proven_on(checkout):
+    repo, base = checkout
+    record = finished(
+        base_sha=base,
+        title="Keep the port",
+        credit=reporter(issue(1)),
+        patch=patch("tests/test_y.py"),
+    )
+    assert open_fixes.commit(repo, record) == branch_of(record)
+    shown = open_fixes.git(repo, "log", "-1", "--format=%an%n%P%n%B")
+    assert shown.startswith(f"{open_fixes.BOT}\n{base}\nKeep the port\n")
+    assert "Co-authored-by: sam" in shown
+
+
+def test_a_recorded_fix_that_touches_ci_is_never_committed(checkout):
+    repo, base = checkout
+    record = finished(base_sha=base, title="x", patch=patch(".github/workflows/x.py"))
+    with pytest.raises(ValueError):
+        open_fixes.commit(repo, record)
+    assert open_fixes.git(repo, "rev-parse", "HEAD").strip() == base
