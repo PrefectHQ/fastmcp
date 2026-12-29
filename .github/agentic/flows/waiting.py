@@ -257,6 +257,30 @@ def conversation(
     ]
 
 
+def whole_conversation(pages: Callable[[str], list[dict]], item: dict) -> list[dict]:
+    """Every comment on an item, with a pull request's reviews, which no repository-wide
+    feed lists."""
+    rows = pages(f"{ROOT}/issues/{item['number']}/comments")
+    if not is_pr(item):
+        return rows
+    pull = f"{ROOT}/pulls/{item['number']}"
+    return [
+        *rows,
+        *pages(f"{pull}/comments"),
+        *(
+            {**review, "created_at": review["submitted_at"]}
+            for review in pages(f"{pull}/reviews")
+            if review.get("submitted_at")
+        ),
+    ]
+
+
+def still_unanswered(
+    item: dict, rows: list[dict], maintainer: Callable[[dict], bool]
+) -> list[dict]:
+    return unanswered(rows if is_pr(item) else [item, *rows], maintainer)
+
+
 def describe(
     item: dict, said: list[dict], rows: list[dict], maintainer: Callable[[dict], bool]
 ) -> dict:
@@ -324,17 +348,8 @@ def check(preview: bool) -> dict:
     for item, latest_words in due:
         if len(asked) == PER_RUN:
             break
-        path = f"{ROOT}/issues/{item['number']}"
-        rows = github.pages(f"{path}/comments")
-        if is_pr(item):
-            pull = f"{ROOT}/pulls/{item['number']}"
-            rows += github.pages(f"{pull}/comments")
-            rows += [
-                {**review, "created_at": review["submitted_at"]}
-                for review in github.pages(f"{pull}/reviews")
-                if review.get("submitted_at")
-            ]
-        said = unanswered(rows if is_pr(item) else [item, *rows], maintainer)
+        rows = whole_conversation(github.pages, item)
+        said = still_unanswered(item, rows, maintainer)
         logins = list(dict.fromkeys(login_of(row) for row in said))
         for login in logins:
             if login not in people:
@@ -344,7 +359,16 @@ def check(preview: bool) -> dict:
         if logins:
             entry = describe(item, said, rows, maintainer)
             asked.append({**entry, "people": logins, "last": latest_words[-1]["id"]})
-    again = reminders(judged, still, now)
+    items_by_number = {item["number"]: item for item, _ in everyone}
+    again = [
+        record
+        for record in reminders(judged, still, now)
+        if still_unanswered(
+            items_by_number[record["number"]],
+            whole_conversation(github.pages, items_by_number[record["number"]]),
+            maintainer,
+        )
+    ]
     if not asked and not again:
         return {"done": {"open_conversations": len(everyone), "new": 0}}
     return {
@@ -413,9 +437,11 @@ def send(text: str) -> None:
     from flows import settings
 
     config = settings.load().waiting
-    assert config.slack_block and config.mention
+    if not config.slack_block:
+        raise RuntimeError("The waiting setting names no Slack block")
     block = run_coro_as_sync(SlackWebhook.aload(config.slack_block))
-    assert isinstance(block, SlackWebhook)
+    if not isinstance(block, SlackWebhook):
+        raise TypeError("Expected a Slack Webhook block")
     response = httpx.post(
         block.url.get_secret_value(),
         json={"text": f"<@{config.mention}> {text}", "unfurl_links": False},

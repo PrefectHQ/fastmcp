@@ -98,6 +98,27 @@ def test_the_newest_question_comes_first():
     assert found(items, [said(1, 30), said(2, 3)]) == [2, 1]
 
 
+def test_a_maintainers_review_answers_a_pull_request():
+    pull = item(1, hours=24 * 30, pull_request={})
+    review = {
+        "id": 9,
+        "user": person("nate"),
+        "author_association": "NONE",
+        "submitted_at": at(1),
+        "body": "The first one.",
+    }
+    feeds = {
+        f"{waiting.ROOT}/issues/1/comments": [said(1, 5)],
+        f"{waiting.ROOT}/pulls/1/comments": [],
+        f"{waiting.ROOT}/pulls/1/reviews": [],
+    }
+    rows = waiting.whole_conversation(feeds.__getitem__, pull)
+    assert waiting.still_unanswered(pull, rows, maintainer) == [said(1, 5)]
+    feeds[f"{waiting.ROOT}/pulls/1/reviews"] = [review]
+    rows = waiting.whole_conversation(feeds.__getitem__, pull)
+    assert waiting.still_unanswered(pull, rows, maintainer) == []
+
+
 @pytest.mark.parametrize(
     "when, open_",
     [
