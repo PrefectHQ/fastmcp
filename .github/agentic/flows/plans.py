@@ -766,8 +766,10 @@ comments, a duplicate or a linked item. A few words are enough, and an agent may
 helped write them. A report that follows the code to a wrong result isn't that, and
 neither is a script written only to show one, even when it runs, the fix is correct and
 several agents confirmed it. Code that would break is not a person. When nobody hit it,
-return CLOSE with close_reason nobody_hit. When an issue leaves you unsure, ASK what they
-were doing when it broke. Security, lost or wrong data, and anything a maintainer reported
+return CLOSE with close_reason nobody_hit, also when the report simply doesn't say: its
+public_note asks what they were doing, and an answer reopens it. ASK that instead only when
+an issue does describe something its author built or runs, and leaves open whether that is
+where it broke. Security, lost or wrong data, and anything a maintainer reported
 or asked for are exempt. A feature or a docs correction isn't a bug: weigh it by who asked.
 needed_by carries the answer for MERGE, TAKEOVER, GUIDE, ASSIGN and FIX: link the exact
 issue, pull request or comment, and say who it is and what they were doing or asked for, or
@@ -810,7 +812,7 @@ Pick exactly one verdict per item:
   not_planned or low_value with high confidence is closed for real, so its public_note
   must give the reporter the actual reason. nobody_hit is a bug, or the fix for one, that no
   person has run into. Its public_note doesn't dispute the bug: it says that we wait until
-  someone runs into it, and that saying what they were doing when it broke is enough.
+  someone runs into it, and asks what they were doing when it broke if they did.
   not_now and competing are described below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
@@ -839,7 +841,9 @@ case puts a MERGE or a DECIDE to the maintainer, who hasn't read the item, may n
 part of FastMCP, and hears it once, often read aloud. Two agents have already read
 everything, so nobody should have to look anything up to answer. Write short plain
 sentences with a real example in them. Leave out file names, function internals, item
-numbers and words only this repository uses.
+numbers and words only this repository uses, and say what a FastMCP term means instead of
+using it. Ask about one thing: when part of a change is clearly right, that part isn't in
+question, so say in because what gets done either way.
 - ask: the question, answered yes or no. Name what a user would notice, not the code that
   changes. For a MERGE, yes means merge it.
 - today: what someone does with FastMCP, and what they get now.
@@ -913,8 +917,10 @@ to a close saying that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
 empty for other verdicts. change, and case except for attacked, are public too: the triage floor shows
 them, so write about the code and the choice, never about a person, their account or how
-they work, and say nothing that hints at a security problem. Private judgment goes in why. confidence is high only when the evidence in front of you
-settles it. Return one entry per item in context.items, in order.""",
+they work, and say nothing that hints at a security problem. Private judgment goes in why. confidence is how sure
+you are of the verdict, and high only when the evidence in front of you settles it. For
+nobody_hit, high means you read everything there and found nobody who says they hit it,
+however real the bug is. For an ASK, it means that only the reporter can answer. Return one entry per item in context.items, in order.""",
     "backlog_challenge": """You try to refute another reviewer's backlog decisions before
 anything is done with them. context.policy holds the repository's rules: apply the
 standards in adversarial_review, and check each decision against "Triage and merge
