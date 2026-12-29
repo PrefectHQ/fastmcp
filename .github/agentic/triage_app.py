@@ -1,11 +1,11 @@
-"""Walk a maintainer through changes to FastMCP, out loud first and on a map when it helps.
+"""One waiting FastMCP decision at a time, for a maintainer who hasn't read the change.
 
-`overview` and `explain` answer in sentences meant to be read aloud, so a conversation
-needs no screen. `show_map` draws the library as a floor plan, with each change in the
-part it touches. Nothing here writes anything.
+`waiting` and `explain` answer in sentences meant to be read aloud, so a conversation
+needs no screen. `show_decision` draws one decision: where it sits in the library, what
+happens today and with the change, and what each check found. Nothing here writes anything.
 
 Environment:
-    TRIAGE_APP_CHANGES   path to the JSON file of changes (see `Changes`)
+    TRIAGE_APP_DECISIONS   path to the JSON file of decisions (see `Decisions`)
 
 Run locally with `uv run fastmcp run triage_app.py --transport http`.
 """
@@ -22,7 +22,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from pydantic import BaseModel, ConfigDict, Field
 
-VIEW = "ui://triage/map.html"
+VIEW = "ui://triage/decision.html"
 SDK = "https://unpkg.com"
 
 Place = Literal[
@@ -68,145 +68,164 @@ PLACES: dict[Place, tuple[str, str]] = {
 }
 
 LIBRARIES = {"python": "Python", "typescript": "TypeScript"}
+PICKS = {"merge": "merge it", "fix": "send it back to be fixed", "close": "close it"}
 
 
-class Change(BaseModel):
-    """One change, in sentences that work read aloud."""
-
+class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    number: int = Field(gt=0)
-    place: Place
-    library: Literal["python", "typescript"]
-    # unfinished: keep it, but more has to happen. side effect: keep it, and know this.
-    state: Literal["unfinished", "side effect", "fine"]
-    title: str
-    today: str
-    after: str
-    before_example: str = ""
-    after_example: str = ""
+
+
+class Step(Strict):
+    """One box in the picture: who acts, and what they do or get."""
+
     who: str
-    risk: str
-    next: str = ""
-    checked: str
+    text: str
+    end: Literal["breaks", "works", "partly"] | None = None
 
 
-class Changes(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Check(Strict):
+    """What was found. `say` names what was run, or what nobody has tried."""
+
+    holds: Literal["yes", "part", "no"]
+    say: str
+
+
+class Checks(Strict):
+    """The same questions for every decision, so the count means the same thing."""
+
+    real: Check
+    works: Check
+    safe: Check
+    wanted: Check
+    size: Check
+
+
+class Decision(Strict):
+    """One decision, in sentences that work read aloud."""
+
+    number: int = Field(gt=0)
+    library: Literal["python", "typescript"]
+    place: Place
+    ask: str
+    start: Step
+    today: tuple[Step, Step]
+    after: tuple[Step, Step]
+    checks: Checks
+    pick: Literal["merge", "fix", "close"]
+    because: str
+    answered: Literal["merge", "fix", "close"] | None = None
+
+
+class Decisions(Strict):
     title: str
-    changes: list[Change]
+    decisions: list[Decision]
 
 
 mcp = FastMCP(
     "fastmcp-triage-app",
     instructions=(
-        "Helps a FastMCP maintainer understand changes to the library. They are usually "
-        "talking, not reading. Take one change at a time: say where it is, what happened "
-        "before, what happens after it and what they might regret, in your own words and at "
-        "most four sentences, then stop and let them answer. Name changes by what they "
-        "do, never by number. Call show_map only when they ask to see something, or when "
-        "where a change sits is the point."
+        "Helps a FastMCP maintainer decide on changes they haven't read. They are usually "
+        "talking, not reading, and don't want a list. Take one decision at a time: what "
+        "goes wrong today, what the change does, how many checks hold up and which one "
+        "doesn't, and what you'd pick. At most four sentences, then stop and let them "
+        "answer. Name a change by what it does, never by number. Show the picture when "
+        "they ask to see it or say they don't follow."
     ),
 )
 
 
-def load() -> Changes:
-    path = Path(os.environ["TRIAGE_APP_CHANGES"])
-    return Changes.model_validate_json(path.read_text())
+def load() -> Decisions:
+    path = Path(os.environ["TRIAGE_APP_DECISIONS"])
+    return Decisions.model_validate_json(path.read_text())
 
 
-def find(changes: Changes, number: int) -> Change:
-    for change in changes.changes:
-        if change.number == number:
-            return change
-    raise ToolError(f"{number} isn't one of these changes. Call overview for the list.")
+def find(decisions: Decisions, number: int | None) -> Decision:
+    """The decision asked for, or the first one still waiting."""
+    for decision in decisions.decisions:
+        if decision.number == number or (number is None and not decision.answered):
+            return decision
+    if number is None:
+        raise ToolError("Nothing is waiting.")
+    raise ToolError(f"{number} isn't one of these decisions. Call waiting to see them.")
 
 
-def spoken(change: Change) -> str:
-    name, does = PLACES[change.place]
+def spoken(decision: Decision) -> str:
+    name, does = PLACES[decision.place]
+    checks = [check for _, check in decision.checks]
+    held = sum(check.holds == "yes" for check in checks)
+
+    def path(steps: tuple[Step, Step]) -> str:
+        return "; ".join(f"{s.who}: {s.text}" for s in (decision.start, *steps))
+
     parts = [
-        f"{change.title}. This is in {LIBRARIES[change.library]}, in the part called "
-        f"{name}: {does}",
-        f"Before: {change.today}",
-        f"After: {change.after}",
-        f"Who it affects: {change.who}",
-        f"What you might regret: {change.risk}",
+        decision.ask,
+        f"Where: {LIBRARIES[decision.library]}, {name}. {does}",
+        f"Today: {path(decision.today)}",
+        f"With the change: {path(decision.after)}",
+        f"{held} of {len(checks)} checks hold up.",
+        *(f"Doubt: {check.say}" for check in checks if check.holds != "yes"),
+        f"I'd {PICKS[decision.pick]}. {decision.because}",
     ]
-    if change.next:
-        parts.append(f"Still to do: {change.next}")
+    if decision.answered:
+        parts.append(f"Already answered: {PICKS[decision.answered]}.")
     return "\n".join(parts)
 
 
 Number = Annotated[
-    int, Field(description="The change's number, from overview. Don't say it aloud.")
+    int | None,
+    Field(description="From waiting. Leave out for the next one. Don't say it aloud."),
 ]
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
-def overview() -> str:
-    """What changed, grouped by how much of the maintainer's attention it needs. Start here."""
-    changes = load()
-    headings = {
-        "unfinished": "Keep, but the job is unfinished",
-        "side effect": "Keep, with a side effect to know about",
-        "fine": "Nothing to add",
-    }
-    lines = [f"{changes.title}."]
-    for state, heading in headings.items():
-        group = [c for c in changes.changes if c.state == state]
-        if group:
-            lines.append(f"\n{heading} ({len(group)}):")
-            lines += [
-                f"- {c.title}, in {PLACES[c.place][0]}, {LIBRARIES[c.library]} "
-                f"[number {c.number}]"
-                for c in group
-            ]
+def waiting() -> str:
+    """How many decisions are waiting, and which. Say the count, then take the first."""
+    left = [d for d in load().decisions if not d.answered]
+    lines = [f"{len(left)} waiting."]
+    lines += [f"- {d.ask} [number {d.number}]" for d in left]
     return "\n".join(lines)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
-def explain(number: Number, evidence: bool = False) -> str:
-    """One change in plain sentences: before, after, who it affects and what to regret.
+def explain(number: Number = None, evidence: bool = False) -> str:
+    """One decision in plain sentences, with any doubts and a recommendation.
 
-    Set evidence to add the example and what was run to check it.
+    Set evidence to add what every check found.
     """
-    change = find(load(), number)
-    text = spoken(change)
+    decision = find(load(), number)
+    text = spoken(decision)
     if evidence:
-        text += (
-            f"\nExample before: {change.before_example}"
-            f"\nExample after: {change.after_example}"
-            f"\nHow it was checked: {change.checked}"
-        )
+        text += "\nEvidence:\n"
+        text += "\n".join(f"- {check.say}" for _, check in decision.checks)
     return text
 
 
 @mcp.tool(
-    annotations={"readOnlyHint": True}, app=AppConfig(resource_uri=VIEW), title="Map"
+    annotations={"readOnlyHint": True},
+    app=AppConfig(resource_uri=VIEW),
+    title="Decision",
 )
-def show_map(number: Number | None = None) -> ToolResult:
-    """Show the library as a floor plan with every change where it happened.
-
-    Pass a number to open on that change.
-    """
-    changes = load()
-    focus = find(changes, number) if number is not None else None
+def show_decision(number: Number = None) -> ToolResult:
+    """Show one decision as a picture, on the map of the library."""
+    decisions = load()
+    focus = find(decisions, number)
     return ToolResult(
-        content=spoken(focus) if focus else overview(),
+        content=spoken(focus),
         structured_content={
-            "title": changes.title,
-            "focus": number,
+            "title": decisions.title,
+            "focus": focus.number,
             "places": [
                 {"id": place, "name": name, "does": does}
                 for place, (name, does) in PLACES.items()
             ],
-            "changes": [change.model_dump() for change in changes.changes],
+            "decisions": [d.model_dump() for d in decisions.decisions],
         },
     )
 
 
 @mcp.resource(VIEW, app=AppConfig(csp=ResourceCSP(resource_domains=[SDK])))
-def map_view() -> str:
-    """The floor plan."""
+def decision_view() -> str:
+    """The picture of one decision."""
     return Path(__file__).with_name("triage_app.html").read_text()
 
 

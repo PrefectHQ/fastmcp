@@ -2,91 +2,125 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Triage map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Triage decisions</title>
 </head>
-<body style="margin:0">
+<body>
 <!-- view -->
 <style>
-#triage {
-  --ink: var(--color-text-primary, var(--text-primary, CanvasText));
-  --soft: var(--color-text-secondary, var(--text-secondary, GrayText));
-  --line: var(--color-border-primary, var(--border, GrayText));
-  --floor: var(--color-background-secondary, var(--surface-1, Canvas));
-  --warn: var(--color-text-warning, var(--text-warning, CanvasText));
-  color: var(--ink);
-  font: 16px/1.45 var(--font-sans, system-ui, sans-serif);
-  max-width: 960px; margin: 0 auto; box-sizing: border-box;
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0a0d18); --ink: light-dark(#0b0f1f, #f2f4fb); --soft: light-dark(#4d5570, #a9b1cb);
+  --zone: light-dark(#eef2ff, #161c33); --plan: light-dark(#1240e0, #1b3fc4);
+  --bad: light-dark(#c41414, #ff8a80); --bad-bg: light-dark(#ffe5e2, #451414);
+  --good: light-dark(#0b6b3a, #7fe0a8); --good-bg: light-dark(#dcf5e6, #0f3a24);
+  --part: light-dark(#8a5200, #ffc46b); --part-bg: light-dark(#ffefd2, #42300c);
 }
-#triage * { box-sizing: border-box; }
-#triage .cols { display: grid; gap: 20px; }
-#triage .plan { border: 2px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; }
-#triage .zone { grid-column: 1 / -1; font-size: 13px; color: var(--soft); padding: 5px 10px; border-top: 2px solid var(--line); }
-#triage .zone:first-child { border-top: 0; }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 Inter, system-ui, sans-serif; overflow-x: clip; }
+#triage p, #triage h1, #triage h2, #triage ol { margin: 0; padding: 0; }
+#triage button { font: inherit; color: inherit; cursor: pointer; }
+#triage button:focus-visible, #triage a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+/* the library as a floor plan: requests come in on the left */
+#triage .site { background: var(--plan); color: #fff; padding: 12px 16px 14px; }
+#triage .site > * { max-width: 1120px; margin-inline: auto; }
+#triage .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; margin-bottom: 8px; }
+#triage .plan { display: grid; grid-template-columns: 1.08fr 1.24fr .86fr 1.18fr 1.18fr; border: 2px solid #fff; }
 #triage .room {
-  font: inherit; color: inherit; text-align: left; background: transparent; border: 0;
-  border-top: 1px solid var(--line); padding: 8px 10px; min-height: 46px; cursor: pointer;
-  display: flex; flex-direction: column; gap: 6px; min-width: 0; border-radius: 0;
+  min-height: 44px; border: 0; border-radius: 0; background: none; font-size: 13px; line-height: 1.1; padding: 2px 5px;
+  display: flex; align-items: center; justify-content: space-between; gap: 2px; text-align: left; color: #fff;
+  box-shadow: inset -1px -1px 0 #ffffff66;
 }
-#triage .room.right { border-left: 1px solid var(--line); }
-#triage .room.wide { grid-column: 1 / -1; }
-#triage .room.empty { color: var(--soft); }
-#triage .room.here { background: var(--floor); box-shadow: inset 0 0 0 2px var(--ink); }
-#triage .room:focus-visible, #triage button:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
-#triage .name { font-size: 15px; font-weight: 500; line-height: 1.25; }
-#triage .marks { display: flex; gap: 5px; flex-wrap: wrap; }
-#triage .mark { width: 16px; height: 16px; border: 2px solid var(--soft); border-radius: 50%; }
-#triage .mark.ts { border-radius: 2px; }
-#triage .mark.unfinished { border-color: var(--warn); background: var(--warn); }
-#triage .mark.side { border-color: var(--warn); }
-#triage .mark.on { outline: 2px solid var(--ink); outline-offset: 2px; }
-#triage .key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--soft); margin: 10px 0 0; }
-#triage .key span { display: inline-flex; align-items: center; gap: 6px; }
-#triage .key .mark { width: 13px; height: 13px; }
-#triage h2 { font-size: 20px; line-height: 1.25; font-weight: 600; margin: 2px 0 12px; text-wrap: balance; }
-#triage .where { font-size: 14px; color: var(--soft); margin: 0; }
-#triage dl { margin: 0; display: grid; gap: 12px; }
-#triage dt { font-size: 13px; color: var(--soft); }
-#triage dd { margin: 0; }
-#triage code { display: block; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); overflow-wrap: anywhere; margin-top: 4px; padding: 6px 8px; background: var(--floor); }
-#triage .regret dt { color: var(--warn); }
-#triage .also { margin: 14px 0 0; padding: 0; list-style: none; }
-#triage .also button, #triage .nav button {
-  font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 8px;
-  min-height: 44px; padding: 8px 14px; cursor: pointer; text-align: left;
+#triage .plan button.room { color: #fff; }
+#triage .room .n { display: inline-grid; place-items: center; flex: none; width: 17px; height: 17px; border-radius: 9px; border: 1px solid #fff; font-size: 12px; }
+#triage .plan .room.here { background: #fff; color: #1240e0; font-weight: 600; }
+#triage .room.here .n { border-color: #1240e0; }
+#triage .about { font-size: 14px; margin-top: 8px !important; }
+
+#triage .page { max-width: 1152px; margin: 0 auto; padding: 16px 16px 24px; display: grid; gap: 16px; }
+#triage h1 { font: 600 26px/1.12 "Space Grotesk", Inter, system-ui, sans-serif; letter-spacing: -.01em; text-wrap: balance; }
+#triage h2 { font: 600 18px/1.2 "Space Grotesk", Inter, system-ui, sans-serif; }
+
+/* one beginning, two endings */
+#triage .step { padding: 9px 11px; background: var(--zone); border-radius: 6px; }
+#triage .step small { display: block; font-size: 13px; color: var(--soft); }
+#triage .step b { display: block; font-weight: 600; font-size: 15px; line-height: 1.3; white-space: pre-line; overflow-wrap: anywhere; }
+#triage .step.breaks { background: var(--bad-bg); } #triage .step.breaks small { color: var(--bad); }
+#triage .step.works { background: var(--good-bg); } #triage .step.works small { color: var(--good); }
+#triage .step.partly { background: var(--part-bg); } #triage .step.partly small { color: var(--part); }
+#triage .step em { display: flex; align-items: center; gap: 6px; font-style: normal; font-weight: 700; font-size: 14px; margin-top: 6px; }
+#triage .breaks em { color: var(--bad); } #triage .works em { color: var(--good); } #triage .partly em { color: var(--part); }
+#triage .split { height: 26px; display: block; width: 100%; color: var(--soft); }
+#triage .ways { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto 16px auto; column-gap: 12px; }
+#triage .way { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
+#triage .way h2 { font-size: 16px; padding-bottom: 6px; text-align: center; }
+#triage .link { width: 2px; background: var(--soft); justify-self: center; }
+
+#triage .count { display: flex; gap: 4px; width: 110px; }
+#triage .count i { flex: 1; height: 13px; border: 2px solid var(--soft); border-radius: 3px; }
+#triage .count .yes { background: var(--good); border-color: var(--good); }
+#triage .count .part { border-color: var(--part); background: linear-gradient(90deg, var(--part) 50%, transparent 50%); }
+#triage .count .no { border-color: var(--bad); }
+#triage ol { list-style: none; }
+#triage ol li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; padding: 9px 0; }
+#triage ol li + li { border-top: 1px solid var(--zone); }
+#triage ol b { display: block; font-weight: 600; } #triage ol p { font-size: 15px; color: var(--soft); }
+#triage svg.mark { width: 20px; height: 20px; margin-top: 1px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+#triage em svg.mark { width: 16px; height: 16px; margin: 0; }
+#triage .m-yes { color: var(--good); } #triage .m-part { color: var(--part); } #triage .m-no { color: var(--bad); }
+#triage .code { display: inline-block; padding: 10px 0; color: inherit; }
+
+#triage .decide { position: sticky; bottom: 0; background: var(--bg); border-top: 2px solid var(--ink); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
+#triage .decide > div { max-width: 1120px; margin: 0 auto; }
+#triage .decide p { font-size: 15px; } #triage .decide .fine { font-size: 13px; color: var(--soft); }
+#triage .lead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; }
+#triage .lead span { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+#triage .why { margin: 6px 0 4px !important; }
+#triage .act { display: flex; gap: 8px; margin: 8px 0 6px; }
+#triage .act button { flex: 1; min-height: 48px; padding: 6px 10px; border-radius: 8px; border: 2px solid var(--ink); background: none; font-weight: 600; }
+#triage .act button.pick { background: var(--ink); color: var(--bg); }
+@media (max-width: 359px) {
+  #triage .room { font-size: 11.5px; padding: 2px 3px; } #triage .room .n { width: 14px; height: 14px; font-size: 10px; }
+  #triage .count { width: 80px; } #triage .plan { grid-template-columns: 1fr 1.32fr .84fr 1.18fr 1.18fr; }
 }
-#triage .also button { width: 100%; margin-top: 6px; }
-#triage .nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
-#triage .nav span { color: var(--soft); font-size: 14px; }
-#triage .nav.tomap { margin: 0 0 12px; }
-#triage details { margin-top: 14px; }
-#triage summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; text-decoration: underline; }
-#triage a { color: inherit; }
-#triage .peek { margin-top: 14px; }
-@media (min-width: 720px) {
-  #triage .cols { grid-template-columns: 360px 1fr; }
-  #triage .peek, #triage .tomap { display: none; }
-}
-/* On a phone the plan and one change take turns, so neither needs scrolling past the other. */
-@media (max-width: 719px) {
-  #triage[data-show="map"] .detail, #triage[data-show="change"] .left { display: none; }
+@media (min-width: 860px) {
+  #triage .page { grid-template-columns: 1fr 1fr; column-gap: 48px; padding-top: 28px; }
+  #triage h1 { grid-column: 1 / -1; font-size: 36px; }
+  #triage .room { font-size: 15px; padding: 4px 12px; }
+  #triage .decide > div { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; align-items: center; }
+  #triage .decide .fine { grid-column: 2; } #triage .lead { justify-content: flex-start; column-gap: 28px; } #triage .lead b { font-size: 18px; }
 }
 </style>
-<div id="triage"><p>Loading the map.</p></div>
+<div id="triage"><p style="padding:16px">Loading the next decision.</p></div>
 <script>
 (() => {
   const root = document.getElementById("triage");
-  // How the building is laid out: a request comes in at the top and works its way down.
-  const PLAN = [
-    ["where people start", ["cli", "client"]],
-    ["on the way in", ["transport", "auth"]],
-    ["inside a server", ["server", "components", "search", "openapi", "proxy", "apps", "events"]],
-    ["outside the building", ["docs", "ci"]],
+  // Where each room sits: column, row, and how far it reaches.
+  const PLAN = {
+    cli: ["1 / 2", "1 / 3", "Terminal"], client: ["1 / 2", "3 / 5", "Client"],
+    transport: ["2 / 3", "1 / 3", "Connection"], auth: ["2 / 3", "3 / 5", "Sign-in"],
+    server: ["3 / 4", "1 / 5", "Server"],
+    components: ["4 / 5", "1 / 2", "Tools"], search: ["5 / 6", "1 / 2", "Search"],
+    openapi: ["4 / 5", "2 / 4", "Web APIs"], proxy: ["5 / 6", "2 / 4", "Proxies"],
+    apps: ["4 / 5", "4 / 5", "Apps"], events: ["5 / 6", "4 / 5", "Tasks"],
+    docs: ["1 / 4", "5 / 6", "Docs"], ci: ["4 / 6", "5 / 6", "Our own checks"],
+  };
+  const LIBRARY = { python: "Python", typescript: "TypeScript" };
+  // The same five questions for every decision, so the answers can be compared.
+  const CHECKS = [
+    ["real", "Is the bug real?"], ["works", "Does the fix work?"], ["safe", "Does everything else still work?"],
+    ["wanted", "Does anyone need it?"], ["size", "Is it the right size?"],
   ];
-  const WIDE = new Set(["server"]);
-  const LANGUAGE = { python: "Python", typescript: "TypeScript" };
-  const kind = (c) => (c.state === "side effect" ? "side" : c.state);
+  const PICKS = {
+    merge: { say: "I'd merge it.", yes: "Merge it", no: "Not yet" },
+    fix: { say: "I'd send it back.", yes: "Send it back", no: "Merge it anyway" },
+    close: { say: "I'd close it.", yes: "Close it", no: "Keep it open" },
+  };
+  const ENDS = { breaks: ["no", "Breaks"], works: ["yes", "Works"], partly: ["part", "Half fixed"] };
+  const MARKS = { yes: "M4 10.5l4 4 8-9", part: "M4 10h12", no: "M5 5l10 10M15 5L5 15" };
 
   // Everything shown comes in as text, never as markup.
   function el(tag, attrs = {}, ...children) {
@@ -98,130 +132,120 @@
     node.append(...children.filter((child) => child !== null && child !== ""));
     return node;
   }
-  const mark = (c, on) =>
-    el("span", { class: `mark ${kind(c)}${c.library === "typescript" ? " ts" : ""}${on ? " on" : ""}` });
+  function svg(cls, box, path) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    node.setAttribute("class", cls); node.setAttribute("viewBox", box); node.setAttribute("aria-hidden", "true");
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    line.setAttribute("d", path); node.append(line);
+    return node;
+  }
+  const mark = (holds) => svg(`mark m-${holds}`, "0 0 20 20", MARKS[holds]);
 
-  let data, current, place;
+  let data, now;
+  const answers = new Map();
+  const waiting = () => data.decisions.filter((d) => !answers.has(d.number));
 
-  function open(change) {
-    current = change;
-    place = change.place;
-    root.dataset.show = "change";
+  function go(decision) {
+    now = decision;
     draw();
+    scrollTo(0, 0);
     root.dispatchEvent(new CustomEvent("opened"));
-  }
-  function enter(id) {
-    current = data.changes.find((c) => c.place === id) ?? null;
-    place = id;
-    draw();
-  }
-
-  function room(id, right, wide) {
-    const info = data.places.find((p) => p.id === id);
-    const inside = data.changes.filter((c) => c.place === id);
-    const names = `room${right ? " right" : ""}${wide ? " wide" : ""}${inside.length ? "" : " empty"}${place === id ? " here" : ""}`;
-    return el(
-      "button",
-      {
-        class: names,
-        "aria-pressed": String(place === id),
-        "aria-label": `${info.name}, ${inside.length === 1 ? "1 change" : `${inside.length} changes`}`,
-        onclick: () => enter(id),
-      },
-      el("span", { class: "name" }, info.name),
-      inside.length ? el("span", { class: "marks" }, ...inside.map((c) => mark(c, c === current))) : null,
-    );
   }
 
   function plan() {
-    const cells = [];
-    for (const [label, ids] of PLAN) {
-      cells.push(el("div", { class: "zone" }, label));
-      let column = 0;
-      for (const id of ids) {
-        const wide = WIDE.has(id);
-        cells.push(room(id, !wide && column % 2 === 1, wide));
-        if (!wide) column += 1;
-      }
-    }
-    return el("div", { class: "plan" }, ...cells);
-  }
-
-  // Under the plan on a phone: what is in the room, each one a tap away.
-  function peek() {
-    const info = data.places.find((p) => p.id === place);
-    if (!info) return el("p", { class: "peek where" }, "Tap a room to see what changed there.");
-    const inside = data.changes.filter((c) => c.place === place);
+    const rooms = data.places.map(({ id }) => {
+      const [column, row, name] = PLAN[id];
+      const here = now.place === id;
+      const inside = data.decisions.filter((d) => d.place === id && d.library === now.library && !answers.has(d.number));
+      const next = inside[(inside.indexOf(now) + 1) % inside.length];
+      const canGo = next && next !== now;
+      return el(
+        canGo ? "button" : "div",
+        {
+          class: `room${here ? " here" : ""}`, style: `grid-column:${column};grid-row:${row}`,
+          "aria-current": here ? "true" : null,
+          "aria-label": canGo ? `${name}, ${inside.length} waiting` : null,
+          onclick: () => canGo && go(next),
+        },
+        name, inside.length ? el("span", { class: "n" }, String(inside.length)) : null,
+      );
+    });
+    const { name, does } = data.places.find((p) => p.id === now.place);
     return el(
-      "div", { class: "peek" },
-      el("p", { class: "where" }, `${info.name}. ${info.does}${inside.length ? "" : " None of these changes touch it."}`),
-      el("ul", { class: "also" }, ...inside.map((c) => el("li", {}, el("button", { onclick: () => open(c) }, c.title)))),
+      "div", { class: "site" },
+      el("div", { class: "bar" }, el("span", {}, `FastMCP for ${LIBRARY[now.library]}`), el("span", {}, `${waiting().length} waiting on you`)),
+      el("div", { class: "plan" }, ...rooms),
+      el("p", { class: "about" }, el("b", {}, `${name}. `), does),
     );
   }
 
-  function key() {
-    const entry = (state, library, text) => el("span", {}, mark({ state, library }), text);
+  function step({ who, text, end }) {
+    const [holds, word] = ENDS[end] ?? [];
+    return el("div", { class: `step ${end ?? ""}` }, el("small", {}, who), el("b", {}, text), end ? el("em", {}, mark(holds), word) : null);
+  }
+  function way(title, [middle, last]) {
+    return el("div", { class: "way" }, el("h2", {}, title), step(middle), el("span", { class: "link" }), step(last));
+  }
+  function picture() {
+    const split = svg("split", "0 0 200 26", "M100 0V12M48 24V12H152V24");
+    split.setAttribute("preserveAspectRatio", "none");
+    split.firstChild.setAttribute("style", "fill:none;stroke:currentColor;stroke-width:2;vector-effect:non-scaling-stroke");
+    return el("section", { "aria-label": "What happens" }, step(now.start), split, el("div", { class: "ways" }, way("Today", now.today), way("With this fix", now.after)));
+  }
+
+  const held = () => CHECKS.filter(([id]) => now.checks[id].holds === "yes").length;
+  const count = () => el("i", { class: "count", "aria-hidden": "true" }, ...CHECKS.map(([id]) => el("i", { class: now.checks[id].holds })));
+  function sure() {
     return el(
-      "p", { class: "key" },
-      entry("unfinished", "python", "more to do"),
-      entry("side effect", "python", "has a side effect"),
-      entry("fine", "python", "fine"),
-      entry("fine", "typescript", "square is TypeScript"),
+      "section", {},
+      el("h2", {}, `Why ${PICKS[now.pick].say.slice(0, -1)}`),
+      el("p", { class: "why" }, now.because),
+      el("ol", {}, ...CHECKS.map(([id, question]) => {
+        const { holds, say } = now.checks[id];
+        const word = { yes: "Yes", part: "Not fully", no: "No" }[holds];
+        return el("li", {}, mark(holds), el("div", {}, el("b", {}, `${question} ${word}.`), el("p", {}, say)));
+      })),
+      el("a", { class: "code", href: `https://github.com/PrefectHQ/fastmcp/pull/${now.number}`, target: "_blank", rel: "noopener" }, "See the code on GitHub"),
     );
   }
 
-  function detail() {
-    const info = data.places.find((p) => p.id === place);
-    if (!info) return el("section", { class: "detail" }, el("h2", {}, data.title), el("p", {}, "Tap a room to see what changed there."));
-    if (!current) {
-      return el("section", { class: "detail" }, el("h2", {}, info.name), el("p", {}, info.does), el("p", {}, "None of these changes touch it."));
-    }
-    const c = current;
-    const row = (label, text, example, extra) =>
-      text ? el("div", { class: extra ?? "" }, el("dt", {}, label), el("dd", {}, text, example ? el("code", {}, example) : null)) : null;
-    const at = data.changes.indexOf(c);
-    const near = data.changes.filter((o) => o.place === place && o !== c);
-    const step = (by) => () => open(data.changes[(at + by + data.changes.length) % data.changes.length]);
+  function decide() {
+    const pick = PICKS[now.pick];
+    const answer = answers.get(now.number);
+    const rest = waiting();
+    const after = data.decisions.slice(data.decisions.indexOf(now) + 1).find((d) => rest.includes(d)) ?? rest[0];
+    const answered = now.answered && answer === PICKS[now.answered].yes;
+    const choose = (label) => () => { answers.set(now.number, label); draw(); root.querySelector(".act button")?.focus({ preventScroll: true }); };
     return el(
-      "section", { class: "detail" },
-      el("div", { class: "nav tomap" }, el("button", { onclick: () => { root.dataset.show = "map"; draw(); } }, "Map")),
-      el("p", { class: "where" }, `${info.name}, ${LANGUAGE[c.library]}. ${info.does}`),
-      el("h2", {}, c.title),
+      "div", { class: "decide" },
       el(
-        "dl", {},
-        row("Before", c.today, c.before_example),
-        row("After", c.after, c.after_example),
-        row("Who it affects", c.who),
-        row(c.state === "fine" ? "Any downside" : "What you might regret", c.risk, "", c.state === "fine" ? "" : "regret"),
-        row("Still to do", c.next),
+        "div", {},
+        answer
+          ? el("p", { role: "status" }, el("b", {}, answered ? `You already said: ${answer}.` : `You picked: ${answer}.`))
+          : el("p", { class: "lead" }, el("b", {}, pick.say),
+              el("span", {}, count(), `${held()} of 5 checks hold up`)),
+        answer
+          ? el("div", { class: "act" },
+              answered ? null : el("button", { onclick: () => { answers.delete(now.number); draw(); } }, "Undo"),
+              after ? el("button", { class: "pick", onclick: () => go(after) }, "Next one") : null)
+          : el("div", { class: "act" },
+              el("button", { class: "pick", onclick: choose(pick.yes) }, pick.yes),
+              el("button", { onclick: choose(pick.no) }, pick.no)),
+        el("p", { class: "fine" }, rest.length ? "Preview: nothing changes on GitHub yet." : "That's all of them. Preview: nothing changed on GitHub."),
       ),
-      el(
-        "details", {},
-        el("summary", {}, "How this was checked"),
-        el("p", {}, c.checked),
-        el("p", {}, el("a", { href: `https://github.com/PrefectHQ/fastmcp/pull/${c.number}`, target: "_blank", rel: "noopener" }, "Read the code change")),
-      ),
-      near.length
-        ? el("ul", { class: "also", "aria-label": "Also in this room" }, el("li", { class: "where" }, "Also in this room"),
-            ...near.map((o) => el("li", {}, el("button", { onclick: () => open(o) }, o.title))))
-        : null,
-      el("div", { class: "nav" }, el("button", { onclick: step(-1) }, "Back"), el("span", {}, `${at + 1} of ${data.changes.length}`), el("button", { onclick: step(1) }, "Next")),
     );
   }
 
   function draw() {
-    const focused = document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent;
-    root.replaceChildren(el("div", { class: "cols" }, el("div", { class: "left" }, plan(), key(), peek()), detail()));
-    if (focused) [...root.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === focused)?.focus({ preventScroll: true });
+    root.replaceChildren(plan(), el("main", { class: "page" }, el("h1", {}, now.ask), picture(), sure()), decide());
   }
 
   window.showTriage = (incoming) => {
     data = incoming;
-    const start = data.changes.find((c) => c.number === data.focus);
-    current = start ?? null;
-    place = start?.place ?? null;
-    root.dataset.show = "map";
-    draw();
+    for (const d of data.decisions) if (d.answered) answers.set(d.number, PICKS[d.answered].yes);
+    now = data.decisions.find((d) => d.number === data.focus) ?? waiting()[0] ?? data.decisions[0];
+    if (now) draw();
+    else root.textContent = "Nothing is waiting on you.";
   };
 })();
 </script>
@@ -229,36 +253,34 @@
 <script type="module">
   import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@2.2.0/dist/src/app-with-deps.js";
 
-  const app = new App({ name: "triage-map", version: "0.1.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: true });
+  const app = new App({ name: "triage-decisions", version: "0.2.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: true });
   const root = document.getElementById("triage");
 
   function fit() {
     const host = app.getHostContext();
-    for (const [name, value] of Object.entries(host?.styles?.variables ?? {})) {
-      if (value) document.documentElement.style.setProperty(name, value);
-    }
-    if (host?.theme) document.documentElement.style.colorScheme = host.theme;
+    if (host?.theme) document.documentElement.dataset.theme = host.theme;
     const inset = host?.safeAreaInsets;
     if (inset) root.style.padding = `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px`;
   }
 
   app.ontoolresult = (result) => {
     if (result.structuredContent) window.showTriage(result.structuredContent);
-    else root.textContent = "The map didn't load. Ask for it again.";
+    else root.textContent = "The decision didn't load. Ask for it again.";
   };
   app.onhostcontextchanged = fit;
-  // Claude opens links itself; a sandboxed page can't.
   root.addEventListener("click", (event) => {
+    // Claude opens links itself; a sandboxed page can't.
     const link = event.target.closest("a");
-    if (!link) return;
-    event.preventDefault();
-    app.openLink({ url: link.href });
-  });
-  // A chat cuts off a tall card, so a change opens full screen where the app allows it.
-  root.addEventListener("opened", () => {
+    if (link) {
+      event.preventDefault();
+      app.openLink({ url: link.href });
+      return;
+    }
+    // A chat cuts off a tall card, so the first tap opens it full screen where that's allowed.
     const host = app.getHostContext();
-    const roomy = host?.displayMode === "fullscreen" || !host?.availableDisplayModes?.includes("fullscreen");
-    if (!roomy && innerWidth < 720) app.requestDisplayMode({ mode: "fullscreen" });
+    if (innerWidth < 860 && host?.displayMode !== "fullscreen" && host?.availableDisplayModes?.includes("fullscreen")) {
+      app.requestDisplayMode({ mode: "fullscreen" });
+    }
   });
   await app.connect();
   fit();
