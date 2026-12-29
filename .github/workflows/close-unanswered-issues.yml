@@ -2,7 +2,7 @@ name: Close unanswered issues
 
 # Once a day: closes issues flagged as duplicates after 3 days without a
 # person's reply, and `needs MRE` issues after 7 days without their author's, and
-# unassigns a contributor who has been quiet for 14 days.
+# asks a contributor who has been quiet for 2 days, then unassigns them 3 days later.
 # A reply to one of those closures reopens the issue. The rules are in
 # scripts/close_unanswered_issues.py.
 

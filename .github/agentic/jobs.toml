@@ -112,7 +112,7 @@ next = "The author adds what is missing. Release notes are grouped by these labe
 workflow = "close-unanswered-issues.yml"
 starts = "Daily at 9:00 UTC, and on each comment."
 cron = ["0 9 * * * UTC"]
-does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it."
+does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it."
 changes = "Comments on, closes and reopens issues, and removes assignees."
 next = "The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass."
 
