@@ -16,7 +16,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapp
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial, update_wrapper
 from types import TracebackType
 from typing import (
     TYPE_CHECKING,
@@ -378,6 +378,44 @@ def is_docket_available() -> bool:
 # --- Context utilities ---
 
 
+def _resolve_partial_annotations(
+    fn: partial[Any], sig: inspect.Signature
+) -> Callable[..., Any]:
+    """Resolve a partial's annotations where its function was defined."""
+    try:
+        annotations = getattr(fn.func, "__annotations__", {})
+        if not any(isinstance(hint, str) for hint in annotations.values()):
+            return fn
+        hints = get_function_type_hints(fn.func)
+    except (NameError, TypeError):
+        return fn
+
+    # Pydantic reads a partial's annotations from fn.func, but evaluates
+    # strings in the adapter's namespace. Give it a function with the
+    # resolved types and only the parameters the partial still exposes.
+    if is_coroutine_function(fn):
+
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            return await fn(*args, **kwargs)
+    else:
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            return fn(*args, **kwargs)
+
+    update_wrapper(call, fn)
+    call.__annotations__ = {
+        k: v for k, v in hints.items() if k in sig.parameters or k == "return"
+    }
+    call.__signature__ = sig.replace(  # ty: ignore[invalid-assignment]
+        parameters=[
+            p.replace(annotation=hints.get(p.name, p.annotation))
+            for p in sig.parameters.values()
+        ],
+        return_annotation=hints.get("return", sig.return_annotation),
+    )
+    return call
+
+
 def transform_context_annotations(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Transform injected-by-type params into Dependency-defaulted params.
 
@@ -396,7 +434,7 @@ def transform_context_annotations(fn: Callable[..., Any]) -> Callable[..., Any]:
         fn: Function to transform
 
     Returns:
-        Function with modified signature (same function object, updated __signature__)
+        Function with the transformed signature and resolved partial annotations.
     """
     from fastmcp.server.context import Context
     from fastmcp.server.sessions import UserSession
@@ -406,6 +444,10 @@ def transform_context_annotations(fn: Callable[..., Any]) -> Callable[..., Any]:
         sig = inspect.signature(fn)
     except (ValueError, TypeError):
         return fn
+
+    if isinstance(fn, partial):
+        fn = _resolve_partial_annotations(fn, sig)
+        sig = inspect.signature(fn)
 
     # Get type hints for accurate type checking
     try:
