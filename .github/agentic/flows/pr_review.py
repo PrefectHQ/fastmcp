@@ -25,7 +25,6 @@ from flows.github import (
     can_write,
     format_review,
     hold_reason,
-    is_triage_fix,
     post_review,
     review_client,
     verdict,
@@ -100,14 +99,12 @@ def skip_reason(
         # Stacked bases are reviewed when they retarget to main, and
         # published-docs only takes copies of main.
         return "not based on main or a release branch"
-    ours = is_triage_fix(pr)
-    if pr["user"].get("type") != "User" and not ours:
+    if pr["user"].get("type") != "User":
         return "bot author"
     # The app sees a maintainer whose org membership is private as a contributor,
     # so check write access before handing their PR to the issue lane (#6940).
     if (
         not catch_up
-        and not ours
         and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS
         and not writes(pr["user"]["login"])
     ):

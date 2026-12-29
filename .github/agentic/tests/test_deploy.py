@@ -355,7 +355,6 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         "/flows/flow-fastmcp-stack-backlog/execution-plan/versions",
         "/flows/flow-fastmcp-triage-item/execution-plan/versions",
         "/flows/flow-fastmcp-fix-batch/execution-plan/versions",
-        "/flows/flow-fastmcp-fixes/execution-plan/versions",
         "/flows/flow-fastmcp-goals/execution-plan/versions",
         "/flows/flow-fastmcp-waiting/execution-plan/versions",
     }
@@ -382,9 +381,9 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
         for call in calls
         if "/execution-plan/schedules" in call["path"] and call["method"] != "GET"
     ]
-    # The digest keeps "morning" and gains "check"; the backlog, the fix writer, the
-    # goals check and the waiting check gain "hourly" and the fix batch "daily". A
-    # schedule its file doesn't name is removed from each flow, so those five and the unscheduled item flow drop
+    # The digest keeps "morning" and gains "check"; the backlog, the goals check and the
+    # waiting check gain "hourly" and the fix batch "daily". A schedule its file doesn't
+    # name is removed from each flow, so those four and the unscheduled item flow drop
     # both existing ones.
     assert sorted(schedules) == sorted(
         [
@@ -393,10 +392,7 @@ def test_deploy_publishes_code_plans_at_the_deployed_commit(stack):
             ("POST", "schedules", "hourly"),
             ("POST", "schedules", "hourly"),
             ("POST", "schedules", "hourly"),
-            ("POST", "schedules", "hourly"),
             ("POST", "schedules", "daily"),
-            ("DELETE", "kept", None),
-            ("DELETE", "stale", None),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),
             ("DELETE", "kept", None),

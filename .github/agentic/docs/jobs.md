@@ -62,15 +62,6 @@ Asks of each ready library fix whether the project wants it, proves it with a te
 - **changes:** Nothing.
 - **next:** The digest posts the batch, and the maintainer says yes or no.
 
-### fixes
-
-Writes the fixes the backlog pass decided on and a second agent agreed to, longest-waiting first, as many as fit under the goal for open pull requests. Each needs a test that fails on main and passes with the fix, which code checks.
-
-- **runs as:** `fastmcp-fixes`
-- **starts:** Hourly, at :25.
-- **changes:** Nothing itself.
-- **next:** The open-fixes job opens a pull request for each one that passed.
-
 ### digest
 
 Writes the maintainer's Slack message: the fix batch, any mistake triage made, and every question that waits on an answer.
@@ -135,15 +126,6 @@ Works out every contributor's standing again.
 - **next:** Nobody.
 
 ## on GitHub Actions
-
-### open-fixes
-
-Opens a pull request for each finished fix, and closes one of triage's own that a review or the fix batch turned down.
-
-- **runs as:** [open-triage-fixes.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/open-triage-fixes.yml)
-- **starts:** Hourly, at :55.
-- **changes:** Pushes `triage-fix-` branches and opens and closes their pull requests, as Marvin.
-- **next:** CI, the pull request reviewer and the fix batch judge it, and the maintainer merges it.
 
 ### issue-link-gate
 

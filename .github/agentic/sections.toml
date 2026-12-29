@@ -56,10 +56,10 @@ jobs = ["backlog", "fix-batch", "goals"]
 id = "writing"
 name = "fixes"
 what = "Agreed bugs and unfinished pull requests that need someone to write the fix."
-acts = "triage"
+acts = "maintainer"
 limit = 168
 groups = ["reproduced", "takeover"]
-jobs = ["fixes", "open-fixes"]
+jobs = []
 
 [[section]]
 id = "asking"

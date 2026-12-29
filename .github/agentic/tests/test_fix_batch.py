@@ -122,20 +122,6 @@ def test_out_of_scope_pulls_never_reach_the_judge(changes):
     assert out_of_scope(pull(**changes), FixBatchConfig())
 
 
-def test_a_fix_triage_wrote_is_judged_like_anyone_elses():
-    def written(repository: str) -> dict:
-        head = {
-            "sha": HEAD,
-            "ref": "triage-fix-7-0a1b2c3d",
-            "repo": {"full_name": repository},
-        }
-        return pull(user={"login": "marvin[bot]", "type": "Bot"}, head=head)
-
-    assert out_of_scope(written("PrefectHQ/fastmcp"), FixBatchConfig()) is None
-    # Anyone can give a fork's branch the same name.
-    assert out_of_scope(written("someone/fastmcp"), FixBatchConfig())
-
-
 def test_a_parked_pull_is_not_raised_again():
     config = FixBatchConfig.model_validate({"parked": {"1": "not yet"}})
     assert out_of_scope(pull(), config) == "parked: not yet"
