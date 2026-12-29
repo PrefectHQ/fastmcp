@@ -1,0 +1,61 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "templated"
+      ]
+     }
+    },
+    "description": "Get HTML page",
+    "mimeType": "text/html",
+    "name": "get_page",
+    "uriTemplate": "resource://get_page/{slug}"
+   }
+  ],
+  "resources": [],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Get HTML page",
+    "inputSchema": {
+     "properties": {
+      "slug": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "slug"
+     ],
+     "type": "object"
+    },
+    "name": "get_page",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Get Page"
+   }
+  ]
+ }
+}

@@ -1,0 +1,491 @@
+{
+ "components": {
+  "resourceTemplates": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "crate",
+       "templated"
+      ]
+     }
+    },
+    "description": "Template for /pets/{id}",
+    "mimeType": "application/json",
+    "name": "get_pet",
+    "uriTemplate": "resource://get_pet/{id}"
+   }
+  ],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api",
+       "crate"
+      ]
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "format": "int64",
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "properties": {
+            "age": {
+             "format": "int32",
+             "minimum": 0.0,
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "email": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "email"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tag": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "weight": {
+       "format": "double",
+       "maximum": 100.0,
+       "minimum": 0.0,
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "format": "int64",
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "properties": {
+            "age": {
+             "format": "int32",
+             "minimum": 0.0,
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "email": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "email"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tag": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "weight": {
+       "format": "double",
+       "maximum": 100.0,
+       "minimum": 0.0,
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Create Pet"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "crate"
+      ]
+     }
+    },
+    "description": "Executes POST /pets",
+    "inputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "format": "int64",
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "properties": {
+            "age": {
+             "format": "int32",
+             "minimum": 0.0,
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "email": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "email"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tag": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "weight": {
+       "format": "double",
+       "maximum": 100.0,
+       "minimum": 0.0,
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object"
+    },
+    "name": "create_pet",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "format": "int64",
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "properties": {
+            "age": {
+             "format": "int32",
+             "minimum": 0.0,
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "email": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "email"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tag": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "weight": {
+       "format": "double",
+       "maximum": 100.0,
+       "minimum": 0.0,
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Create Pet"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "crate"
+      ]
+     }
+    },
+    "description": "Executes GET /pets/{id}",
+    "inputSchema": {
+     "properties": {
+      "X-Trace": {
+       "description": "trace",
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "id": {
+       "description": "pet id",
+       "format": "int64",
+       "type": "integer"
+      },
+      "limit": {
+       "format": "int32",
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": [
+        "array",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id"
+     ],
+     "type": "object"
+    },
+    "name": "get_pet",
+    "outputSchema": {
+     "properties": {
+      "friends": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "id": {
+       "format": "int64",
+       "minimum": 1.0,
+       "type": "integer"
+      },
+      "kind": {
+       "enum": [
+        "Cat",
+        "Dog"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "allOf": [
+          {
+           "properties": {
+            "age": {
+             "format": "int32",
+             "minimum": 0.0,
+             "type": [
+              "integer",
+              "null"
+             ]
+            },
+            "email": {
+             "type": "string"
+            }
+           },
+           "required": [
+            "email"
+           ],
+           "type": "object"
+          }
+         ]
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "tag": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "weight": {
+       "format": "double",
+       "maximum": 100.0,
+       "minimum": 0.0,
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "kind",
+      "friends"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Pet"
+    },
+    "title": "Get Pet"
+   }
+  ]
+ }
+}

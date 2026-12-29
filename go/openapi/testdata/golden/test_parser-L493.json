@@ -1,0 +1,58 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /test",
+    "mimeType": "application/json",
+    "name": "test_op",
+    "uri": "resource://test_op"
+   }
+  ],
+  "tools": []
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /test",
+    "inputSchema": {
+     "properties": {
+      "overrideSchemaExamples": {
+       "example": "PARAM_EXAMPLE",
+       "type": "string"
+      },
+      "pageNo": {
+       "default": 1,
+       "example": 3,
+       "type": "integer"
+      },
+      "startYearMonth": {
+       "example": "201601",
+       "type": "string"
+      }
+     },
+     "required": [
+      "startYearMonth"
+     ],
+     "type": "object"
+    },
+    "name": "test_op",
+    "title": "Test Op"
+   }
+  ]
+ }
+}

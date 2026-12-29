@@ -1,0 +1,102 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /items",
+    "inputSchema": {
+     "properties": {
+      "extra": {
+       "type": "string"
+      },
+      "item": {
+       "properties": {
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createItem",
+    "outputSchema": {
+     "properties": {
+      "extra": {
+       "type": "string"
+      },
+      "item": {
+       "properties": {
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Createitem"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /items",
+    "inputSchema": {
+     "properties": {
+      "extra": {
+       "type": "string"
+      },
+      "item": {
+       "properties": {
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "createItem",
+    "outputSchema": {
+     "properties": {
+      "extra": {
+       "type": "string"
+      },
+      "item": {
+       "properties": {
+        "name": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    },
+    "title": "Createitem"
+   }
+  ]
+ }
+}

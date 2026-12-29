@@ -1,0 +1,108 @@
+# golangci-lint v2 configuration. The linter version is pinned in
+# tools/go.mod; run it with `make lint`.
+version: "2"
+
+run:
+  # Lint test files too, so the test rules below apply.
+  tests: true
+  # The interop tests build only with this tag, so without it nothing
+  # would lint them.
+  build-tags:
+    - interop
+
+linters:
+  # The standard set is errcheck, govet, ineffassign, staticcheck, and
+  # unused. Everything under enable adds to it.
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errname
+    - errorlint
+    - exhaustive
+    - forcetypeassert
+    - gocritic
+    - godot
+    - gosec
+    - intrange
+    - misspell
+    - nakedret
+    - nilerr
+    - noctx
+    - nolintlint
+    - paralleltest
+    - perfsprint
+    - predeclared
+    - revive
+    - sloglint
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+  settings:
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      # A default case does not count as handling every value; new enum
+      # values must be handled where they are switched on.
+      default-signifies-exhaustive: false
+    govet:
+      enable-all: true
+      disable:
+        # Struct field order is chosen for readability, not padding.
+        - fieldalignment
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: range
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: var-declaration
+        - name: var-naming
+    staticcheck:
+      checks:
+        - all
+  exclusions:
+    # Keep golangci-lint's default exclusions off, so a doc comment missing
+    # from an exported identifier is reported.
+    presets: []
+
+issues:
+  # Report every issue, not only the first few of each kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+    goimports:
+      local-prefixes:
+        - github.com/PrefectHQ/fastmcp/go

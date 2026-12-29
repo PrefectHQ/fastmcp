@@ -1,0 +1,18 @@
+[files]
+extend-exclude = [
+  "go.sum",
+  "tools/go.sum",
+  # Base64 tokens and keys, and random IPv6 addresses, read as misspellings.
+  "auth/testdata/*_vectors.json",
+  "auth/ssrf/testdata/ip_vectors.json",
+  "oauth/testdata/keys.json",
+  # Python's JSON encoder splits café into "caf" and a Unicode escape.
+  "openapi/testdata/golden/calls.json",
+  # Base64 signatures, and a punycode host, in Python's webhook vectors.
+  "events/testdata/webhook_vectors.json",
+  "events/testdata/webhook_vectors.py",
+]
+
+[default.extend-words]
+# itms-services is a URL scheme that Python's urllib.parse lists.
+itms = "itms"

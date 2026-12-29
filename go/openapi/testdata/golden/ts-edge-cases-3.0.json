@@ -1,0 +1,391 @@
+{
+ "components": {
+  "resourceTemplates": [],
+  "resources": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Represents /widgets",
+    "mimeType": "application/json",
+    "name": "listWidgets",
+    "uri": "resource://listWidgets"
+   }
+  ],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": [
+       "api"
+      ]
+     }
+    },
+    "description": "Executes POST /widgets",
+    "inputSchema": {
+     "properties": {
+      "audit": {
+       "properties": {},
+       "type": "object"
+      },
+      "labels": {
+       "items": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "type": "array"
+      },
+      "meta": {
+       "anyOf": [
+        {
+         "properties": {
+          "a": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "properties": {
+          "b": {
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "name": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "secret": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "secret"
+     ],
+     "type": "object"
+    },
+    "name": "createWidget",
+    "outputSchema": {
+     "properties": {
+      "audit": {
+       "properties": {
+        "ts": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "ts"
+       ],
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "labels": {
+       "items": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "type": "array"
+      },
+      "meta": {
+       "anyOf": [
+        {
+         "properties": {
+          "a": {
+           "type": "string"
+          },
+          "note": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "properties": {
+          "b": {
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "name": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "name",
+      "id"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Widget"
+    },
+    "title": "Createwidget"
+   }
+  ]
+ },
+ "default": {
+  "resourceTemplates": [],
+  "resources": [],
+  "tools": [
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes GET /widgets",
+    "inputSchema": {
+     "properties": {
+      "kind": {
+       "enum": [
+        "a",
+        "b",
+        null
+       ],
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "required": [],
+     "type": "object"
+    },
+    "name": "listWidgets",
+    "outputSchema": {
+     "properties": {
+      "result": {
+       "items": {
+        "properties": {
+         "audit": {
+          "properties": {
+           "ts": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "ts"
+          ],
+          "type": "object"
+         },
+         "id": {
+          "type": "integer"
+         },
+         "labels": {
+          "items": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "type": "array"
+         },
+         "meta": {
+          "anyOf": [
+           {
+            "properties": {
+             "a": {
+              "type": "string"
+             },
+             "note": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           {
+            "properties": {
+             "b": {
+              "type": "integer"
+             }
+            },
+            "type": "object"
+           },
+           {
+            "type": "null"
+           }
+          ]
+         },
+         "name": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "required": [
+         "name",
+         "id"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "result"
+     ],
+     "type": "object",
+     "x-fastmcp-wrap-result": true
+    },
+    "title": "Listwidgets"
+   },
+   {
+    "_meta": {
+     "fastmcp": {
+      "tags": []
+     }
+    },
+    "description": "Executes POST /widgets",
+    "inputSchema": {
+     "properties": {
+      "audit": {
+       "properties": {},
+       "type": "object"
+      },
+      "labels": {
+       "items": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "type": "array"
+      },
+      "meta": {
+       "anyOf": [
+        {
+         "properties": {
+          "a": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "properties": {
+          "b": {
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "name": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "secret": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name",
+      "secret"
+     ],
+     "type": "object"
+    },
+    "name": "createWidget",
+    "outputSchema": {
+     "properties": {
+      "audit": {
+       "properties": {
+        "ts": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "ts"
+       ],
+       "type": "object"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "labels": {
+       "items": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "type": "array"
+      },
+      "meta": {
+       "anyOf": [
+        {
+         "properties": {
+          "a": {
+           "type": "string"
+          },
+          "note": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "properties": {
+          "b": {
+           "type": "integer"
+          }
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "name": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "name",
+      "id"
+     ],
+     "type": "object",
+     "x-fastmcp-top-level-schema": "Widget"
+    },
+    "title": "Createwidget"
+   }
+  ]
+ }
+}

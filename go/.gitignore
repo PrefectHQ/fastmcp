@@ -1,0 +1,15 @@
+# Tools that make downloads, such as typos
+/.bin/
+
+# Coverage output from `make cover`, one file in each module
+coverage.out
+
+# Test binaries from `go test -c`
+*.test
+
+# Workspace files are per-developer; see CONTRIBUTING.md
+go.work
+go.work.sum
+
+# Agent worktrees
+/.worktrees/
