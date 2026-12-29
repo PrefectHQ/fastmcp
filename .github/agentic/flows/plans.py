@@ -329,10 +329,15 @@ class Digest(BaseModel):
     why: str = Field(min_length=1, max_length=1000)
 
 
+def _require_rule(schema: dict) -> None:
+    # Records from before this field still validate, but an optional one is skipped.
+    schema["required"] = [*schema.get("required", []), "rule"]
+
+
 class Disposition(BaseModel):
     """Where one open backlog item should end up, and why."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_require_rule)
     number: int = Field(gt=0)
     verdict: Literal[
         "MERGE",
@@ -348,6 +353,8 @@ class Disposition(BaseModel):
     ]
     confidence: Literal["high", "medium", "low"]
     why: str = Field(min_length=1, max_length=1500)
+    # The guide's sentence that settles it, word for word (scripts/triage_receipts.py).
+    rule: str = Field(default="", max_length=600)
     # CLOSE only: what kind of close, and the item that makes it true.
     close_reason: (
         Literal[
@@ -1030,6 +1037,10 @@ it the verdict it deserves now, reply included. CLOSE keeps it closed, and is ri
 when the reply asks for nothing, such as thanks or agreement. Someone saying it matters to
 them, or that triage got it wrong, is enough for any other verdict, which reopens it.
 
+rule is the one sentence of the contributing guide or the release policy in context.policy
+that settles the verdict, copied word for word. Code looks it up there, so don't shorten
+or reword it. When no sentence supports the verdict you had in mind, it is the wrong one.
+
 public_note is posted if a CLOSE, an ASSIGN, an ASK, an issue's GUIDE or a pull request's
 TAKEOVER is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Code adds a line
@@ -1042,7 +1053,8 @@ settles it. Return one entry per item in context.items, in order.""",
     "backlog_challenge": """You try to refute another reviewer's backlog decisions before
 anything is done with them. context.policy holds the repository's rules: apply the
 standards in adversarial_review, and check each decision against "Triage and merge
-decisions" in contributing. A decision that contradicts them is wrong. context.items holds the evidence for each
+decisions" in contributing. A decision that contradicts them is wrong, and so is one whose
+rule doesn't support it. context.items holds the evidence for each
 item, and the dispositions input holds the decisions to challenge.
 
 For each decision, try to show it is wrong: a duplicate that is about a different

@@ -6,7 +6,7 @@
 import { state } from "./data.js";
 import { ci, running } from "./signals.js";
 export const DAY = 864e5;
-export let D, NOW, items = [], byNumber = new Map(), piles, groups, groupOf, sections, sectionOf, jobs, parts, ciRed, spots = new Map(), working = new Set(), queue, health, pressure, heat;
+export let D, NOW, items = [], byNumber = new Map(), piles, groups, groupOf, sections, sectionOf, jobs, parts, ciRed, spots = new Map(), working = new Set(), queue, health, pressure, receipts, heat;
 // colour by section id. a section this page hasn't met is grey
 const TINT = { arriving: "#9fb2bf", checking: "#b79bf0", deciding: "#86aeff", writing: "#ee8a5c", asking: "#f5bd45", answering: "#74d19a", holding: "#93a1ad" };
 export const tint = (id) => TINT[id] || "#93a1ad";
@@ -37,6 +37,8 @@ function findHealth() {
   const rec = state.queue, at = Date.parse(rec?.updatedAt), checked = Date.parse(rec?.health?.checkedAt);
   queue = { read: !!rec?.sections, at, late: !!rec && NOW - at > 1.5 * 36e5 };
   health = Number.isFinite(checked) && Array.isArray(rec.health.problems) ? { at: checked, late: NOW - checked > 3 * 36e5, problems: rec.health.problems } : null;
+  // how many items triage handled by its own rules, and which it didn't
+  receipts = rec?.receipts?.items > 0 && Array.isArray(rec.receipts.checks) ? rec.receipts : null;
   const prs = items.filter((x) => x.pr).length, count = (key, open) => { const goal = rec?.pressure?.[key]?.goal; return { open, ...(goal > 0 && { goal, ratio: open / goal }) }; };
   pressure = { prs: count("prs", prs), issues: count("issues", items.length - prs) };
 }

@@ -39,6 +39,11 @@
               "ref": "#section"
             }
           },
+          "receipts": {
+            "type": "ref",
+            "ref": "#receipts",
+            "description": "How many items triage handled by its own rules: every open item it shows, and those it closed in the last day."
+          },
           "unplaced": {
             "type": "integer",
             "minimum": 0,
@@ -267,6 +272,61 @@
           "maxGraphemes": 2000,
           "maxLength": 20000,
           "description": "What it does."
+        }
+      }
+    },
+    "receipts": {
+      "type": "object",
+      "required": [
+        "items",
+        "passing",
+        "checks"
+      ],
+      "properties": {
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items checked."
+        },
+        "passing": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items that fail no check."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#check"
+          }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "failing"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400
+        },
+        "label": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "What holds for an item that passes."
+        },
+        "failing": {
+          "type": "array",
+          "description": "The numbers of the items that fail it.",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     }

@@ -104,7 +104,7 @@ function linked() {
   if (kind === "group") return groups.some((g) => g.id === id) ? { kind, id } : null;
   if (kind === "pressure") return ["prs", "issues"].includes(id) ? { kind, id } : null;
   if (kind === "job" || kind === "crew") return jobs.has(id) ? { kind: "job", id } : null;
-  return ["alerts", "waiting", "latest", "jobs", "key"].includes(kind) ? { kind, id: "" } : null;
+  return ["alerts", "receipts", "waiting", "latest", "jobs", "key"].includes(kind) ? { kind, id: "" } : null;
 }
 if (new URLSearchParams(location.search).has("t")) location.replace(`./history/${location.search}`);
 for (let wait = 5e3; ; wait = Math.min(60e3, wait * 2)) {

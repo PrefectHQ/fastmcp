@@ -150,6 +150,8 @@ python .agents/skills/triage/scripts/open_work.py
 
 A coding agent can work through it with you. Ask it to use the [triage skill](https://github.com/PrefectHQ/fastmcp/blob/main/.agents/skills/triage/SKILL.md), which says what each group needs and which procedure to follow. Anyone can check a claim, add a missing reproduction, or point out that triage is wrong. Fixes from outside the maintainer team still need [assignment](#issues-and-assignment), and only maintainers answer the questions, merge, or close.
 
+The floor also counts how many items triage handled by its own rules. It passes an item when triage has looked at it since it last changed, named the sentence of this guide or the [release policy](/development/releases) that settles it, had a second agent agree, and done what it decided, and nobody is past their time to act.
+
 An answer belongs on the issue or PR itself. When a maintainer replies there, the hourly pass reads the reply ahead of everything else and moves the item to its next step. Nothing needs to be recorded anywhere else.
 
 ### How much stays open

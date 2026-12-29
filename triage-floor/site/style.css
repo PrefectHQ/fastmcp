@@ -4,13 +4,13 @@ html,body{height:100%}
 body{display:grid;grid-template:minmax(0,1fr) auto auto/minmax(0,1fr);grid-template-areas:"stage" "pane" "foot";height:100dvh;background:var(--bg);color:var(--ink);font:400 15px/1.4 "Fira Sans",system-ui,sans-serif;overflow:hidden}
 button,a{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-#stage{grid-area:stage;position:relative;min-height:0;overflow:hidden}
+#stage{grid-area:stage;container-type:inline-size;position:relative;min-height:0;overflow:hidden}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 header{position:absolute;inset:0 0 auto;padding:max(10px,env(safe-area-inset-top)) 14px 14px;background:linear-gradient(rgba(12,24,34,.97) 78%,rgba(12,24,34,0));pointer-events:none;display:grid;grid-template-columns:1fr auto;column-gap:12px}
 h1{font-size:17px;font-weight:700;line-height:1.2}h1 b{color:var(--gold);font-weight:800}h1 button{pointer-events:auto;height:44px;margin:-11px 0;padding:0;text-align:left;font-weight:inherit;line-height:inherit}
 #sub{grid-column:1/3;margin-top:1px;font-size:13px;color:#c5d2d9}#sub i{font-style:normal;color:#74d19a}
 #stale{grid-column:1/3;font-size:13px;font-weight:500;color:#ffc65c}#stale[hidden]{display:none}#sub b{color:#ff8f7a}
-#pressure{grid-column:1/3;display:grid;grid-template-columns:1fr 1fr;gap:14px}#pressure button{pointer-events:auto;height:44px;padding:0;display:grid;align-content:center;gap:5px;text-align:left;font-size:14px;line-height:1.2;white-space:nowrap}#pressure b{font-size:16px;font-weight:800}#pressure .over b{color:var(--c)}
+#pressure{grid-column:1/3;display:grid;grid-template-columns:1fr 1fr;gap:14px}#pressure button{pointer-events:auto;height:44px;padding:0;display:grid;align-content:center;gap:5px;text-align:left;font-size:14px;line-height:1.2;white-space:nowrap}#pressure b{font-size:16px;font-weight:800}#pressure .over b{color:var(--c)}#pressure .rules{grid-column:1/3}
 .gauge{position:relative;display:block;height:7px;border-radius:4px;background:#2b414e}.gauge::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:4px;background:var(--c)}.gauge::after{content:"";position:absolute;top:-3px;bottom:-3px;left:calc(var(--g) - 2px);width:3px;border-radius:2px;background:#f7efdf;box-shadow:0 0 0 1.5px #0f1c26}#pane .gauge{height:10px;margin:12px 0 4px}
 #late{grid-column:1/3;display:flex;flex-wrap:wrap;column-gap:12px;height:44px;margin:-6px 0;overflow:hidden;font-size:13px;line-height:44px;white-space:nowrap}#late:empty{display:none}#late span{color:var(--mut)}#late button{pointer-events:auto;height:44px;padding:0;text-align:left}#late b{font-weight:800;color:var(--gold)}
 .row.full span{-webkit-line-clamp:unset}
@@ -37,6 +37,7 @@ footer{grid-area:foot;background:var(--panel);padding:8px 10px max(4px,env(safe-
 .row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;width:100%;min-height:44px;padding:5px 0;text-align:left;text-decoration:none;border-bottom:1px solid #20343f}
 .row u{text-decoration:none;display:block;width:12px;height:12px;border-radius:3px;background:var(--c)}
 .row span{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25}.row em{font-style:normal;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+summary.row small,p.row small{margin-left:auto;white-space:nowrap;color:var(--mut);font-size:13px}p.row{display:flex}
 .row.asks{border-bottom:0;padding-bottom:2px}
 .needs{padding-bottom:10px;border-bottom:1px solid #20343f;font-size:14px;overflow-wrap:anywhere}.needs:not(.whole){margin-left:22px;color:#d5dfe4}.needs p{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}.needs.wide p,.needs.whole p{display:block}.needs.whole{margin-top:8px;font-size:15px}.needs a{color:var(--gold)}
 .needs button{display:block;height:44px;margin:-6px 0 -10px;padding:0 24px 0 0;color:var(--gold);font-weight:500}.needs button[hidden]{display:none}
@@ -51,6 +52,8 @@ footer{grid-area:foot;background:var(--panel);padding:8px 10px max(4px,env(safe-
   #pane{width:380px;max-height:none;border-top:0;border-left:1px solid var(--line);padding:4px 20px 20px}
   header{padding:16px 22px 18px}h1{font-size:26px}#sub{font-size:15px}
   footer{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:18px;padding:8px 16px}#split button{font-size:15px;padding:0 14px}#split button b{display:inline;margin-right:6px}#split button:last-child{flex-basis:72px}#sub{margin-top:-3px}
-  #live{font-size:15px}#pressure{grid-template-columns:200px 200px;gap:26px}#pressure button{font-size:16px;height:48px}#pressure b{font-size:19px}#late,#stale{font-size:15px}#pressure,#late{grid-row:4}#late{justify-self:end;justify-content:end;max-width:calc(100% - 470px);margin:2px 0}#live{grid-row:5}#back{left:18px;bottom:16px}
+  #live{font-size:15px}#pressure{grid-template-columns:200px 200px 200px;gap:26px}#pressure .rules{grid-column:3}#pressure button{font-size:16px;height:48px}#pressure b{font-size:19px}#late,#stale{font-size:15px}#pressure,#late{grid-row:4}#late{justify-self:end;justify-content:end;max-width:calc(100% - 690px);margin:2px 0}#live{grid-row:5}#back{left:18px;bottom:16px}
 }
+/* beside an open card there is no room for a third count and this */
+@media (min-width:900px) and (min-aspect-ratio:1/1){@container (max-width:1080px){#late{display:none}}}
 #build{display:none}

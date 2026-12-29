@@ -26,6 +26,9 @@ found wrong (`health`): the kind of problem and the job, workflow or item it is 
 it, what came and left in the last day, and what is late. Their names and which groups
 each holds come from `.github/agentic/sections.toml`.
 
+`receipts` says how many items triage handled by its own rules, and which ones it didn't
+(triage_receipts.py).
+
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
 
@@ -68,6 +71,7 @@ from triage_floor_jobs import (  # noqa: E402
     LIMIT,
     jobs_record,
 )
+from triage_receipts import covers, failed, guide, recent_writes, tally  # noqa: E402
 
 PREFECT_API = (
     "https://api.prefect.cloud/api/accounts/12242a57-9f05-4bf5-8853-9bff595d4bab"
@@ -564,6 +568,37 @@ def sections(record: dict, now: datetime) -> list[dict]:
     return out
 
 
+def receipts(
+    record: dict,
+    rows: list[dict],
+    verdicts: dict[int, dict],
+    writes: dict[int, datetime],
+    now: datetime,
+) -> dict:
+    """Every open item, and every one triage closed today, against the receipt checks."""
+    rules = guide()
+    open_rows = {row["n"]: row for row in rows}
+    failures: dict[int, list[str]] = {}
+    for group in record["groups"]:
+        section = SECTION_OF[group["id"]]
+        limit = timedelta(hours=section.get("limit", 0))
+        for item in group["items"]:
+            n = item["n"]
+            failures[n] = failed(
+                open_rows[n],
+                verdicts.get(n),
+                rules,
+                writes.get(n),
+                section["acts"] == "triage",
+                bool(limit) and parse_time(item["since"]) < now - limit,
+                now,
+            )
+    for n, wrote in writes.items():
+        if n not in failures:
+            failures[n] = [] if covers(verdicts.get(n), wrote) else ["agreed"]
+    return tally(failures)
+
+
 def health(report: dict | None, shown: set[int]) -> dict | None:
     """What the hourly health check found, without its words.
 
@@ -836,6 +871,7 @@ def main() -> int:
         record["health"] = checked
     record["left"] = departures(record, previous, now)
     record["sections"] = sections(record, now)
+    record["receipts"] = receipts(record, open_items, verdicts, recent_writes(now), now)
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0
