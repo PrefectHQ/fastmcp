@@ -303,11 +303,15 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
         if verdict.get("verdict") == "MERGE"
         else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
     ):
-        text = verdict.get("question") or verdict.get("change")
+        text = verdict.get("change")
+        case = verdict.get("case") or {}
         if group == "close":
             text = verdict.get("public_note")
-        elif case := verdict.get("case"):
-            text = f"{case['problem']} {case['behavior_change']}"
+        elif "ask" in case:
+            text = (
+                f"{case['ask']} Today: {case['today']} After: {case['after']} "
+                f"Triage would say {case['pick']}: {case['because']}"
+            )
     else:
         return None
     text = REPO_LINK.sub(r"#\1", (text or "").strip())

@@ -81,8 +81,6 @@ STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
 # In the order the list shows them: the quickest to answer first.
 ASK_WORDS = {"MERGE": "Merge?", "CLOSE": "Close?", "DECIDE": "Decide:"}
-# "Should X? Recommend yes", without the reasons that follow.
-RECOMMENDED = re.compile(r".*?\?\s+Recommend\w*:?\s+(?:yes|no)\b", re.I | re.S)
 ASK_LENGTH = 300
 # Slack asks for messages under 4,000 characters.
 MESSAGE_LENGTH = 3500
@@ -315,13 +313,11 @@ def intake_runs(since: datetime) -> dict:
 
 def ask_words(ask: dict) -> str:
     """The question without its reasons, short enough to read a long list on a phone."""
-    if question := ask["question"]:
-        short = RECOMMENDED.match(question)
-        return short.group() if short else question
-    if case := ask.get("case"):
-        # What works today and won't is the one thing a yes can break.
-        change = case["behavior_change"] if case["noticeable"] else ""
-        return f"{case['problem']} {change}".strip()
+    case = ask.get("case") or {}
+    if "ask" in case:
+        # A yes that changes a setup that works today says so here too.
+        change = f" {case['after']}" if case["noticeable"] else ""
+        return f"{case['ask']} I'd say {case['pick']}.{change}"
     if ask["verdict"] == "CLOSE":
         return f"{ask['title']}: {first_sentence(ask['why'])}"
     return ask["title"]

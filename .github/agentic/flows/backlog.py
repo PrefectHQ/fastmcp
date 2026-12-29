@@ -18,6 +18,8 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from flows import pressure, settings
 from flows.github import (
     DUPLICATE_LABEL,
@@ -186,6 +188,18 @@ def unsettled(item: dict, record: dict) -> bool:
     )
 
 
+def by_todays_rules(record: dict) -> bool:
+    """Whether a verdict has everything one needs now. A rule that asks more of a verdict
+    asks it of `Disposition`, so an older one that lacks it is no answer any more."""
+    try:
+        Disposition.model_validate(
+            {name: record[name] for name in Disposition.model_fields if name in record}
+        )
+    except ValidationError:
+        return False
+    return True
+
+
 def due(
     item: dict,
     record: dict | None,
@@ -197,6 +211,9 @@ def due(
     if record is None:
         return True
     if item.get("updated_at") != record.get("item_updated_at"):
+        return True
+    # What was already carried out stays: its author was told, and may be at work on it.
+    if not record.get("done") and not by_todays_rules(record):
         return True
     kind = pressure.kind_of(item)
     stands = pressure.revisit_after(config, goals, kind)
@@ -1319,7 +1336,6 @@ def asks(
                 "kind": "pr" if is_pr(item) else "issue",
                 "title": item.get("title"),
                 "verdict": r["verdict"],
-                "question": r.get("question") or None,
                 "case": r.get("case"),
                 "why": trim(r.get("why"), 500),
                 "at": r["at"],
@@ -1337,7 +1353,8 @@ def summary(records: list[dict]) -> str:
             continue
         lines.append(f"## {title} ({len(rows)})")
         for r in sorted(rows, key=lambda r: r["number"]):
-            detail = r.get("question") or r.get("change") or r.get("why") or ""
+            asked = (r.get("case") or {}).get("ask")
+            detail = asked or r.get("change") or r.get("why") or ""
             extra = f" (held: {r['held']})" if r.get("held") else ""
             upheld = "" if r.get("upheld") else " [not upheld]"
             lines.append(

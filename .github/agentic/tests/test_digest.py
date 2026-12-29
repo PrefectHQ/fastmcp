@@ -60,7 +60,7 @@ def test_digest_posts_every_morning_and_checks_only_on_weekdays():
 def _ask(
     number,
     verdict="DECIDE",
-    question="Ship it? Recommend yes: users hit this.",
+    ask="Ship it?",
     **extra,
 ):
     return {
@@ -68,15 +68,18 @@ def _ask(
         "kind": "issue",
         "title": f"Item {number}",
         "verdict": verdict,
-        "question": question,
+        "case": ask and {**CASE, "ask": ask, "noticeable": False},
         "why": "it is sound",
         **extra,
     }
 
 
 CASE = {
-    "problem": "Calls fail.",
-    "behavior_change": "An unset name is refused now.",
+    "ask": "Stop calls from failing?",
+    "today": "Calls fail.",
+    "after": "They work, but an unset name is refused.",
+    "pick": "yes",
+    "because": "Someone hit it.",
     "noticeable": True,
 }
 
@@ -87,22 +90,22 @@ def test_every_open_question_is_listed_with_its_link():
         _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
         _ask(5, "MERGE", None, kind="pr", case=CASE),
         _ask(3, "CLOSE", None),
-        _ask(4, question="Which name? Recommend `x`."),
+        _ask(4, ask="Rename it?"),
     ]
     root = "https://github.com/PrefectHQ/fastmcp"
     assert digest.ask_messages(asks) == [
         "*Waiting on your yes or no: 5*\n"
         f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;\n"
-        f"• <{root}/pull/5|#5> *Merge?* Calls fail. An unset name is refused now.\n"
+        f"• <{root}/pull/5|#5> *Merge?* Stop calls from failing? I'd say yes. They work, but an unset name is refused.\n"
         f"• <{root}/issues/3|#3> *Close?* Item 3: it is sound\n"
-        f"• <{root}/issues/1|#1> *Decide:* Ship it? Recommend yes\n"
-        f"• <{root}/issues/4|#4> *Decide:* Which name? Recommend `x`."
+        f"• <{root}/issues/1|#1> *Decide:* Ship it? I'd say yes.\n"
+        f"• <{root}/issues/4|#4> *Decide:* Rename it? I'd say yes."
     ]
     assert digest.ask_messages([]) == []
 
 
 def test_a_long_list_is_split_between_questions_and_loses_none():
-    messages = digest.ask_messages([_ask(n, question="x" * 600) for n in range(1, 31)])
+    messages = digest.ask_messages([_ask(n, ask="x" * 600) for n in range(1, 31)])
     assert len(messages) > 1
     assert all(len(message) < 4000 for message in messages)
     assert messages[0].startswith(

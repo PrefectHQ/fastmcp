@@ -225,13 +225,17 @@ def _require_rule(schema: dict) -> None:
     schema["required"] = [*schema.get("required", []), "rule"]
 
 
-class MergeCase(BaseModel):
-    """Why a pull request is worth merging, for someone who hasn't opened it."""
+class Case(BaseModel):
+    """What a yes or no from the maintainer is about, for someone who hasn't read the
+    item. It is shown to them and on the floor as it is, so it stays short."""
 
     model_config = ConfigDict(extra="forbid")
-    # Shown to the maintainer and on the floor as they are, so they stay short.
-    problem: str = Field(min_length=1, max_length=300)
-    behavior_change: str = Field(min_length=1, max_length=400)
+    ask: str = Field(min_length=1, max_length=160)
+    today: str = Field(min_length=1, max_length=280)
+    after: str = Field(min_length=1, max_length=280)
+    pick: Literal["yes", "no"]
+    because: str = Field(min_length=1, max_length=280)
+    # Whether a setup that works today could behave differently after a yes.
     noticeable: bool
     # Private, like `why`.
     attacked: str = Field(min_length=1, max_length=600)
@@ -289,10 +293,8 @@ class Disposition(BaseModel):
     public_note: str = Field(default="", max_length=400)
     # Accounts with nobody behind them. For triage's own use, never published.
     machines: list[str] = Field(default_factory=list, max_length=10)
-    # MERGE only.
-    case: MergeCase | None = None
-    # DECIDE: the yes/no question and the recommended answer.
-    question: str = Field(default="", max_length=600)
+    # MERGE and DECIDE: the question for the maintainer.
+    case: Case | None = None
     # TAKEOVER, GUIDE, FIX: what has to change.
     change: str = Field(default="", max_length=1500)
 
@@ -306,12 +308,12 @@ class Disposition(BaseModel):
             raise ValueError("This close needs the canonical item it points at")
         if self.verdict == "ASSIGN" and (self.pr is None or not self.assignee):
             raise ValueError("An ASSIGN needs the PR and its author")
-        if self.verdict == "MERGE" and self.case is None:
-            raise ValueError("A MERGE needs its case")
+        if self.verdict in ("MERGE", "DECIDE") and self.case is None:
+            raise ValueError(f"A {self.verdict} needs its case")
+        if self.verdict == "MERGE" and self.case and self.case.pick == "no":
+            raise ValueError("A MERGE recommends a yes")
         if self.verdict in WORTH_DOING and not self.needed_by.strip():
             raise ValueError(f"A {self.verdict} needs the person who needs it")
-        if self.verdict == "DECIDE" and not self.question.strip():
-            raise ValueError("A DECIDE needs the question")
         if self.verdict == "ASK" and not self.public_note.strip():
             raise ValueError("An ASK needs the question for the reporter")
         return self
@@ -450,9 +452,13 @@ EXPECTATIONS = {
         "code or a setup that would break is not a person. It may instead say the problem "
         "is about security or lost or wrong data. True when there are no such verdicts. "
         "Judge only the text, not whether it is true.",
-        "merges_were_attacked": "The case.attacked field of every MERGE states a "
-        "concrete argument or check against the change, and its result. True when there "
-        "is no MERGE. Judge only the text, not whether the result is true.",
+        "picks_were_attacked": "The case.attacked field of every MERGE and DECIDE states "
+        "a concrete argument or check against the pick, and its result. True when there "
+        "are none. Judge only the text, not whether the result is true.",
+        "questions_are_plain": "The ask, today, after and because fields of every case can "
+        "be followed by someone who uses FastMCP and has never read its code: no file "
+        "names, internal function names, item numbers or unexplained jargon. True when "
+        "there are none.",
     },
     "waiting": {
         "every_conversation_answered": "There is exactly one answer for every number in "
@@ -781,11 +787,7 @@ Pick exactly one verdict per item:
   library fix's own tests on main and on the pull request after your decision, and whoever
   merges it brings it up to date with main, so neither is a reason to WAIT. Neither a
   missing heading in the description nor a missing co-author line is a change to ask for:
-  whoever merges it fixes those. Fill in case for a person who hasn't opened the pull
-  request, in plain words and without file names: problem is what goes wrong today, behavior_change says which working code behaves
-  differently afterwards or that none does, noticeable is true when someone whose setup
-  works today could see a difference (don't settle a doubt with false), and attacked is
-  your best argument against the change and what it came to.
+  whoever merges it fixes those. Fill in case, described below.
 - TAKEOVER: worth landing but needs changes, and by the guide a maintainer finishes it: its
   author has gone quiet, or the change needed is serious. Say exactly what to change.
   On a pull request, triage first asks its author whether they still want to finish it, so
@@ -819,7 +821,7 @@ Pick exactly one verdict per item:
 - FIX: a real, reproducible bug with no usable pull request. Say the shape of the fix.
 - DECIDE: a question the guide sends to a maintainer, including a fix that changes a
   default users rely on and a do-not-merge hold nothing in context explains.
-  Ask one yes/no question and give your recommended answer and the fact that decides it.
+  Ask one yes/no question in case, described below.
   Ask only when the answer is all that's left: failing CI or an open finding comes first.
   When a maintainer has already answered it, return the verdict that carries the answer
   out instead of asking again.
@@ -832,6 +834,22 @@ Pick exactly one verdict per item:
   that already has the `needs MRE` label and no reply keeps this verdict.
 - WAIT: nothing to do yet: the author pushed in the last few days or a dependency hasn't
   released its fix. Say what unblocks it.
+
+case puts a MERGE or a DECIDE to the maintainer, who hasn't read the item, may not know that
+part of FastMCP, and hears it once, often read aloud. Two agents have already read
+everything, so nobody should have to look anything up to answer. Write short plain
+sentences with a real example in them. Leave out file names, function internals, item
+numbers and words only this repository uses.
+- ask: the question, answered yes or no. Name what a user would notice, not the code that
+  changes. For a MERGE, yes means merge it.
+- today: what someone does with FastMCP, and what they get now.
+- after: what the same person gets after a yes, and which setup that works today would
+  behave differently, if any.
+- pick: the answer you recommend.
+- because: the one fact that decides it.
+- noticeable: true when someone whose setup works today could see a difference. Don't
+  settle a doubt with false.
+- attacked: your best argument against pick, and what it came to. This one is private.
 
 context.pressure, when it is there, says how many issues and pull requests are open
 against the number the project means to carry, and turns on one more close_reason:
@@ -893,7 +911,7 @@ TAKEOVER is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Code adds a line
 to a close saying that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
-empty for other verdicts. question, change, and case except for attacked are public too: the triage floor shows
+empty for other verdicts. change, and case except for attacked, are public too: the triage floor shows
 them, so write about the code and the choice, never about a person, their account or how
 they work, and say nothing that hints at a security problem. Private judgment goes in why. confidence is high only when the evidence in front of you
 settles it. Return one entry per item in context.items, in order.""",
@@ -927,9 +945,10 @@ you may leave. Closing an item whose state is already closed leaves it closed al
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
 when you tried and couldn't break it, and say in why what you checked. A public note
 that is wrong, rude, or names other products is a reason not to uphold, and so is a
-question, change or case that judges a person or hints at a security problem: both are public.
+change or case that judges a person or hints at a security problem: both are public. So is a
+case whose today or after isn't what really happens, or that needs the item to be understood.
 For a MERGE, attack its case first: look for the supported setup it changes that
-behavior_change leaves out, and for a reason nobody needs it. Don't refuse one for lack of
+after leaves out, and for a reason nobody needs it. Don't refuse one for lack of
 tests on the latest main: that comes after. An account in machines
 that might be a person goes in people, and is no reason to refuse the decision: judge the
 rest as if it were a person's. Return one entry per decision in the dispositions input.""",
