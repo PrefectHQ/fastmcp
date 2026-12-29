@@ -70,7 +70,10 @@ def test_what_triage_did_needs_a_receipt_from_that_run_the_second_agent_agreed_t
 def test_a_rule_matches_however_its_markdown_was_copied():
     linked = "Any other PR is a maintainer's to turn down."
     assert receipts.plain(linked) in receipts.guide()
-    marked = "Either can close as [not needed now](#how-much-stays-open)."
+    marked = (
+        "Either can close as "
+        "[not needed now, or as a bug nobody has hit](#how-much-stays-open)."
+    )
     assert receipts.plain(marked) in receipts.guide()
 
 

@@ -421,8 +421,11 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
     assert records[0]["done"] is False
 
 
-def test_a_not_now_close_is_never_the_maintainers_question():
-    record = closed_record(1, done=False, upheld=True, held="someone is assigned to it")
+@pytest.mark.parametrize("reason", ["not_now", "nobody_hit"])
+def test_a_close_for_want_of_need_is_never_the_maintainers_question(reason):
+    record = closed_record(
+        1, reason, done=False, upheld=True, held="someone is assigned to it"
+    )
     assert asks({1: record}, [item(1)], set(), {}) == []
 
 
