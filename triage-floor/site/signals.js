@@ -23,12 +23,8 @@ const time = (r) => Date.parse(r.at || r.createdAt || 0) || 0;
 // A run that has missed five heartbeats died without saying so.
 const live = (r, now) => RUNNING.has(r.state) && now - time(r) < 5 * 6e4;
 
-// The items triage is working on right now: number -> its run.
-export function triaging(now = Date.now()) {
-  const out = new Map();
-  for (const r of state.runs.values()) if ((r.flow === INTAKE_FLOW || r.flow === PLAN.flow) && live(r, now)) for (const n of r.numbers || []) out.set(n, r);
-  return out;
-}
+// The flows with a run going right now.
+export const running = (now = Date.now()) => new Set([...state.runs.values()].filter((r) => live(r, now)).map((r) => r.flow));
 
 // What each works station is doing now: running runs (with the issue/PR
 // numbers they're on), and whether its latest finished run just broke.

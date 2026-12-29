@@ -16,7 +16,7 @@
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The fastmcp triage floor: a low-poly factory where open issues and pull requests sit as crates in yards, with belts between the buildings of each triage step.">
+  <meta property="og:image:alt" content="The fastmcp triage floor: a low-poly factory where open issues and pull requests sit as crates in yards, with belts between the buildings of each section of triage.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="fastmcp triage floor">
   <meta name="twitter:description" content="fastmcp's open issues and PRs, and the agents and maintainers working on them, live from GitHub through atproto.">
@@ -32,14 +32,14 @@
 </head>
 <body>
 <main id="stage">
-  <canvas id="view" aria-label="The triage floor. Every stop is also listed under key."></canvas>
+  <canvas id="view" aria-label="The triage floor. Every section is also listed below."></canvas>
   <header>
     <h1 id="head">fastmcp triage floor</h1>
     <p id="sub">loading</p>
     <button id="flags" data-go="alerts:"></button>
     <p id="stale" hidden></p>
     <div id="pressure" role="group" aria-label="open against the goals"></div>
-    <div id="backed" role="group" aria-label="where work has waited longest"></div>
+    <div id="late" role="group" aria-label="sections with items past their limit"></div>
     <p id="live"></p>
   </header>
   <button id="back" hidden>whole floor</button>
@@ -47,7 +47,7 @@
 </main>
 <aside id="pane" hidden aria-live="polite"></aside>
 <footer>
-  <div id="split" role="group" aria-label="who acts next"></div>
+  <div id="split" role="group" aria-label="open items by section"></div>
   <nav id="tabs" aria-label="lists"></nav>
 </footer>
 </body>

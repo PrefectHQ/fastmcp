@@ -202,7 +202,9 @@ def stack(tmp_path):
         (state / "automations.json").write_text(json.dumps(current))
 
     def deploy(
-        active_runs: list | None = None, busy_checks: int = 1000
+        active_runs: list | None = None,
+        busy_checks: int = 1000,
+        drain_wait: int = 60,
     ) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", str(ROOT / "scripts/agentic_stack.sh"), "deploy"],
@@ -213,7 +215,7 @@ def stack(tmp_path):
                 "STATE": str(state),
                 "ACTIVE_RUNS": json.dumps(active_runs or []),
                 "BUSY_CHECKS": str(busy_checks),
-                "DRAIN_WAIT": "1",
+                "DRAIN_WAIT": str(drain_wait),
                 "DRAIN_POLL": "0.1",
                 "PREFECT_API_URL": "https://api.prefect.cloud/api/accounts/a/workspaces/w",
             },
@@ -496,7 +498,9 @@ def test_deploy_gives_up_on_runs_that_never_finish(stack):
     commit, deploy, state, _ = stack
     commit("notes.txt", "code change\n")
 
-    result = deploy([{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}])
+    result = deploy(
+        [{"name": "fastmcp-stack-intake-1", "state_type": "RUNNING"}], drain_wait=0
+    )
 
     assert result.returncode == 1
     assert "fastmcp-stack-intake-1 RUNNING" in result.stderr

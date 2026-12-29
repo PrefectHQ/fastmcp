@@ -796,7 +796,8 @@ def health_check() -> dict:
 # It also starts the triage reviewer (`cloud-pr-review`, with `catch_up`) on any ready
 # PR head, a contributor's included, that has gone an hour without a review: the
 # review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
-# a contributor PR, which the review automation doesn't hear. Two tries per head.
+# a contributor PR, which the review automation doesn't hear. Two tries per head. A PR
+# whose issue is about to go through intake waits for that, because intake reviews both.
 #
 # An issue whose recorded next step says triage's reviewer found the record wrong
 # also goes back through intake, once per issue revision and per version of the
@@ -1030,11 +1031,31 @@ def plan(
     return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
 
 
+def reviewed_with_issue(
+    due: list[dict], running: set[int], pulls: list[dict]
+) -> set[int]:
+    """PRs whose issue has an intake running or due because something changed on it.
+
+    That intake reviews the PR too. If it doesn't, the issue is no longer due and the
+    next pass starts the review.
+    """
+    issues = running | {
+        item["issue_number"] for item in due if item["why"] == "changed since triage"
+    }
+    return {
+        pull["number"]
+        for number, found in addressed(pulls).items()
+        if number in issues
+        for pull in found
+    }
+
+
 def unreviewed(
     pulls: list[dict],
     reviewed_head: Callable[[int], str | None],
     committed_at: Callable[[str], datetime | None],
     now: datetime,
+    with_issue: set[int] | frozenset[int] = frozenset(),
 ) -> list[dict]:
     """Ready PR heads the reviewer should have reviewed by now, oldest head first.
 
@@ -1047,6 +1068,7 @@ def unreviewed(
         head = (pull.get("head") or {}).get("sha")
         if (
             not head
+            or pull["number"] in with_issue
             or skip_reason({"merged": False, **pull}, catch_up=True)
             or reviewed_head(pull["number"]) == head
         ):
@@ -1332,13 +1354,14 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     issues = owed(read, github.pages, contributed)
     for number, item in unseen(github.pages, handled, datetime.now(UTC)).items():
         issues.setdefault(number, item)
+    in_flight = busy(unfinished(deployment_id), contributed)
     found = plan(
         issues,
         contributed,
         handled,
         source_sha,
         max_dispatch,
-        busy(unfinished(deployment_id), contributed),
+        in_flight,
         attempts(deployment_id, pinned["runtime"]),
         needs_repair,
     )
@@ -1359,6 +1382,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
             lambda n: reviewed_head(github, reviewer, n),
             lambda sha: commit_time(read, sha),
             datetime.now(UTC),
+            reviewed_with_issue(found["due"], in_flight, contributed),
         ),
         running,
         tries,
