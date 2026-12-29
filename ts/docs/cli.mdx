@@ -129,20 +129,28 @@ The Inspector speaks the legacy (2025) protocol era only. A fastmcp server pins 
 
 ## Install into editors and clients
 
-Use `fastmcp install <target> <NAME> <COMMAND>` to tell a client how to launch a stdio server. Every target requires a name for the configuration entry (`good`) and an executable (`node`). Pass the script path and any arguments to the script in one quoted string with `--args`.
-
-Choose your target and replace `/path/to/server.mjs` with the absolute path to your script so the client can start it from any directory. Use a path without spaces because the CLI splits `--args` on whitespace.
+`fastmcp install` adds a server to a client's configuration, so the client can start it over stdio. Give it the client and your server file. The CLI stores the file's absolute path, so the client can start the server from any directory, and a path with spaces works when you quote it in your shell.
 
 ```bash
-fastmcp install claude-code good node --args "/path/to/server.mjs"
-fastmcp install claude-desktop good node --args "/path/to/server.mjs"
-fastmcp install cursor good node --args "/path/to/server.mjs"
-fastmcp install gemini good node --args "/path/to/server.mjs"
-fastmcp install goose good node --args "/path/to/server.mjs"
-fastmcp install mcp-json good node --args "/path/to/server.mjs demo" --env "MODE=demo,TAG=blue"
+fastmcp install claude-code server.ts
+fastmcp install claude-desktop server.ts
+fastmcp install cursor "my servers/server.ts"
+fastmcp install gemini server.ts:app
+fastmcp install goose server.ts --name weather
+fastmcp install mcp-json server.ts --env "MODE=demo,TAG=blue"
 ```
 
-The last command writes a project-local `mcp.json`. It passes `demo` to the script and sets two environment variables using a comma-separated list of `KEY=VALUE` pairs in `--env`.
+The client starts the file with `fastmcp run`, so TypeScript files and [exported servers](#entrypoint-exports) work here too. It uses the copy of FastMCP installed in the server's project, or the copy that ran `install` if the project has none. Run `install` again if you move the file or remove that copy.
+
+The entry takes the server's own name. To read it, the CLI starts the server briefly, with any variables you pass in `--env`. If the server doesn't start, the entry takes the file's name instead. Pass `--name` to choose the name yourself and skip that step.
+
+`--env` takes a comma-separated list of `KEY=VALUE` pairs. The `mcp-json` target writes `mcp.json` in the current directory.
+
+To install something other than a server file, such as a published package, give a name followed by the command that starts it. Put the command's arguments in one quoted string with `--args`, which the CLI splits on spaces.
+
+```bash
+fastmcp install cursor weather npx --args "-y @acme/weather-mcp"
+```
 
 In an interactive terminal, the CLI asks for confirmation before overwriting an entry with the same name.
 
