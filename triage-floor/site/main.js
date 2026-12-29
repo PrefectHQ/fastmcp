@@ -5,8 +5,8 @@ import { build } from "./iso.js";
 import { ui, paint, say } from "./ui.js";
 import { state } from "./data.js";
 import { loadFeed, listen } from "./feed.js";
-await Promise.all([document.fonts.load('700 96px "Fira Sans"'), document.fonts.load('800 96px "Fira Sans"')]);
-const canvas = document.getElementById("view"), stage = document.getElementById("stage"), header = document.querySelector("header"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+await Promise.all([document.fonts.load('700 96px "Geist Mono"'), document.fonts.load('800 96px "Geist Mono"')]);
+const canvas = document.getElementById("view"), stage = document.getElementById("stage"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.shadowMap.enabled = true; r.shadowMap.type = T.PCFShadowMap; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.12;
 let S, scene, rig, sel = null, upright = null, dirty = true, drawn = "";
@@ -23,7 +23,7 @@ function open(keep = false) {
   scene.add(rides.group); rides.use(S);
   size(!keep, keep); apply(); lit = true;
 }
-function size(snap, keep) { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; r.setSize(w, h, false); if (!rig) return; rig.resize(w, h); const ph = pinPx(); S.marks?.forEach((m) => { const k = (ph * 2 * Math.tan((S.fov * Math.PI) / 360)) / h; m.scale.set(k * 0.8 * m.k, k * m.k, 1); }); rig.inset = { t: header.offsetHeight + 6, b: 6, l: 4, r: 4 }; S.group.traverse((o) => o.material?.uniforms?.asp && (o.material.uniforms.asp.value = w / h)); if (!keep) frame(); if (snap) rig.step(0, true); dirty = true; }
+function size(snap, keep) { const w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; r.setSize(w, h, false); if (!rig) return; rig.resize(w, h); const ph = pinPx(); S.marks?.forEach((m) => { const k = (ph * 2 * Math.tan((S.fov * Math.PI) / 360)) / h; m.scale.set(k * 0.8 * m.k, k * m.k, 1); }); rig.inset = { t: 6, b: 6, l: 4, r: 4 }; S.group.traverse((o) => o.material?.uniforms?.asp && (o.material.uniforms.asp.value = w / h)); if (!keep) frame(); if (snap) rig.step(0, true); dirty = true; }
 function frame() {
   const k = sel?.kind === "item" ? spots.get(+sel.id) : sel?.kind === "part" ? sel.id : sel?.kind === "group" ? groups.find((g) => g.id === sel.id)?.at : sel?.kind === "job" ? jobs.get(sel.id)?.at : null, b = [S.boxes[k], S.boxes[`${k}_y`]].filter(Boolean);
   if (b.length) rig.frame(b.flatMap(cornersOf), S.close); else rig.frame(S.home.points, { az: S.home.az, el: S.home.el, pad: S.home.pad || 1 });

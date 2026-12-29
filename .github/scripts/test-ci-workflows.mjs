@@ -182,7 +182,7 @@ test("renaming code to documentation still runs that code's tests", async () => 
 test("a change to the triage floor's page runs no language's tests", async () => {
   const page = [
     { filename: "triage-floor/site/main.js" },
-    { filename: ".github/workflows/triage-floor-page.yml" },
+    { filename: ".github/workflows/deploy-status-site.yml" },
   ];
   assert.deepEqual((await classify(page)).result, NONE);
   assert.deepEqual(

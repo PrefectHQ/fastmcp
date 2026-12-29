@@ -1,10 +1,18 @@
-# Public backlog dashboard
+# FastMCP's public site
 
-The status page lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted
-on [wisp](https://wisp.place) under the prefect.io atproto account. The older
-copy at <https://prefecthq.github.io/fastmcp/> still works and is published from
-the `status` branch. Both read the same data from that branch, so their numbers
-match, and a merge to main that changes this folder updates both.
+The site lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted on
+[wisp](https://wisp.place) under the prefect.io atproto account. It has three
+pages: the status page (this folder), the [triage floor](../triage-floor/README.md)
+at `/floor/`, and triage's rules at `/rules/`. `site.css` and `site.js` hold the
+colors, font and top bar they share. `deploy.sh` puts them together, and a merge to
+main that changes any of them deploys all of them.
+
+The rules page shows the list under "The rules triage follows" in the
+[contributing guide](../docs/development/contributing.mdx), read from main in the
+browser. Change a rule there and nowhere else.
+
+The site used to be at <https://prefecthq.github.io/fastmcp/>, and the floor at an
+address of its own. Both forward here with `moved/index.html`.
 
 The landing page reads `backlog.json`; automation health remains at
 `operations.html` and reads `status.json`. Both use raw GitHub data in production
@@ -14,8 +22,7 @@ so the data can refresh without a deploy.
 series and refreshing creation/latest-closure outcomes from public GitHub
 records. The build job has read-only access; the publisher only copies its
 artifact. Both status publishers serialize writes through the same concurrency
-group. `maintenance-status.yml` publishes the static site alongside its existing
-maintenance snapshot twice daily, whenever `status-site/` changes on main, or on
+group. `maintenance-status.yml` publishes the maintenance snapshot twice daily or on
 manual dispatch.
 
 Every section heading links to itself (`#pbt-coverage`, `#incoming-and-closed`,
@@ -39,9 +46,10 @@ cycles. Daily closures use each currently closed item's latest closure timestamp
 and reason; they are not a complete event log. Openings and outcomes are counted
 from individual records, never inferred from differences in open counts.
 
-For a local preview, copy the public `backlog.json` into this folder and run
-`python -m http.server 8765 --directory status-site` from the repository root.
-Do not commit the copied data. Charts support touch, pointer inspection, and
+For a local preview, run
+`python -m http.server 8765 --directory "$(DRY_RUN=1 bash status-site/deploy.sh)"`
+from the repository root and open <http://127.0.0.1:8765>, which reads the published
+data. Charts support touch, pointer inspection, and
 arrow keys; Enter opens the selected activity day's linked items.
 
 ## Goals for open issues and PRs

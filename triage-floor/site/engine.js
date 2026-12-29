@@ -67,7 +67,7 @@ export class Kit {
   }
 }
 // words painted on a surface. h is the letter height in world units
-export const FONT = '"Fira Sans",system-ui,sans-serif';
+export const FONT = '"Geist Mono",ui-monospace,monospace';
 export function words(text, h, color = "#f6ead2", o = {}) {
   const px = 96, c = document.createElement("canvas"), g = c.getContext("2d"), font = `${o.weight || 700} ${px}px ${FONT}`;
   g.font = font; const w = g.measureText(text).width; c.width = Math.ceil(w + 24); c.height = px * 1.36;
@@ -78,7 +78,7 @@ export function words(text, h, color = "#f6ead2", o = {}) {
 }
 // a name and its number on one dark plate, laid on the ground or hung on a wall
 export function sign(name, n, h, { numC = "#fff", c = "#fbf0d8", bg = "rgba(14,24,31,.9)", flat: lie = false } = {}) {
-  const px = 88, cv = document.createElement("canvas"), g = cv.getContext("2d"), big = `800 ${px * 1.22}px ${FONT}`, small = `600 ${px}px ${FONT}`;
+  const px = 88, cv = document.createElement("canvas"), g = cv.getContext("2d"), big = `700 ${px * 1.1}px ${FONT}`, small = `600 ${px * 0.86}px ${FONT}`;
   g.font = big; const a = n == null ? 0 : g.measureText(String(n)).width + 24; g.font = small; const b = g.measureText(name).width; cv.width = Math.ceil(a + b + 64); cv.height = Math.ceil(px * 1.5);
   g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, cv.width, cv.height, 26); g.fill(); g.textBaseline = "alphabetic"; const y = cv.height / 2 + px * 0.36;
   if (a) { g.font = big; g.fillStyle = numC; g.fillText(String(n), 32, y + px * 0.05); } g.font = small; g.fillStyle = c; g.fillText(name, 32 + a, y);
