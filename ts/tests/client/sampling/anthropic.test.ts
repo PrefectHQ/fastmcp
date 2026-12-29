@@ -73,7 +73,7 @@ describe('AnthropicSamplingAdapter', () => {
       )
     })
 
-    it('uses first modelPreferences hint as model; defaults to claude-opus-4-5', async () => {
+    it('uses first modelPreferences hint as model; defaults to claude-opus-5-6', async () => {
       const mock = makeMockClient(makeAnthropicMessage())
       const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
       const handler = adapter.asHandler()
@@ -86,7 +86,7 @@ describe('AnthropicSamplingAdapter', () => {
       vi.clearAllMocks()
       await handler(makeParams())
       expect(mock.messages.stream).toHaveBeenCalledWith(
-        expect.objectContaining({ model: 'claude-opus-4-5' }),
+        expect.objectContaining({ model: 'claude-opus-5-6' }),
       )
     })
 

@@ -75,6 +75,6 @@ The server can express a preference for which model to use through MCP's model p
 
 ```typescript
 const adapter = new AnthropicSamplingAdapter(new Anthropic(), {
-  modelSelector: (prefs) => (prefs?.speedPriority ? 'claude-haiku-4-5' : 'claude-opus-4-5'),
+  modelSelector: (prefs) => (prefs?.speedPriority ? 'claude-haiku-4-5' : 'claude-opus-5-6'),
 })
 ```

@@ -147,7 +147,7 @@ export class AnthropicSamplingAdapter implements SamplingAdapter {
       const model = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'claude-opus-4-5',
+        this._options.defaultModel ?? 'claude-opus-5-6',
       )
 
       const tools = params.tools?.length
