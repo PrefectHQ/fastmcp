@@ -1085,12 +1085,12 @@ def test_pull_requests_of_several_machines_close_or_are_finished_at_once():
     )
     both = [account("b")]
     assert machine_pull(close, both)["act"] == "close"
-    assert machine_pull(take, both)["at_once"]
+    assert machine_pull(take, both)["at_once"] == ["a", "b"]
     # One machine on its own is asked like anyone, and so is a person among them.
     for others in ([], [account("b", merged_here=2)]):
         assert machine_pull(close, others)["act"] is None
         plan = machine_pull(take, others)
-        assert (plan["act"], plan["at_once"]) == ("takeover", False)
+        assert (plan["act"], plan["at_once"]) == ("takeover", [])
 
 
 def test_machines_share_one_clock_on_an_issue():

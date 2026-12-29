@@ -145,7 +145,7 @@ def hand_over(github: GitHub, attempt: dict, pull: dict) -> None:
     )
     github.request(
         f"{ROOT}/issues/{attempt['number']}/assignees",
-        {"assignees": [theirs["author"]]},
+        {"assignees": theirs["people"]},
         method="DELETE",
     )
 

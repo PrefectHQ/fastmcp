@@ -755,8 +755,9 @@ def plan_writes(
             "over_goal": number in evidence
             and pressure.is_over(goals, evidence[number]["kind"]),
             "release": [],
-            # The author isn't asked first: they are one of several machines.
-            "at_once": False,
+            # Who a takeover leaves behind without asking: the author and the other
+            # machines, when there are several.
+            "at_once": [],
         }
         plans.append(entry)
         if (evidence.get(number) or {}).get("state") == "closed":
@@ -780,7 +781,7 @@ def plan_writes(
         )
         takes_over = disposition.verdict == "TAKEOVER" and gathered.get("kind") == "pr"
         if takes_over and len(found) > 1 and gathered.get("author") in found:
-            entry["at_once"] = True
+            entry["at_once"] = sorted(found)
             continue
         if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not (
             guides or takes_over
