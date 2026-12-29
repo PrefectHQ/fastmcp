@@ -251,7 +251,6 @@ def test_nothing_closes_as_not_now_until_the_setting_is_on():
         ({}, {"came_back": "not_now"}, {}, "came back"),
         ({}, {"came_back": "not_now"}, {"close_reason": "low_value"}, "came back"),
         ({}, {"maintainer_commented": True}, {}, "has commented"),
-        ({}, {}, {"confidence": "medium"}, "high confidence"),
         ({"assignees": [{"login": "ada"}]}, {}, {}, "assigned"),
         ({"labels": [{"name": "breaking change"}]}, {}, {}, "breaking change"),
         ({"title": "[DNM] try this"}, {}, {}, "holding it back"),
@@ -265,6 +264,16 @@ def test_pressure_never_overrides_what_protects_an_item(
     target = item(1, pr="DNM" in extra.get("title", ""), **extra)
     [plan] = judged([target], pressure(900, 90), evidence=evidence, **proposal)
     assert plan["act"] is None and held in plan["held"]
+
+
+@pytest.mark.parametrize("opened, act", [(150, None), (900, "close")])
+def test_far_over_the_goal_a_likely_not_now_is_enough(opened, act):
+    [plan] = judged([item(1)], pressure(opened, 5), confidence="medium")
+    assert plan["act"] == act
+    [other] = judged(
+        [item(1)], pressure(opened, 5), confidence="medium", close_reason="low_value"
+    )
+    assert other["act"] is None and "high confidence" in other["held"]
 
 
 def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
