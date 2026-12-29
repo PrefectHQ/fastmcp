@@ -51,6 +51,8 @@ elif path == "/automations/filter":
     print(json.dumps(automations))
 elif path == "/flow_runs/filter":
     (state / "active-filter.json").write_text(json.dumps(body))
+    if (state / "edited-config.json").exists():
+        (state / "edited-config.json").replace(state / "config.json")
     asked = (state / "calls.jsonl").read_text().count(path)
     busy = asked <= int(os.environ["BUSY_CHECKS"])
     print(os.environ["ACTIVE_RUNS"] if busy else "[]")
@@ -552,6 +554,21 @@ def test_deploy_publishes_activates_and_pins_a_changed_review_plan(stack):
         "version_id": "version-of-pr_review-flow",
     }
     assert config["github_writes"] == "on"
+
+
+def test_deploy_keeps_a_setting_changed_while_it_waited(stack):
+    commit, deploy, state, _ = stack
+    commit(REVIEW_PLAN, '{"changed": "pr"}')
+    edited = json.loads((state / "config.json").read_text())
+    edited["value"]["github_writes"] = "off"
+    (state / "edited-config.json").write_text(json.dumps(edited))
+
+    result = deploy()
+
+    assert result.returncode == 0, result.stderr
+    config = json.loads((state / "config.json").read_text())["value"]
+    assert config["github_writes"] == "off"
+    assert config["pr_review"]["plan"]["version_id"] == "version-of-pr_review-flow"
 
 
 def test_deploy_refuses_a_changed_review_plan_without_a_flow(stack):

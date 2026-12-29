@@ -153,11 +153,14 @@ publish_code_plans() {
 # Publish and activate the PR reviewer's plan, and pin the new version in the triage
 # config: a review refuses to run any version but the active one.
 publish_review_plan() {
-  local config=$1 work=$2 flow version
+  local work=$1 config=$1/config.json flow version
   flow=$(jq -er '.value.pr_review.plan.flow_id' "$config")
   fill . "$REVIEW_PLAN" "$UNPINNED" > "$work/plan.json"
   version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
   api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+  # The variable is written whole, so read it again: someone may have changed another
+  # setting while the deploy waited.
+  api GET /variables/name/fastmcp_triage_config > "$config"
   jq --arg version "$version" '{value: (.value | .pr_review.plan.version_id = $version)}' \
     "$config" > "$work/config-patch.json"
   api PATCH /variables/name/fastmcp_triage_config --data "@$work/config-patch.json" >/dev/null
@@ -233,7 +236,7 @@ case "${1:-}" in
     register
     publish_code_plans "$revision"
     if [[ -n $review_changed ]]; then
-      publish_review_plan "$scratch/config.json" "$scratch"
+      publish_review_plan "$scratch"
     fi
     # Intake used to take a controller id and pinned agent plans. A rollback to a commit
     # that still does needs both again; it checks that they are there and reads neither.
