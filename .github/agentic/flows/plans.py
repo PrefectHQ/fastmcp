@@ -907,7 +907,9 @@ Pick exactly one verdict per item:
 - DECIDE: needs the maintainer's call on product or API direction, including a fix that
   changes a default users rely on and a do-not-merge hold nothing in context explains.
   Ask one yes/no question and give your recommended answer and the fact that decides it.
-  Don't use DECIDE for doubt you could settle by reading more.
+  Don't use DECIDE for doubt you could settle by reading more. When a maintainer has
+  answered the question in a comment, it is settled: return the verdict that carries
+  the answer out instead of asking again.
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
 - WAIT: nothing to do yet: the author pushed in the last few days, a dependency hasn't
   released its fix, or the report needs a reproduction only the reporter can give. Say
@@ -916,7 +918,9 @@ Pick exactly one verdict per item:
 public_note is posted on the item if a CLOSE or ASSIGN is carried out: at most two short,
 plain, factual sentences, linking the canonical item when there is one. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
-empty for other verdicts. confidence is high only when the evidence in front of you
+empty for other verdicts. question and change are public too: the triage floor shows
+them, so write about the code and the choice, never about a person, their account or how
+they work, and say nothing that hints at a security problem. Private judgment goes in why. confidence is high only when the evidence in front of you
 settles it. Return one entry per item in context.items, in order.""",
     "backlog_challenge": """You try to refute another reviewer's backlog decisions before
 anything is done with them. context.policy holds the repository's rules: apply the
@@ -932,7 +936,8 @@ assignment that skips an earlier or better pull request or rewards generated fil
 merge with an unaddressed finding or red CI, a decision that ignores something a
 maintainer said. Check the evidence, not the reasoning's tone. Uphold a decision only
 when you tried and couldn't break it, and say in why what you checked. A public note
-that is wrong, rude, or names other products is a reason not to uphold. Return one entry
+that is wrong, rude, or names other products is a reason not to uphold, and so is a
+question or change that judges a person or hints at a security problem: both are public. Return one entry
 per decision in the dispositions input.""",
     "goals": """You find out why fastmcp has more open than it means to. The repository
 declares how many open issues and pull requests are okay for the SDKs it holds. At least
@@ -1112,7 +1117,8 @@ Return number and head_sha from item, and:
   for a TypeScript change or when the verdict isn't ship.
 - probe_note: what the probe asserts, or why there is none
 Write for a busy maintainer: plain sentences, no process, no jargon from these
-instructions, never the names of other products or companies.""",
+instructions, never the names of other products or companies. question and why are shown
+publicly: write about the code, never about a person or a security problem.""",
 }
 
 
