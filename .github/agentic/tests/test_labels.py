@@ -26,19 +26,10 @@ def evidence_item(number: int, decision: str = "evidence_needed", review=True) -
     return item
 
 
-def duplicate_item(number: int, canonical: int, comment: str = "") -> dict:
+def duplicate_item(number: int, canonical: int) -> dict:
     return {
         "issue_number": number,
-        "adversarial_review": {
-            "recommendations": [
-                {
-                    "action": "close_duplicate",
-                    "target_number": number,
-                    "canonical_issue": canonical,
-                    "public_comment": comment,
-                }
-            ]
-        },
+        "adversarial_review": {"canonical_issue": canonical},
     }
 
 

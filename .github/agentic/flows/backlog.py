@@ -30,7 +30,7 @@ from flows.github import (
 )
 from flows.plans import Challenges, Disposition, Dispositions, covered_head
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
-from flows.triage import DECISION_TYPE, live_refusal
+from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 
 # Work through the open backlog a few items at a time, to an end state for each.
 #
@@ -58,7 +58,7 @@ from flows.triage import DECISION_TYPE, live_refusal
 #   for more than 14 days), upheld high-confidence closes of issues that aren't worth
 #   doing and that nobody has taken up, upheld high-confidence closes of items nothing
 #   shows is needed now while more is open than the goals allow (`pressure.py`), and
-#   upheld assignments (with the same checks intake uses),
+#   upheld assignments that `triage.live_refusal` allows,
 #   and hands duplicate issues to the existing duplicate lifecycle (a `possible
 #   duplicate issue` comment plus `potential-duplicate`, which closes after three days
 #   unless a person comments or reacts 👎) instead of closing them,
@@ -1055,7 +1055,7 @@ def assign_checker(
     burst_limits: BurstConfig,
     now: datetime,
 ) -> Callable[[Disposition, dict, int], str | None]:
-    """intake's assignment checks, against the PR head the agents read.
+    """`triage.live_refusal`, against the PR head the agents read.
 
     `pending` counts assignments to the same author this run already accepted.
     """
@@ -1082,8 +1082,15 @@ def assign_checker(
     return check
 
 
-def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) -> bool:
-    """Carry out one checked write and read it back."""
+def apply(
+    entry: dict,
+    request: Callable[..., object],
+    read: Read,
+    kind: str,
+    rerun: Callable[[str], None] | None = None,
+) -> bool:
+    """Carry out one checked write and read it back. `rerun` runs the issue-link
+    gate's failed checks on a head again."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1109,13 +1116,16 @@ def apply(entry: dict, request: Callable[..., object], read: Read, kind: str) ->
             f"{ROOT}/issues/{number}/assignees",
             {"assignees": [disposition.assignee]},
         )
-        # GitHub drops an assignee it won't take without an error: read it back,
-        # and say nothing publicly unless it held.
+        # GitHub drops an assignee it won't take without an error: read it back, open
+        # the pull request without the assignment, and say nothing unless one held.
         current = read(f"{ROOT}/issues/{number}")
         assignees = current.get("assignees") if isinstance(current, dict) else None
         logins = {str(a.get("login", "")).lower() for a in assignees or []}
         if str(disposition.assignee).lower() not in logins:
-            return False
+            entry["bypassed"] = bypass(int(disposition.pr or 0), request, read, rerun)
+            if not entry["bypassed"]:
+                entry["held"] = "GitHub refused the assignment and the reopen"
+                return False
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
     if entry["act"] == "guide":
@@ -1235,7 +1245,8 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
             "action": "assign_issue",
             "pr_number": disposition.pr,
             "assignee": disposition.assignee,
-            "assigned": done,
+            "assigned": done and not entry.get("bypassed"),
+            "bypassed": bool(entry.get("bypassed")),
             # The author's contributor-graph standing when triage assigned them,
             # so the audit judges the decision with what triage knew.
             "standing": entry.get("standing", "unknown"),
@@ -1350,6 +1361,7 @@ def deliver_plans(
     kinds: dict[int, str],
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
+    rerun: Callable[[str], None] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1372,7 +1384,7 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind)
+                done = apply(entry, request, read, kind, rerun)
             except Exception as error:  # noqa: BLE001 - recorded, never fatal
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
@@ -1555,7 +1567,12 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import ArtifactCreate
 
-    from flows.github import LABEL_PERMISSIONS, GitHub, review_client
+    from flows.github import (
+        LABEL_PERMISSIONS,
+        RERUN_PERMISSIONS,
+        GitHub,
+        review_client,
+    )
     from flows.runtime import secret_sync
     from flows.vouch import load_standing
 
@@ -1598,13 +1615,32 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
         if config.pr_review is None:
             raise ValueError("The backlog pass writes as the reviewer's GitHub App")
         app = config.pr_review.app
+        key = secret_sync(app.private_key_block)
+
+        def rerun(head_sha: str) -> None:
+            runs = failed_gate_runs(read.request, head_sha)
+            if not runs:
+                return
+            with review_client(app, key, permissions=RERUN_PERMISSIONS) as actions:
+                for run in runs:
+                    actions.request(
+                        f"repos/{REPOSITORY}/actions/runs/{run}/rerun-failed-jobs", {}
+                    )
+
         with review_client(
             app,
-            secret_sync(app.private_key_block),
+            key,
             permissions={**LABEL_PERMISSIONS, "pull_requests": "write"},
         ) as client:
             records, decisions = deliver_plans(
-                plans, current, client.request, read.request, kinds, now, over_goal
+                plans,
+                current,
+                client.request,
+                read.request,
+                kinds,
+                now,
+                over_goal,
+                rerun,
             )
     else:
         records, decisions = deliver_plans(

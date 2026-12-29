@@ -17,8 +17,8 @@
 [intake]
 flow = "fastmcp-triage-intake"
 starts = "An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it."
-does = "Decides which issues need a look, starts an item run for each, and labels and assigns from what comes back."
-changes = "Labels, assigns the author of a fix the issue-link check closed, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `assign`, `ignore`)."
+does = "Decides which issues need a look, starts an item run for each, and labels from what comes back."
+changes = "Labels, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `ignore`)."
 next = "The item runs. A failed run is started again by the health check."
 
 [item]
@@ -91,7 +91,7 @@ late_after = 120
 red_is_an_answer = ["pull_request_target"]
 does = "Closes an outside pull request until its author is assigned to an issue it fixes, and reopens it once they are."
 changes = "Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow)."
-next = "The backlog pass, intake or a maintainer assigns the author."
+next = "The backlog pass or a maintainer assigns the author."
 
 [contributor-ci]
 workflow = "approve-contributor-ci.yml"

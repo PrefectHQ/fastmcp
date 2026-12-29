@@ -10,11 +10,11 @@ Cloud, all listed in [settings](settings.md), unless the text says otherwise.
 
 ### intake
 
-Decides which issues need a look, starts an item run for each, and labels and assigns from what comes back.
+Decides which issues need a look, starts an item run for each, and labels from what comes back.
 
 - **runs as:** `fastmcp-triage-intake`
 - **starts:** An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it.
-- **changes:** Labels, assigns the author of a fix the issue-link check closed, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `assign`, `ignore`).
+- **changes:** Labels, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `ignore`).
 - **next:** The item runs. A failed run is started again by the health check.
 
 ### item
@@ -89,7 +89,7 @@ Closes an outside pull request until its author is assigned to an issue it fixes
 - **runs as:** [require-issue-link.yml](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml)
 - **starts:** A pull request opens or changes, an issue is assigned, and hourly for events GitHub never delivered.
 - **changes:** Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow).
-- **next:** The backlog pass, intake or a maintainer assigns the author.
+- **next:** The backlog pass or a maintainer assigns the author.
 
 ### contributor-ci
 

@@ -164,8 +164,6 @@ REVIEW_PERMISSIONS = {
 }
 # Comments and labels on issues; nothing else.
 LABEL_PERMISSIONS = {"issues": "write"}
-# Assignments, plus reopening a gate-closed PR when GitHub refuses the assignee.
-ASSIGN_PERMISSIONS = {"issues": "write", "pull_requests": "write"}
 # Re-running the issue-link gate's failed runs after such a reopen. Kept apart so
 # an installation without it still assigns; the re-run is cosmetic.
 RERUN_PERMISSIONS = {"actions": "write"}
@@ -435,7 +433,7 @@ def retain_artifact(
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
-# {"labels": "on", "assign": "dry_run"}; default "dry_run") is read on every run, so
+# {"labels": "on", "backlog": "dry_run"}; default "dry_run") is read on every run, so
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
@@ -745,20 +743,10 @@ def evidence_action(item: dict) -> str:
 
 
 def duplicate_of(item: dict) -> int | None:
-    """The canonical issue a reviewed close_duplicate recommendation names."""
+    """The issue a reviewed closure says this one repeats."""
     review = item.get("adversarial_review")
-    if not isinstance(review, dict):
-        return None
-    for recommendation in review.get("recommendations") or []:
-        canonical = recommendation.get("canonical_issue")
-        if (
-            recommendation.get("action") == "close_duplicate"
-            and recommendation.get("target_number") == item.get("issue_number")
-            and isinstance(canonical, int)
-            and canonical != item.get("issue_number")
-        ):
-            return canonical
-    return None
+    canonical = review.get("canonical_issue") if isinstance(review, dict) else None
+    return canonical if canonical != item.get("issue_number") else None
 
 
 def action(name: str, item: dict, live: Live | None = None) -> str:
