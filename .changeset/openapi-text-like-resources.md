@@ -1,5 +1,7 @@
 ---
-"@prefecthq/fastmcp-ts": patch
+"@prefecthq/fastmcp-ts": minor
 ---
 
-Read OpenAPI resources that return YAML, `+xml` (such as Atom) or NDJSON as text instead of base64 blobs, matching the Python library. They are decoded with their declared charset and stay blobs if they do not decode. SVG stays a blob.
+OpenAPI resources that return YAML, XML types such as Atom (`+xml`), JavaScript or NDJSON now arrive as text, matching the Python library. **This changes where clients find the body:** code that base64-decodes `.blob` for these types must read `.text` instead.
+
+The body is decoded with its declared charset, UTF-8 by default. SVG and anything that doesn't decode still arrive in `.blob`.
