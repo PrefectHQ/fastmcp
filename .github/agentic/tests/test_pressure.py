@@ -1,0 +1,350 @@
+"""Closing toward the goal, and hearing it when a close was wrong."""
+
+from __future__ import annotations
+
+import base64
+from datetime import UTC, datetime, timedelta
+from email.message import Message
+from urllib.error import HTTPError
+
+import pytest
+
+from flows.backlog import (
+    CANNOT_REOPEN,
+    ROOT,
+    WAY_BACK,
+    BacklogConfig,
+    asks,
+    deliver_plans,
+    due,
+    gather,
+    plan_writes,
+)
+from flows.plans import Challenges, Dispositions
+from flows.pressure import measure, per_run, pushed_back, releases, revisit_after
+
+NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
+OLD = "2026-12-28T00:00:00Z"
+GOALS = {"issues": {"goal": 100, "slack": 0}, "prs": {"goal": 10, "slack": 2}}
+
+
+def item(number: int, *, pr: bool = False, **extra) -> dict:
+    return {
+        "number": number,
+        "state": "open",
+        "title": f"item {number}",
+        "body": "",
+        "user": {"login": "someone", "type": "User"},
+        "author_association": "NONE",
+        "labels": [],
+        "assignees": [],
+        "created_at": OLD,
+        "updated_at": OLD,
+        **({"pull_request": {"merged_at": None}} if pr else {}),
+        **extra,
+    }
+
+
+def open_items(issues: int, prs: int) -> list[dict]:
+    return [item(n) for n in range(issues)] + [
+        item(1000 + n, pr=True) for n in range(prs)
+    ]
+
+
+def pressure(issues: int, prs: int, records: dict | None = None) -> dict:
+    return measure(GOALS, open_items(issues, prs), records or {})
+
+
+def closed_record(number: int, reason: str = "not_now", **extra) -> dict:
+    return {
+        "number": number,
+        "verdict": "CLOSE",
+        "close_reason": reason,
+        "act": "close",
+        "done": True,
+        "at": "2026-12-28T06:00:00+00:00",
+        "item_updated_at": OLD,
+        **extra,
+    }
+
+
+def judged(
+    targets: list[dict],
+    goals: dict | None,
+    *,
+    upheld: bool = True,
+    evidence: dict | None = None,
+    **proposal,
+) -> list[dict]:
+    """plan_writes over a not_now close of each item."""
+    context = {
+        "items": [
+            {
+                "number": target["number"],
+                "kind": "pr" if "pull_request" in target else "issue",
+                "state": target["state"],
+                "updated_at": target["updated_at"],
+                **(evidence or {}),
+            }
+            for target in targets
+        ],
+        **({"pressure": goals} if goals else {}),
+    }
+    proposed = {
+        "verdict": "CLOSE",
+        "confidence": "high",
+        "why": "nobody has hit it",
+        "close_reason": "not_now",
+        "public_note": "Nothing shows this is needed right now.",
+        **proposal,
+    }
+    state = {f"{ROOT}/issues/{t['number']}": t for t in targets}
+    state |= {f"{ROOT}/pulls/{t['number']}": {**t, "draft": False} for t in targets}
+    return plan_writes(
+        context,
+        Dispositions.model_validate(
+            {
+                "items": [{"number": t["number"], **proposed} for t in targets],
+                "why": "checked",
+            }
+        ),
+        Challenges.model_validate(
+            {
+                "items": [
+                    {"number": t["number"], "upheld": upheld, "why": "tried"}
+                    for t in targets
+                ],
+                "why": "checked",
+            }
+        ),
+        state.get,
+        lambda *_: "not used",
+        set(),
+        NOW,
+    )
+
+
+def test_pace_follows_how_far_over_the_goal_each_kind_is():
+    config = BacklogConfig(per_run=2, revisit_days=12)
+    assert per_run(config, None) == 2
+    assert per_run(config, pressure(50, 5)) == 2
+    assert per_run(config, pressure(50, 25)) == 5
+    # One agent call judges at most eight items.
+    assert per_run(config, pressure(50, 100)) == 8
+    over = pressure(100, 30)
+    assert revisit_after(config, over, "pr") == timedelta(days=4)
+    assert revisit_after(config, over, "issue") == timedelta(days=12)
+
+
+def test_a_verdict_given_while_there_was_room_is_given_again_once_over():
+    record = {"item_updated_at": OLD, "at": "2026-12-29T00:00:00+00:00"}
+    config = BacklogConfig()
+    assert not due(item(1), record, config, NOW, pressure(100, 50))
+    assert due(item(1), record, config, NOW, pressure(101, 0))
+    assert not due(
+        item(1), {**record, "over_goal": True}, config, NOW, pressure(101, 0)
+    )
+
+
+@pytest.mark.parametrize("pr", [False, True])
+def test_not_now_closes_stop_at_the_goal(pr):
+    targets = [item(n, pr=pr) for n in (1, 2, 3)]
+    goals = pressure(102, 5) if not pr else pressure(5, 12)
+    plans = judged(targets, goals)
+    assert [plan["act"] for plan in plans] == ["close", "close", None]
+    assert "than the goal allows" in plans[2]["held"]
+    assert all(plan["over_goal"] for plan in plans)
+
+
+def test_nothing_closes_as_not_now_until_the_setting_is_on():
+    [plan] = judged([item(1)], None)
+    assert plan["act"] is None and "than the goal allows" in plan["held"]
+
+
+@pytest.mark.parametrize(
+    "extra, evidence, proposal, held",
+    [
+        ({}, {"came_back": "not_now"}, {}, "came back"),
+        ({}, {"came_back": "not_now"}, {"close_reason": "low_value"}, "came back"),
+        ({}, {"maintainer_commented": True}, {}, "has commented"),
+        ({}, {}, {"confidence": "medium"}, "high confidence"),
+        ({"assignees": [{"login": "ada"}]}, {}, {}, "assigned"),
+        ({"labels": [{"name": "breaking change"}]}, {}, {}, "breaking change"),
+        ({"title": "[DNM] try this"}, {}, {}, "holding it back"),
+        ({"author_association": "MEMBER"}, {}, {}, "a maintainer opened it"),
+        ({"body": "a vulnerability"}, {}, {}, "security"),
+    ],
+)
+def test_pressure_never_overrides_what_protects_an_item(
+    extra, evidence, proposal, held
+):
+    target = item(1, pr="DNM" in extra.get("title", ""), **extra)
+    [plan] = judged([target], pressure(900, 90), evidence=evidence, **proposal)
+    assert plan["act"] is None and held in plan["held"]
+
+
+def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
+    def comment(number: int, at: str, kind: str = "User") -> dict:
+        return {
+            "issue_url": f"https://api.github.com/{ROOT}/issues/{number}",
+            "created_at": at,
+            "user": {"login": "ada", "type": kind},
+        }
+
+    records = {
+        1: closed_record(1),
+        2: closed_record(2, "superseded"),
+        3: closed_record(3),
+        4: closed_record(4, done=False),
+        5: {**closed_record(5), "act": "flag_duplicate"},
+    }
+    late, early = "2026-12-29T09:00:00Z", "2026-12-28T01:00:00Z"
+    comments = [
+        comment(1, late),
+        comment(1, "2026-12-29T10:00:00Z"),
+        comment(2, "2026-12-29T08:00:00Z"),
+        comment(3, early),
+        comment(3, late, "Bot"),
+        comment(4, late),
+        comment(5, late),
+        comment(6, late),
+    ]
+    assert pushed_back(comments, records) == [2, 1]
+
+
+def test_what_came_back_is_judged_first_and_remembered():
+    closed = item(1, state="closed")
+    reopened = item(2, updated_at="2026-12-29T08:00:00Z")
+    state = {f"{ROOT}/issues/1": closed}
+
+    def read(path: str) -> object:
+        if "/contents/" in path:
+            return {"content": base64.b64encode(b"rules").decode()}
+        return state.get(path)
+
+    found = gather(
+        read,
+        lambda path: [reopened, item(3)] if "state=open" in path else [],
+        NOW,
+        BacklogConfig(per_run=3),
+        {1: closed_record(1), 2: closed_record(2, "low_value")},
+        set(),
+        lambda number: None,
+        lambda target: [],
+        returned=[1],
+    )
+    assert [(i["number"], i["came_back"]) for i in found["items"]] == [
+        (1, "not_now"),
+        (3, None),
+        (2, "low_value"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "proposal, upheld, act",
+    [
+        ({}, True, "stay_closed"),
+        ({}, False, "reopen"),
+        ({"verdict": "WAIT", "close_reason": None}, True, "reopen"),
+    ],
+)
+def test_a_closed_item_reopens_unless_both_agents_agree_it_should_not(
+    proposal, upheld, act
+):
+    closed = item(1, state="closed")
+    state = {f"{ROOT}/issues/1": closed}
+    sent = []
+
+    def request(path, body=None, *, method=None):
+        sent.append((path, body, method))
+        state[path] = {**closed, **body}
+
+    plans = judged(
+        [closed],
+        pressure(900, 90),
+        upheld=upheld,
+        evidence={"came_back": "not_now"},
+        **proposal,
+    )
+    records, decisions = deliver_plans(
+        plans, "on", request, state.get, {1: "issue"}, NOW
+    )
+    assert plans[0]["act"] == act and records[0]["done"] and not decisions
+    if act == "reopen":
+        assert sent == [(f"{ROOT}/issues/1", {"state": "open"}, "PATCH")]
+        assert records[0]["came_back"] == "not_now"
+        assert measure(GOALS, [], {1: records[0]})["came_back_after_not_now"] == 1
+    else:
+        assert not sent and records[0]["came_back"] is None
+        assert measure(GOALS, [], {1: records[0]})["closed_as_not_now"] == 1
+
+
+def test_a_reopen_that_failed_is_tried_again():
+    def request(path, body=None, *, method=None):
+        raise OSError("GitHub is down")
+
+    plans = judged([item(1, state="closed")], None, upheld=False)
+    records, _ = deliver_plans(plans, "on", request, {}.get, {1: "issue"}, NOW)
+    # The record of the close stands, so the reply still counts as unanswered.
+    assert records == []
+
+
+def test_a_pull_request_github_wont_reopen_gets_an_answer():
+    sent = []
+
+    def request(path, body=None, *, method=None):
+        if method == "PATCH":
+            raise HTTPError(path, 422, "Unprocessable", Message(), None)
+        sent.append(body["body"])
+
+    plans = judged([item(1, pr=True, state="closed")], None, upheld=False)
+    records, _ = deliver_plans(plans, "on", request, {}.get, {1: "pr"}, NOW)
+    assert sent == [CANNOT_REOPEN] and records[0]["done"]
+
+
+def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
+    sent = []
+
+    def request(path, body=None, *, method=None):
+        sent.append((path, body, method))
+        if method == "PATCH":
+            raise OSError("GitHub is down")
+        return {"id": 77}
+
+    plans = judged([item(1)], pressure(200, 0))
+    records, _ = deliver_plans(plans, "on", request, {}.get, {1: "issue"}, NOW)
+    assert WAY_BACK in sent[0][1]["body"]
+    assert sent[-1] == (f"{ROOT}/issues/comments/77", None, "DELETE")
+    assert records[0]["done"] is False
+
+
+def test_a_not_now_close_is_never_the_maintainers_question():
+    record = closed_record(1, done=False, upheld=True, held="someone is assigned to it")
+    assert asks({1: record}, [item(1)], {}, set()) == []
+
+
+def test_releases_show_the_newest_of_each_line_and_what_opened_since():
+    def release(tag: str, day: int, **extra) -> dict:
+        return {"tag_name": tag, "published_at": f"2026-12-{day:02}T00:00:00Z", **extra}
+
+    listed = [
+        release("v4.2.13a1", 28, prerelease=True),
+        release("v4.2.12", 27),
+        release("v3.4.18", 27),
+        release("@prefecthq/fastmcp-ts@1.21.0", 23),
+        release("v4.2.11", 20),
+    ]
+    found = releases(
+        listed,
+        [
+            item(1, created_at="2026-12-22T00:00:00Z"),
+            item(2, created_at="2026-12-24T00:00:00Z"),
+            item(3, created_at="2026-12-24T00:00:00Z", pr=True),
+        ],
+    )
+    assert [r["tag"] for r in found["current"]] == [
+        "v4.2.12",
+        "v3.4.18",
+        "@prefecthq/fastmcp-ts@1.21.0",
+    ]
+    assert [i["number"] for i in found["opened_since"]] == [2]

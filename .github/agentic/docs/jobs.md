@@ -46,11 +46,11 @@ Sends an issue back through intake when its state changed after the hand-off, it
 
 ### backlog
 
-Decides what should happen to the oldest items nothing else is moving, and has a second agent argue against each decision.
+Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies.
 
 - **runs as:** `fastmcp-stack-backlog`
 - **starts:** Hourly, at :40.
-- **changes:** Closes issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
+- **changes:** Closes and reopens issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`).
 - **next:** The digest asks the maintainer about the rest: merges, closes and open questions.
 
 ### fix-batch

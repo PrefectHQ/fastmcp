@@ -95,12 +95,23 @@ class PrReviewConfig(Section):
 class BacklogConfig(Section):
     """The backlog pass."""
 
-    per_run: int = Field(4, ge=1, le=8, description="Items decided in one run.")
+    per_run: int = Field(
+        4,
+        ge=1,
+        le=8,
+        description="Items decided in one run while no more is open than the goals "
+        "allow. It rises with how far over they are.",
+    )
     revisit_days: int = Field(
         14,
         ge=1,
         description="Days before a decided item is looked at again, even if nothing "
-        "about it changed.",
+        "about it changed. It shrinks with how far over the goals are.",
+    )
+    close_toward_goal: bool = Field(
+        False,
+        description="While more is open than the goals allow, close what nothing "
+        "shows is needed now.",
     )
 
 
