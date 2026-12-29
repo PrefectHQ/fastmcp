@@ -9,6 +9,7 @@ or file path.
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,6 +66,44 @@ class DiscoveredServer:
 # ---------------------------------------------------------------------------
 
 
+_CLAUDE_ENV_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def _expand_claude_env_str(value: str) -> str:
+    """Expand Claude Code ``${VAR}`` and ``${VAR:-default}`` references."""
+
+    def _replace(match: re.Match[str]) -> str:
+        var_name, default = match.group(1), match.group(2)
+        env_value = os.environ.get(var_name)
+        if default is not None:
+            return env_value if env_value else default
+        return env_value if env_value is not None else match.group(0)
+
+    return _CLAUDE_ENV_VAR_RE.sub(_replace, value)
+
+
+def _expand_claude_server_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Expand environment variable references in Claude Code MCP server fields."""
+    expanded = dict(entry)
+    for key in ("command", "url"):
+        val = expanded.get(key)
+        if isinstance(val, str):
+            expanded[key] = _expand_claude_env_str(val)
+    if isinstance(expanded.get("args"), list):
+        expanded["args"] = [
+            _expand_claude_env_str(arg) if isinstance(arg, str) else arg
+            for arg in expanded["args"]
+        ]
+    for key in ("env", "headers"):
+        mapping = expanded.get(key)
+        if isinstance(mapping, dict):
+            expanded[key] = {
+                k: _expand_claude_env_str(v) if isinstance(v, str) else v
+                for k, v in mapping.items()
+            }
+    return expanded
+
+
 def _normalize_server_entry(entry: dict[str, Any]) -> dict[str, Any]:
     """Normalize editor-specific server config fields to MCPConfig format.
 
@@ -103,6 +142,8 @@ def _parse_mcp_servers(
             continue
 
         normalized = _normalize_server_entry(entry)
+        if source == "claude-code":
+            normalized = _expand_claude_server_entry(normalized)
         if source == "gemini" and "url" in normalized and "transport" not in normalized:
             normalized = {
                 **normalized,

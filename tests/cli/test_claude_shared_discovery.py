@@ -5,6 +5,7 @@ import pytest
 
 from fastmcp.cli.discovery import _scan_claude_code, resolve_name
 from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.mcp_config import StdioMCPServer
 
 
 def write_config(path: Path, servers: dict[str, dict]) -> None:
@@ -79,3 +80,63 @@ def test_claude_scope_precedence(
     assert transport.url == (
         "http://local/mcp" if local_override else "http://shared/mcp"
     )
+
+
+def test_claude_code_expands_env_vars_in_mcp_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    project = tmp_path / "project"
+    write_config(
+        project / ".mcp.json",
+        {
+            "stdio-srv": {
+                "command": "${MCP_CMD:-python}",
+                "args": ["${SCRIPT_DIR}/server.py", "${OPT_FLAG:-default-flag}"],
+                "env": {
+                    "API_KEY": "${DEMO_KEY}",
+                    "EMPTY_FALLBACK": "${EMPTY_VAR:-from-default}",
+                    "MISSING_NO_DEFAULT": "${UNSET_VAR}",
+                },
+            },
+            "remote-srv": {
+                "type": "http",
+                "url": "${API_BASE_URL:-https://api.example.com}/mcp",
+                "headers": {
+                    "Authorization": "Bearer ${DEMO_KEY}",
+                    "X-Region": "${REGION:-us-east-1}",
+                },
+            },
+        },
+    )
+    monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: home)
+    monkeypatch.setenv("DEMO_KEY", "secret-token")
+    monkeypatch.setenv("SCRIPT_DIR", "/opt/tools")
+    monkeypatch.setenv("EMPTY_VAR", "")
+    monkeypatch.delenv("MCP_CMD", raising=False)
+    monkeypatch.delenv("OPT_FLAG", raising=False)
+    monkeypatch.delenv("API_BASE_URL", raising=False)
+    monkeypatch.delenv("REGION", raising=False)
+    monkeypatch.delenv("UNSET_VAR", raising=False)
+
+    servers = {s.name: s for s in _scan_claude_code(project)}
+    assert set(servers) == {"stdio-srv", "remote-srv"}
+
+    stdio_cfg = servers["stdio-srv"].config
+    assert isinstance(stdio_cfg, StdioMCPServer)
+    assert stdio_cfg.command == "python"
+    assert stdio_cfg.args == ["/opt/tools/server.py", "default-flag"]
+    assert stdio_cfg.env == {
+        "API_KEY": "secret-token",
+        "EMPTY_FALLBACK": "from-default",
+        "MISSING_NO_DEFAULT": "${UNSET_VAR}",
+    }
+
+    transport = resolve_name("claude-code:remote-srv", start_dir=project)
+    assert isinstance(transport, StreamableHttpTransport)
+    assert transport.url == "https://api.example.com/mcp"
+    assert transport.headers == {
+        "Authorization": "Bearer secret-token",
+        "X-Region": "us-east-1",
+    }
