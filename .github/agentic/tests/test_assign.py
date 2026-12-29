@@ -237,7 +237,6 @@ def test_failed_gate_runs_on_the_head() -> None:
 
 
 def test_failed_bypass_is_reported_not_raised() -> None:
-
     def request(path, body=None, *, method=None):
         if not path.endswith("/assignees"):
             raise RuntimeError("403")
