@@ -1566,14 +1566,9 @@ function labelHistory(T) {
   ];
 }
 for (const k of STEPS) ASK[k] = (T) => stepPage(NODE[k], T);
-// Maps, so a name from the address bar only ever reaches one of these.
-const PAGES = new Map(Object.entries(ASK));
-const HISTORY = new Map([["drafts", (d) => d.drafts], ["bots", (d) => d.bots]]);
-const YARD_DRILLS = new Map([["gated", "gate"], ["queue", "desk"], ["store", "works"]]);
 
 function stationCard(k) {
-  const page = PAGES.get(k);
-  if (typeof page === "function") return () => { const { T } = eventsNow(), dk = districtOf("station", k); return { title: B[k].name, html: page(T).join("") + districtLink(dk) }; };
+  if (ASK[k]) return () => { const { T } = eventsNow(), dk = districtOf("station", k); return { title: B[k].name, html: ASK[k](T).join("") + districtLink(dk) }; };
   return () => {
     const o = B[k], { list, T } = eventsNow(), here = (e) => landOf(e) === k, dk = districtOf("station", k);
     const evs = list.filter((e) => here(e) && e.at <= T).reverse();
@@ -1658,7 +1653,7 @@ function yardCard(k) {
     const sections = [
       header({ kicker: DISTRICTS[dk].name, title: Y[k].name, purpose: esc(YARD_PURPOSE[k] || "") }),
       strip([{ v: items.length, label: "open now", lead: true }, { v: items[0] ? `${days(now - items[0].created)}d` : "–", label: "oldest" }, { v: ages.length ? `${Math.round(ages[Math.floor(ages.length / 2)])}d` : "–", label: "median age" }, { v: stale, label: "untouched 30d+", bad: stale > 0 }]),
-      (() => { const f = HISTORY.get(k); if (typeof f !== "function") return ""; const D = (state.days || []).filter((d) => Number.isFinite(f(d))).slice(-84), wk = []; for (let i = D.length - 1; i >= 0; i -= 7) wk.unshift({ t: Date.parse(`${D[i].day}T12:00:00Z`), v: f(D[i]) }); return vbars(wk.map((w) => ({ v: w.v, label: new Date(w.t).toLocaleDateString([], { month: "short", day: "numeric" }), color: "#9db9e6" })), { title: "open at the end of each week, from the daily records", every: 3 }); })(),
+      (() => { const f = { drafts: (d) => d.drafts, bots: (d) => d.bots }[k]; if (!f) return ""; const D = (state.days || []).filter((d) => Number.isFinite(f(d))).slice(-84), wk = []; for (let i = D.length - 1; i >= 0; i -= 7) wk.unshift({ t: Date.parse(`${D[i].day}T12:00:00Z`), v: f(D[i]) }); return vbars(wk.map((w) => ({ v: w.v, label: new Date(w.t).toLocaleDateString([], { month: "short", day: "numeric" }), color: "#9db9e6" })), { title: "open at the end of each week, from the daily records", every: 3 }); })(),
       groups({ title: "by label", groups: byType(items.map((x) => ({ n: x.number, title: x.title, url: x.url, labels: x.labels, meta: `${days(now - x.created)}d` }))) }),
       table({ title: "all, oldest first", cols: ["#", "title", "author", "open", "idle"], align: ["", "", "", "num", "num"], rows: items.map((x) => [`<a href="${esc(x.url)}" target="_blank" rel="noopener">#${x.number}</a>`, `<span class="t">${esc(x.title)}</span>`, esc(x.author || ""), `${days(now - x.created)}d`, `${days(now - x.updated)}d`]) }),
     ];
@@ -1677,8 +1672,7 @@ function drill(kind, key, focus = null) {
   showTip(null);
   if (focus) openCard(`item:${focus.number}`, itemCard(focus, key));
   else if (kind === "station") openCard(`station:${key}`, stationCard(key));
-  else if (kind === "yard" && YARD_DRILLS.has(key)) openDrill(YARD_DRILLS.get(key), snap);
-  else if (kind === "yard") openCard(`yard:${key}`, yardCard(key));
+  else if (kind === "yard") ({ gated: () => openDrill("gate", snap), queue: () => openDrill("desk", snap), store: () => openDrill("works", snap) }[key] || (() => openCard(`yard:${key}`, yardCard(key))))();
   else openDrill(dk, snap);
   const [x0, z0, x1, z1] = d.rects[0];
   const o = kind === "yard" ? Y[key] : kind === "station" ? B[key] : null;
@@ -1730,8 +1724,9 @@ setTimeout(startRendering, 1500);
   document.body.dataset.ready = "1";
   // ?d= reopens a page: a district key, or station:, yard: or item: and its key
   const [dk, dv] = (new URLSearchParams(location.search).get("d") || "").split(":");
-  if (dk === "station" && B[dv]) drill("station", dv);
-  else if (dk === "yard" && Y[dv]) drill("yard", dv);
+  const named = (places) => Object.keys(places).find((k) => k === dv); // only names the page itself has
+  if (dk === "station" && named(B)) drill("station", named(B));
+  else if (dk === "yard" && named(Y)) drill("yard", named(Y));
   else if (dk === "item") { const yk = Object.keys(Y).find((k) => (snap?.[k] || []).some((x) => String(x.number) === dv)); if (yk) drill("yard", yk, snap[yk].find((x) => String(x.number) === dv)); }
   else if (dk) document.dispatchEvent(new CustomEvent("drill:pick", { detail: dk }));
   measureHud();
