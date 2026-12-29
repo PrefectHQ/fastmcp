@@ -92,6 +92,7 @@ NEXT_KEY = "fastmcp-triage-next-{number}"
 SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
+AGENT_PLAN = "fastmcp-stack-"
 
 # GitHub Actions, by file name. A scheduled one can only be late by up to RUN_WINDOW,
 # the span of runs read.
@@ -138,8 +139,15 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
-def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
-    """Each scheduled job that hasn't finished a run within its normal gap."""
+def scheduled_jobs(
+    last_finished: dict[str, datetime | None],
+    now: datetime,
+    last_bad: dict[str, dict] | None = None,
+) -> list[Problem]:
+    """Each scheduled job that hasn't finished a run within its normal gap.
+
+    `last_bad` is a job's latest run when that one ended badly: it did run, so the
+    problem is the failure and not that nothing started it."""
     problems = []
     for name, job in SCHEDULED.items():
         last = last_finished.get(name)
@@ -147,6 +155,16 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
         assert job.late_after is not None
         if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
+            if bad := (last_bad or {}).get(name):
+                problems.append(
+                    {
+                        "key": f"runs-bad:{name}:{bad['state']}",
+                        "what": f"{name} ran and ended {bad['state']}. It should finish "
+                        f"at least every {job.late_after}, but has {seen}. "
+                        f"Message: {bad['message'][:200] or 'none'}",
+                    }
+                )
+                continue
             problems.append(
                 {
                     "key": f"job-late:{name}",
@@ -158,20 +176,26 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per job whose recent runs failed or degraded."""
+    """One problem per job where at least half of the recent runs failed or degraded.
+
+    One bad run among many is a flake: the checks below notice the issue or pull
+    request it left behind if nothing picked it up again."""
     by_job: dict[str, list[dict]] = {}
     for run in runs:
-        if run.get("state") in BAD_STATES:
-            by_job.setdefault(run["job"], []).append(run)
+        by_job.setdefault(run["job"], []).append(run)
     problems = []
-    for name, found in sorted(by_job.items()):
+    for name, ended in sorted(by_job.items()):
+        found = [run for run in ended if run.get("state") in BAD_STATES]
+        if not found or 2 * len(found) < len(ended):
+            continue
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
         problems.append(
             {
                 "key": f"runs-bad:{name}:{'+'.join(states)}",
                 "what": (
-                    f"{len(found)} {name} run(s) ended {' or '.join(states)} in the "
+                    f"{len(found)} of {len(ended)} {name} run(s) ended "
+                    f"{' or '.join(states)} in the "
                     f"last {RUN_WINDOW}. First message: {message[:200] or 'none'}"
                 ),
             }
@@ -521,6 +545,25 @@ def last_finished() -> dict[str, datetime | None]:
     return found
 
 
+def last_bad() -> dict[str, dict]:
+    """Each scheduled job's latest ended run, when it ended badly."""
+    found = {}
+    with get_client(sync_client=True) as client:
+        for name, job in SCHEDULED.items():
+            runs = client.read_flow_runs(
+                flow_filter=FlowFilter(name={"any_": [job.flow]}),
+                flow_run_filter=FlowRunFilter(
+                    state={"type": {"any_": ["COMPLETED", "FAILED", "CRASHED"]}}
+                ),
+                sort=FlowRunSort.END_TIME_DESC,
+                limit=1,
+            )
+            state = runs[0].state if runs else None
+            if state and state.name in BAD_STATES:
+                found[name] = {"state": state.name, "message": state.message or ""}
+    return found
+
+
 def recent_runs(since: datetime) -> list[dict]:
     """Runs that ended since `since`, however long ago they started."""
     with get_client(sync_client=True) as client:
@@ -529,15 +572,21 @@ def recent_runs(since: datetime) -> list[dict]:
         )
         flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
     names = {job.flow: name for name, job in jobs().items() if job.flow}
-    return [
-        {
-            # A flow that isn't a job (someone's experiment) goes by its own name.
-            "job": names.get(flow := flows.get(run.flow_id, "unknown"), flow),
-            "state": run.state.name if run.state else None,
-            "message": (run.state.message or "") if run.state else "",
-        }
-        for run in runs
-    ]
+    found = []
+    for run in runs:
+        flow = flows.get(run.flow_id, "unknown")
+        # An agent plan that a job called fails its job too, so it is counted there.
+        if flow.startswith(AGENT_PLAN) and flow not in names:
+            continue
+        found.append(
+            {
+                # A flow that isn't a job (someone's experiment) goes by its own name.
+                "job": names.get(flow, flow),
+                "state": run.state.name if run.state else None,
+                "message": (run.state.message or "") if run.state else "",
+            }
+        )
+    return found
 
 
 def workflow_runs(read: Callable[[str], object], since: datetime) -> dict:
@@ -669,8 +718,12 @@ def health_check() -> dict:
 
     problems = [
         *setting_problems(Variable.get(settings.VARIABLE, default={})),
-        *scheduled_jobs(last_finished(), now),
-        *bad_runs(recent_runs(now - RUN_WINDOW)),
+        *(late := scheduled_jobs(last_finished(), now, last_bad())),
+        *(
+            problem
+            for problem in bad_runs(recent_runs(now - RUN_WINDOW))
+            if problem["key"] not in {p["key"] for p in late}
+        ),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
         *untracked_issues(issues, lambda n: latest(handled_key(n)) is not None, now),
         *stuck_handoffs(
