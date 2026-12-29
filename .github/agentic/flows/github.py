@@ -824,9 +824,7 @@ EVIDENCE_AREAS = {
 CONTROL_LABELS = {
     "missing-issue-link",
     "bypass-issue-check",
-    "trusted-contributor",
     "prs welcome",
-    "triage-martian",
 }
 # An author holds a PR with GitHub's draft flag, a hold label, or an explicit
 # marker in the title or description. A bare word is not a marker: "draft" turns up

@@ -57,7 +57,6 @@ def test_the_floor_shows_the_listed_jobs_with_their_gaps():
         "waiting": 60,
         "health": 60,
         "memory-sync": 30,
-        "stats": 1440,
     }
 
 

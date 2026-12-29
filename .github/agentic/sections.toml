@@ -33,7 +33,7 @@ what = "Is the bug real, and does the pull request work?"
 acts = "triage"
 limit = 2
 groups = ["pr-unreviewed", "repair"]
-jobs = ["item", "pr-review", "follow-through", "resolved-reviews"]
+jobs = ["item", "pr-review", "follow-through"]
 
 [[section]]
 id = "deciding"
@@ -110,7 +110,6 @@ groups = []
 jobs = [
   "health",
   "memory-sync",
-  "stats",
   "contributor-reassess",
   "backlog-history",
   "floor-feed",

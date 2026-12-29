@@ -92,7 +92,6 @@ NEXT_KEY = "fastmcp-triage-next-{number}"
 SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
-AGENT_PLAN = "fastmcp-stack-"
 
 # GitHub Actions, by file name. A scheduled one can only be late by up to RUN_WINDOW,
 # the span of runs read.
@@ -574,14 +573,13 @@ def recent_runs(since: datetime) -> list[dict]:
     names = {job.flow: name for name, job in jobs().items() if job.flow}
     found = []
     for run in runs:
-        flow = flows.get(run.flow_id, "unknown")
-        # An agent plan that a job called fails its job too, so it is counted there.
-        if flow.startswith(AGENT_PLAN) and flow not in names:
+        # Only triage's jobs. An agent plan that a job called fails its job too.
+        job = names.get(flows.get(run.flow_id))
+        if job is None:
             continue
         found.append(
             {
-                # A flow that isn't a job (someone's experiment) goes by its own name.
-                "job": names.get(flow, flow),
+                "job": job,
                 "state": run.state.name if run.state else None,
                 "message": (run.state.message or "") if run.state else "",
             }
@@ -611,8 +609,7 @@ def waiting_shas(
 
     Held runs pile up (each push adds one per workflow), so read every page up to
     `pages`; a head on a later page would otherwise look approved. Only fork runs
-    count: a run whose head is this repository (a review-event workflow such as
-    "Minimize Resolved Reviews") is not the contributor's CI and nobody can
+    count: a run whose head is this repository is not the contributor's CI and nobody can
     approve it from the fork's side.
     """
     found: dict[str, datetime] = {}

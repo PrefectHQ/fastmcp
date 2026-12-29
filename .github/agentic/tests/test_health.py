@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+from flows import followup
 from flows.followup import (
     POST_LIMIT,
     REPAIR_PREFIX,
@@ -14,6 +17,7 @@ from flows.followup import (
     bad_runs,
     office_hours,
     ready_at,
+    recent_runs,
     report,
     scheduled_jobs,
     setting_problems,
@@ -96,6 +100,21 @@ def test_bad_runs_groups_by_job():
         "runs-bad:item:Degraded",
     ]
     assert "2 of 2 item" in problems[1]["what"]
+
+
+def test_only_failures_of_triages_own_jobs_count(monkeypatch):
+    names = {1: "fastmcp-triage-item", 2: "fastmcp-stats", 3: "fastmcp-stack-agent"}
+    failed = SimpleNamespace(name="Failed", message="boom")
+    client = SimpleNamespace(
+        read_flow_runs=lambda **_: [
+            SimpleNamespace(flow_id=number, state=failed) for number in names
+        ],
+        read_flows=lambda **_: [
+            SimpleNamespace(id=number, name=name) for number, name in names.items()
+        ],
+    )
+    monkeypatch.setattr(followup, "get_client", lambda **_: nullcontext(client))
+    assert recent_runs(NOW) == [{"job": "item", "state": "Failed", "message": "boom"}]
 
 
 def healthy_workflows() -> dict:
