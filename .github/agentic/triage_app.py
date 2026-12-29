@@ -101,7 +101,7 @@ mcp = FastMCP(
     instructions=(
         "Helps a FastMCP maintainer understand changes to the library. They are usually "
         "talking, not reading. Take one change at a time: say where it is, what happened "
-        "before, what happens now and what they might regret, in your own words and at "
+        "before, what happens after it and what they might regret, in your own words and at "
         "most four sentences, then stop and let them answer. Name changes by what they "
         "do, never by number. Call show_map only when they ask to see something, or when "
         "where a change sits is the point."
@@ -127,7 +127,7 @@ def spoken(change: Change) -> str:
         f"{change.title}. This is in {LIBRARIES[change.library]}, in the part called "
         f"{name}: {does}",
         f"Before: {change.today}",
-        f"Now: {change.after}",
+        f"After: {change.after}",
         f"Who it affects: {change.who}",
         f"What you might regret: {change.risk}",
     ]
@@ -165,7 +165,7 @@ def overview() -> str:
 
 @mcp.tool(annotations={"readOnlyHint": True})
 def explain(number: Number, evidence: bool = False) -> str:
-    """One change in plain sentences: before, now, who it affects and what to regret.
+    """One change in plain sentences: before, after, who it affects and what to regret.
 
     Set evidence to add the example and what was run to check it.
     """
@@ -174,7 +174,7 @@ def explain(number: Number, evidence: bool = False) -> str:
     if evidence:
         text += (
             f"\nExample before: {change.before_example}"
-            f"\nExample now: {change.after_example}"
+            f"\nExample after: {change.after_example}"
             f"\nHow it was checked: {change.checked}"
         )
     return text
