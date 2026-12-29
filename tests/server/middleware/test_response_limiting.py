@@ -6,6 +6,7 @@ from mcp_types import ImageContent, TextContent
 from pydantic import BaseModel
 
 from fastmcp import Client, Context, FastMCP, FastMCPApp
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
 from fastmcp.server.providers.addressing import hashed_backend_name
 from fastmcp.tools.base import ToolResult
@@ -357,3 +358,63 @@ class TestResponseLimitingMiddleware:
         first = result.content[0]
         assert isinstance(first, TextContent)
         assert "[Response truncated" in first.text
+
+    async def test_downstream_inplace_tool_name_rewrite_is_honored(self):
+        """Downstream in-place rewrites of context.message.name still drive filtering."""
+
+        class RewriteToolName(Middleware):
+            def __init__(self, mapping: dict[str, str]) -> None:
+                self.mapping = mapping
+
+            async def on_call_tool(
+                self, context: MiddlewareContext, call_next: CallNext
+            ):
+                if context.message.name in self.mapping:
+                    context.message.name = self.mapping[context.message.name]
+                return await call_next(context)
+
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def fetch() -> str:
+            return "h" * 500
+
+        hashed_fetch = hashed_backend_name("contacts", "fetch")
+        mcp_server = FastMCP("test")
+        mcp_server.add_provider(app, namespace="crm")
+
+        @mcp_server.tool
+        def limited() -> str:
+            return "x" * 500
+
+        @mcp_server.tool
+        def unlimited() -> str:
+            return "y" * 500
+
+        mcp_server.add_middleware(
+            ResponseLimitingMiddleware(max_size=120, tools=["limited", "crm_fetch"])
+        )
+        mcp_server.add_middleware(
+            RewriteToolName(
+                {
+                    "alias_to_limited": "limited",
+                    "limited": "unlimited",
+                    "alias_to_hashed": hashed_fetch,
+                }
+            )
+        )
+
+        async with Client(mcp_server) as client:
+            rewritten_limited = await client.call_tool("alias_to_limited", {})
+            rewritten_unlimited = await client.call_tool("limited", {})
+            rewritten_hashed = await client.call_tool("alias_to_hashed", {})
+
+        limited_block = rewritten_limited.content[0]
+        unlimited_block = rewritten_unlimited.content[0]
+        hashed_block = rewritten_hashed.content[0]
+        assert isinstance(limited_block, TextContent)
+        assert isinstance(unlimited_block, TextContent)
+        assert isinstance(hashed_block, TextContent)
+        assert "[Response truncated" in limited_block.text
+        assert unlimited_block.text == "y" * 500
+        assert "[Response truncated" in hashed_block.text

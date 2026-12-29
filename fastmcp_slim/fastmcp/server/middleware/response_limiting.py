@@ -74,28 +74,26 @@ class ResponseLimitingMiddleware(Middleware):
     def _limits_tool(self, name: str) -> bool:
         return self.tools is None or name in self.tools
 
-    async def _matches_limited_tool(
+    async def _resolve_hashed_tool_name(
         self, context: MiddlewareContext[mt.CallToolRequestParams]
-    ) -> bool:
+    ) -> str | None:
         called_name = context.message.name
-        if self._limits_tool(called_name):
-            return True
         if (
             not self.tools
             or context.fastmcp_context is None
             or (hashed := parse_hashed_backend_name(called_name)) is None
         ):
-            return False
+            return None
 
         server = context.fastmcp_context.fastmcp
         version = _requested_version(context.message.meta)
         # Core routing checks display names first and falls back to hashed
         # backend lookup only when no tool matches that display name.
         if await server.get_tool(called_name, version=version) is not None:
-            return False
+            return None
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
-        return tool is not None and self._limits_tool(tool.name)
+        return tool.name if tool is not None else None
 
     def _truncate_to_result(
         self,
@@ -155,7 +153,12 @@ class ResponseLimitingMiddleware(Middleware):
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         """Intercept tool calls and limit response size."""
-        should_limit = await self._matches_limited_tool(context)
+        initial_name = context.message.name
+        pre_resolved_name = (
+            None
+            if self._limits_tool(initial_name)
+            else await self._resolve_hashed_tool_name(context)
+        )
         result = await call_next(context)
 
         # A multi-round-trip ask (SEP-2322) carries no tool content to measure,
@@ -172,9 +175,18 @@ class ResponseLimitingMiddleware(Middleware):
         if not isinstance(result, ToolResult):
             return result
 
-        # Check if we should limit this tool
-        if not should_limit:
-            return result
+        # Check if we should limit this tool using the post-call name so
+        # downstream in-place rewrites stay honored, reusing the early hashed
+        # lookup if the tool disabled itself during execution.
+        current_name = context.message.name
+        if not self._limits_tool(current_name):
+            listed_name = (
+                pre_resolved_name
+                if current_name == initial_name
+                else await self._resolve_hashed_tool_name(context)
+            )
+            if listed_name is None or not self._limits_tool(listed_name):
+                return result
 
         # Measure serialized size
         serialized = pydantic_core.to_json(result, fallback=str)
