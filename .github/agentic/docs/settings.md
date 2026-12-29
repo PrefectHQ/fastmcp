@@ -40,8 +40,9 @@ The backlog pass.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `per_run` | `4` | Items decided in one run. |
-| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. |
+| `per_run` | `4` | Items decided in one run while no more is open than the goals allow. It rises with how far over they are. |
+| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. It shrinks with how far over the goals are. |
+| `close_toward_goal` | `false` | While more is open than the goals allow, close what nothing shows is needed now. |
 
 ## burst
 

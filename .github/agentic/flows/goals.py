@@ -39,9 +39,8 @@ from flows.plans import Cause, GoalFinding
 # - `deliver` (code) counts the items under each cause itself, moves the ones nobody has
 #   decided to the front of the backlog pass, and writes the finding for the digest.
 #
-# It never closes, labels or comments on anything. The backlog pass it hands items to
-# isn't told that a goal was missed: it judges each item as it always does, so a real
-# report can't be closed to reach a number.
+# It never closes, labels or comments on anything. Closing is the backlog pass's, which
+# measures the same goals itself (`pressure.py`).
 #
 # One finding covers a miss for three days (`AGAIN`). It looks again sooner, but never
 # within a day, when the count has grown by a quarter of the goal or the goal was met
@@ -481,7 +480,7 @@ def start_backlog(numbers: list[int], now: datetime) -> list[str]:
             f"/flows/{flow}/execution-plan/runs",
             {
                 "name": f"goals-{now:%Y%m%d%H}-{index // PER_RUN + 1}",
-                "parameters": {"numbers": batch},
+                "parameters": {"numbers": batch, "preview": False},
                 "idempotency_key": (
                     f"fastmcp-goals-{now:%Y%m%d}-" + "-".join(map(str, batch))
                 ),

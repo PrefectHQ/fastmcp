@@ -347,6 +347,7 @@ class Disposition(BaseModel):
             "abandoned",
             "not_planned",
             "low_value",
+            "not_now",
         ]
         | None
     ) = None
@@ -899,7 +900,7 @@ Pick exactly one verdict per item:
   a private helper with input the public API already rejects). A bug an ordinary user
   can hit is never low_value, however small or badly written up. An issue closed as
   not_planned or low_value with high confidence is closed for real, so its public_note
-  must give the reporter the actual reason.
+  must give the reporter the actual reason. not_now is described below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and should be
   reopened by assigning its author. Name the pull request and its author, and why it beats
   any competing pull request.
@@ -915,8 +916,37 @@ Pick exactly one verdict per item:
   released its fix, or the report needs a reproduction only the reporter can give. Say
   what unblocks it.
 
+context.pressure, when it is there, says how many issues and pull requests are open
+against the number the project means to carry, and turns on one more close_reason:
+not_now, for an item that may be real or even correct while nothing shows it is needed
+now. Closing it costs little, because the released versions work without it, and a reply
+from anyone brings it back. How strong the case for keeping an item must be follows how
+many times over the goal its kind is. At the goal, close nothing this way. Just over it,
+close only what nobody would miss. Several times over it, an item stays open because
+something in the evidence shows it is obviously good, correct and necessary, and
+everything else goes. That includes an enhancement no maintainer asked for: don't ask a
+question whose likely answer is "not now". What shows a need: it breaks supported use of
+a released version, several people hit it or ask for it (reactions, people, related and
+linked items), a maintainer wants it, a sound fix is already finished and proven, or its
+author was assigned the issue it fixes and is still working on it.
+Never use not_now for a regression, lost or wrong data, a crash in ordinary use,
+anything that might be a security problem, or an item with came_back set. context.release
+lists the current releases and what was opened since: when those reports show a released
+version is broken in some area, that area is where the need is, so close nothing in it
+this way. closed_as_not_now and came_back_after_not_now say how earlier ones turned out;
+the more came back, the surer you have to be. Its public_note says plainly that nothing
+shows a need for it right now, and why, without calling the report wrong. Code refuses a
+not_now close of an item with an assignee, a maintainer's comment or an open pull request
+linked to it, so give those another verdict. Without context.pressure, never use not_now.
+
+An item whose state is closed is one triage closed and someone has replied to since. Give
+it the verdict it deserves now, reply included. CLOSE keeps it closed, and is right only
+when the reply asks for nothing, such as thanks or agreement. Someone saying it matters to
+them, or that triage got it wrong, is enough for any other verdict, which reopens it.
+
 public_note is posted on the item if a CLOSE or ASSIGN is carried out: at most two short,
-plain, factual sentences, linking the canonical item when there is one. Never name other
+plain, factual sentences, linking the canonical item when there is one. Code adds a line
+to a close saying that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
 empty for other verdicts. question and change are public too: the triage floor shows
 them, so write about the code and the choice, never about a person, their account or how
@@ -934,7 +964,13 @@ pull request whose author is still active, a close that discards a sound contrib
 not_planned or low_value close of something the public API lets an ordinary user hit, an
 assignment that skips an earlier or better pull request or rewards generated filler, a
 merge with an unaddressed finding or red CI, a decision that ignores something a
-maintainer said. Check the evidence, not the reasoning's tone. Uphold a decision only
+maintainer said. A not_now close doesn't claim the item is wrong, so don't defend the item
+by showing it is real. Look for the need the first reviewer missed: supported use of a
+released version that breaks, other people hitting it, a maintainer who wants it, a
+finished and proven fix, a report in context.release of the same area breaking. Then ask
+whether context.pressure justifies the close: the less it is over the goal, the less doubt
+you may leave. Closing an item whose state is already closed leaves it closed although
+someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
 when you tried and couldn't break it, and say in why what you checked. A public note
 that is wrong, rude, or names other products is a reason not to uphold, and so is a
 question or change that judges a person or hints at a security problem: both are public. Return one entry
@@ -971,13 +1007,14 @@ close it. Leave out items that fit none. Each cause has one kind:
 
 For each cause pick the one action that would bring the count down for a good reason:
 - revisit: have the backlog pass judge these items now. Only items in context.can_revisit
-  go. It judges each on its merits and doesn't know about the goal.
+  go. While a goal is missed it can also close what nothing shows is needed now.
 - maintainer: only he can move them. Say the single decision that moves the most.
 - change_triage: a rule or job should work differently. Say exactly what should change.
   Read what context.groups says already happens to them, and don't ask for that again.
 - none: it clears by itself.
 
-Never suggest closing a real report, or raising a goal, to reach the number. If an earlier
+Never suggest raising a goal to reach the number, and leave closing single items to the
+backlog pass. If an earlier
 finding named the same cause, say in evidence what became of its action, and don't repeat
 an action that didn't work.
 
@@ -1684,6 +1721,7 @@ def backlog_plan(settings: dict) -> dict:
     challenges = Challenges.model_json_schema()
     challenge["inputs"]["dispositions"] = {"schema": dispositions}
     numbers = {"type": "array", "items": {"type": "integer", "minimum": 1}}
+    preview = {"type": "boolean"}
     context = {"type": "node_output", "node": "gather", "output": "context"}
     decided = {"type": "node_output", "node": "backlog", "output": "result"}
     challenged = {
@@ -1695,7 +1733,7 @@ def backlog_plan(settings: dict) -> dict:
         "gather": code_node(
             "gather",
             "flows.backlog:gather_context",
-            {"numbers": numbers},
+            {"numbers": numbers, "preview": preview},
             {"context": OBJECT},
             settings,
             900,
@@ -1719,6 +1757,7 @@ def backlog_plan(settings: dict) -> dict:
     }
     edges = [
         edge({"type": "plan_input", "input": "numbers"}, "gather", "numbers"),
+        edge({"type": "plan_input", "input": "preview"}, "gather", "preview"),
         edge(context, "backlog", "context"),
         edge(context, "backlog_challenge", "context"),
         edge(decided, "backlog_challenge", "dispositions"),
@@ -1729,7 +1768,10 @@ def backlog_plan(settings: dict) -> dict:
     return {
         "schema_version": "0.5",
         "kind": "ExecutionPlan",
-        "inputs": {"numbers": {"schema": numbers, "required": True}},
+        "inputs": {
+            "numbers": {"schema": numbers, "required": True},
+            "preview": {"schema": preview, "required": True},
+        },
         "nodes": nodes,
         "edges": edges,
         "outputs": {
@@ -2156,7 +2198,7 @@ def build_code_plans(directory: Path) -> dict[str, dict]:
                 {
                     "name": "hourly",
                     "schedule": {"cron": "40 * * * *", "timezone": "UTC"},
-                    "parameters": {"numbers": []},
+                    "parameters": {"numbers": [], "preview": False},
                 },
             ],
             "plan": backlog_plan(settings),
