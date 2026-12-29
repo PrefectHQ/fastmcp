@@ -80,6 +80,15 @@ Compares how much is open with the goals in `.github/goals.json`. When a goal ha
 - **changes:** Nothing.
 - **next:** Undecided items go to the front of the backlog pass, and the digest opens with what the agent found.
 
+### waiting
+
+Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer.
+
+- **runs as:** `fastmcp-waiting`
+- **starts:** Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time.
+- **changes:** Nothing on GitHub (`waiting` turns it on).
+- **next:** The maintainer, who gets a Slack mention naming the person and the question.
+
 ### health
 
 Checks that every job here ran and that no open item was dropped.
