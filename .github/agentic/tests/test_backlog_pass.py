@@ -10,8 +10,8 @@ from pydantic import ValidationError
 from flows import backlog
 from flows.audit import outcome
 from flows.backlog import (
-    MAX_WRITES,
     POLICY_FILES,
+    WAY_BACK,
     BacklogConfig,
     asks,
     assign_checker,
@@ -323,7 +323,10 @@ def test_low_value_close_tells_github_it_is_not_planned():
     records, _ = deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
     assert records[0]["done"]
     assert sent == [
-        (f"{ROOT}/issues/10/comments", {"body": "Nothing to change here."}),
+        (
+            f"{ROOT}/issues/10/comments",
+            {"body": f"Nothing to change here.\n\n{WAY_BACK}"},
+        ),
         (f"{ROOT}/issues/10", {"state": "closed", "state_reason": "not_planned"}),
     ]
 
@@ -403,7 +406,7 @@ def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
     assert "holding it back" in plans[0]["held"]
 
 
-def test_writes_stop_at_the_run_bound_and_other_verdicts_are_never_carried_out():
+def test_every_upheld_close_is_carried_out_and_other_verdicts_never_are():
     numbers = list(range(10, 15))
     state = {f"{ROOT}/issues/5": issue(5)}
     targets = []
@@ -428,7 +431,7 @@ def test_writes_stop_at_the_run_bound_and_other_verdicts_are_never_carried_out()
         set(),
         NOW,
     )
-    assert sum(1 for p in plans if p["act"]) == MAX_WRITES
+    assert all(plan["act"] for plan in plans[:-1])
     assert plans[-1]["act"] is None and plans[-1]["held"] is None
 
 
@@ -553,7 +556,7 @@ def test_on_comments_closes_and_records_a_decision():
     )
     assert calls[0] == (
         f"{ROOT}/issues/10/comments",
-        {"body": "Fixed by #5, which has merged."},
+        {"body": f"Fixed by #5, which has merged.\n\n{WAY_BACK}"},
         None,
     )
     assert calls[1] == (
@@ -797,7 +800,7 @@ def test_a_note_that_links_this_repo_is_posted_with_short_links():
     )
     assert plans[0]["held"] is None
     deliver_plans(plans, "on", request, reader(state), {10: "issue"}, NOW)
-    assert calls[0][1] == {"body": "Fixed by #5."}
+    assert calls[0][1] == {"body": f"Fixed by #5.\n\n{WAY_BACK}"}
 
 
 def test_a_note_naming_the_company_is_still_held():

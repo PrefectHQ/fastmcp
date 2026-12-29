@@ -350,6 +350,8 @@ def verdict_group(
     """The group an upheld backlog verdict puts an item in, if it decides one."""
     if not verdict or not verdict.get("upheld") or verdict.get("done"):
         return None
+    if verdict.get("close_reason") == "not_now":
+        return None  # triage closes these itself or leaves them; it asks nobody
     group = groups.get(verdict.get("verdict") or "")
     return (group, verdict.get("at")) if group else None
 
