@@ -1,3 +1,4 @@
+import importlib
 import json
 import sys
 from datetime import UTC, datetime
@@ -7,8 +8,8 @@ import pytest
 
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-import triage_floor_queue as queue  # noqa: E402
-import triage_receipts as receipts  # noqa: E402
+queue = importlib.import_module("triage_floor_queue")
+receipts = importlib.import_module("triage_receipts")
 
 NOW = datetime(2026, 12, 8, 5, 0, tzinfo=UTC)
 RULE = "Close a settled decision with that history linked; leave a deferred design open as its tracker."
