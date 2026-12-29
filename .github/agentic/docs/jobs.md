@@ -24,7 +24,7 @@ Reads one issue and its pull requests, reproduces the bug or runs the pull reque
 - **runs as:** `fastmcp-triage-item`
 - **starts:** Intake, once per issue.
 - **changes:** Nothing.
-- **next:** An issue that needs a person keeps `needs:triage` and a recorded next step, which the digest and the floor read.
+- **next:** An issue that needs a person keeps `needs:triage`, and the hourly pass settles it.
 
 ### pr-review
 

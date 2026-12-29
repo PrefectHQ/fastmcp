@@ -589,8 +589,9 @@ say less, or nothing.
 
 context.mode is "morning" (the daily digest) or "check" (a periodic look for anything
 that can't wait until morning). context.queue holds the open issues labeled
-needs:triage that no open PR fixes, each with its title, labels, age and the next step
-triage recorded.
+needs:triage that no open PR fixes, each with its title, labels and age. Triage settles
+those itself, so he has nothing to do on them: name one only when it can't wait, such as a
+security report or a regression users are hitting.
 context.asks holds what the backlog pass wants a yes or no on: a pull request to merge, a
 close, or a question with its recommended answer. Code lists every one of them below your
 text each morning, so don't repeat or summarize them, and don't post just because they are
@@ -601,9 +602,7 @@ on and why. context.recent holds the messages already posted, so you don't repea
 Decide what actually matters today, then say it in plain, short sentences:
 - Lead with what he should do, most important first. Name each item by its linked
   number (<https://github.com/PrefectHQ/fastmcp/issues/N|#N>) and say the action
-  in words: review PR #X, decide whether Y, close as a duplicate of #Z. Group or
-  skip items whose next step is the same or that can wait; link context.queue_url
-  for the rest instead of listing everything.
+  in words.
 - Say why an item matters when it isn't obvious: a contributor waiting on him, a
   security report, a regression users are hitting, something going stale.
 - Report triage's own health only when he would want to know: a failure that keeps
@@ -714,7 +713,8 @@ first. You change nothing yourself.
 context.items holds a few items, each with its body, every comment and review,
 linked issues and pull requests (closed ones too: the issue-link gate closes outside pull
 requests until their author is assigned, so a closed one is not a rejection), CI on the
-head, the diff, triage's last next step, and leads from triage memory. context.policy
+head, the diff, what triage found when it last looked and on what day (the item may have
+changed since), and leads from triage memory. context.policy
 holds the repository's rules: the contributing guide, the release policy, and the triage,
 review-issue, review-pr and adversarial-review skills. Read all of it before you decide.
 The contributing guide's "Triage and merge decisions" settles whether FastMCP wants a

@@ -1,6 +1,7 @@
 import importlib
 import importlib.util
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,25 +49,16 @@ def row(
     }
 
 
-def test_issue_lines_sort_into_groups():
-    open_prs = {6865}
-    cases = {
-        "PR #6865 is gate-closed: assign @x to reopen it, or decline": "gate-assign",
-        "Should FastMCP support tasks?": "other",
-        "Will you assign issue #7088 to someone?": "other",
-        "close? Not an unmet need": "other",
-        "reproduced: Prepare a localized fix": "other",
-        "The reviewer disagrees with triage's record: x": "other",
-        "Assigned work requires coordination; do not launch": "assigned",
-        "review PR #6865": "has-pr",
-        "review PR #1": "fix-pr-closed",
-        "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
-        "review the linked contribution": "fix-pr-closed",
-        "Reviewer recommends a fix, but reproduction was maintainer: x": "other",
-        "something new": "other",
+def judged(verdict, **fields):
+    """The backlog pass's record of a `row` that hasn't changed since."""
+    updated = row(1)["updated"]
+    return {
+        "verdict": verdict,
+        "upheld": True,
+        "item_updated_at": updated,
+        "at": "2026-12-06T00:00:00Z",
+        **fields,
     }
-    for line, group in cases.items():
-        assert queue.issue_group(line, open_prs) == group, line
 
 
 def review(outcome, head=HEAD, at="2026-12-05T00:00:00Z"):
@@ -127,10 +119,9 @@ def test_every_open_item_lands_in_exactly_one_group():
         row(4),
         row(5, pr=True, bot=True),
     ]
-    steps = {4: {"line": "Should we?", "at": "2026-12-02T00:00:00Z"}}
-    groups = queue.classify(items, steps, {})
+    groups = queue.classify(items, {4}, {})
     assert {n: g for n, (g, _) in groups.items()} == {
-        1: "lost",
+        1: "not-assessed",
         2: "not-assessed",
         3: "own-issues",
         4: "other",
@@ -150,35 +141,24 @@ def test_every_open_item_lands_in_exactly_one_group():
         assert set(group) <= set(doc["defs"]["group"]["properties"])
 
 
-def test_what_github_shows_now_beats_an_old_next_step_record():
-    gate = "PR #9 is gate-closed: assign @x to reopen it, or decline"
+def test_an_issue_goes_by_what_github_shows_now():
     items = [
-        row(1),  # record says gate-assign, and nothing has changed
-        row(2),  # record says gate-assign, but an open PR now closes it
-        row(3, asg=["contributor"]),  # record says gate-assign, author assigned
-        row(4, asg=["maint"]),  # assigned to a maintainer: still the record
+        row(1),
+        row(2),  # an open PR closes it
+        row(3, asg=["contributor"]),
+        row(4, asg=["boss"]),
         row(5, bot=True, a="renovate[bot]"),  # dependency dashboard
         row(10, pr=True, links=[2]),
-        row(11, pr=True, as_="MEMBER", a="maint"),
     ]
-    steps = {n: {"line": gate, "at": None} for n in (1, 2, 3, 4)}
-    groups = queue.classify(items, steps, {10: {"review": None}})
+    groups = queue.classify(items, {1, 2, 3, 4}, {10: {"review": None}}, {"boss"})
     assert {n: g for n, (g, _) in groups.items() if n < 10} == {
-        1: "gate-assign",
+        1: "other",
         2: "has-pr",
         3: "assigned",
-        4: "gate-assign",
+        4: "other",
         5: "bot-issues",
     }
     assert queue.SECTION_OF["bot-issues"]["acts"] == "follows"
-
-
-def test_an_issue_assigned_to_a_maintainer_with_nothing_open_stays_theirs():
-    items = [row(1, asg=["boss"]), row(2, asg=["guest"])]
-    steps = {n: {"line": "Should we?", "at": None} for n in (1, 2)}
-    groups = queue.classify(items, steps, {}, {"boss"})
-    assert groups[1][0] == "other"
-    assert groups[2][0] == "assigned"
 
 
 def test_maintainer_logins_reads_repo_permission(monkeypatch):
@@ -199,11 +179,14 @@ def test_since_holds_while_the_group_holds_and_resets_when_it_changes():
     items = [row(1), row(2)]
     previous = {
         "groups": [
-            {"id": "lost", "items": [{"n": 1, "since": "2026-11-02T00:00:00Z"}]},
+            {
+                "id": "not-assessed",
+                "items": [{"n": 1, "since": "2026-11-02T00:00:00Z"}],
+            },
             {"id": "decision", "items": [{"n": 2, "since": "2026-11-02T00:00:00Z"}]},
         ]
     }
-    groups = {1: ("lost", None), 2: ("reproduced", "2026-12-07T00:00:00Z")}
+    groups = {1: ("not-assessed", None), 2: ("reproduced", "2026-12-07T00:00:00Z")}
     record = queue.queue_record(items, groups, previous, NOW)
     since = {i["n"]: i["since"] for g in record["groups"] for i in g["items"]}
     assert since == {1: "2026-11-02T00:00:00Z", 2: "2026-12-07T00:00:00Z"}
@@ -242,7 +225,7 @@ def test_an_inline_reply_after_findings_hands_the_pr_back(monkeypatch):
     ("name", "group"), [("ASK", "pr-findings"), ("KEEP", "waiting")]
 )
 def test_what_triage_did_about_a_pr_says_who_acts_next(name: str, group: str):
-    verdict = {"verdict": name, "upheld": True, "done": True, "at": "2026-12-18"}
+    verdict = judged(name, done=True, at="2026-12-18")
     pr = row(1, pr=True)
     assert queue.pr_group(pr, None, verdict) == (group, "2026-12-18")
     # Until it is done, the pull request's own state says so.
@@ -252,43 +235,44 @@ def test_what_triage_did_about_a_pr_says_who_acts_next(name: str, group: str):
     assert queue.pr_group(own, None, verdict)[0] == "own-prs"
 
 
-def test_a_hold_and_a_verdict_triage_carried_out_beat_the_next_step():
-    items = [row(1), row(2), row(3), row(4, pr=True), row(5)]
-    steps = {n: {"line": "review PR #1", "at": None} for n in (1, 2, 3, 5)}
+def test_an_upheld_verdict_places_an_item():
     at = "2026-12-06T00:00:00Z"
+    items = [row(1), row(2), row(3), row(4, pr=True), row(5), row(6), row(7)]
     verdicts = {
-        1: {"verdict": "KEEP", "upheld": True, "done": True, "at": at},
-        2: {"verdict": "KEEP", "upheld": True, "at": at},
-        3: {"verdict": "ASK", "upheld": False, "at": at},
-        5: {"verdict": "ASK", "upheld": True, "done": True, "at": at},
+        1: judged("KEEP", done=True, at=at),
+        2: judged("KEEP", at=at),
+        3: judged("ASK", upheld=False, at=at),
+        5: judged("ASK", done=True, at=at),
+        6: judged("ASK", at=at),
+        7: judged("ASSIGN", at=at),
     }
-    groups = queue.classify(items, steps, {}, set(), verdicts, {4})
+    groups = queue.classify(items, set(verdicts), {}, set(), verdicts, {4})
     assert groups == {
         1: ("reproduced", at),
-        2: ("fix-pr-closed", None),
-        3: ("fix-pr-closed", None),
+        2: ("other", None),
+        3: ("other", None),
         4: ("on-hold", None),
         5: ("asked", at),
+        6: ("ask", at),
+        7: ("gate-assign", at),
     }
 
 
-def test_a_verdict_beats_a_next_step_that_says_to_assign_the_author():
-    line = "PR #90 is gate-closed: assign @x to reopen it, or decline"
-    at = "2026-12-06T00:00:00Z"
+def test_a_verdict_on_an_older_state_of_the_item_places_nothing():
+    # A newer record can go missing, and then the latest one left is an old one.
+    old = {"item_updated_at": "2026-11-18T00:00:00Z"}
     verdicts = {
-        1: {"verdict": "KEEP", "upheld": True, "done": True, "at": at},
-        2: {"verdict": "ASK", "upheld": True, "at": at},
-        3: {"verdict": "ASSIGN", "upheld": True, "at": at},
-        4: {"verdict": "KEEP", "upheld": False, "at": at},
+        1: judged("KEEP", done=True, **old),
+        2: judged("ASK", done=True, **old),
+        3: {"verdict": "KEEP", "upheld": True, "done": True},
     }
-    items = [row(n) for n in verdicts]
-    steps = {n: {"line": line, "at": None} for n in verdicts}
-    groups = queue.classify(items, steps, {}, verdicts=verdicts)
-    assert groups == {
-        1: ("reproduced", at),
-        2: ("ask", at),
-        3: ("gate-assign", at),
-        4: ("gate-assign", None),
+    items = [row(1), row(2, pr=True), row(3)]
+    detail = {2: {"review": "no_findings", "reviewed": None}}
+    groups = queue.classify(items, {1, 3}, detail, verdicts=verdicts)
+    assert {n: group for n, (group, _) in groups.items()} == {
+        1: "other",
+        2: "pr-clean",
+        3: "other",
     }
 
 
@@ -339,10 +323,10 @@ def test_items_say_what_they_need():
             "case": case("Keep a mounted tool's title?"),
         },
     }
-    verdicts = {n: {**v, "upheld": True, "at": at} for n, v in verdicts.items()}
+    verdicts = {n: judged(v.pop("verdict"), at=at, **v) for n, v in verdicts.items()}
     items = [row(n, pr=n == 5) for n in verdicts]
     details = {5: {"head": HEAD, "review": "no_findings"}}
-    groups = queue.classify(items, {}, details, verdicts=verdicts)
+    groups = queue.classify(items, set(), details, verdicts=verdicts)
     record = queue.queue_record(items, groups, None, NOW, verdicts)
     said = {
         item["n"]: item.get("needs")
@@ -403,8 +387,8 @@ def test_an_issue_waits_on_the_contributor_once_they_were_told(
     name: str, done: bool | None, group: str
 ):
     at = "2026-12-06T00:00:00Z"
-    verdicts = {1: {"verdict": name, "upheld": True, "done": done, "at": at}}
-    assert queue.classify([row(1)], {}, {}, verdicts=verdicts) == {1: (group, at)}
+    verdicts = {1: judged(name, done=done, at=at)}
+    assert queue.classify([row(1)], set(), {}, verdicts=verdicts) == {1: (group, at)}
 
 
 def test_pressure_counts_what_is_open_against_the_goals():
@@ -425,8 +409,8 @@ def test_health_names_the_problem_and_never_quotes_it():
                 "what": "First message: a private error",
             },
             {"key": "actions-failed:backlog-status.yml", "what": "failed"},
-            {"key": "pr-unreviewed:3", "what": "not reviewed"},
-            {"key": "handoff-missing:9", "what": "an item the floor doesn't show"},
+            {"key": "gave-up:3", "what": "out of tries"},
+            {"key": "gave-up:9", "what": "an item the floor doesn't show"},
         ],
     }
     assert queue.health(report, {3}) == {
@@ -434,10 +418,19 @@ def test_health_names_the_problem_and_never_quotes_it():
         "problems": [
             {"kind": "runs-bad", "on": "backlog"},
             {"kind": "actions-failed", "on": "backlog-status.yml"},
-            {"kind": "pr-unreviewed", "n": 3},
+            {"kind": "gave-up", "n": 3},
         ],
     }
     assert queue.health(None, {3}) is None
+
+
+def test_the_floor_has_words_for_every_problem_the_health_check_reports():
+    root = Path(__file__).parents[1]
+    check = (root / ".github/agentic/flows/followup.py").read_text()
+    page = (root / "triage-floor/site/alerts.js").read_text()
+    reported = set(re.findall(r'"key": f?"([a-z-]+):', check))
+    worded = set(re.findall(r'^  "?([a-z-]+)"?: \["', page, re.MULTILINE))
+    assert reported and reported == worded
 
 
 def test_every_group_and_every_job_is_in_one_section():
@@ -476,7 +469,7 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
             {"kind": "runs-bad", "on": "backlog"},
             {"kind": "actions-failed", "on": "require-issue-link.yml"},
             {"kind": "setting", "on": "github_writes.nope"},
-            {"kind": "pr-unreviewed", "n": 3},
+            {"kind": "gave-up", "n": 3},
         ]
     }
     record["left"] = queue.departures(record, previous, NOW)

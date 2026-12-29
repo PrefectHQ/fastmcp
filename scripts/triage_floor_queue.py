@@ -5,12 +5,11 @@ next and what they need to do, and each item carries how long it has been in
 that group. The floor shows the groups as they are, so it can point at the
 items that are stuck instead of at an average.
 
-A verdict the backlog pass settled on decides an item's group, because it read the whole
-item. Other PRs go by their author, labels and the triage reviewer's latest review, and
-other issues by their triage next-step record (`fastmcp-triage-next-<n>`). What the
-maintainer put on hold waits on nobody. An open issue with no record and no
-`needs:triage` label lands in "no next step recorded", which is itself a problem the
-floor shows.
+Everything here is true now, never something triage once wrote down. A verdict the
+backlog pass settled on decides an item's group for as long as the item is as it was when
+judged (`current`). Every other PR goes by its author, labels and the triage reviewer's
+latest review, and every other issue waits for a verdict. What the maintainer put on hold
+waits on nobody.
 
 Each item also says what it needs, in triage's words: the question and the answer
 triage recommends, or the change it settled on (`needs`). Anyone can pick an item up
@@ -140,10 +139,6 @@ GROUPS = {
         "outside PRs where the author answered review",
         "look at the new push or reply",
     ),
-    "fix-pr-closed": (
-        "issues whose fix PR is closed",
-        "reopen the PR, fix it here, or close the issue",
-    ),
     "own-prs": (
         "maintainers' own open PRs",
         "finish, merge or close",
@@ -154,16 +149,12 @@ GROUPS = {
     ),
     "bot-prs": ("bot PRs", "merge or close"),
     "other": (
-        "issues triage hasn't settled yet",
+        "issues waiting for a verdict",
         "the hourly pass decides them",
     ),
-    "lost": (
-        "open issues with no next step recorded",
-        "run triage on them or close them",
-    ),
     "not-assessed": (
-        "issues triage has not assessed yet",
-        "triage assesses them",
+        "issues triage hasn't looked at yet",
+        "triage looks at them; the hourly check starts any that were missed",
     ),
     "pr-unreviewed": (
         "outside PRs with no triage review on their latest commit",
@@ -207,23 +198,6 @@ GROUPS = {
         "nothing; the bot updates them",
     ),
 }
-
-
-def issue_group(line: str, open_prs: set[int]) -> str:
-    """The group for an issue from its next-step line."""
-    if "is gate-closed: assign" in line:
-        return "gate-assign"
-    if line.startswith("Assigned work requires coordination"):
-        return "assigned"
-    if line == "review the linked contribution":
-        # an issue with an open PR that closes it was grouped before this
-        return "fix-pr-closed"
-    if line.startswith("review PR") or (
-        line.startswith("For issue #") and " PR #" in line
-    ):
-        refs = {int(m) for m in re.findall(r"#(\d+)", line)}
-        return "has-pr" if refs & open_prs else "fix-pr-closed"
-    return "other"
 
 
 def triage_review(reviews: list[dict], head: str) -> str | None:
@@ -281,6 +255,15 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
     return text if len(text) <= NEEDS_LENGTH else text[: NEEDS_LENGTH - 1] + "…"
 
 
+def current(row: dict, verdict: dict | None) -> dict | None:
+    """The verdict, if the item hasn't changed since. The backlog pass goes by the same
+    stamp (`due`), so an item whose verdict doesn't count here is judged again."""
+    judged = (verdict or {}).get("item_updated_at")
+    return (
+        verdict if judged and parse_time(judged) == parse_time(row["updated"]) else None
+    )
+
+
 def verdict_group(
     verdict: dict | None, groups: dict[str, tuple[str | None, str | None]]
 ) -> tuple[str, str | None] | None:
@@ -305,7 +288,7 @@ def pr_group(
         return "gated", None
     if row["bot"]:
         return "bot-prs", None
-    # A merge is about one commit, so a new push takes it back.
+    # A merge is about one commit, so only a new push takes it back.
     latest = detail or {}
     unready = row["draft"] or latest.get("conflicts")
     if (
@@ -318,7 +301,7 @@ def pr_group(
             return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
-    if found := verdict_group(verdict, VERDICT_GROUPS):
+    if found := verdict_group(current(row, verdict), VERDICT_GROUPS):
         return found
     if row["draft"]:
         return "drafts", None
@@ -398,15 +381,16 @@ def prefect(path: str, body: dict | None = None) -> Any:
         raise RuntimeError(f"Prefect {path} failed with HTTP {exc.code}") from None
 
 
-def records(kind: str) -> dict[int, dict]:
-    """The latest record of one type for every item: {number: data}."""
+def records(kind: str, key: str = "%") -> dict[int, dict]:
+    """The latest record of one type for every item: {number: data}. `key` is the
+    pattern of their keys, for a type that holds others too."""
     out: dict[int, dict] = {}
     offset = 0
     while True:
         page = prefect(
             "artifacts/latest/filter",
             {
-                "artifacts": {"type": {"any_": [kind]}},
+                "artifacts": {"type": {"any_": [kind]}, "key": {"like_": key}},
                 "limit": 200,
                 "offset": offset,
             },
@@ -641,7 +625,7 @@ def maintainer_logins(open_items: list[dict]) -> set[str]:
 
 def classify(
     open_items: list[dict],
-    steps: dict[int, dict],
+    seen: set[int],
     details: dict[int, dict],
     maintainers: set[str] = frozenset(),
     verdicts: dict[int, dict] | None = None,
@@ -649,15 +633,12 @@ def classify(
 ) -> dict[int, tuple[str, str | None]]:
     """{number: (group, wait start or None)} for every open item.
 
-    What is true on GitHub right now wins over an issue's next-step record,
-    which can be days old: an issue with an open PR that closes it follows
-    that PR, and an issue assigned to someone other than a maintainer waits
-    on them, whatever the record last said. `maintainers` holds the logins
-    that can write to the repo (see `maintainer_logins`)
+    `seen` holds the issues triage has looked at. An issue with an open PR that closes it
+    follows that PR, and one assigned to someone other than a maintainer waits on them.
+    `maintainers` holds the logins that can write to the repo (see `maintainer_logins`)
     and `verdicts` the backlog pass's records, and `held` the PRs on hold.
     """
     verdicts = verdicts or {}
-    open_prs = {row["n"] for row in open_items if row["pr"]}
     linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
     maintainers = set(maintainers) | {
         row["a"] for row in open_items if row["as"] in MAINTAINERS
@@ -675,16 +656,14 @@ def classify(
             out[n] = ("has-pr", None)
         elif set(row.get("asg", ())) - maintainers:
             out[n] = ("assigned", None)
-        elif found := verdict_group(verdicts.get(n), ISSUE_VERDICT_GROUPS):
+        elif found := verdict_group(
+            current(row, verdicts.get(n)), ISSUE_VERDICT_GROUPS
+        ):
             out[n] = found
-        elif (steps.get(n) or {}).get("line"):
-            out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))
-        elif "needs:triage" in row["labels"]:
-            out[n] = ("not-assessed", None)
-        elif row["as"] in MAINTAINERS:
+        elif row["as"] in MAINTAINERS and n not in seen:
             out[n] = ("own-issues", None)
         else:
-            out[n] = ("lost", None)
+            out[n] = ("other" if n in seen else "not-assessed", None)
     return out
 
 
@@ -780,8 +759,10 @@ def main() -> int:
     now = datetime.now(UTC)
     snap = snapshot(now)
     open_items = [row for row in snap["open"] if "security" not in row["labels"]]
-    steps = records("fastmcp-triage-next")
     verdicts = records("fastmcp-triage-disposition")
+    # Triage leaves one of these on each issue it finishes looking at.
+    seen = set(records("fastmcp-triage-intake", "fastmcp-triage-handled-%"))
+    seen |= set(verdicts)
     details = {
         row["n"]: pr_detail(row["n"], row["a"])
         for row in open_items
@@ -796,7 +777,7 @@ def main() -> int:
     }
     groups = classify(
         open_items,
-        steps,
+        seen,
         details,
         maintainer_logins(open_items),
         verdicts,

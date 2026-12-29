@@ -61,7 +61,6 @@ from flows.runtime import secret_sync
 # - the GitHub Actions in jobs.toml start and mostly succeed, and the ones with a limit
 #   there keep running;
 # - no issue or pull request has used up the tries catch-up gives it;
-# - every issue waiting on a person has a readable next step;
 # - no outside PR's CI has waited more than six hours for a maintainer to approve it;
 # - no ready PR pushed in the last week goes unreviewed because of a DNM or [DRAFT]
 #   marker in its title or description that nobody may have meant as a hold.
@@ -77,7 +76,6 @@ from flows.runtime import secret_sync
 
 REPOSITORY = "PrefectHQ/fastmcp"
 HEALTH_KEY = "fastmcp-triage-health"
-NEXT_KEY = "fastmcp-triage-next-{number}"
 
 # What should run, and the longest gap between finished runs that is normal (jobs.toml).
 SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
@@ -88,7 +86,6 @@ RUN_WINDOW = timedelta(hours=2)
 # the span of runs read.
 WATCHED_WORKFLOWS = {job.workflow: job for job in jobs().values() if job.workflow}
 
-NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
 # How long a held PR sits before it is named, and when it stops being news.
 HELD_GRACE = timedelta(hours=2)
@@ -164,7 +161,8 @@ def scheduled_jobs(
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per job where at least half of the recent runs failed or degraded.
+    """One problem per job whose latest run failed or degraded, with at least half of its
+    recent ones. `runs` is newest first, and a good run since clears it.
 
     One bad run among many is a flake: the checks below notice the issue or pull
     request it left behind if nothing picked it up again."""
@@ -174,7 +172,7 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
     problems = []
     for name, ended in sorted(by_job.items()):
         found = [run for run in ended if run.get("state") in BAD_STATES]
-        if not found or 2 * len(found) < len(ended):
+        if ended[0].get("state") not in BAD_STATES or 2 * len(found) < len(ended):
             continue
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
@@ -194,7 +192,8 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """GitHub Actions that don't start, mostly fail, or stopped running on schedule."""
+    """GitHub Actions that don't start, mostly fail, or stopped running on schedule. Runs
+    are newest first, and a good one since clears a failure."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -207,7 +206,9 @@ def workflow_starts(
             )
             continue
         blocked = [run for run in runs if run.get("conclusion") == "startup_failure"]
-        if blocked:
+        # One trigger can be blocked while another still starts.
+        newest = {run.get("event"): run for run in reversed(runs)}
+        if any(run in blocked for run in newest.values()):
             problems.append(
                 {
                     "key": f"actions-blocked:{workflow}",
@@ -226,7 +227,7 @@ def workflow_starts(
         ]
         failed = [run for run in finished if run["conclusion"] != "success"]
         # One failure among many runs is a flake that the next run made up for.
-        if failed and 2 * len(failed) >= len(finished):
+        if failed and failed[0] is finished[0] and 2 * len(failed) >= len(finished):
             problems.append(
                 {
                     "key": f"actions-failed:{workflow}",
@@ -283,31 +284,6 @@ def labels(item: dict) -> set[str]:
     return {label.get("name") for label in item.get("labels") or []}
 
 
-def stuck_handoffs(
-    waiting: Iterable[dict], next_step: Callable[[int], dict | None], now: datetime
-) -> list[Problem]:
-    """Issues waiting on a person with no next step."""
-    problems = []
-    for item in waiting:
-        number = item["number"]
-        step = next_step(number)
-        since = when((step or {}).get("at")) or when(item.get("created_at"))
-        if (step or {}).get("line") or since is None or now - since < NEXT_STEP_GRACE:
-            continue
-        what = (
-            f"{named(item)} is waiting on a maintainer, but triage never wrote "
-            "down what the next step is."
-        )
-        problems.append(
-            {
-                "key": f"handoff-missing:{number}",
-                "what": what,
-                "link": issue_link(number),
-            }
-        )
-    return problems
-
-
 def unapproved_ci(
     pulls: Iterable[dict],
     waiting: dict[str, datetime] | None,
@@ -359,18 +335,16 @@ def unapproved_ci(
 
 def gave_up(held: list[dict]) -> list[Problem]:
     """Issues and PR heads whose tries are all used, so catch-up won't start another."""
-    spent = sorted(item["number"] for item in held if item["held"] == GAVE_UP)
-    if not spent:
-        return []
-    named_ones = ", ".join(f"#{number}" for number in spent[:POST_LIMIT])
     return [
         {
-            "key": "gave-up",
+            "key": f"gave-up:{number}",
             "what": (
-                f"Triage used up its tries on {len(spent)} item(s) and won't look again "
-                f"until they change: {named_ones}."
+                f"Triage used up its tries on #{number} and won't look again until it "
+                "changes."
             ),
+            "link": issue_link(number),
         }
+        for number in sorted({i["number"] for i in held if i["held"] == GAVE_UP})
     ]
 
 
@@ -528,10 +502,12 @@ def last_bad() -> dict[str, dict]:
 
 
 def recent_runs(since: datetime) -> list[dict]:
-    """Runs that ended since `since`, however long ago they started."""
+    """Runs that ended since `since`, newest first, however long ago they started."""
     with get_client(sync_client=True) as client:
         runs = client.read_flow_runs(
-            flow_run_filter=FlowRunFilter(end_time={"after_": since}), limit=200
+            flow_run_filter=FlowRunFilter(end_time={"after_": since}),
+            sort=FlowRunSort.END_TIME_DESC,
+            limit=200,
         )
         flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
     names = {job.flow: name for name, job in jobs().items() if job.flow}
@@ -661,14 +637,11 @@ def health_check() -> dict:
         logger.exception("Catch-up failed")
         problems.append(
             {
-                "key": "catch-up-failed",
+                "key": "catch-up-failed:health",
                 "what": "Triage couldn't start the runs it missed "
                 f"({type(error).__name__}), so anything dropped stays dropped.",
             }
         )
-    waiting = github.pages(
-        f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
-    )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
     previous = latest(HEALTH_KEY) or {}
     problems += [
@@ -681,11 +654,6 @@ def health_check() -> dict:
             if problem["key"] not in {p["key"] for p in late}
         ),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
-        *stuck_handoffs(
-            [item for item in waiting if "pull_request" not in item],
-            lambda n: latest(NEXT_KEY.format(number=n)),
-            now,
-        ),
         *unapproved_ci(pulls, waiting_shas(read), now, lambda n: ready_at(read, n)),
         *held_by_text(pulls, lambda sha: commit_time(read, sha), now),
     ]

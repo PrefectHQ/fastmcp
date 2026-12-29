@@ -1298,6 +1298,11 @@ def memory_leads(config: Settings) -> Callable[[dict], list[dict]]:
     return leads
 
 
+def dated(step: dict) -> str:
+    """What triage found on an issue and when, since it can be long out of date."""
+    return f"On {step['at'][:10]}: {step['line']}"
+
+
 def gather_context(numbers: list[int], preview: bool) -> dict:
     """The gather code node. `numbers` picks items by hand; empty picks the batch.
     `preview` judges as if closing toward the goal were on, and changes nothing."""
@@ -1313,7 +1318,7 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
 
     def next_steps(number: int) -> str | None:
         found = artifacts(next_key(number), 1)
-        return found[0].get("line") if found else None
+        return dated(found[0]) if found else None
 
     parked = current.fix_batch
 
@@ -1592,7 +1597,7 @@ def main() -> None:
         except (OSError, ValueError):
             return None
         data = found[0].get("data") if found else None
-        return data.get("line") if isinstance(data, dict) else None
+        return dated(data) if isinstance(data, dict) else None
 
     now = datetime.now(UTC)
     for number in arguments.numbers:
