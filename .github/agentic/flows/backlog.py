@@ -68,7 +68,7 @@ from flows.triage import DECISION_TYPE, live_refusal
 # So is an ASK: the reporter gets the question and the issue gets `needs MRE`, which
 # closes it after seven days without an answer (scripts/close_unanswered_issues.py).
 # And so is a TAKEOVER of an open pull request: its author is asked whether they still
-# want to finish it, and a week without an answer hands it to the fix writer (`fixes.py`).
+# want to finish it, and three days without an answer hand it to the fix writer (`fixes.py`).
 #
 # Merges, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
@@ -754,7 +754,7 @@ def takeover_question(disposition: Disposition, login: str, mark: str) -> str:
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
         f"Do you want to finish it? Push here or reply and it stays yours. Without an "
-        f"answer in a week, triage or a maintainer finishes it in a new pull request "
+        f"answer in three days, triage or a maintainer finishes it in a new pull request "
         f"with you as co-author.\n\n{mark}"
     )
 

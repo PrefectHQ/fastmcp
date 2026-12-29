@@ -937,11 +937,12 @@ Pick exactly one verdict per item:
 - MERGE: a pull request that is sound, scoped, not breaking, not a draft or marked do not
   merge, with CI green on its head and every real review finding fixed or answered.
 - TAKEOVER: worth landing but needs changes, and the author has gone quiet for more than
-  seven days after review, or the change needed is serious. Say exactly what to change.
+  two days after review, or the change needed is serious. Say exactly what to change.
   On a pull request, triage asks its author whether they still want to finish it, so
   write public_note to them and say what is left to do. It finishes the pull request
-  itself when they don't answer in a week, so a question triage already asked there is a
-  reason to keep this verdict, not to wait. On an issue, name the closed pull request in
+  itself when they don't answer in three days, so a question triage already asked there is a
+  reason to keep this verdict, not to wait. When the author said when they will get to it,
+  it is theirs until then: use WAIT. On an issue, name the closed pull request in
   pr and its author in assignee.
 - GUIDE: worth landing and the author is still engaged. Say what they must change. For an
   issue, name the gate-closed pull request in pr and its author in assignee: triage tells

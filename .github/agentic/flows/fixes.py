@@ -45,8 +45,8 @@ from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 # - `pick` takes as many of those issues as there is room for under the goal for open
 #   pull requests (`.github/goals.json`), longest-waiting first. At or over the goal it
 #   writes nothing: a pile of finished fixes nobody has merged doesn't need more.
-#   It also takes over pull requests worth landing (TAKEOVER) whose author was asked a
-#   week ago whether they want to finish and hasn't answered. The new pull request
+#   It also takes over pull requests worth landing (TAKEOVER) whose author was asked
+#   three days ago whether they want to finish and hasn't answered. The new pull request
 #   replaces theirs and credits them, so these don't wait for room.
 # - `write` reads the issue, the decision and the repository's skills, fixes the cause
 #   and adds a test.
@@ -66,7 +66,7 @@ ROOT = f"repos/{REPOSITORY}"
 FLOW = "fastmcp-fixes"
 ATTEMPT_TYPE = "fastmcp-fix-attempt"
 # How long the author of an unfinished pull request has to answer.
-ANSWER_TIME = timedelta(days=7)
+ANSWER_TIME = timedelta(days=3)
 # Bump to try every issue again after changing how fixes are written.
 POLICY = 1
 # Besides the libraries and their tests (`.github/languages.json`), a fix may write docs
@@ -228,7 +228,7 @@ def unfinished(
     github: GitHub,
     now: datetime,
 ) -> list[tuple[dict, dict]]:
-    """(issue, pull request) for each one worth landing whose author was asked a week ago
+    """(issue, pull request) for each one worth landing whose author was asked days ago
     whether they want to finish it and hasn't answered."""
     issues = {item["number"]: item for item in open_items if not is_pr(item)}
     closing = closers(open_items)

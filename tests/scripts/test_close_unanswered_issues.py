@@ -380,7 +380,7 @@ CHECK = closer.CHECK_NOTICE.format(login="kim", number=1)
 @pytest.mark.parametrize(
     "github",
     [
-        assignment(age=8),
+        assignment(age=3),
         assignment(),
         # Other people's work on it isn't theirs.
         assignment(said(OTHER, "Any news?", days_ago(2)), pull(OTHER, "open", 1)),
@@ -396,8 +396,8 @@ def test_a_quiet_assignee_is_asked_first(github: FakeGitHub):
     assert github.writes == [("POST", "issues/1/comments", {"body": CHECK})]
 
 
-def test_an_assignment_is_let_go_a_week_after_the_question():
-    github = assignment(said(ACTIONS, CHECK, days_ago(8)))
+def test_an_assignment_is_let_go_when_nobody_answers():
+    github = assignment(said(ACTIONS, CHECK, days_ago(4)))
     assert github.run()
     notice = closer.UNASSIGN_NOTICE.format(login="kim", number=1)
     assert github.writes == [
@@ -409,11 +409,15 @@ def test_an_assignment_is_let_go_a_week_after_the_question():
 @pytest.mark.parametrize(
     "github",
     [
-        assignment(age=6),
-        assignment(said(ACTIONS, CHECK, days_ago(6))),
-        assignment(said(KIM, "Still on it", days_ago(3))),
+        assignment(age=1),
+        assignment(said(ACTIONS, CHECK, days_ago(2))),
+        # They answered, and may have said when they'll get to it.
+        assignment(
+            said(ACTIONS, CHECK, days_ago(6)), said(KIM, "Next week", days_ago(5))
+        ),
+        assignment(said(KIM, "Still on it", days_ago(1))),
         assignment(pull(KIM, "open", 17)),
-        assignment(pull(KIM, "closed", 5)),
+        assignment(pull(KIM, "closed", 1)),
         assignment(permission="write"),
         # GitHub's record of the assignment is missing, so nothing says how old it is.
         FakeGitHub(issue(assignees=[KIM])),

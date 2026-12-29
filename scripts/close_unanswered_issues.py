@@ -16,18 +16,18 @@ Once a day it closes:
   or edited the issue since and nobody reopened it. Maintainers' own issues are
   skipped.
 
-It also asks a contributor how it is going 7 days after their last sign of work on an
+It also asks a contributor how it is going 2 days after their last sign of work on an
 issue: the assignment itself, a comment of theirs, or activity on a pull request of
-theirs that names it. After 7 more days without an answer it unassigns them. While an
-issue is assigned, triage leaves it alone and nobody else picks it up, so an assignment
-nobody works on keeps a bug from being fixed. An open pull request keeps the assignment:
+theirs that names it. After 3 more days without an answer it unassigns them. Someone who
+answers isn't asked again for a week, since they may have said when they'll get to it.
+While an issue is assigned, triage leaves it alone and nobody else picks it up, so an
+assignment nobody works on keeps a bug from being fixed. An open pull request keeps the assignment:
 the backlog pass judges it, and triage finishes one its author left
 (.github/agentic/flows/fixes.py).
 
-The waits come from the 320 assignments made between April and December 2026. Of the
-people whose pull request merged, nine in ten opened it within 5 days of being assigned,
-and none took more than 10. Nobody
-without a pull request who was silent for 14 days ever merged one.
+The five days in all come from the 320 assignments made between April and December 2026:
+of the people whose pull request merged, half opened it within a day of being assigned
+and nine in ten within 5 days.
 
 When the author or an established contributor replies to one of these closures,
 the issue reopens.
@@ -54,8 +54,10 @@ MRE_LABEL = "needs MRE"
 DUPLICATE_COOLDOWN = timedelta(days=3)
 MRE_COOLDOWN = timedelta(days=7)
 # How long an assignment is quiet before we ask about it, and then before we let it go.
-ASSIGNMENT_CHECK = timedelta(days=7)
-ASSIGNMENT_COOLDOWN = timedelta(days=7)
+ASSIGNMENT_CHECK = timedelta(days=2)
+ASSIGNMENT_COOLDOWN = timedelta(days=3)
+# How long an answer keeps us from asking again.
+ANSWER_LASTS = timedelta(days=7)
 MAINTAINER_ROLES = {"admin", "maintain", "write"}
 
 # The triage flow's duplicate notice contains this (duplicate_notice in
@@ -89,11 +91,11 @@ CHECK_MARK = "<!-- fastmcp-assignment-check:{login} -->"
 CHECK_NOTICE = (
     "@{login} Are you still working on this? A comment here or a pull request with "
     "`Fixes #{number}` in it keeps the issue yours. If you don't have the time, that's "
-    "fine: without an answer in a week, I'll unassign you so it can move on.\n\n"
+    "fine: without an answer in three days, I'll unassign you so it can move on.\n\n"
     f"{CHECK_MARK}"
 )
 UNASSIGN_NOTICE = (
-    "@{login} I'm unassigning you, since there has been no update here for two weeks and "
+    "@{login} I'm unassigning you, since I haven't heard back and "
     "that keeps the issue open for someone else. If you're still on it, open your pull "
     "request with `Fixes #{number}` in it. Triage reads it and can assign you again."
 )
@@ -336,8 +338,9 @@ def check_assignment(github: GitHub, issue: dict, now: datetime) -> None:
             ),
             default=None,
         )
-        # They answered an earlier question and went quiet again: ask again.
         waiting = asked is not None and asked > seen
+        if asked and not waiting and now - seen < ANSWER_LASTS:
+            continue
         if waiting and now - asked < ASSIGNMENT_COOLDOWN:
             continue
         if github.maintains(login):

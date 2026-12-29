@@ -133,8 +133,8 @@ GROUPS = {
     "takeover": (
         "maintainer",
         "outside PRs worth landing that their author won't finish",
-        "triage asks the author, and finishes the PR with credit to them after a week "
-        "without an answer; finish one sooner, or one triage couldn't",
+        "triage asks the author, and finishes the PR with credit to them after three "
+        "days without an answer; finish one sooner, or one triage couldn't",
     ),
     "gate-assign": (
         "maintainer",
@@ -226,8 +226,8 @@ GROUPS = {
     "assigned": (
         "contributor",
         "issues assigned to a contributor",
-        "the contributor opens or finishes a PR; a quiet one is asked after a week and "
-        "unassigned a week later",
+        "the contributor opens or finishes a PR; one quiet for two days is asked, "
+        "and unassigned three days later",
     ),
     "asked": (
         "contributor",
