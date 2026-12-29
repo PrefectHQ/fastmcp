@@ -103,19 +103,6 @@ export function way(points, r = 0.8) {
   const near = (p) => { let b = 0, bd = 1e9; for (let s = 0; s <= total; s += 0.1) { const d = at(s).p.distanceTo(p); if (d < bd) { bd = d; b = s; } } return b; };
   return { pts, L, total, at, near };
 }
-// a line of dashes along the right-hand side of a way, printed by a shader. they run from start to end while `on` is up.
-// `shift` slides the pattern, so lines that end together can share a road and still line up
-const dashMat = (color, time, shift) => new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, uniforms: { time, color: { value: new T.Color(color) }, on: { value: 0 }, total: { value: 1 }, shift: { value: shift } },
-  vertexShader: "varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-  fragmentShader: `varying vec2 u;uniform float time,on,total,shift;uniform vec3 color;void main(){float ends=smoothstep(0.,.35,u.x)*smoothstep(0.,.35,total-u.x),s=fract((u.x+shift-time*1.3)/.62),aa=fwidth(u.x)/.62;
-  float m=smoothstep(0.,.08+aa,s)*(1.-smoothstep(.5,.58+aa,s)),soft=1.-smoothstep(.6,1.,abs(u.y));gl_FragColor=vec4(color,m*soft*ends*mix(.34,1.,on));
-  #include <colorspace_fragment>\n}` });
-export function dashes(w, width, color, time, { side = 0, shift = 0 } = {}) {
-  const pos = [], uv = [], idx = [], up = V(0, 1, 0);
-  w.pts.forEach((p, i) => { const d = (w.pts[i + 1] || p).clone().sub(w.pts[i - 1] || p).normalize(), s = d.clone().cross(up).normalize(), a = side - width / 2, b = side + width / 2; pos.push(p.x + s.x * a, p.y, p.z + s.z * a, p.x + s.x * b, p.y, p.z + s.z * b); uv.push(w.L[i], -1, w.L[i], 1); if (i) { const k = i * 2; idx.push(k - 2, k - 1, k, k - 1, k + 1, k); } });
-  const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
-  const m = new T.Mesh(g, dashMat(color, time, shift)); m.material.uniforms.total.value = w.total; m.frustumCulled = false; m.renderOrder = 4; return m;
-}
 export function atlasOf(numbers) { const c = document.createElement("canvas"); c.width = c.height = 2048; const g = c.getContext("2d"); g.font = `700 52px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; numbers.forEach((n, i) => g.fillText(n, (i % 16) * 128 + 64, (Math.floor(i / 16)) * 128 + 66)); const t = new T.CanvasTexture(c); t.flipY = false; t.anisotropy = 8; return t; }
 // items as instanced crates. places: [{item, x,y,z,s, ry}]
 export function crates(places, colorOf, { face = "y", stale = () => 0, size } = {}) {

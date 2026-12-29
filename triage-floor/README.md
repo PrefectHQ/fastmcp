@@ -3,7 +3,8 @@
 a live picture of [FastMCP](https://github.com/PrefectHQ/fastmcp)'s open issues and pull
 requests, who is working on each, and what triage is doing about them. the page reads
 public atproto records that this repository publishes, so it never calls GitHub's API and
-new data never needs a deploy.
+new data never needs a deploy. the sections and their names come with those records, from
+[`sections.toml`](../.github/agentic/sections.toml), so renaming one there renames it here.
 
 **live:** [sites.wisp.place/fastmcp-triage.prefect.io/triage-floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/)
 
