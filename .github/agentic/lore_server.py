@@ -231,34 +231,45 @@ class Space:
         headers = {"authorization": f"Bearer {await self._sign_in(rejected=token)}"}
         return await self._send(method, url, headers=headers, **kwargs)
 
-    async def _as_member(self, did: str, nsid: str, params: dict[str, Any]) -> Any:
-        """A read from any account's PDS, with a credential for the space."""
-        if self._credential is None or _expiry(self._credential[0]) < time.time() + 60:
-            delegation = await self._call(
-                "GET",
-                "com.atproto.space.getDelegationToken",
-                params={"space": self.uri},
-            )
-            key = SpaceKey()
-            host, _ = await self._person(self.owner)
-            granted = await self._send(
-                "POST",
-                f"{host}/xrpc/com.atproto.space.authorizeSpaceSync",
-                json={
-                    "space": self.uri,
-                    "credentialKey": key.did,
-                    "delegationToken": delegation["token"],
-                },
-            )
-            self._credential = (granted["credential"], key)
-        credential, key = self._credential
-        pds, _ = await self._person(did)
-        return await self._send(
-            "GET",
-            f"{pds}/xrpc/{nsid}",
-            params={"space": self.uri, **params},
-            headers=key.headers(credential, did),
+    async def _granted(self) -> tuple[str, SpaceKey]:
+        """A credential to read the space on any member's PDS, and the key it is bound to."""
+        if self._credential and _expiry(self._credential[0]) > time.time() + 60:
+            return self._credential
+        delegation = await self._call(
+            "GET", "com.atproto.space.getDelegationToken", params={"space": self.uri}
         )
+        key = SpaceKey()
+        host, _ = await self._person(self.owner)
+        answer = await self._send(
+            "POST",
+            f"{host}/xrpc/com.atproto.space.authorizeSpaceSync",
+            json={
+                "space": self.uri,
+                "credentialKey": key.did,
+                "delegationToken": delegation["token"],
+            },
+        )
+        self._credential = (answer["credential"], key)
+        return self._credential
+
+    async def _as_member(self, did: str, nsid: str, params: dict[str, Any]) -> Any:
+        """A read from any member's PDS, with a new credential once if refused."""
+        pds, _ = await self._person(did)
+        query = {"space": self.uri, **params}
+        for last_try in (False, True):
+            credential, key = granted = await self._granted()
+            try:
+                return await self._send(
+                    "GET",
+                    f"{pds}/xrpc/{nsid}",
+                    params=query,
+                    headers=key.headers(credential, did),
+                )
+            except PdsError as error:
+                if last_try or error.status != 401:
+                    raise
+                if self._credential is granted:
+                    self._credential = None
 
     async def _pages(self, fetch: Any, params: dict[str, Any], field: str) -> list[Any]:
         items: list[Any] = []

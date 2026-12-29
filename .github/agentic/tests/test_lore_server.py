@@ -36,6 +36,7 @@ class FakePds:
         self.token = 0
         self.key: ec.EllipticCurvePublicKey | None = None
         self.down: set[str] = set()
+        self.revoked = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = urlsplit(str(request.url))
@@ -65,6 +66,9 @@ class FakePds:
             caller = OWNER
         else:
             caller = None
+            if self.revoked:
+                self.revoked = False
+                return httpx.Response(401, json={"error": "InvalidToken"})
             self.verify(request)
         return getattr(self, nsid.rsplit(".", 1)[1])(caller, {**query, **body})
 
@@ -255,6 +259,18 @@ def test_one_unreachable_member_is_reported_and_hides_nothing_else(pds):
     index = run(steps)
     assert [file["ref"] for file in index["files"]] == ["plan"]
     assert re.search(f"{MEMBER}.*InternalServerError", index["problems"][0])
+
+
+def test_a_refused_credential_is_replaced(pds):
+    pds.add(MEMBER, "ideas", "theirs", revision=1)
+
+    async def steps(call, _):
+        await call("lore_index")
+        pds.revoked = True
+        return await call("lore_index")
+
+    index = run(steps)
+    assert len(index["files"]) == 1 and not index["problems"]
 
 
 def test_an_expired_session_signs_in_again(pds):
