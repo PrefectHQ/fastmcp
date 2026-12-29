@@ -381,16 +381,22 @@ def prefect(path: str, body: dict | None = None) -> Any:
         raise RuntimeError(f"Prefect {path} failed with HTTP {exc.code}") from None
 
 
-def records(kind: str, key: str = "%") -> dict[int, dict]:
-    """The latest record of one type for every item: {number: data}. `key` is the
-    pattern of their keys, for a type that holds others too."""
+def records(kind: str, keys: list[str] | None = None) -> dict[int, dict]:
+    """The latest record of one type for every item: {number: data}. `keys` picks some,
+    for a type that holds others too.
+
+    Triage always has some, so finding none means they weren't read. The record already
+    published then stays, and the floor says how old it is."""
+    chosen: dict[str, dict] = {"type": {"any_": [kind]}}
+    if keys is not None:
+        chosen["key"] = {"any_": keys}
     out: dict[int, dict] = {}
     offset = 0
     while True:
         page = prefect(
             "artifacts/latest/filter",
             {
-                "artifacts": {"type": {"any_": [kind]}, "key": {"like_": key}},
+                "artifacts": chosen,
                 "limit": 200,
                 "offset": offset,
             },
@@ -401,8 +407,11 @@ def records(kind: str, key: str = "%") -> dict[int, dict]:
             if number.isdigit() and isinstance(data, dict):
                 out[int(number)] = data
         if len(page) < 200:
-            return out
+            break
         offset += 200
+    if not out:
+        raise RuntimeError(f"no {kind} records came back")
+    return out
 
 
 def written_since(kind: str, since: datetime) -> dict[int, list[dict]]:
@@ -761,8 +770,8 @@ def main() -> int:
     open_items = [row for row in snap["open"] if "security" not in row["labels"]]
     verdicts = records("fastmcp-triage-disposition")
     # Triage leaves one of these on each issue it finishes looking at.
-    seen = set(records("fastmcp-triage-intake", "fastmcp-triage-handled-%"))
-    seen |= set(verdicts)
+    handled = [f"fastmcp-triage-handled-{row['n']}" for row in open_items]
+    seen = set(records("fastmcp-triage-intake", handled)) | set(verdicts)
     details = {
         row["n"]: pr_detail(row["n"], row["a"])
         for row in open_items

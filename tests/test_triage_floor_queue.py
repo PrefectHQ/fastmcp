@@ -161,6 +161,27 @@ def test_an_issue_goes_by_what_github_shows_now():
     assert queue.SECTION_OF["bot-issues"]["acts"] == "follows"
 
 
+def test_records_that_come_back_empty_are_not_an_answer(monkeypatch):
+    asked = []
+
+    def prefect(path, body):
+        asked.append(body["artifacts"])
+        return found
+
+    monkeypatch.setattr(queue, "prefect", prefect)
+    found = [{"key": "fastmcp-triage-handled-7", "data": {"revision": "x"}}]
+    keys = ["fastmcp-triage-handled-7"]
+    assert queue.records("intake", keys) == {7: {"revision": "x"}}
+    assert queue.records("intake")
+    assert asked == [
+        {"type": {"any_": ["intake"]}, "key": {"any_": keys}},
+        {"type": {"any_": ["intake"]}},
+    ]
+    found = []
+    with pytest.raises(RuntimeError, match="no intake records"):
+        queue.records("intake")
+
+
 def test_maintainer_logins_reads_repo_permission(monkeypatch):
     permissions = {"boss": "admin", "helper": "write", "guest": "read"}
 
