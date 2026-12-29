@@ -47,7 +47,7 @@ from flows.github import (
     open_pulls,
 )
 from flows.jobs import jobs
-from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
+from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, covered_head, digest
 from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
@@ -664,14 +664,14 @@ def ready_at(
 
 
 def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
-    """The head the reviewer's latest review of this PR judged."""
+    """The newest head the reviewer's latest review of this PR covers."""
     try:
         reviews = github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
     except Exception:  # unreadable: report it as unreviewed rather than drop it
         return None
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     latest = max(mine, key=lambda review: review["id"], default=None)
-    return latest.get("commit_id") if latest else None
+    return covered_head(latest) if latest else None
 
 
 def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:

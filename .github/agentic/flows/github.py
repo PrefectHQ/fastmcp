@@ -94,13 +94,25 @@ class GitHub:
     def request(
         self, path: str, body: dict | None = None, *, method: str | None = None
     ) -> dict | list | None:
+        answer = self._send(path, body, method, "application/vnd.github+json")
+        return None if answer is None else json.loads(answer)
+
+    def diff(self, base: str, head: str) -> str | None:
+        """What `head` changes since it left `base`, as git prints it."""
+        path = f"repos/{REPOSITORY}/compare/{base}...{head}"
+        answer = self._send(path, None, None, "application/vnd.github.diff")
+        return None if answer is None else answer.decode("utf-8", "surrogateescape")
+
+    def _send(
+        self, path: str, body: dict | None, method: str | None, accept: str
+    ) -> bytes | None:
         request = urllib.request.Request(
             self.url + "/" + path,
             data=json.dumps(body).encode() if body is not None else None,
             method=method,
             headers={
                 "Authorization": "Bearer " + self.token,
-                "Accept": "application/vnd.github+json",
+                "Accept": accept,
                 "Content-Type": "application/json",
                 "X-GitHub-Api-Version": "2026-03-10",
             },
@@ -112,7 +124,7 @@ class GitHub:
             last = attempt == len(delays)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
-                    return None if response.status == 204 else json.load(response)
+                    return None if response.status == 204 else response.read()
             except urllib.error.HTTPError as error:
                 # Absent (404) or deleted (410): a read finds nothing.
                 if error.code in (404, 410) and body is None:
@@ -1622,7 +1634,7 @@ def post_review(
         guard()
         current()
         # Unchanged findings on the head already reviewed need no new post. A new
-        # head always gets its own review, even when nothing changed: a reader
+        # head reviewed here always gets its own post, even with the same findings: a reader
         # (and the merge check) needs the latest review to name the latest
         # commit, and when this lane stayed silent the PR review lane's catch-up
         # posted a second review in its own format an hour later. Older

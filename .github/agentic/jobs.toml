@@ -30,7 +30,7 @@ next = "An issue that needs a person keeps `needs:triage` and a recorded next st
 
 [pr-review]
 flow = "fastmcp-pr-review"
-starts = "A new commit on a ready pull request by a maintainer, or follow-through when any ready pull request's latest commit has had no review for an hour."
+starts = "A new commit that changes what a maintainer's ready pull request does, or follow-through when any ready pull request's latest commit has had no review for an hour."
 does = "Tries to find what is wrong with a pull request."
 changes = "Posts a comment-only review (`pr_review`)."
 next = "The pull request's author fixes or answers the findings."
