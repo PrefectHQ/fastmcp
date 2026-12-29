@@ -31,9 +31,7 @@ def find_nonfinite(value: Any, path: str) -> NonFinite | None:
     return None
 
 
-def tool_arguments_to_jsonable(
-    name: str, arguments: dict[str, Any] | None
-) -> dict[str, Any] | None:
+def tool_arguments_to_jsonable(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """Convert a call's arguments to JSON types, refusing NaN and Infinity.
 
     The MCP SDK would send a non-finite float as null, so the tool would run
