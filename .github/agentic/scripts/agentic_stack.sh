@@ -30,6 +30,7 @@ REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
 # Runs that must finish before a deploy. Scheduled jobs always have a run queued, so
 # they are registered but never waited on.
 DRAIN=(cloud-triage-intake)
+DRAIN_WAIT=${DRAIN_WAIT:-2700} DRAIN_POLL=${DRAIN_POLL:-15}
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
@@ -216,12 +217,19 @@ case "${1:-}" in
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
-    api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json"
-    jq -e 'length == 0' "$scratch/runs.json" >/dev/null || {
-      echo 'Triage runs are in flight; deploy once they finish:' >&2
-      jq -r '.[] | "  \(.name) \(.state_type)"' "$scratch/runs.json" >&2
-      exit 1
-    }
+    # New runs keep starting, so take the first moment none is in flight.
+    SECONDS=0
+    until api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json" &&
+      jq -e 'length == 0' "$scratch/runs.json" >/dev/null; do
+      jq -r '.[] | "Waiting for \(.name) \(.state_type)"' "$scratch/runs.json" >&2
+      if ((SECONDS >= DRAIN_WAIT)); then
+        echo "Triage runs were still in flight after ${DRAIN_WAIT}s; nothing was deployed" >&2
+        exit 1
+      fi
+      sleep "$DRAIN_POLL"
+    done
+    # An automation may have been edited during the wait.
+    api POST /automations/filter --data "@$scratch/filter.json" > "$scratch/automations.json"
     register
     publish_code_plans "$revision"
     if [[ -n $review_changed ]]; then

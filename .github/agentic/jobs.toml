@@ -9,6 +9,7 @@
 # starts      what starts it, in words
 # cron        its schedules, when it has any ("<cron> <time zone>")
 # late_after  minutes without a finished run before the health check reports it
+# red_is_an_answer  the events on which a failed run is the job's verdict, not a fault
 # does        what it does
 # changes     what it may change on GitHub, and the setting that turns that off
 # next        who acts on the result
@@ -98,7 +99,7 @@ cron = ["20 * * * * UTC"]
 late_after = 120
 does = "Checks that every job here ran and that no open item was dropped."
 changes = "Nothing."
-next = "New problems go to Slack in Chicago office hours."
+next = "Problems go to Slack in Chicago office hours, and again each day they are still there."
 
 [memory-sync]
 flow = "triage-memory-sync"
@@ -130,6 +131,7 @@ workflow = "require-issue-link.yml"
 starts = "A pull request opens or changes, an issue is assigned, and hourly for events GitHub never delivered."
 cron = ["17 * * * * UTC"]
 late_after = 120
+red_is_an_answer = ["pull_request_target"]
 does = "Closes an outside pull request until its author is assigned to an issue it fixes, and reopens it once they are."
 changes = "Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow)."
 next = "The backlog pass, intake or a maintainer assigns the author."
