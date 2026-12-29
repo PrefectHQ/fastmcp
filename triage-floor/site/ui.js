@@ -9,7 +9,7 @@ const row = (x, since, more) => `<a class="row${more ? " asks" : ""}" target="_b
 const go = (kind, id, name) => `<button data-go="${kind}:${esc(id)}">${esc(name)}</button>`;
 function chart(p) {
   if (!p.series) return ""; const v = p.series.map((s) => s.v), hi = Math.max(...v, 1), n = v.length, s = [...v].sort((a, b) => a - b), lo = s[Math.floor(n * 0.1)], up = s[Math.floor(n * 0.9)], y = (q) => 70 - (q / hi) * 62, pts = v.map((q, i) => `${((i / (n - 1)) * 340).toFixed(1)},${y(q).toFixed(1)}`);
-  return `<figure class="chart"><svg viewBox="0 0 340 74" preserveAspectRatio="none" role="img" aria-label="${esc(p.chart)}, now ${v.at(-1)}, usual range ${lo} to ${up}"><rect x="0" width="340" y="${y(up)}" height="${Math.max(1, y(lo) - y(up))}" fill="#26404f"/><polyline points="${pts.join(" ")}" fill="none" stroke="#f5bd45" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><figcaption><span>${esc(p.chart)}, ${n} days</span><span>usually ${lo}–${up}</span></figcaption></figure>`;
+  return `<figure class="chart"><svg viewBox="0 0 340 74" preserveAspectRatio="none" role="img" aria-label="${esc(p.chart)}, now ${v.at(-1)}, usual range ${lo} to ${up}"><rect x="0" width="340" y="${y(up)}" height="${Math.max(1, y(lo) - y(up))}" fill="var(--line)"/><polyline points="${pts.join(" ")}" fill="none" stroke="var(--bright)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><figcaption><span>${esc(p.chart)}, ${n} days</span><span>usually ${lo}–${up}</span></figcaption></figure>`;
 }
 const warn = (list) => list.map((a) => `<div class="alert ${a.level}"><b>${a.on ? `${esc(nameOf(a))} ` : ""}${esc(a.title)}</b><p>${esc(a.why)}</p>${a.ns.map((n) => byNumber.get(n)).filter(Boolean).slice(0, 8).map((x) => `<a target="_blank" rel="noopener" href="${gh(x)}">open #${x.n} on GitHub</a>`).join("")}${a.ns.length > 8 ? `<p>and ${a.ns.length - 8} more</p>` : ""}</div>`).join("");
 const lastRun = (id) => { const j = jobsFresh() && jobOf(id); return j ? `<p class="kind">last run ${esc(j.lastState)}, ${age(j.lastAt)} ago</p>` : ""; };
@@ -33,7 +33,7 @@ const body = {
   pressure(k) {
     const p = pressure[k], list = groups.map((g) => ({ g, n: g.items.filter((i) => !!byNumber.get(i.n)?.pr === (k === "prs")).length })).filter((x) => x.n).sort((a, b) => b.n - a.n), left = p.open - list.reduce((n, x) => n + x.n, 0);
     const series = D.days.map((d) => ({ day: d.day, v: (k === "issues" ? ["issues"] : ["ready", "drafts", "bots", "gated"]).reduce((n, key) => n + (d[key] ?? 0), 0) }));
-    return [`open ${WORD[k][1]}`, `<p class="num" style="color:${p.ratio > 1 ? hue(p) : "inherit"}">${p.open}<small>${p.goal ? `goal ${p.goal}, ${times(p.ratio)}` : "the goal isn't in the feed right now"}</small></p>${gauge(p)}${chart({ series, chart: `open ${WORD[k][1]}` })}<h3>where they are</h3>${queue.read ? list.map(({ g, n }) => `<button class="row" data-go="group:${esc(g.id)}"><u style="--c:${tint(g.at)}"></u><span>${n} ${esc(SHORT[g.id] || g.label)} <small>${esc(sectionOf.get(g.at).name)}</small></span><em></em></button>`).join("") + (left > 0 ? `<p class="kind">${left} more this floor leaves out</p>` : "") : NO_QUEUE}`];
+    return [`open ${WORD[k][1]}`, `<p class="num" >${p.open}<small>${p.goal ? `goal ${p.goal}, ${times(p.ratio)}` : "the goal isn't in the feed right now"}</small></p>${gauge(p)}${chart({ series, chart: `open ${WORD[k][1]}` })}<h3>where they are</h3>${queue.read ? list.map(({ g, n }) => `<button class="row" data-go="group:${esc(g.id)}"><u style="--c:${tint(g.at)}"></u><span>${n} ${esc(SHORT[g.id] || g.label)} <small>${esc(sectionOf.get(g.at).name)}</small></span><em></em></button>`).join("") + (left > 0 ? `<p class="kind">${left} more this floor leaves out</p>` : "") : NO_QUEUE}`];
   },
   group(id) {
     const g = groups.find((x) => x.id === id), typical = g.items.map(waits).sort((a, b) => a - b)[Math.floor(g.items.length / 2)];
@@ -78,7 +78,7 @@ function fillNeeds(pane) {
   }
 }
 // how much is open, with a mark at the goal. over goal, the bar runs past the mark
-function gauge(p) { if (!p.goal) return ""; const most = Math.max(p.open, p.goal); return `<i class="gauge" style="--v:${(100 * p.open) / most}%;--g:${(100 * p.goal) / most}%;--c:${p.ratio > 1 ? hue(p) : "#74d19a"}"></i>`; }
+function gauge(p) { if (!p.goal) return ""; const most = Math.max(p.open, p.goal); return `<i class="gauge" style="--v:${(100 * p.open) / most}%;--g:${(100 * p.goal) / most}%;--c:${p.ratio > 1 ? hue(p) : "var(--good)"}"></i>`; }
 export function paint() {
   const mine = sections.filter((s) => s.acts === "maintainer"), n = mine.reduce((t, s) => t + s.n, 0), v = verdict(), gone = missing(), late = sections.filter((s) => s.late).sort((a, b) => b.late - a.late);
   $("head").innerHTML = queue.read && mine.length ? `<button data-go="part:${esc(mine[0].id)}"><b>${n}</b> waiting on a maintainer</button>` : `<button data-go="waiting:">fastmcp triage floor</button>`;

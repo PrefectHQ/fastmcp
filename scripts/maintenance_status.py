@@ -554,10 +554,10 @@ def main() -> None:
     (out / "status.json").write_text(json.dumps(doc, indent=2) + "\n")
     (out / "STATUS.md").write_text(markdown(doc))
     (out / "badge.json").write_text(json.dumps(badge(doc)) + "\n")
-    site = Path(__file__).resolve().parent.parent / "status-site"
-    for path in site.iterdir():
-        if path.suffix in {".html", ".css", ".js"}:
-            shutil.copyfile(path, out / path.name)
+    # GitHub Pages serves the status branch, where the site used to be
+    moved = Path(__file__).resolve().parent.parent / "status-site/moved/index.html"
+    for name in ("index.html", "operations.html"):
+        shutil.copyfile(moved, out / name)
     print(markdown(doc))
 
 

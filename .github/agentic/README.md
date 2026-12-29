@@ -4,7 +4,7 @@ the automation that triages [FastMCP](https://github.com/PrefectHQ/fastmcp)'s is
 pull requests. it runs as Python flows on Prefect Cloud, and every run checks out a
 pinned commit of this repository.
 
-**live:** the [triage floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/) shows open
+**live:** the [triage floor](https://sites.wisp.place/prefect.io/fastmcp/floor/) shows open
 work, what triage decided about it, and who holds it.
 
 ## use
