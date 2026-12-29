@@ -544,6 +544,25 @@ def generate_cli_script(
         # ---------------------------------------------------------------------------
 
 
+        def _configure_output_streams():
+            # Redirected stdout/stderr on Windows use the legacy code page (for
+            # example cp1252), which cannot encode text such as Japanese or emoji.
+            # Switch them to UTF-8 so server output reaches the file intact.
+            if sys.platform != "win32":
+                return
+            for stream in (sys.stdout, sys.stderr):
+                reconfigure = getattr(stream, "reconfigure", None)
+                encoding = getattr(stream, "encoding", None)
+                if not callable(reconfigure) or not isinstance(encoding, str):
+                    continue
+                if encoding.lower().replace("_", "-").startswith("utf"):
+                    continue
+                try:
+                    reconfigure(encoding="utf-8", errors="replace")
+                except (OSError, ValueError):
+                    pass
+
+
         def _type_label(schema):
             if isinstance(schema, bool):
                 return "any"
@@ -764,6 +783,7 @@ def generate_cli_script(
     # --- Entry point ---
     lines.append("")
     lines.append('if __name__ == "__main__":')
+    lines.append("    _configure_output_streams()")
     lines.append("    app()")
     lines.append("")
 
