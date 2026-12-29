@@ -168,6 +168,7 @@ mcp.add_extension(TasksExtension(url="redis://localhost:6379/0", concurrency=20)
 | `FASTMCP_DOCKET_URL` | `memory://` | Backend URL (`memory://` or `redis://host:port/db`) |
 | `FASTMCP_DOCKET_NAME` | `fastmcp` | Queue name. Servers and workers sharing a name and URL share a queue. |
 | `FASTMCP_DOCKET_CONCURRENCY` | `10` | Maximum concurrent tasks per worker. |
+| `FASTMCP_DOCKET_REDELIVERY_TIMEOUT` | `PT5M` | How long a task can go without a lease renewal before Docket can redeliver it. Workers renew the lease while the task runs. |
 | `FASTMCP_DOCKET_EXECUTION_TTL` | `PT15M` | How long task state and results are kept, reported to clients as `ttlMs`. Accepts an ISO 8601 duration or seconds. |
 | `FASTMCP_DOCKET_PARENT_TASK_SPANS` | `false` | Put each task's execution inside the trace of the request that submitted it. See [background task telemetry](/servers/telemetry#background-tasks). |
 | `FASTMCP_TASKS_ENCRYPTION_KEY` | (unset) | Encrypts [task context snapshots at rest](#credentials-at-rest). Every server and worker sharing a queue must set the same key. |
@@ -201,6 +202,8 @@ mcp.add_extension(TasksExtension(url="redis://localhost:6379/0"))
 - **Persistent**: Tasks survive server restarts
 - **Fast**: Single-digit millisecond task pickup latency
 - **Scalable**: Add workers to distribute load across processes or machines
+
+If a worker crashes, Docket can redeliver the task. By default, this can happen after five minutes without a lease renewal. Your tool runs again from the beginning, even without a retry policy. If it submits a job to a service that supports idempotency keys, reuse the same key for that job on every attempt.
 
 ### Rotating Redis Credentials
 
