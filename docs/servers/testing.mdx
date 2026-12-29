@@ -223,3 +223,23 @@ async def test_tool_error_result(main_mcp_client: Client[FastMCPTransport]):
 <Tip>
 The [FastMCP Repository contains thousands of tests](https://github.com/PrefectHQ/fastmcp/tree/main/tests) for the FastMCP Client and Server. Everything from connecting to remote MCP servers, to testing tools, resources, and prompts is covered, take a look for inspiration!
 </Tip>
+
+## Testing with MCPJam Inspector
+
+[MCPJam Inspector](https://docs.mcpjam.com/) is an interactive tool for inspecting and debugging MCP servers. It supports STDIO, HTTP, and SSE transports, making it a quick way to explore tools, resources, and prompts by hand.
+
+Although you use it through a browser UI, MCPJam's hosted app connects from MCPJam's servers rather than directly from browser JavaScript, so it does not require CORS on your FastMCP server (unlike browser clients that make direct requests—see [CORS for Browser-Based Clients](/deployment/http#cors-for-browser-based-clients)). For installation, connection requirements, and usage details, refer to the [official MCPJam documentation](https://docs.mcpjam.com/).
+
+## Testing with Postman
+
+[Postman](https://learning.postman.com/docs/postman-ai/mcp-requests/overview) supports MCP requests for interactively discovering and testing tools, resources, and prompts, as well as inspecting raw request and response payloads. This is especially convenient if your team already uses Postman for API testing and debugging.
+
+Because Postman's desktop app sends requests outside the browser, it does not require CORS configuration. For setup instructions and supported features, see the [official Postman MCP requests documentation](https://learning.postman.com/docs/postman-ai/mcp-requests/overview).
+
+## Choosing a Testing Approach
+
+| Tool | Best for | Transports | Requires CORS |
+| --- | --- | --- | --- |
+| **Pytest + FastMCP `Client`** | Automated unit and integration tests in CI | In-memory, STDIO, HTTP | No |
+| **MCPJam Inspector** | Interactive exploration and debugging | STDIO, HTTP, SSE | No (hosted app connects server-side; see MCPJam docs) |
+| **Postman** | Manual API-style testing and inspecting MCP payloads | HTTP / MCP requests | No (desktop app) |
