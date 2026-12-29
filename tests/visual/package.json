@@ -1,0 +1,17 @@
+{
+  "name": "fastmcp-docs-visual-tests",
+  "private": true,
+  "type": "module",
+  "description": "Visual regression tests for the Mintlify docs site in docs/. Not part of the Python package or the ts/ npm workspace.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@visualtests/playwright": "git+https://github.com/visualtests-dev/sdk.git#7beac84207eb91c089677b501b38895a34044e39",
+    "mint": "4.3.166"
+  }
+}
