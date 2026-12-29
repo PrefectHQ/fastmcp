@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-29T06:52:50+00:00",
- "source_commit": "3a4d6149d51b43990b08413de3bc1be2c6e7a925",
+ "generated_at": "2026-12-29T07:28:44+00:00",
+ "source_commit": "62ddce0d46e931cbb94dcef746081e1cdf2b5653",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -340,7 +340,7 @@
    "module": "fastmcp.cli.client",
    "path": "fastmcp_slim/fastmcp/cli/client.py",
    "public": false,
-   "statements": 556,
+   "statements": 544,
    "hit": 0,
    "functions": 33,
    "functions_hit": 0,
@@ -979,8 +979,8 @@
    "module": "fastmcp.client.mixins.tools",
    "path": "fastmcp_slim/fastmcp/client/mixins/tools.py",
    "public": false,
-   "statements": 98,
-   "hit": 80,
+   "statements": 99,
+   "hit": 81,
    "functions": 9,
    "functions_hit": 9,
    "symbols": [],
@@ -3736,7 +3736,7 @@
    "module": "fastmcp.server.providers.proxy",
    "path": "fastmcp_slim/fastmcp/server/providers/proxy.py",
    "public": true,
-   "statements": 706,
+   "statements": 707,
    "hit": 288,
    "functions": 109,
    "functions_hit": 51,
@@ -4471,7 +4471,7 @@
    "module": "fastmcp.tools.base",
    "path": "fastmcp_slim/fastmcp/tools/base.py",
    "public": true,
-   "statements": 204,
+   "statements": 198,
    "hit": 86,
    "functions": 31,
    "functions_hit": 19,
@@ -4875,7 +4875,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 471,
+   "hit": 475,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
@@ -5060,6 +5060,26 @@
     "tests/pbt/test_middleware.py::test_a_denial_names_every_scope_the_chain_still_needs",
     "tests/pbt/test_middleware.py::test_listing_and_calling_agree",
     "tests/pbt/test_resource_read.py::test_read_roundtrip"
+   ]
+  },
+  {
+   "module": "fastmcp.utilities.nonfinite",
+   "path": "fastmcp_slim/fastmcp/utilities/nonfinite.py",
+   "public": false,
+   "statements": 18,
+   "hit": 15,
+   "functions": 2,
+   "functions_hit": 2,
+   "symbols": [],
+   "tests": 7,
+   "test_ids": [
+    "tests/pbt/test_components_machine.py::TestComponents::runTest",
+    "tests/pbt/test_elicitation.py::test_the_server_gets_what_the_user_chose",
+    "tests/pbt/test_middleware.py::test_a_cached_server_answers_like_an_uncached_one",
+    "tests/pbt/test_middleware.py::test_listing_and_calling_agree",
+    "tests/pbt/test_openapi.py::test_openapi_tool_sends_described_request",
+    "tests/pbt/test_openapi_params.py::test_each_parameter_reaches_the_backend_as_sent",
+    "tests/pbt/test_tool_transform.py::test_transformed_tool_matches_model"
    ]
   },
   {
