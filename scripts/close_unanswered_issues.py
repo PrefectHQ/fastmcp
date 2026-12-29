@@ -10,8 +10,6 @@ Close issues whose question went unanswered, reopen them on a reply, and let go 
 assignments nobody is working on.
 
 Once a day it closes:
-- a `potential-duplicate` issue, 3 days after the bot's duplicate notice, if no
-  person commented and nobody reacted 👎 or 😕 to the notice;
 - a `needs MRE` issue, 7 days after the label, if its author hasn't commented
   or edited the issue since and nobody reopened it. Maintainers' own issues are
   skipped.
@@ -47,10 +45,7 @@ CLOSER_IDS = {MARVIN_BOT_ID, ACTIONS_BOT_ID}
 MAINTAINER_ASSOCIATIONS = {"COLLABORATOR", "MEMBER", "OWNER"}
 ESTABLISHED_ASSOCIATIONS = {"CONTRIBUTOR", *MAINTAINER_ASSOCIATIONS}
 
-MAYBE_DUPLICATE_LABEL = "potential-duplicate"
-DUPLICATE_LABEL = "duplicate"
 MRE_LABEL = "needs MRE"
-DUPLICATE_COOLDOWN = timedelta(days=3)
 MRE_COOLDOWN = timedelta(days=7)
 # How long an assignment is quiet before we ask about it, and then before we let it go.
 ASSIGNMENT_CHECK = timedelta(days=2)
@@ -59,26 +54,15 @@ ASSIGNMENT_COOLDOWN = timedelta(days=3)
 ANSWER_LASTS = timedelta(days=7)
 MAINTAINER_ROLES = {"admin", "maintain", "write"}
 
-# The triage flow's duplicate notice contains this (duplicate_notice in
-# .github/agentic/flows/backlog.py).
-DUPLICATE_WARNING = "possible duplicate issue"
 # How each closing comment starts, by the label a closed issue carries. A reply
 # only reopens an issue closed with one of these, so don't reword them.
 CLOSING_LINES = {
-    DUPLICATE_LABEL: "Closing this issue as a duplicate based on the automated analysis above.",
     MRE_LABEL: (
         "This issue is being automatically closed because we requested a minimal "
         "reproducible example (MRE) 7 days ago and haven't received a response "
         "from the issue author."
     ),
 }
-DUPLICATE_NOTICE = (
-    f"{CLOSING_LINES[DUPLICATE_LABEL]}\n\n"
-    "The duplicate issues identified contain existing discussions and potential "
-    "solutions. Please add your 👍 to those issues if they match your use case.\n\n"
-    "If you opened this issue and it isn't a duplicate, reply here saying why and "
-    "it will reopen."
-)
 MRE_NOTICE = (
     f"{CLOSING_LINES[MRE_LABEL]}\n\n"
     "If you opened this issue, reply here with an MRE, or say why this was closed "
@@ -164,9 +148,6 @@ class GitHub:
     def timeline(self, number: int) -> list[dict]:
         return self.read_all(f"issues/{number}/timeline")
 
-    def reactions(self, comment_id: int) -> list[dict]:
-        return self.read_all(f"issues/comments/{comment_id}/reactions")
-
     def body_edits(self, number: int) -> list[dict]:
         owner, name = self.repository.split("/")
         response = self.client.post(
@@ -217,44 +198,6 @@ def user_of(item: dict) -> dict:
 
 def labels_of(issue: dict) -> set[str]:
     return {label["name"] for label in issue["labels"]}
-
-
-def check_duplicate(github: GitHub, issue: dict, now: datetime) -> None:
-    number = issue["number"]
-    comments = [e for e in github.timeline(number) if e["event"] == "commented"]
-    bot_comments = [c for c in comments if user_of(c).get("type") == "Bot"]
-    warning = next(
-        (c for c in bot_comments if DUPLICATE_WARNING in (c["body"] or "").lower()),
-        None,
-    )
-    closed_before = any(
-        "closing this issue as a duplicate" in (c["body"] or "").lower()
-        for c in bot_comments
-    )
-    if warning is None or closed_before:
-        # Nothing to act on, or someone reopened it after an earlier close.
-        github.remove_label(number, MAYBE_DUPLICATE_LABEL)
-        print(f"#{number}: cleared, no notice or already closed once")
-        return
-    warned_at = when(warning["created_at"])
-    if now - warned_at < DUPLICATE_COOLDOWN:
-        return
-    if any(
-        user_of(c).get("type") != "Bot" and when(c["created_at"]) > warned_at
-        for c in comments
-    ) or any(
-        r["content"] in {"-1", "confused"} for r in github.reactions(warning["id"])
-    ):
-        github.remove_label(number, MAYBE_DUPLICATE_LABEL)
-        print(f"#{number}: cleared, someone answered the duplicate notice")
-        return
-    # Labeled first: a reply only reopens an issue that carries the label.
-    github.request(
-        "POST", f"issues/{number}/labels", json={"labels": [DUPLICATE_LABEL]}
-    )
-    github.close(number, DUPLICATE_NOTICE)
-    github.remove_label(number, MAYBE_DUPLICATE_LABEL)
-    print(f"#{number}: closed as a duplicate")
 
 
 def check_mre(github: GitHub, issue: dict, now: datetime) -> None:
@@ -416,7 +359,6 @@ def close_unanswered(github: GitHub, now: datetime) -> bool:
     ok = True
     # Each rule lists its issues when its turn comes, without the ones just closed.
     for issues, check in (
-        (lambda: github.open_issues(MAYBE_DUPLICATE_LABEL), check_duplicate),
         (lambda: github.open_issues(MRE_LABEL), check_mre),
         (github.assigned_issues, check_assignment),
     ):

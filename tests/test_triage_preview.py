@@ -17,7 +17,6 @@ ITEM = {
     "why": "The account posts filler.",
     "challenge": "Looks automated.",
     "needed_by": "someone",
-    "machines": ["bot-account"],
     "public_note": "Thanks @dev. ```We wait``` until someone hits #9.",
 }
 

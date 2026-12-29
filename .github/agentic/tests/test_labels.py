@@ -1,5 +1,4 @@
 from flows.github import (
-    DUPLICATE_LABEL,
     MRE_LABEL,
     TRIAGE_LABEL,
     admission_labels,
@@ -53,7 +52,7 @@ def test_triage_never_starts_a_closing_clock_on_its_own() -> None:
         (1, TRIAGE_LABEL),
         (2, TRIAGE_LABEL),
     ]
-    assert not any(w["label"] in {MRE_LABEL, DUPLICATE_LABEL} for w in writes)
+    assert not any(w["label"] == MRE_LABEL for w in writes)
 
 
 def test_assessed_issues_get_area_and_maintainer_queue_labels() -> None:

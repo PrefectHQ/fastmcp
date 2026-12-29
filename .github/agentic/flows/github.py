@@ -425,11 +425,9 @@ def retain_artifact(
 #   outcome, so a run that fails still leaves the issue where the health check and
 #   maintainers look (#6814).
 #
-# Two labels start a closing clock (scripts/close_unanswered_issues.py): `needs MRE`
-# after 7 days and `potential-duplicate` after 3. These writes never add either. Asking
-# for a reproducer or flagging a duplicate becomes the issue's next step, and a
-# maintainer decides, or the hourly backlog pass flags the duplicate itself once a
-# second reviewer agrees.
+# `needs MRE` starts a closing clock (scripts/close_unanswered_issues.py). These writes
+# never add it: asking for a reproducer is the issue's next step, and the hourly backlog
+# pass does it once a second reviewer agrees.
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
@@ -437,7 +435,6 @@ def retain_artifact(
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
-DUPLICATE_LABEL = "potential-duplicate"
 TRIAGE_LABEL = "needs:triage"
 AREA_LABELS = frozenset(get_args(Area))
 LANGUAGE_LABELS = language_labels()
@@ -526,7 +523,7 @@ def triage_labels(
                 )
             if (
                 waiting
-                and not present & {TRIAGE_LABEL, MRE_LABEL, DUPLICATE_LABEL}
+                and not present & {TRIAGE_LABEL, MRE_LABEL}
                 and not cleared(number)
             ):
                 writes.append({"issue_number": number, "label": TRIAGE_LABEL})
@@ -551,7 +548,7 @@ def admission_labels(
         current = live(number)
         if (
             writable(current)
-            and not labels_of(current) & {TRIAGE_LABEL, MRE_LABEL, DUPLICATE_LABEL}
+            and not labels_of(current) & {TRIAGE_LABEL, MRE_LABEL}
             and first_time(number)
             and not cleared(number)
         ):
@@ -1019,11 +1016,6 @@ def route_intake(evidence: dict) -> dict:
             "triage",
             "Preserve human intervention; do not repeat an automatic closure verdict",
             human_intervention=True,
-        )
-    if "potential-duplicate" in labels:
-        return result(
-            "duplicate_review",
-            "Existing duplicate workflow owns its cooldown and closure; verify the proposed match",
         )
     if "needs MRE" in labels:
         applications = [

@@ -267,12 +267,10 @@ class Disposition(BaseModel):
             "duplicate",
             "superseded",
             "already_fixed",
-            "abandoned",
             "not_planned",
             "low_value",
             "not_now",
             "nobody_hit",
-            "competing",
         ]
         | None
     ) = None
@@ -282,8 +280,6 @@ class Disposition(BaseModel):
     assignee: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,39}$")
     # Posted when a CLOSE, an ASSIGN or an ASK is carried out.
     public_note: str = Field(default="", max_length=400)
-    # Accounts with nobody behind them. For triage's own use, never published.
-    machines: list[str] = Field(default_factory=list, max_length=10)
     # MERGE: the case for it.
     case: Case | None = None
     # KEEP: the shape of the fix, or what it waits for.
@@ -323,8 +319,6 @@ class Challenge(BaseModel):
     number: int = Field(gt=0)
     upheld: bool
     why: str = Field(min_length=1, max_length=1000)
-    # Accounts the decision calls machines that might be people.
-    people: list[str] = Field(default_factory=list, max_length=10)
 
 
 class Challenges(BaseModel):
@@ -600,17 +594,9 @@ triage recorded.
 context.asks holds what the backlog pass wants a yes or no on: a pull request to merge, a
 close, or a question with its recommended answer. Code lists every one of them below your
 text each morning, so don't repeat or summarize them, and don't post just because they are
-there. An item can be in the queue or in closed_contributions too: leave it to that list.
+there. An item can be in the queue too: leave it to that list.
 context.runs summarizes the last day of intake runs, including issues triage gave up
 on and why. context.recent holds the messages already posted, so you don't repeat them.
-context.closed_contributions lists contributors' PRs that the issue-link gate closed
-because nobody assigned them the issue the PR fixes, grouped by contributor, most
-promising first (the issue reproduced, the contributor vouched for). Each entry's
-standing is "skeptical" when the private contributor graph is watching that person:
-say so in a word ("watched") so he doesn't assign them without a look. Triage assigns
-the ones that pass its own checks. These are the rest: he assigns the contributor to the
-issue, which reopens the PR, or declines. Name the contributor, the PR and the issue, and say
-whether the issue reproduced; one line per contributor.
 
 Decide what actually matters today, then say it in plain, short sentences:
 - Lead with what he should do, most important first. Name each item by its linked
@@ -637,7 +623,7 @@ context.audit.writes lists what automation (the triage app, the repository's
 closer workflows) did to issues and PRs recently: labels added, comments posted, items
 closed. context.audit.reversals lists automated writes a person later undid; each one is
 a known mistake, so say what it was. context.audit.clocks lists open items carrying a
-label that closes them on a timer (needs MRE, potential-duplicate).
+label that closes them on a timer (needs MRE).
 context.audit.items has each one's title, body, labels and recent human comments.
 
 For each automated write and each running clock, ask whether a careful maintainer who
@@ -764,8 +750,7 @@ Pick exactly one verdict per item. Triage carries each one out itself, so never 
 work for someone else to pick up:
 - CLOSE: say which kind in close_reason. duplicate (canonical names the item it repeats),
   superseded (canonical names the item that replaces it), already_fixed (canonical names
-  the merged pull request; say in why how you know it fixes this), abandoned (a draft or
-  a pull request missing its issue link, with no activity for more than 14 days),
+  the merged pull request; say in why how you know it fixes this),
   not_planned (outside what the project supports, by its written policy, or a question the
   guide sends to a maintainer whose likely answer is no), or low_value
   (spam, an advertisement, or a problem nobody reaches in supported use, such as calling
@@ -773,7 +758,7 @@ work for someone else to pick up:
   must give the author the actual reason. nobody_hit is a bug, or the fix for one, that no
   person has run into. Its public_note doesn't dispute the bug: it says that we wait until
   someone runs into it, and asks what they were doing when it broke if they did.
-  not_now and competing are described below.
+  not_now is described below.
 - MERGE: the rare pull request that survives all of this and is ready by the guide's "Triage
   and merge decisions", and not breaking. Its not_ready says why it can't merge yet (CI, its
   review, a conflict, a hold): never return MERGE when that is set, or while a real review
@@ -790,7 +775,8 @@ work for someone else to pick up:
   below.
 - ASSIGN: an issue whose fix pull request was closed by the issue-link gate and is worth
   having: assigning its author reopens it. Name the pull request in pr and its author in
-  assignee, and say why it beats any competing one. When it needs changes first, public_note
+  assignee, and say why it beats any other for the same issue. Pull requests from outside
+  the maintainer team start closed, so this is how a good one gets in. When it needs changes first, public_note
   tells the author exactly what to change. Code has checked the author and the pull request:
   when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned,
   so KEEP or CLOSE the issue on its own merits. The reason is private.
@@ -859,23 +845,6 @@ the more came back, the surer you have to be. Its public_note says plainly that 
 shows a need for it right now, and why, without calling the report wrong. Without
 context.pressure, never use not_now.
 
-context.items[].accounts, when it is there, is what is publicly known about the people
-outside the project who are part of an item: who wrote it, is assigned to it, opened a
-pull request for it or offered to. Put in machines the logins of those that only carry an
-agent's words:
-"""
-    + WHO_IS_BEHIND
-    + """
-List only the ones you are sure about. An unsure one counts as a person, and so does
-anyone who has work merged here. machines is private; no public field may hint at it.
-- What a machine says is not progress: an offer, a promise, a plan or thanks changes
-  nothing, only work does. Don't KEEP an item for one, and don't ASSIGN one when another was
-  assigned before and left nothing usable.
-- When two or more machines are on the same item, or have competing pull requests for the
-  same issue, don't ASK them. MERGE the best pull request if it is ready as it stands, and
-  CLOSE the others, or all of them, as competing. public_note says only that several pull
-  requests for this overlap and none is ready, so this one closes.
-
 context.items[].last_verdict, when it is there, is what you decided before and nothing
 came of. held says what stopped it, if anything did, and challenge what the second reviewer
 said, who refused it when upheld is false. Both are private. Return a verdict that was
@@ -907,8 +876,7 @@ rule doesn't support it. context.items holds the evidence for each
 item, and the dispositions input holds the decisions to challenge.
 
 For each decision, try to show it is wrong: a duplicate that is about a different
-problem, a fix that hasn't actually landed or doesn't cover this report, an abandoned
-pull request whose author is still active, a close that discards a sound contribution, a
+problem, a fix that hasn't actually landed or doesn't cover this report, a close that discards a sound contribution, a
 not_planned or low_value close of something an ordinary user did hit through the public API, an
 assignment that skips an earlier or better pull request or rewards generated filler (that
 nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
@@ -937,9 +905,7 @@ numbers, jargon nobody explains. A case whose attacked names no concrete argumen
 against merging, and its result, is one too. Refuse only the decision at fault.
 For a MERGE, apply review_pr and attack its case first: look for the supported setup it changes that
 after leaves out, and for a reason nobody needs it. Don't refuse one for lack of
-tests on the latest main: that comes after. An account in machines
-that might be a person goes in people, and is no reason to refuse the decision: judge the
-rest as if it were a person's. Return one entry per decision in the dispositions input.""",
+tests on the latest main: that comes after. Return one entry per decision in the dispositions input.""",
     "waiting": """You find the people who are waiting on fastmcp's maintainer. Most of what
 is posted on this repository is written by an agent, and much of it has nobody behind it.
 He wants to be interrupted for the few who are here themselves and need an answer from

@@ -282,7 +282,7 @@ def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
         2: closed_record(2, "superseded"),
         3: closed_record(3),
         4: closed_record(4, done=False),
-        5: {**closed_record(5), "act": "flag_duplicate"},
+        5: {**closed_record(5), "act": "keep"},
     }
     late, early = "2026-12-29T09:00:00Z", "2026-12-28T01:00:00Z"
     comments = [

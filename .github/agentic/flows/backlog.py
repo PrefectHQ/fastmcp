@@ -24,8 +24,6 @@ from pydantic import ValidationError
 
 from flows import pressure, settings
 from flows.github import (
-    DUPLICATE_LABEL,
-    GATE_LABEL,
     MRE_LABEL,
     followed,
     hold_reason,
@@ -71,17 +69,9 @@ from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 # can't be done now is judged again soon, with the reason in front of the agents
 # (`unsettled`). Only a merge waits on a person, and the morning digest asks for it.
 #
-# A duplicate issue goes to the existing duplicate lifecycle (a `possible duplicate issue`
-# comment plus `potential-duplicate`, which closes after three days unless a person
-# comments or reacts 👎). An ASK on an issue sets `needs MRE`, which closes it after seven
-# days without an answer (scripts/close_unanswered_issues.py). One on a pull request is
-# closed here after three. `not_now` closes stop at the goal (`pressure.py`).
-#
-# Some accounts only carry an agent's words, and several can end up on one issue, each
-# promising work. The agents name the ones they are sure of from what GitHub shows
-# (`accounts`), the way the waiting check tells people apart; anyone unsure, vouched for
-# or merged here counts as a person. Machines share one clock per issue (`to_release`),
-# and where two or more overlap, their pull requests close (`competing`).
+# An ASK on an issue sets `needs MRE`, which closes it after seven days without an answer
+# (scripts/close_unanswered_issues.py). One on a pull request is closed here after three.
+# `not_now` closes stop at the goal (`pressure.py`).
 #
 # Writes follow `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or
 # "on"; default "dry_run"), each re-checked against GitHub right before it happens. Nothing
@@ -100,7 +90,6 @@ ROOT = f"repos/{REPOSITORY}"
 DISPOSITION_TYPE = "fastmcp-triage-disposition"
 SUMMARY_KEY = "fastmcp-triage-backlog"
 MAINTAINERS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-IDLE_DAYS = 14
 # Never handled here at all: security work stays private.
 SECURITY_LABELS = frozenset({"security"})
 SECURITY_TEXT = re.compile(
@@ -110,11 +99,10 @@ SECURITY_TEXT = re.compile(
 PROTECTED_LABELS = frozenset({"breaking change"})
 # Closes that rest on judgment instead of another item. Never for one that came back.
 JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "nobody_hit"})
-# A duplicate is labeled, not closed here (`flag_duplicate`).
 STATE_REASON = {
+    "duplicate": "not_planned",
     "already_fixed": "completed",
     "superseded": "not_planned",
-    "abandoned": "not_planned",
     "not_planned": "not_planned",
     "low_value": "not_planned",
     "not_now": "not_planned",
@@ -249,9 +237,6 @@ def select(
         and not (is_pr(item) and item.get("author_association") in MAINTAINERS)
         and item["number"] not in held
         and item["number"] not in following
-        # Flagged, and closing in three days unless someone objects, which takes the
-        # label off (scripts/close_unanswered_issues.py).
-        and DUPLICATE_LABEL not in labels_of(item)
         and due(item, records.get(item["number"]), config, now, goals)
     ]
     candidates.sort(key=lambda item: (answered(item), waited(item)), reverse=True)
@@ -486,18 +471,6 @@ def accounts(evidence: dict, look_up: Callable[[str], dict]) -> list[dict]:
     return found
 
 
-def machines(disposition: Disposition, evidence: dict) -> set[str]:
-    """The accounts on an item the agents call machines and nothing here contradicts."""
-    return {
-        account["login"]
-        for account in evidence.get("accounts") or []
-        if account["login"] in disposition.machines
-        and account.get("standing") != "vouched"
-        and not account.get("merged_here")
-        and "unavailable" not in account
-    }
-
-
 def source_sha() -> str:
     """The commit this code was downloaded at (a code node unpacks it into
     `fastmcp-<sha>/`), or main when run from a checkout."""
@@ -640,84 +613,6 @@ def assign_protected(item: dict) -> str | None:
 CAME_BACK = "it came back after triage closed it"
 
 
-def competing_refusal(
-    disposition: Disposition, item: dict, gathered: dict
-) -> str | None:
-    """Why one of several machines' pull requests can't be closed, or None."""
-    if not is_pr(item):
-        return "only pull requests are closed as competing"
-    found = machines(disposition, gathered)
-    if len(found) < 2 or item["user"]["login"] not in found:
-        return "it isn't one of several accounts with nobody behind them"
-    if gathered.get("came_back"):
-        return CAME_BACK
-    return None
-
-
-# A machine's whole time on an issue, shared with any others that follow it. The same
-# five days everyone gets in scripts/close_unanswered_issues.py, but words don't add to it.
-MACHINE_DAYS = 5
-
-
-def machine_since(read: Read, number: int, found: set[str]) -> datetime | None:
-    """When the first of these accounts was assigned to an issue."""
-    events = read(f"{ROOT}/issues/{number}/events?per_page=100")
-    if not isinstance(events, list):
-        return None
-    return min(
-        (
-            parse_time(event["created_at"])
-            for event in events
-            if event.get("event") == "assigned"
-            and (event.get("assignee") or {}).get("login") in found
-        ),
-        default=None,
-    )
-
-
-def to_release(
-    read: Read, disposition: Disposition, gathered: dict, now: datetime
-) -> list[str]:
-    """The assignees whose time on an issue is over: every one is a machine and none has
-    an open pull request for it."""
-    found = machines(disposition, gathered)
-    assigned = gathered.get("assignees") or []
-    if gathered.get("kind") != "issue" or not assigned or not set(assigned) <= found:
-        return []
-    if any(
-        other["kind"] == "pr" and other["state"] == "open"
-        for other in gathered.get("linked") or []
-    ):
-        return []
-    number = gathered["number"]
-    try:
-        since = machine_since(read, number, found)
-        if since is None or now - since < timedelta(days=MACHINE_DAYS):
-            return []
-        return [] if moved_on(read, number, gathered) else assigned
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        print(f"#{number}: assignment kept, a lookup failed: {type(error).__name__}")
-        return []
-
-
-def moved_on(read: Read, number: int, gathered: dict) -> bool:
-    """Whether the issue changed since the agents read it, or an assignee has a pull
-    request open for it by now. Opening one doesn't change the issue itself."""
-    item = read(f"{ROOT}/issues/{number}")
-    if not isinstance(item, dict):
-        raise ValueError("the issue is unreadable")
-    if item["state"] != "open" or item["updated_at"] != gathered["updated_at"]:
-        return True
-    pulls = read(f"{ROOT}/pulls?state=open&sort=updated&direction=desc&per_page=100")
-    if not isinstance(pulls, list):
-        raise ValueError("open pull requests are unreadable")
-    return any(
-        pull["user"]["login"] in gathered["assignees"]
-        and number in referenced_issues(pull.get("body") or "")
-        for pull in pulls
-    )
-
-
 def close_refusal(
     read: Read, disposition: Disposition, item: dict, gathered: dict, now: datetime
 ) -> str | None:
@@ -732,18 +627,8 @@ def close_refusal(
         hold = hold_reason(pull)
         if hold and hold != "it is a draft":
             return f"the author is holding it back: {hold}"
-    if reason == "competing":
-        return competing_refusal(disposition, item, gathered)
     if reason in JUDGMENT_CLOSES:
         return CAME_BACK if gathered.get("came_back") else None
-    if reason == "abandoned":
-        if not is_pr(item):
-            return "only pull requests are closed as abandoned"
-        if not (gathered.get("pull", {}).get("draft") or GATE_LABEL in labels_of(item)):
-            return "its author has to be asked first"
-        if parse_time(item["updated_at"]) > now - timedelta(days=IDLE_DAYS):
-            return f"it was active in the last {IDLE_DAYS} days"
-        return None
     canonical = read(f"{ROOT}/issues/{disposition.canonical}")
     if not isinstance(canonical, dict):
         return "the canonical item is unreadable"
@@ -803,8 +688,7 @@ def merge(step: Step) -> Planned:
 def close(step: Step) -> Planned:
     disposition = step.disposition
     why = close_refusal(step.read, disposition, step.item, step.gathered, step.now)
-    flagged = disposition.close_reason == "duplicate" and not is_pr(step.item)
-    return (None, why) if why else ("flag_duplicate" if flagged else "close", None)
+    return (None, why) if why else ("close", None)
 
 
 def assign(step: Step) -> Planned:
@@ -876,11 +760,6 @@ def plan_writes(
         )
         number = disposition.number
         challenge = upheld.get(number)
-        if challenge:
-            # Whoever either agent takes for a person is one.
-            disposition.machines = [
-                login for login in disposition.machines if login not in challenge.people
-            ]
         gathered = evidence.get(number) or {}
         entry = {
             "disposition": disposition,
@@ -892,7 +771,6 @@ def plan_writes(
             "came_back": gathered.get("came_back"),
             "head_sha": (gathered.get("pull") or {}).get("head_sha"),
             "proof": None,
-            "release": [],
         }
         plans.append(entry)
         if not gathered:
@@ -917,8 +795,6 @@ def plan_writes(
             entry["proof"] = shown["why"] if shown["ok"] else None
             if entry["held"]:
                 continue
-        if number not in held and machines(disposition, gathered):
-            entry["release"] = to_release(read, disposition, gathered, now)
         if disposition.verdict in SAYS and not note_ok(disposition.public_note):
             entry["held"] = "the public note is empty, too long or not plain"
             continue
@@ -955,7 +831,7 @@ ALREADY_ASKED = "it was already asked"
 NO_ANSWER = "its author didn't answer"
 UNANSWERED = {
     "verdict": "CLOSE",
-    "close_reason": "abandoned",
+    "close_reason": "not_planned",
     "public_note": "Closing this, since the question here has had no answer for three days.",
 }
 
@@ -1147,16 +1023,6 @@ def apply(
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)
-    if entry["act"] == "flag_duplicate":
-        # scripts/close_unanswered_issues.py closes it after its cooldown unless a
-        # person comments or reacts 👎.
-        request(
-            f"{ROOT}/issues/{number}/comments",
-            {"body": duplicate_notice(disposition)},
-        )
-        request(f"{ROOT}/issues/{number}/labels", {"labels": [DUPLICATE_LABEL]})
-        current = read(f"{ROOT}/issues/{number}")
-        return isinstance(current, dict) and DUPLICATE_LABEL in labels_of(current)
     note = request(
         f"{ROOT}/issues/{number}/comments",
         {"body": f"{disposition.public_note.strip()}\n\n{WAY_BACK}"},
@@ -1173,32 +1039,6 @@ def apply(
         raise
     current = read(f"{ROOT}/issues/{number}")
     return isinstance(current, dict) and current.get("state") == "closed"
-
-
-RELEASED = (
-    "I'm taking the assignment off, since this has been assigned for a while without a "
-    "pull request to show for it. The issue stays open."
-)
-
-
-def release(entry: dict, request: Callable[..., object]) -> None:
-    """Free an issue. That changes it, so the next run judges it as unassigned."""
-    root = f"{ROOT}/issues/{entry['disposition'].number}"
-    try:
-        request(f"{root}/assignees", {"assignees": entry["release"]}, method="DELETE")
-        request(f"{root}/comments", {"body": RELEASED})
-    except (OSError, ValueError) as error:
-        print(f"#{entry['disposition'].number}: not released: {error}")
-
-
-def duplicate_notice(disposition: Disposition) -> str:
-    """The comment the duplicate lifecycle recognizes ("possible duplicate issue")."""
-    return (
-        f"Possible duplicate issue: #{disposition.canonical}\n\n"
-        f"{disposition.public_note}\n\n"
-        "This will close in 3 days unless someone comments here or reacts 👎 "
-        "to this comment."
-    )
 
 
 def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
@@ -1247,7 +1087,6 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
         "close_reason": disposition.close_reason,
         "canonical": disposition.canonical,
         "closed": done,
-        **({"via": DUPLICATE_LABEL} if entry["act"] == "flag_duplicate" else {}),
     }
 
 
@@ -1339,8 +1178,6 @@ def deliver_plans(
     records, decisions = [], []
     for entry in plans:
         done = True if entry["held"] == ALREADY_ASKED else None
-        if entry["release"] and mode == "on" and request is not None:
-            release(entry, request)
         if entry["act"] and mode == "on" and request is not None:
             kind = kinds.get(entry["disposition"].number, "issue")
             try:
@@ -1362,7 +1199,7 @@ def deliver_plans(
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
             # The audit follows closes and assignments.
-            if entry["act"] in ("close", "flag_duplicate", "assign"):
+            if entry["act"] in ("close", "assign"):
                 decisions.append(decision(entry, now, bool(done)))
         if entry["act"] in ("reopen", "stay_closed") and not done:
             continue  # the record of the close stands, so the next run tries again
@@ -1543,7 +1380,6 @@ def foreseen(entry: dict) -> dict:
         "challenge": entry["challenge"],
         "act": entry["act"],
         "held": entry["held"],
-        "release": entry["release"],
     }
 
 

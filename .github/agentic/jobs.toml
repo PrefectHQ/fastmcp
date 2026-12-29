@@ -41,7 +41,7 @@ starts = "Hourly, at :40."
 cron = ["40 * * * * UTC"]
 late_after = 180
 does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. An item closes unless it earns its place. The further over its goals the backlog is, the more it takes on and the stronger the case for keeping an item has to be. It looks again at anything it closed once someone replies."
-changes = "When the second agent agrees, closes and reopens issues and pull requests, assigns authors, asks authors and reporters for what is missing, and flags duplicates (`github_writes`: `backlog`)."
+changes = "When the second agent agrees, closes and reopens issues and pull requests, assigns authors, and asks authors and reporters for what is missing (`github_writes`: `backlog`)."
 next = "The digest asks the maintainer about the merges it recommends."
 
 [digest]
@@ -112,7 +112,7 @@ next = "The author adds what is missing. Release notes are grouped by these labe
 workflow = "close-unanswered-issues.yml"
 starts = "Daily at 9:00 UTC, and on each comment."
 cron = ["0 9 * * * UTC"]
-does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it."
+does = "Closes an issue 7 days after its reporter was asked for a reproduction and didn't answer. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it."
 changes = "Comments on, closes and reopens issues, and removes assignees."
 next = "The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass."
 

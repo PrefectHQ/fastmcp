@@ -41,10 +41,9 @@ def labeled(name: str, at: str) -> dict:
 class FakeGitHub:
     """One issue on GitHub. `writes` records every change made to it."""
 
-    def __init__(self, issue: dict, timeline=(), reactions=(), edits=(), broken=None):
+    def __init__(self, issue: dict, timeline=(), edits=(), broken=None):
         self.issue = issue
         self.timeline: list[dict] = list(timeline)
-        self.reactions = list(reactions)
         self.edits = list(edits)
         self.broken = broken
         self.permission = "read"
@@ -87,7 +86,6 @@ class FakeGitHub:
             json={
                 "issues/1": self.issue,
                 "issues/1/timeline": self.timeline,
-                "issues/comments/5/reactions": self.reactions,
                 "collaborators/kim/permission": {"permission": self.permission},
             }[path],
         )
@@ -105,69 +103,6 @@ def issue(*labels: str, **fields) -> dict:
         "labels": [{"name": name} for name in labels],
         **fields,
     }
-
-
-# The notice .github/agentic/flows/backlog.py posts, and Marvin's older wording.
-WARNINGS = [
-    "Possible duplicate issue: #5\n\nSame crash.",
-    "Found 2 possible duplicate issues:\n\n1. #5",
-]
-
-
-def duplicate(*after: dict, body: str = WARNINGS[0], age: float = 4, **fields):
-    return FakeGitHub(
-        issue("potential-duplicate"),
-        [said(BOT, body, days_ago(age), id=5), *after],
-        **fields,
-    )
-
-
-CLEARED = [("DELETE", "issues/1/labels/potential-duplicate", None)]
-
-
-@pytest.mark.parametrize("body", WARNINGS)
-def test_an_unanswered_duplicate_is_closed_as_one(body: str):
-    github = duplicate(body=body)
-    assert github.run()
-    assert github.writes == [
-        ("POST", "issues/1/labels", {"labels": ["duplicate"]}),
-        ("POST", "issues/1/comments", {"body": closer.DUPLICATE_NOTICE}),
-        ("PATCH", "issues/1", {"state": "closed", "state_reason": "not_planned"}),
-        *CLEARED,
-    ]
-
-
-def test_a_duplicate_waits_three_days():
-    github = duplicate(age=2.9)
-    assert github.run()
-    assert github.writes == []
-
-
-@pytest.mark.parametrize(
-    "github",
-    [
-        duplicate(said(OTHER, "Not the same", days_ago(3.5))),
-        duplicate(said(None, "Deleted account", days_ago(3.5))),
-        duplicate(reactions=[{"content": "-1"}]),
-        duplicate(reactions=[{"content": "confused"}]),
-        duplicate(said(ACTIONS, closer.DUPLICATE_NOTICE, days_ago(1))),
-        FakeGitHub(
-            issue("potential-duplicate"), [said(OTHER, WARNINGS[0], days_ago(4))]
-        ),
-    ],
-    ids=["comment", "ghost", "thumbs-down", "confused", "closed-once", "no-notice"],
-)
-def test_a_contested_duplicate_only_loses_the_label(github: FakeGitHub):
-    assert github.run()
-    assert github.writes == CLEARED
-
-
-def test_other_bots_and_reactions_do_not_contest_a_duplicate():
-    github = duplicate(
-        said(BOT, "Coverage report", days_ago(1)), reactions=[{"content": "+1"}]
-    )
-    assert github.run()
-    assert ("PATCH", "issues/1") in [write[:2] for write in github.writes]
 
 
 def needs_mre(*events: dict, age: float = 8, association: str = "NONE", **fields):
@@ -242,9 +177,6 @@ def test_an_mre_issue_stays_open(github: FakeGitHub):
 @pytest.mark.parametrize(
     "github",
     [
-        duplicate(broken=("GET", "issues/1/timeline")),
-        duplicate(broken=("endless", "issues/1/timeline")),
-        duplicate(broken=("GET", "issues/comments/5/reactions")),
         needs_mre(broken=("GET", "issues/1/timeline")),
         needs_mre(broken=("endless", "issues/1/timeline")),
         needs_mre(broken="graphql"),
@@ -292,7 +224,6 @@ def reply(github: FakeGitHub, user=REPORTER, association="NONE", at=None, **fiel
 
 REOPEN = ("PATCH", "issues/1", {"state": "open"})
 REOPENED = {
-    "duplicate": [REOPEN],
     "needs MRE": [REOPEN, ("DELETE", "issues/1/labels/needs MRE", None)],
 }
 
@@ -427,19 +358,3 @@ def test_an_assignment_is_let_go_when_nobody_answers():
 def test_an_assignment_someone_works_on_is_kept(github: FakeGitHub):
     assert github.run()
     assert github.writes == []
-
-
-def test_an_issue_one_rule_closed_is_left_alone_by_the_others():
-    old = days_ago(20)
-    github = FakeGitHub(
-        issue("potential-duplicate", "needs MRE", assignees=[KIM]),
-        [
-            did("assigned", OTHER, old, assignee=KIM),
-            labeled("needs MRE", old),
-            said(BOT, WARNINGS[0], old, id=5),
-        ],
-    )
-    assert github.run()
-    notices = [body for _, path, body in github.writes if path == "issues/1/comments"]
-    assert notices == [{"body": closer.DUPLICATE_NOTICE}]
-    assert ("DELETE", "issues/1/assignees", {"assignees": ["kim"]}) not in github.writes
