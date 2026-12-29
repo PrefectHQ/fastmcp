@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -230,3 +231,125 @@ async def test_reload_keeps_the_last_valid_skills_when_a_folder_breaks(tmp_path:
 
     assert uris == ["skill://review/SKILL.md"]
     assert skill.name == "review"
+
+
+async def test_reload_refreshes_healthy_skills_while_sibling_is_invalid(
+    tmp_path: Path,
+):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    write_skill(local / "red", body="# Local red\n")
+    write_skill(local / "common", body="# Local common\n")
+    write_skill(shared / "blue", body="# Shared blue\n")
+    write_skill(shared / "common", body="# Shared common\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://blue/SKILL.md",
+            "skill://common/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+        common = await client.read_skill("skill://common/SKILL.md")
+        assert common.files["SKILL.md"].endswith(b"# Local common\n")
+
+        # Add an invalid sibling skill (missing description) alongside healthy edits.
+        bad = local / "bad"
+        bad.mkdir(parents=True)
+        (bad / "SKILL.md").write_bytes(b"---\nname: bad\n---\n# Bad\n")
+        write_skill(local / "red", body="# Updated red\n")
+        write_skill(shared / "green", body="# Shared green\n")
+
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://blue/SKILL.md",
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+        red = await client.read_skill("skill://red/SKILL.md")
+        assert red.files["SKILL.md"].endswith(b"# Updated red\n")
+
+        # Removals in a healthy root also propagate while the invalid sibling remains.
+        shutil.rmtree(shared / "blue")
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+
+        # Repairing the invalid skill makes it appear on the next reload.
+        write_skill(bad, body="# Repaired bad\n")
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://bad/SKILL.md",
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+
+
+async def test_reload_keeps_last_valid_broken_skill_while_refreshing_siblings(
+    tmp_path: Path,
+):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    write_skill(local / "red", body="# Initial red\n")
+    write_skill(local / "common", body="# Local common\n")
+    write_skill(shared / "blue", body="# Shared blue\n")
+    write_skill(shared / "common", body="# Shared common\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        # Break both local skills mid-edit while updating the shared root.
+        (local / "red" / "SKILL.md").write_bytes(b"---\nname: [\n---\n")
+        (local / "common" / "SKILL.md").write_bytes(b"---\nname: common\n---\n")
+        write_skill(shared / "green", body="# Shared green\n")
+        shutil.rmtree(shared / "blue")
+
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://common/SKILL.md",
+            "skill://green/SKILL.md",
+            "skill://red/SKILL.md",
+        ]
+        red = await client.read_skill("skill://red/SKILL.md")
+        common = await client.read_skill("skill://common/SKILL.md")
+        assert red.files["SKILL.md"].endswith(b"# Initial red\n")
+        # First-root precedence stays with local/common rather than falling back to shared/common.
+        assert common.files["SKILL.md"].endswith(b"# Local common\n")
+
+        # Fixing red refreshes it; removing local/common exposes shared/common.
+        write_skill(local / "red", body="# Repaired red\n")
+        shutil.rmtree(local / "common")
+        red = await client.read_skill("skill://red/SKILL.md")
+        common = await client.read_skill("skill://common/SKILL.md")
+        assert red.files["SKILL.md"].endswith(b"# Repaired red\n")
+        assert common.files["SKILL.md"].endswith(b"# Shared common\n")
+
+
+async def test_reload_keeps_shadowed_precedence_when_new_override_is_invalid(
+    tmp_path: Path,
+):
+    local = tmp_path / "local"
+    shared = tmp_path / "shared"
+    local.mkdir()
+    write_skill(shared / "common", body="# Shared common\n")
+    write_skill(shared / "blue", body="# Before\n")
+
+    provider = SkillsDirectoryProvider([local, shared], reload=True)
+    async with skills_client(FastMCP("Skills", providers=[provider])) as client:
+        # Start writing a local override before it is valid, while editing a sibling.
+        (local / "common").mkdir()
+        (local / "common" / "SKILL.md").write_bytes(b"---\nname: common\n---\n")
+        write_skill(shared / "blue", body="# After\n")
+
+        assert [entry.uri for entry in await client.list_skills()] == [
+            "skill://blue/SKILL.md",
+            "skill://common/SKILL.md",
+        ]
+        blue = await client.read_skill("skill://blue/SKILL.md")
+        common = await client.read_skill("skill://common/SKILL.md")
+        assert blue.files["SKILL.md"].endswith(b"# After\n")
+        assert common.files["SKILL.md"].endswith(b"# Shared common\n")
+
+        write_skill(local / "common", body="# Local override\n")
+        common = await client.read_skill("skill://common/SKILL.md")
+        assert common.files["SKILL.md"].endswith(b"# Local override\n")

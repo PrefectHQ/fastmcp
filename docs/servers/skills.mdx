@@ -112,7 +112,7 @@ from fastmcp.skills.provider import SkillsDirectoryProvider
 mcp = FastMCP("Team skills", providers=[SkillsDirectoryProvider("skills")])
 ```
 
-The provider skips hidden directories and validates the collection at startup. An invalid skill raises an error identifying the folder. Set `reload=True` to rescan on each request during development. If a skill becomes invalid mid-edit, the provider logs the error and continues serving the last valid collection.
+The provider skips hidden directories and validates the collection at startup. An invalid skill raises an error identifying the folder. Set `reload=True` to rescan on each request during development. If a skill becomes invalid mid-edit, the provider logs the error and keeps serving that skill's last valid version while healthy skills continue to refresh.
 
 **Files in a database or object store.** Subclass `SkillManifestProvider` when you can describe a skill without loading its files. Implement `load_manifests()` to return the caller's manifests keyed by skill path, and `read_file()` to fetch the bytes of one requested file. This lets a client browse a large catalog while the files remain in storage. The bytes returned for each file must match the size and digest in its manifest.
 
