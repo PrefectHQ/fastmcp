@@ -38,6 +38,9 @@ deploy.
 merging doesn't deploy. run [deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml)
 to deploy the tip of `main`, or pass an older commit as `ref` to roll back.
 
+to cut a job, delete its file in `code-plans/` or its entry in `prefect.yaml`. the next deploy
+pauses it and keeps its run history. putting it back starts it again.
+
 ## docs
 
 - [what runs](docs/jobs.md): every job, what starts it, what it may change and who acts next
