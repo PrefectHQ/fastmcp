@@ -1939,9 +1939,9 @@ export class FastMCP {
     const forwardedConfig: ResolvedToolConfig = { ...tool.config, name: key }
     this.tool(forwardedConfig, (args: unknown) => {
       const parentCtx = contextStore.getStore()!
-      // Inject prefix-aware tool name resolver so toolRef() inside the child resolves correctly.
+      // Resolve from the innermost mount out to the root handling this request.
       const childCtx: typeof parentCtx = prefix
-        ? { ...parentCtx, resolveToolName: (name) => `${prefix}_${name}` }
+        ? { ...parentCtx, resolveToolName: (name) => parentCtx.resolveToolName(`${prefix}_${name}`) }
         : parentCtx
       // _dispatchTool already ran the child's own convertResult, so its resolved
       // value is either a finished CallToolResult (wrap in ToolResult so the parent's
