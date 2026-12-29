@@ -1,0 +1,5 @@
+# Test data with made-up tokens and keys. Aikido flags each line as an exposed secret.
+exclude:
+  paths:
+    - go/auth/testdata/jwt_vectors.json
+    - go/oauth/testdata/keys.json
