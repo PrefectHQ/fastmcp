@@ -103,23 +103,19 @@ SHAPES: dict[str, dict[str, Any]] = {
     },
     "multi-select": {
         "type": lambda v: v == "array",
-        "items": lambda v: (
-            isinstance(v, dict)
-            and v.get("type") == "string"
-            and _strs(v.get("enum"))
-            and not (set(v) & MEANINGFUL) - {"type", "enum"}
-        ),
+        "items": lambda v: isinstance(v, dict)
+        and v.get("type") == "string"
+        and _strs(v.get("enum"))
+        and not (set(v) & MEANINGFUL) - {"type", "enum"},
         "minItems": _num,
         "maxItems": _num,
         "default": _strs,
     },
     "titled multi-select": {
         "type": lambda v: v == "array",
-        "items": lambda v: (
-            isinstance(v, dict)
-            and _titled(v.get("anyOf"))
-            and not (set(v) & MEANINGFUL) - {"anyOf"}
-        ),
+        "items": lambda v: isinstance(v, dict)
+        and _titled(v.get("anyOf"))
+        and not (set(v) & MEANINGFUL) - {"anyOf"},
         "minItems": _num,
         "maxItems": _num,
         "default": _strs,

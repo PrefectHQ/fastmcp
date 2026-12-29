@@ -411,9 +411,8 @@ async def test_auth_middleware_denied_references_complete_like_unknown_ones(mode
     mcp = _gated_server(
         middleware=[
             AuthMiddleware(
-                auth=lambda ctx: (
-                    ctx.component is None or "secret" not in ctx.component.tags
-                )
+                auth=lambda ctx: ctx.component is None
+                or "secret" not in ctx.component.tags
             )
         ]
     )
@@ -431,9 +430,8 @@ async def test_query_only_template_completes_by_its_own_identifier(mode, gate):
     if gate == "auth_middleware":
         middleware = [
             AuthMiddleware(
-                auth=lambda ctx: (
-                    ctx.component is None or "secret" not in ctx.component.tags
-                )
+                auth=lambda ctx: ctx.component is None
+                or "secret" not in ctx.component.tags
             )
         ]
     mcp = FastMCP(middleware=middleware)
@@ -475,9 +473,8 @@ async def test_versioned_template_completion_checks_the_listed_version(mode):
     mcp = FastMCP(
         middleware=[
             AuthMiddleware(
-                auth=lambda ctx: (
-                    ctx.component is None or "secret" not in ctx.component.tags
-                )
+                auth=lambda ctx: ctx.component is None
+                or "secret" not in ctx.component.tags
             )
         ]
     )
