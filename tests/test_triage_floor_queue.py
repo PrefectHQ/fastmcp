@@ -450,6 +450,7 @@ def test_every_group_and_every_job_is_in_one_section():
     jobs = [job for section in queue.SECTIONS for job in section["jobs"]]
     assert sorted(groups) == sorted(queue.GROUPS)
     assert sorted(jobs) == sorted(queue.ENTRIES)
+    assert len({s["id"] for s in queue.SECTIONS}) == len(queue.SECTIONS)
     assert {s["acts"] for s in queue.SECTIONS} == {
         "triage",
         "maintainer",
@@ -510,6 +511,21 @@ def test_the_sections_add_up_and_say_what_moved_and_what_is_late():
         assert set(defs["section"]["required"]) <= set(section)
         assert set(section) <= set(defs["section"]["properties"])
     assert set(record["left"][0]) == set(defs["left"]["required"])
+
+
+def test_a_renamed_section_changes_nothing_but_its_name(monkeypatch):
+    items = [row(1), row(2)]
+    groups = {1: ("decision", None), 2: ("guide", None)}
+    record = queue.queue_record(items, groups, None, NOW)
+    record["left"] = [{"n": 3, "group": "decision", "at": "2026-12-08T04:00:00Z"}]
+    before = queue.sections(record, NOW)
+    for i, section in enumerate(queue.SECTIONS):
+        monkeypatch.setitem(section, "name", f"new name {i}")
+    after = queue.sections(record, NOW)
+    assert [s.pop("name") for s in after] == [
+        f"new name {i}" for i in range(len(after))
+    ]
+    assert after == [{k: v for k, v in s.items() if k != "name"} for s in before]
 
 
 def test_the_workflow_checks_out_everything_the_queue_reads():

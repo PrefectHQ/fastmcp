@@ -531,7 +531,7 @@ def sections(record: dict, now: datetime) -> list[dict]:
     general = broken - ENTRIES.keys()
     out = []
     for section in SECTIONS:
-        entry = {key: section[key] for key in ("name", "what", "acts", "groups")}
+        entry = {key: section[key] for key in ("id", "name", "what", "acts", "groups")}
         mine = broken.intersection(section["jobs"])
         entry["problems"] = sorted(
             mine | (general if "health" in section["jobs"] else set())
