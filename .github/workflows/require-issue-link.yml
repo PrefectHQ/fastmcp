@@ -375,6 +375,7 @@ jobs:
               // author as "unknown", and the sweep leaves the PR for the next hour:
               // one bad minute must not close every trusted person's work.
               // It is asked by account id, which never changes or gets reused.
+              // This run's log is public and the graph is not: never log an answer.
               async function graphStanding(user) {
                 const url = process.env.CONTRIBUTOR_GRAPH_URL;
                 const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
@@ -388,8 +389,7 @@ jobs:
                   if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
                   }
-                  const { standing, until } = await response.json();
-                  console.log(`Contributor graph: ${username} is ${standing}${until ? ` until ${until}` : ''}`);
+                  const { standing } = await response.json();
                   return standing || 'unknown';
                 } catch (e) {
                   if (action === 'sweep') throw new Error(`Contributor graph unreachable (${e.message})`);
@@ -399,7 +399,6 @@ jobs:
               }
               const standing = await graphStanding(pr.user);
               if (standing === 'vouched') {
-                console.log(`PR author ${pr.user.login} is vouched for — exempt`);
                 await clearEnforcement();
                 return;
               }
@@ -463,7 +462,6 @@ jobs:
               // Closed quietly, linked issue or not: no comment, no failing
               // check. A maintainer reopening the PR overrides this (above).
               if (standing === 'denounced') {
-                console.log(`PR author ${pr.user.login} is denounced — closing without a comment`);
                 await mutate(`label PR #${prNumber} "${IGNORED_LABEL}"`, async () => {
                   try {
                     await github.rest.issues.getLabel({ owner, repo, name: IGNORED_LABEL });

@@ -128,6 +128,7 @@ async function run(job, options = {}) {
     }),
     graphql: record("graphql"),
   };
+  const logged = [];
   const core = {
     setFailed: (message) => failures.push(message),
     warning: () => {},
@@ -137,9 +138,9 @@ async function run(job, options = {}) {
     github,
     context,
     core,
-    { log() {} },
+    { log: (line) => logged.push(line) },
   );
-  return { calls, failures };
+  return { calls, failures, logged };
 }
 const check = "check-issue-link";
 const assign = "reopen-on-assignment";
@@ -186,6 +187,24 @@ test("the hourly sweep closes nothing while the contributor graph is down", asyn
   assert.deepEqual(result.calls, []);
   assert.match(result.failures[0], /graph unreachable/);
 });
+
+for (const standing of ["vouched", "skeptical", "denounced"]) {
+  test(`the public log doesn't say someone is ${standing}`, async (t) => {
+    process.env.CONTRIBUTOR_GRAPH_URL = "https://graph.invalid";
+    process.env.CONTRIBUTOR_GRAPH_TOKEN = "token";
+    const until = "2027-01-01T00:00:00Z";
+    t.mock.method(globalThis, "fetch", async () => ({
+      ok: true,
+      json: async () => ({ standing, until }),
+    }));
+    t.after(() => {
+      delete process.env.CONTRIBUTOR_GRAPH_URL;
+      delete process.env.CONTRIBUTOR_GRAPH_TOKEN;
+    });
+    const { logged } = await run(check);
+    assert.doesNotMatch(logged.join("\n"), /vouch|skeptic|denounc|2027/);
+  });
+}
 
 test("the hourly sweep leaves an assigned author's PR open", async () => {
   const result = await run(check, { sweep: true, assigned: true });
