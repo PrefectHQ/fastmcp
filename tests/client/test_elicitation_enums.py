@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -400,6 +400,115 @@ async def test_list_enum_multi_select_direct():
     ) as client:
         result = await client.call_tool("my_tool", {})
         assert result.data == "low,high"
+
+
+def test_list_enum_preserves_min_and_max_items():
+    """Multi-select list[Enum] fields keep minItems and maxItems constraints."""
+
+    class Color(Enum):
+        RED = "red"
+        GREEN = "green"
+        BLUE = "blue"
+
+    class Selection(BaseModel):
+        primary: Color
+        colors: list[Color] = Field(min_length=1, max_length=2)
+        optional_colors: list[Color] | None = Field(
+            default=None, min_length=1, max_length=2
+        )
+        default_colors: list[Color] = Field(
+            default=[Color.RED], min_length=1, max_length=2
+        )
+
+    schema = get_elicitation_schema(Selection)
+
+    assert "$defs" not in schema
+    assert "$ref" not in str(schema)
+    for field_name in ("colors", "optional_colors", "default_colors"):
+        prop = schema["properties"][field_name]
+        assert prop["type"] == "array"
+        assert prop["minItems"] == 1
+        assert prop["maxItems"] == 2
+        assert prop["items"]["enum"] == ["red", "green", "blue"]
+    assert schema["properties"]["default_colors"]["default"] == ["red"]
+
+
+def test_list_literal_preserves_min_and_max_items():
+    """Multi-select list[Literal[...]] fields keep minItems and maxItems constraints."""
+
+    class TagSelection(BaseModel):
+        tags: list[Literal["a", "b", "c"]] = Field(min_length=1, max_length=2)
+        single: list[Literal["only"]] = Field(min_length=1, max_length=1)
+
+    schema = get_elicitation_schema(TagSelection)
+
+    tags = schema["properties"]["tags"]
+    assert tags["minItems"] == 1
+    assert tags["maxItems"] == 2
+    assert tags["items"] == {"type": "string", "enum": ["a", "b", "c"]}
+
+    single = schema["properties"]["single"]
+    assert single["minItems"] == 1
+    assert single["maxItems"] == 1
+    assert single["items"] == {"type": "string", "enum": ["only"]}
+
+
+def test_dataclass_annotated_list_enum_preserves_min_and_max_items():
+    """Dataclass Annotated list[Enum] fields keep minItems, maxItems, and metadata."""
+
+    class Color(Enum):
+        RED = "red"
+        GREEN = "green"
+        BLUE = "blue"
+
+    @dataclass
+    class ColorChoice:
+        colors: Annotated[
+            list[Color],
+            Field(min_length=1, max_length=2, description="Pick colors"),
+        ]
+
+    schema = get_elicitation_schema(ColorChoice)
+
+    prop = schema["properties"]["colors"]
+    assert prop["minItems"] == 1
+    assert prop["maxItems"] == 2
+    assert prop["description"] == "Pick colors"
+    assert prop["items"]["enum"] == ["red", "green", "blue"]
+
+
+async def test_elicit_multi_select_sends_min_and_max_items_on_wire():
+    """ctx.elicit() sends minItems and maxItems in requested_schema."""
+
+    class Color(Enum):
+        RED = "red"
+        GREEN = "green"
+        BLUE = "blue"
+
+    class Selection(BaseModel):
+        colors: list[Color] = Field(min_length=1, max_length=2)
+
+    mcp = FastMCP("TestServer")
+
+    @mcp.tool
+    async def pick_colors(ctx: Context) -> str:
+        result = await ctx.elicit("Pick colors", response_type=Selection)
+        assert isinstance(result, AcceptedElicitation)
+        assert isinstance(result.data, Selection)
+        return ",".join(c.value for c in result.data.colors)
+
+    async def elicitation_handler(message, response_type, params, ctx):
+        prop = params.requested_schema["properties"]["colors"]
+        assert prop["minItems"] == 1
+        assert prop["maxItems"] == 2
+        assert prop["items"]["enum"] == ["red", "green", "blue"]
+        return ElicitResult(action="accept", content={"colors": ["red"]})
+
+    async with Client(
+        mcp, mode="legacy", elicitation_handler=elicitation_handler
+    ) as client:
+        result = await client.call_tool("pick_colors", {})
+        assert result.data == "red"
 
 
 CHOICE_SHORTHANDS = [
