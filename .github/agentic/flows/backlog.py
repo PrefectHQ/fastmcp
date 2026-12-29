@@ -145,8 +145,18 @@ def select(
     config: BacklogConfig,
     now: datetime,
 ) -> list[dict]:
-    """Open items with no current verdict that nothing else decides, longest-waiting
-    first. `held` is what someone claimed or the maintainer put on hold."""
+    """Open items with no current verdict that nothing else decides: the ones with a
+    new reply to a question first, then longest-waiting. `held` is what someone claimed
+    or the maintainer put on hold."""
+
+    def answered(item: dict) -> bool:
+        record = records.get(item["number"]) or {}
+        return (
+            record.get("verdict") == "DECIDE"
+            and bool(record.get("upheld"))
+            and item.get("updated_at") != record.get("item_updated_at")
+        )
+
     following = followed(open_items)
     candidates = [
         item
@@ -157,7 +167,7 @@ def select(
         and item["number"] not in following
         and due(item, records.get(item["number"]), config, now)
     ]
-    candidates.sort(key=lambda item: item.get("updated_at") or "")
+    candidates.sort(key=lambda item: (not answered(item), item.get("updated_at") or ""))
     return candidates
 
 

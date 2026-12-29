@@ -872,7 +872,9 @@ Pick exactly one verdict per item:
 - DECIDE: needs the maintainer's call on product or API direction, including a fix that
   changes a default users rely on and a do-not-merge hold nothing in context explains.
   Ask one yes/no question and give your recommended answer and the fact that decides it.
-  Don't use DECIDE for doubt you could settle by reading more.
+  Don't use DECIDE for doubt you could settle by reading more. When a maintainer has
+  answered the question in a comment, it is settled: return the verdict that carries
+  the answer out instead of asking again.
 - DEFER: a breaking change the maintainer keeps off main for now; it stays open.
 - WAIT: nothing to do yet: the author pushed in the last few days, a dependency hasn't
   released its fix, or the report needs a reproduction only the reporter can give. Say

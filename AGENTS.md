@@ -69,7 +69,7 @@ Repository skills live in `.agents/skills/`. [The development guide](docs/develo
 
 | Job | Skill |
 | --- | --- |
-| Find worthwhile issues in a backlog or release window | `triage` |
+| Pick up what triage left open, or find worthwhile issues in a backlog or release window | `triage` |
 | Decide whether to assign an external contributor | `review-issue` |
 | Fix a chosen bug through to a PR | `fix-issue` |
 | Review a PR or local change, including compatibility, tests, CI, and bot feedback | `review-pr` |

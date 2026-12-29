@@ -4,6 +4,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location(
@@ -58,6 +60,7 @@ def test_issue_lines_sort_into_groups():
         "review PR #1": "fix-pr-closed",
         "For issue #6785 and existing PR #6787 at 8aa6": "fix-pr-closed",
         "review the linked contribution": "fix-pr-closed",
+        "Reviewer recommends a fix, but reproduction was maintainer: x": "decision",
         "something new": "other",
     }
     for line, group in cases.items():
@@ -299,3 +302,72 @@ def test_a_pr_the_pass_would_guide_keeps_the_group_of_its_review():
     verdict = {"verdict": "GUIDE", "upheld": True, "at": "2026-12-06T00:00:00Z"}
     detail = {"head": HEAD, "review": "findings"}
     assert queue.pr_group(row(1, pr=True), detail, None, verdict)[0] == "pr-findings"
+
+
+def test_a_pr_triage_would_merge_waits_on_a_yes():
+    at = "2026-12-06T00:00:00Z"
+    verdict = {"verdict": "MERGE", "upheld": True, "at": at}
+    clean = {"head": HEAD, "review": "no_findings"}
+    for pr in (row(1, pr=True), row(1, pr=True, as_="MEMBER")):
+        assert queue.pr_group(pr, clean, None, verdict) == ("merge", at)
+    # Findings or a conflict since then come first.
+    found = {"head": HEAD, "review": "findings"}
+    assert queue.pr_group(row(1, pr=True), found, None, verdict)[0] == "pr-findings"
+    conflicts = {**clean, "conflicts": True}
+    assert queue.pr_group(row(1, pr=True), conflicts, None, verdict)[0] == "pr-clean"
+
+
+def test_items_say_what_they_need():
+    at = "2026-12-06T00:00:00Z"
+    link = "https://github.com/PrefectHQ/fastmcp/issues/7"
+    verdicts = {
+        1: {"verdict": "DECIDE", "question": "Should X? Recommend yes: it's safe."},
+        2: {"verdict": "FIX", "change": f"Correct the docs, as {link} says."},
+        3: {"verdict": "CLOSE", "why": "Repeats #9."},
+        4: {"verdict": "WAIT", "why": "Needs a reply."},
+    }
+    verdicts = {n: {**v, "upheld": True, "at": at} for n, v in verdicts.items()}
+    fixes = {
+        5: {
+            "head_sha": HEAD,
+            "status": "needs_decision",
+            "why": "It changes a default.",
+            "verdict": {"question": "Change the default? Recommend no."},
+            "at": at,
+        }
+    }
+    items = [row(n) for n in verdicts] + [row(5, pr=True)]
+    groups = queue.classify(
+        items, {}, {5: {"head": HEAD}}, fixes=fixes, verdicts=verdicts
+    )
+    record = queue.queue_record(items, groups, None, NOW, fixes, verdicts)
+    said = {
+        item["n"]: item.get("needs")
+        for group in record["groups"]
+        for item in group["items"]
+    }
+    assert said == {
+        1: "Should X? Recommend yes: it's safe.",
+        2: "Correct the docs, as #7 says.",
+        3: "Repeats #9.",
+        4: None,
+        5: "Change the default? Recommend no.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("title", "question"),
+    [
+        ("Tools ignore a setting", "Route this through private assessment first?"),
+        ("Token exploit in the proxy", "Should the default change?"),
+        ("Tools ignore a setting", "Assign them, though the graph is skeptical?"),
+    ],
+)
+def test_text_that_must_stay_private_is_left_out(title: str, question: str):
+    verdict = {"verdict": "DECIDE", "upheld": True, "question": question}
+    assert queue.needs({"t": title}, "decision", None, verdict) is None
+
+
+def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
+    verdict = {"verdict": "DECIDE", "upheld": True, "question": "Should X?"}
+    assert queue.needs({"t": ""}, "assigned", None, verdict) is None

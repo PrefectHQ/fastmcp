@@ -156,6 +156,18 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     assert [i["number"] for i in chosen] == [8, 2, 1]
 
 
+def test_an_answered_question_is_picked_up_before_older_items():
+    question = {
+        "verdict": "DECIDE",
+        "upheld": True,
+        "item_updated_at": OLD,
+        "at": "2026-12-10T00:00:00Z",
+    }
+    items = [issue(1), issue(2, updated_at="2026-12-13T00:00:00Z"), issue(3)]
+    chosen = select(items, {2: question, 3: question}, set(), BacklogConfig(), NOW)
+    assert [i["number"] for i in chosen] == [2, 1]
+
+
 def test_upheld_duplicate_with_a_live_canonical_is_flagged_not_closed():
     target = issue(10)
     state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": issue(5)}

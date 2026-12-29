@@ -13,8 +13,10 @@ verdict the backlog pass settled on wins, because it read the whole item. What t
 no record and no `needs:triage` label lands in "no next step recorded", which is itself
 a problem the floor shows.
 
-Only numbers, group names and timestamps are published: never the text of a
-record or a review.
+Each item also says what it needs, in triage's words: the question and the answer
+triage recommends, or the change it settled on (`needs`). Anyone can pick an item up
+from that (.agents/skills/triage). An item whose text might touch on security, name
+another product or repeat private notes about a person is published without it.
 
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
@@ -66,6 +68,15 @@ TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
 REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
 REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
 
+# Text that stays out of the public record. It errs toward leaving out: the item is
+# published either way, and reads like any other item without text.
+KEPT_PRIVATE = re.compile(
+    r"(?i)secure|security|vulnerab|exploit|\bGHSA\b|\bCVE\b|disclos|\bprivate(ly)?\b|\bpublicly\b"
+    r"|\bleak|horizon|prefect|skeptical|contributor graph|reputation|\bspam"
+)
+REPO_LINK = re.compile(rf"https://github\.com/{REPO}/(?:pull|issues)/(\d+)\b", re.I)
+NEEDS_LENGTH = 1500
+
 # Who acts next. "follows" groups wait on another open item and are shown last.
 OWNERS = ("maintainer", "triage", "contributor", "follows")
 
@@ -105,6 +116,11 @@ GROUPS = {
         "maintainer",
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
+    ),
+    "merge": (
+        "maintainer",
+        "PRs triage would merge",
+        "say yes to merging it, or say what's wrong",
     ),
     "takeover": (
         "maintainer",
@@ -234,10 +250,10 @@ def issue_group(line: str, open_prs: set[int]) -> str:
     """The group for an issue from its next-step line."""
     if "is gate-closed: assign" in line:
         return "gate-assign"
-    if line.startswith("Reviewer found the triage record needs repair") or (
-        line.startswith("Reviewer recommends a fix, but reproduction")
-    ):
+    if line.startswith("Reviewer found the triage record needs repair"):
         return "repair"
+    if line.startswith("Reviewer recommends a fix, but reproduction"):
+        return "decision"
     if line.startswith("Assigned work requires coordination"):
         return "assigned"
     if line.startswith("reproduced:"):
@@ -295,6 +311,30 @@ ISSUE_VERDICT_GROUPS = {
 }
 
 
+def needs(
+    row: dict, group: str, fix: dict | None = None, verdict: dict | None = None
+) -> str | None:
+    """What this item needs, in the words of the record that chose its group."""
+    fix, verdict = fix or {}, verdict or {}
+    if group.startswith("batch-"):
+        judged = fix.get("verdict") or {}
+        text = judged.get("question") or fix.get("why")
+    elif verdict.get("upheld") and group == (
+        "merge"
+        if verdict.get("verdict") == "MERGE"
+        else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
+    ):
+        text = verdict.get("question") or verdict.get("change")
+        if not text and group in {"close", "merge"}:
+            text = verdict.get("why")
+    else:
+        return None
+    text = REPO_LINK.sub(r"#\1", (text or "").strip())
+    if not text or KEPT_PRIVATE.search(f"{row.get('t') or ''}\n{text}"):
+        return None
+    return text if len(text) <= NEEDS_LENGTH else text[: NEEDS_LENGTH - 1] + "…"
+
+
 def verdict_group(
     verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
 ) -> tuple[str, str | None] | None:
@@ -331,6 +371,11 @@ def pr_group(
             return group, fix.get("at")
     if found := verdict_group(verdict):
         return found
+    stands = detail or {}
+    unready = row["draft"] or stands.get("conflicts")
+    if not unready and stands.get("review") != "findings":
+        if found := verdict_group(verdict, {"MERGE": "merge"}):
+            return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
     if row["draft"]:
@@ -545,8 +590,11 @@ def queue_record(
     groups: dict[int, tuple[str, str | None]],
     previous: dict | None,
     now: datetime,
+    fixes: dict[int, dict] | None = None,
+    verdicts: dict[int, dict] | None = None,
 ) -> dict:
     """The published record. An item keeps its `since` while its group holds."""
+    fixes, verdicts = fixes or {}, verdicts or {}
     before: dict[int, tuple[str, str]] = {}
     for group in (previous or {}).get("groups", []):
         for item in group.get("items", []):
@@ -562,7 +610,10 @@ def queue_record(
             since = stamp(start) or stamp(row["updated"]) or stamp(row["created"])
             # a wait can't start before the item existed
             since = max(since, stamp(row["created"]))  # type: ignore[type-var]
-        by_group[gid].append({"n": n, "since": since})
+        item = {"n": n, "since": since}
+        if text := needs(row, gid, fixes.get(n), verdicts.get(n)):
+            item["needs"] = text
+        by_group[gid].append(item)
     out = []
     for gid, items in by_group.items():
         if not items:
@@ -656,7 +707,8 @@ def main() -> int:
         if pds and did
         else None
     )
-    record = queue_record(open_items, groups, (current or {}).get("value"), now)
+    previous = (current or {}).get("value")
+    record = queue_record(open_items, groups, previous, now, fixes, verdicts)
     shown = {row["n"] for row in open_items}
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
