@@ -725,7 +725,7 @@ def close_refusal(
     reason = disposition.close_reason
     if why := protected(item):
         return why
-    if is_pr(item) and reason != "abandoned":
+    if is_pr(item):
         pull = read(f"{ROOT}/pulls/{item['number']}")
         if not isinstance(pull, dict):
             return "the pull request is unreadable"
@@ -968,13 +968,17 @@ def author_mark(number: int, pull: dict) -> str:
 def asked_author(comments: list[dict], mark: str, author: int) -> datetime | None:
     """When triage asked a pull request's author about this commit, unless they have
     said something since."""
+
+    def at(row: dict) -> str:
+        return row.get("created_at") or row.get("submitted_at") or ""
+
     asked = None
-    for comment in sorted(comments, key=lambda row: row["created_at"]):
+    for comment in sorted(comments, key=at):
         user = comment.get("user") or {}
         if user.get("id") == author:
             asked = None
         elif is_bot(user) and mark in (comment.get("body") or ""):
-            asked = parse_time(comment["created_at"])
+            asked = parse_time(at(comment))
     return asked
 
 
@@ -983,11 +987,19 @@ def ask_author(step: Step) -> Planned:
     item, number = step.item, step.item["number"]
     if why := protected(item):
         return None, why
-    comments = step.read(f"{ROOT}/issues/{number}/comments?per_page=100")
-    if not isinstance(comments, list) or len(comments) >= 100:
-        return None, "the pull request's comments are unreadable"
+    said: list[dict] = []
+    # An author can answer in the conversation, on a review's lines or with a review.
+    for path in (
+        f"issues/{number}/comments",
+        f"pulls/{number}/comments",
+        f"pulls/{number}/reviews",
+    ):
+        rows = step.read(f"{ROOT}/{path}?per_page=100")
+        if not isinstance(rows, list) or len(rows) >= 100:
+            return None, "the pull request's comments are unreadable"
+        said += rows
     mark = author_mark(number, step.gathered["pull"])
-    if asked := asked_author(comments, mark, item["user"]["id"]):
+    if asked := asked_author(said, mark, item["user"]["id"]):
         time_is_up = step.now - asked >= ANSWER_TIME
         return None, NO_ANSWER if time_is_up else ALREADY_ASKED
     return "ask_author", None

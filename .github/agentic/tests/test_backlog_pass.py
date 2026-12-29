@@ -516,6 +516,18 @@ def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
         NOW,
     )
     assert "active in the last" in plans[0]["held"]
+    state[f"{ROOT}/pulls/10"]["title"] = "[DNM] keep"
+    state[f"{ROOT}/issues/10"] = pull
+    plans = plan_writes(
+        context(pull),
+        batch(proposal),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    assert "holding it back" in plans[0]["held"]
 
 
 def test_every_upheld_close_is_carried_out_and_a_merge_waits_for_a_yes():
@@ -1130,9 +1142,12 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     gathered = context(target)
     gathered["items"][0].update(kind="pr", pull={"head_sha": "a" * 40})
     comments: list[dict] = []
+    inline: list[dict] = []
     state = {
         f"{ROOT}/issues/10": target,
         f"{ROOT}/issues/10/comments?per_page=100": comments,
+        f"{ROOT}/pulls/10/comments?per_page=100": inline,
+        f"{ROOT}/pulls/10/reviews?per_page=100": [],
     }
     arguments = (batch(verdict), challenges(10), reader(state))
 
@@ -1167,9 +1182,9 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     assert (plan["act"], plan["held"]) == ("close", None)
     assert plan["disposition"].close_reason == "abandoned"
     assert "no answer" in plan["disposition"].public_note
-    # They answered and went quiet again, so they are asked again.
+    # They answered on a line of the review and went quiet again, so they are asked again.
     later = "2026-12-02T00:00:00Z"
-    comments.append({"user": author, "created_at": later, "body": "On it"})
+    inline.append({"user": author, "created_at": later, "body": "On it"})
     assert len(run()) == 2
 
     target["author_association"] = "MEMBER"
