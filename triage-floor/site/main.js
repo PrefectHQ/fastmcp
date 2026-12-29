@@ -106,7 +106,6 @@ function linked() {
   if (kind === "job" || kind === "crew") return jobs.has(id) ? { kind: "job", id } : null;
   return ["alerts", "receipts", "waiting", "latest", "jobs", "key"].includes(kind) ? { kind, id: "" } : null;
 }
-if (new URLSearchParams(location.search).has("t")) location.replace(`./history/${location.search}`);
 for (let wait = 5e3; ; wait = Math.min(60e3, wait * 2)) {
   try { await loadFeed(); break; } catch (err) { console.warn("[floor]", err); document.getElementById("sub").textContent = "couldn't read the records. trying again"; await new Promise((go) => setTimeout(go, wait)); }
 }

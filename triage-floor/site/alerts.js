@@ -1,7 +1,7 @@
 // What is wrong with triage right now, worked out from the same records the floor is drawn from. Each one shows at the section it belongs to.
 // red: something is broken. amber: something was missed, or needs correcting. How much is open is not an alert: the header and the yards show it.
 import { state } from "./data.js";
-import { INTAKE_FLOW } from "./plan.js";
+import { INTAKE_FLOW } from "./signals.js";
 import { parts, jobs, homeOf, spots, byNumber, ciRed, age, queue, health, pressure } from "./model.js";
 export let alerts = [];
 export const alertsAt = (at) => alerts.filter((a) => a.at === at);
