@@ -32,15 +32,18 @@ async function run(job, options = {}) {
   const failures = [];
   const pr = {
     number: 100,
-    user: { login: "contributor" },
+    user: { login: "contributor", id: 5 },
     body: options.body ?? "Fixes #42",
     state: options.state ?? "open",
     labels: options.gated ? [{ name: "missing-issue-link" }] : [],
     head: { sha: "head" },
+    draft: Boolean(options.draft),
+    created_at: options.createdAt ?? NOW,
   };
   const context = {
     repo: { owner: "PrefectHQ", repo: "fastmcp" },
     runId: 1,
+    eventName: options.sweep ? "schedule" : "pull_request_target",
     payload: {
       // A re-run carries the original event's payload, which may be stale.
       pull_request: options.stalePayload ? { ...pr, body: "No link" } : pr,
@@ -91,7 +94,11 @@ async function run(job, options = {}) {
         createComment: record("createComment"),
         updateComment: record("updateComment"),
       },
-      pulls: { update: record("updatePR"), get: async () => ({ data: pr }) },
+      pulls: {
+        update: record("updatePR"),
+        get: async () => ({ data: pr }),
+        list: async () => ({ data: [pr] }),
+      },
       search: {
         issuesAndPullRequests: async ({ q }) => {
           calls.push({ name: "search", args: q });
@@ -114,7 +121,11 @@ async function run(job, options = {}) {
         reRunWorkflowFailedJobs: record("rerun"),
       },
     },
-    paginate: async (method, args) => method(args),
+    paginate: Object.assign(async (method, args) => method(args), {
+      iterator: async function* (method, args) {
+        yield await method(args);
+      },
+    }),
     graphql: record("graphql"),
   };
   const core = {
@@ -142,8 +153,43 @@ test("linked but unassigned PR closes until assignment", async () => {
   assert(
     result.calls
       .find((c) => c.name === "createComment")
-      .args.body.includes("reopen automatically"),
+      .args.body.includes("reopens by itself"),
   );
+});
+
+test("the hourly sweep closes an old draft nobody is assigned to", async () => {
+  const result = await run(check, {
+    sweep: true,
+    draft: true,
+    createdAt: "2026-10-01T00:00:00Z",
+  });
+  assert.equal(
+    result.calls.find((c) => c.name === "updatePR").args.state,
+    "closed",
+  );
+  assert.match(
+    result.calls.find((c) => c.name === "createComment").args.body,
+    /We'll read #42 and look/,
+  );
+  assert.equal(result.failures.length, 0);
+});
+
+test("the hourly sweep closes nothing while the contributor graph is down", async (t) => {
+  process.env.CONTRIBUTOR_GRAPH_URL = "https://graph.invalid";
+  process.env.CONTRIBUTOR_GRAPH_TOKEN = "token";
+  t.mock.method(globalThis, "fetch", async () => ({ ok: false, status: 503 }));
+  t.after(() => {
+    delete process.env.CONTRIBUTOR_GRAPH_URL;
+    delete process.env.CONTRIBUTOR_GRAPH_TOKEN;
+  });
+  const result = await run(check, { sweep: true });
+  assert.deepEqual(result.calls, []);
+  assert.match(result.failures[0], /graph unreachable/);
+});
+
+test("the hourly sweep leaves an assigned author's PR open", async () => {
+  const result = await run(check, { sweep: true, assigned: true });
+  assert(!result.calls.some((c) => c.name === "updatePR"));
 });
 
 test("missing issue link closes the PR", async () => {

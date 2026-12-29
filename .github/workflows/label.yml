@@ -1,9 +1,9 @@
 name: Label issues and PRs
 
-# Gives each new or changed issue and pull request its type, its languages
-# (.github/languages.json) and, when it doesn't follow CONTRIBUTING.md's "Issue and PR
-# format", `needs:format` with one comment. It never closes anything. The rules are in
-# .github/scripts/label.mjs.
+# Gives each new or changed issue and pull request its type and its languages
+# (.github/languages.json). An issue that doesn't follow CONTRIBUTING.md's "Issue and PR
+# format" also gets `needs:format` with one comment. It never closes anything. The rules
+# are in .github/scripts/label.mjs.
 
 on:
   issues:
