@@ -161,6 +161,21 @@ def security_related(item: dict) -> bool:
     )
 
 
+# How long a verdict nothing came of stands before the item is judged again.
+UNSETTLED_AFTER = timedelta(days=2)
+
+
+def unsettled(item: dict, record: dict) -> bool:
+    """Whether a verdict decided nothing: the second agent refused it, or triage was to
+    assign, tell or ask someone on an issue and hasn't. Every other verdict is carried
+    out, waits on a person, or is the fix writer's."""
+    if record.get("done"):
+        return False
+    return record.get("upheld") is False or (
+        not is_pr(item) and record.get("verdict") in ("ASSIGN", "GUIDE", "ASK")
+    )
+
+
 def due(
     item: dict,
     record: dict | None,
@@ -176,7 +191,10 @@ def due(
     kind = pressure.kind_of(item)
     if pressure.is_over(goals, kind) and not record.get("over_goal"):
         return True  # judged while there was room for it
-    return parse_time(record["at"]) < now - pressure.revisit_after(config, goals, kind)
+    stands = pressure.revisit_after(config, goals, kind)
+    if unsettled(item, record):
+        stands = min(stands, UNSETTLED_AFTER)
+    return parse_time(record["at"]) < now - stands
 
 
 def select(
@@ -528,6 +546,19 @@ def gather(
         evidence["came_back"] = record.get("came_back") or pressure.closed_by_triage(
             record
         )
+        if record and unsettled(item, record):
+            evidence["last_verdict"] = {
+                key: record.get(key)
+                for key in (
+                    "at",
+                    "verdict",
+                    "pr",
+                    "assignee",
+                    "held",
+                    "upheld",
+                    "challenge",
+                )
+            }
         if look_up:
             evidence["accounts"] = accounts(evidence, look_up)
         items.append(evidence)
@@ -806,11 +837,7 @@ def plan_writes(
             entry["release"] = to_release(read, disposition, gathered, now)
         # A pull request's author already has the triage reviewer's findings on it.
         # The one behind an issue was closed by the gate and has heard nothing.
-        guides = (
-            disposition.verdict == "GUIDE"
-            and disposition.pr is not None
-            and (evidence.get(number) or {}).get("kind") == "issue"
-        )
+        guides = disposition.verdict == "GUIDE" and gathered.get("kind") == "issue"
         takes_over = disposition.verdict == "TAKEOVER" and gathered.get("kind") == "pr"
         if takes_over and len(found) > 1 and gathered.get("author") in found:
             entry["at_once"] = sorted(found)
@@ -824,6 +851,9 @@ def plan_writes(
             continue
         if not entry["upheld"]:
             entry["held"] = "the challenger didn't uphold it"
+            continue
+        if guides and disposition.pr is None:
+            entry["held"] = "it names no pull request whose author to tell"
             continue
         if not note_ok(disposition.public_note):
             entry["held"] = "the public note is empty, too long or not plain"
