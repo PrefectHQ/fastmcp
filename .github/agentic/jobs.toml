@@ -62,24 +62,6 @@ does = "Asks of each ready library fix whether the project wants it, proves it w
 changes = "Nothing."
 next = "The digest posts the batch, and the maintainer says yes or no."
 
-[fixes]
-flow = "fastmcp-fixes"
-starts = "Hourly, at :25."
-cron = ["25 * * * * UTC"]
-late_after = 300
-does = "Writes the fixes the backlog pass decided on and a second agent agreed to, longest-waiting first, as many as fit under the goal for open pull requests. Each needs a test that fails on main and passes with the fix, which code checks."
-changes = "Nothing itself."
-next = "The open-fixes job opens a pull request for each one that passed."
-
-[open-fixes]
-workflow = "open-triage-fixes.yml"
-starts = "Hourly, at :55."
-cron = ["55 * * * * UTC"]
-late_after = 120
-does = "Opens a pull request for each finished fix, and closes one of triage's own that a review or the fix batch turned down."
-changes = "Pushes `triage-fix-` branches and opens and closes their pull requests, as Marvin."
-next = "CI, the pull request reviewer and the fix batch judge it, and the maintainer merges it."
-
 [digest]
 flow = "fastmcp-stack-digest"
 starts = "Every day at 8am Chicago time, and on weekdays at 11:30am and 2:30pm for anything that can't wait."

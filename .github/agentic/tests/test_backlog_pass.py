@@ -20,6 +20,7 @@ from flows.backlog import (
     bundle,
     checks,
     deliver_plans,
+    due,
     gather,
     machines,
     plan_writes,
@@ -915,7 +916,7 @@ def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
         1: stopped,
         2: verdict(2, "GUIDE", 3),
         3: verdict(3, "FIX", 3, upheld=False),
-        # Too recent, carried out, a person's to answer and the fix writer's.
+        # Too recent, carried out, a person's to answer and a fix to write.
         4: verdict(4, "ASSIGN", 1, held="the author is in a burst"),
         5: verdict(5, "GUIDE", 3, done=True),
         6: verdict(6, "DECIDE", 3),
@@ -1071,10 +1072,15 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     assert "The new option needs a test." in posted["body"]
 
     bot = {"login": "marvin[bot]", "id": 1, "type": "Bot"}
-    at = "2026-12-01T00:00:00Z"
-    comments.append({"user": bot, "created_at": at, **posted})
+    asked = {"user": bot, "created_at": "2026-12-12T00:00:00Z", **posted}
+    comments.append(asked)
     (kept,) = run()
     assert (kept["done"], kept["held"]) == (True, "its author was already told")
+    # Three days without an answer: judged again, and left open for a maintainer.
+    assert due(target, kept, BacklogConfig(), NOW + timedelta(days=4))
+    asked["created_at"] = "2026-12-01T00:00:00Z"
+    (kept,) = run()
+    assert (kept["done"], kept["held"]) == (None, "its author didn't answer")
     # They answered and went quiet again, so they are asked again.
     later = "2026-12-02T00:00:00Z"
     comments.append({"user": author, "created_at": later, "body": "On it"})
@@ -1121,7 +1127,7 @@ def machine_pull(verdict: dict, others: list[dict]) -> dict:
     return plan
 
 
-def test_pull_requests_of_several_machines_close_or_are_finished_at_once():
+def test_pull_requests_of_several_machines_close_or_wait_without_asking():
     close = disposition(
         close_reason="competing",
         canonical=None,
@@ -1137,12 +1143,11 @@ def test_pull_requests_of_several_machines_close_or_are_finished_at_once():
     )
     both = [account("b")]
     assert machine_pull(close, both)["act"] == "close"
-    assert machine_pull(take, both)["at_once"] == ["a", "b"]
+    assert machine_pull(take, both)["act"] is None
     # One machine on its own is asked like anyone, and so is a person among them.
     for others in ([], [account("b", merged_here=2)]):
         assert machine_pull(close, others)["act"] is None
-        plan = machine_pull(take, others)
-        assert (plan["act"], plan["at_once"]) == ("takeover", [])
+        assert machine_pull(take, others)["act"] == "takeover"
 
 
 def test_an_account_the_second_agent_takes_for_a_person_is_one():

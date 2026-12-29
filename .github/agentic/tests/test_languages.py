@@ -37,7 +37,7 @@ def test_every_language_testing_skill_reaches_the_roles_that_run_tests():
     )
     for path in [language["skill"] for language in languages().values()]:
         assert (REPO / path).is_file(), path
-        for role in ("reproduce", "pr_review", "triage_review", "write_fix"):
+        for role in ("reproduce", "pr_review", "triage_review"):
             assert path in manifest["roles"][role], (role, path)
 
 
@@ -55,7 +55,7 @@ def test_typescript_roles_can_install_the_verifier_node_release():
     from flows.plans import COMMON, NODE_SETUP, OBJECTIVES
     from flows.verification import install_tools
 
-    for role in ("reproduce", "pr_review", "write_fix"):
+    for role in ("reproduce", "pr_review"):
         assert NODE_SETUP in OBJECTIVES[role]
     prompts = COMMON + "".join(OBJECTIVES.values())
     assert "NODE_SETUP" not in prompts and "TIME_BUDGET" not in prompts

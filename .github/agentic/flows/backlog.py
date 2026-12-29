@@ -69,14 +69,14 @@ from flows.triage import DECISION_TYPE, live_refusal
 # So is an ASK: the reporter gets the question and the issue gets `needs MRE`, which
 # closes it after seven days without an answer (scripts/close_unanswered_issues.py).
 # And so is a TAKEOVER of an open pull request: its author is asked whether they still
-# want to finish it, and three days without an answer hand it to the fix writer (`fixes.py`).
+# want to finish it, and after three days without an answer it waits on a maintainer.
 #
 # Some accounts only carry an agent's words, and several can end up on one issue, each
 # promising work. The agents name the ones they are sure of from what GitHub shows
 # (`accounts`), the way the waiting check tells people apart; anyone unsure, vouched for
 # or merged here counts as a person. Machines share one clock per issue (`to_release`),
-# and where two or more overlap, their pull requests close (`competing`) or triage
-# finishes the best one without asking (`at_once`).
+# and where two or more overlap, their pull requests close (`competing`) or the best one
+# waits on a maintainer, and nobody asks its author.
 #
 # Merges, fixes and decisions are never carried out here. Writes follow
 # `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
@@ -163,12 +163,15 @@ def security_related(item: dict) -> bool:
 
 # How long a verdict nothing came of stands before the item is judged again.
 UNSETTLED_AFTER = timedelta(days=2)
+# How long an author has to say whether they'll finish a pull request before a
+# maintainer can.
+ANSWER_TIME = timedelta(days=3)
 
 
 def unsettled(item: dict, record: dict) -> bool:
     """Whether a verdict decided nothing: the second agent refused it, or triage was to
     assign, tell or ask someone on an issue and hasn't. Every other verdict is carried
-    out, waits on a person, or is the fix writer's."""
+    out or waits on a person."""
     if record.get("done"):
         return False
     return record.get("upheld") is False or (
@@ -194,6 +197,8 @@ def due(
     stands = pressure.revisit_after(config, goals, kind)
     if unsettled(item, record):
         stands = min(stands, UNSETTLED_AFTER)
+    if record.get("verdict") == "TAKEOVER" and record.get("done"):
+        stands = min(stands, ANSWER_TIME)  # its author was asked
     return parse_time(record["at"]) < now - stands
 
 
@@ -818,9 +823,6 @@ def plan_writes(
             "over_goal": number in evidence
             and pressure.is_over(goals, evidence[number]["kind"]),
             "release": [],
-            # Who a takeover leaves behind without asking: the author and the other
-            # machines, when there are several.
-            "at_once": [],
         }
         plans.append(entry)
         if (evidence.get(number) or {}).get("state") == "closed":
@@ -840,8 +842,7 @@ def plan_writes(
         guides = disposition.verdict == "GUIDE" and gathered.get("kind") == "issue"
         takes_over = disposition.verdict == "TAKEOVER" and gathered.get("kind") == "pr"
         if takes_over and len(found) > 1 and gathered.get("author") in found:
-            entry["at_once"] = sorted(found)
-            continue
+            continue  # nobody is there to ask, so it waits on a maintainer
         if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not (
             guides or takes_over
         ):
@@ -882,7 +883,7 @@ def plan_writes(
             elif disposition.verdict == "ASK":
                 why = ask_refusal(read, disposition, item)
             elif takes_over:
-                why = takeover_refusal(read, item, evidence[number])
+                why = takeover_refusal(read, item, evidence[number], now)
             elif guides:
                 why = (
                     assign_protected(item)
@@ -948,7 +949,9 @@ def asked_author(comments: list[dict], mark: str, author: int) -> datetime | Non
     return asked
 
 
-def takeover_refusal(read: Read, item: dict, evidence: dict) -> str | None:
+def takeover_refusal(
+    read: Read, item: dict, evidence: dict, now: datetime
+) -> str | None:
     """Why the author isn't asked whether they still want to finish it, or None."""
     if why := assign_protected(item):
         return why
@@ -959,8 +962,10 @@ def takeover_refusal(read: Read, item: dict, evidence: dict) -> str | None:
     if not isinstance(comments, list) or len(comments) >= 100:
         return "the pull request's comments are unreadable"
     mark = author_mark("takeover", number, evidence["pull"])
-    if asked_author(comments, mark, item["user"]["id"]):
-        return ALREADY_TOLD
+    if asked := asked_author(comments, mark, item["user"]["id"]):
+        # Left open once their time is up, so the floor shows it to a maintainer.
+        time_is_up = now - asked >= ANSWER_TIME
+        return "its author didn't answer" if time_is_up else ALREADY_TOLD
     return None
 
 
@@ -969,7 +974,7 @@ def takeover_question(disposition: Disposition, login: str, mark: str) -> str:
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
         f"Do you want to finish it? Push here or reply and it stays yours. Without an "
-        f"answer in three days, triage or a maintainer finishes it in a new pull request "
+        f"answer in three days, a maintainer can finish it in a new pull request "
         f"with you as co-author.\n\n{mark}"
     )
 
@@ -1190,7 +1195,6 @@ def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
         "held": entry["held"],
         "came_back": entry["came_back"],
         "over_goal": entry["over_goal"],
-        "at_once": entry["at_once"],
         "mode": mode,
         "done": done,
     }
@@ -1526,7 +1530,6 @@ def foreseen(entry: dict) -> dict:
         "act": entry["act"],
         "held": entry["held"],
         "release": entry["release"],
-        "at_once": entry["at_once"],
     }
 
 

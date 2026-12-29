@@ -23,8 +23,8 @@ DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-th
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
 RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
-# Flows whose code-node plan was folded into another plan; deploy removes them.
-RETIRED_FLOWS=(fastmcp-stack-audit)
+# Flows whose code-node plan was folded into another plan or dropped; deploy removes them.
+RETIRED_FLOWS=(fastmcp-stack-audit fastmcp-fixes)
 # The one agent plan published by itself. The others are nodes of code-plans/.
 REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
 # Runs that must finish before a deploy. Scheduled jobs always have a run queued, so

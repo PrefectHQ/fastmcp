@@ -22,8 +22,7 @@ theirs that names it. After 3 more days without an answer it unassigns them. Som
 answers isn't asked again for a week, since they may have said when they'll get to it.
 While an issue is assigned, triage leaves it alone and nobody else picks it up, so an
 assignment nobody works on keeps a bug from being fixed. An open pull request keeps the assignment:
-the backlog pass judges it, and triage finishes one its author left
-(.github/agentic/flows/fixes.py).
+the backlog pass judges it.
 
 The five days in all come from the 320 assignments made between April and December 2026:
 of the people whose pull request merged, half opened it within a day of being assigned

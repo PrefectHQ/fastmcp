@@ -52,7 +52,6 @@ def test_the_floor_shows_the_listed_jobs_with_their_gaps():
         "follow-through": 60,
         "backlog": 60,
         "fix-batch": 1440,
-        "fixes": 60,
         "digest": None,
         "goals": 60,
         "waiting": 60,
