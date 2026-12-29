@@ -734,6 +734,14 @@ def _combine_schemas_and_map_params(
         if route.request_body.description and not body_schema.get("description"):
             body_schema["description"] = route.request_body.description
 
+        # A default behind a $ref or allOf also says the body is optional. It's noted
+        # on the body because the merge below drops the members.
+        if "required" not in route.request_body.model_fields_set and any(
+            "default" in member
+            for member in _allof_members(body_schema, route.request_schemas)
+        ):
+            route.request_body.required = False
+
         # Handle allOf at the top level by merging all schemas. A $ref that
         # sits beside its own properties is merged the same way; there, a
         # property defined by both sides must satisfy both definitions.

@@ -651,29 +651,51 @@ async def test_required_json_object_with_omitted_properties_sends_empty_object(
 
 
 @pytest.mark.parametrize(
-    ("body", "default", "required"),
+    ("body", "schema", "required"),
     [
-        ({}, {}, ["name"]),
-        ({"required": False}, {}, []),
-        ({}, {"default": {"name": "unnamed"}}, []),
+        ({}, {"$ref": "#/components/schemas/Item"}, ["name"]),
+        ({"required": False}, {"$ref": "#/components/schemas/Item"}, []),
+        (
+            {},
+            {"$ref": "#/components/schemas/Item", "default": {"name": "unnamed"}},
+            [],
+        ),
+        ({}, {"$ref": "#/components/schemas/Defaulted"}, []),
+        ({}, {"allOf": [{"$ref": "#/components/schemas/Defaulted"}]}, []),
+        (
+            {"required": True},
+            {"$ref": "#/components/schemas/Defaulted"},
+            ["name", "undefined"],
+        ),
     ],
-    ids=["not-said", "required-false", "default"],
+    ids=[
+        "not-said",
+        "required-false",
+        "default-beside-ref",
+        "default-behind-ref",
+        "default-behind-allof",
+        "required-true-with-default",
+    ],
 )
-async def test_unmarked_body_lists_its_required_fields(
-    body: dict[str, Any], default: dict[str, Any], required: list[str]
+async def test_body_lists_its_required_fields(
+    body: dict[str, Any], schema: dict[str, Any], required: list[str]
 ) -> None:
     """The fields a body needs are required unless the spec says it is optional.
 
-    Many specs never say whether the body is required. A name the schema requires
-    but never defines is left out, or clients would refuse calls that work without it.
+    Many specs never say whether the body is required. There, a name the schema
+    requires but never defines is left out, or clients would refuse calls that
+    work without it.
     """
     item = {
         "type": "object",
-        "properties": {"name": {"type": "string"}, "note": {"type": "string"}},
+        "properties": {
+            "name": {"type": "string"},
+            "note": {"type": "string", "default": ""},
+        },
         "required": ["name", "undefined"],
         "additionalProperties": True,
     }
-    schema = {"$ref": "#/components/schemas/Item", **default}
+    defaulted = {**item, "default": {"name": "unnamed"}}
     spec = {
         "openapi": "3.1.0",
         "info": {"title": "Items", "version": "1.0"},
@@ -690,7 +712,7 @@ async def test_unmarked_body_lists_its_required_fields(
                 }
             }
         },
-        "components": {"schemas": {"Item": item}},
+        "components": {"schemas": {"Item": item, "Defaulted": defaulted}},
     }
     async with Client(FastMCP.from_openapi(openapi_spec=spec)) as client:
         tools = await client.list_tools()
