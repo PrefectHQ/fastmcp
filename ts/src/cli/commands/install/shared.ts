@@ -35,8 +35,8 @@ type ConfigWriter = (config: Record<string, unknown>, entry: ServerEntry) => voi
  *
  * One positional argument is a server file, and the CLI builds the command that
  * starts it. Two are the entry's name and the command to store as given. The
- * count alone decides: the command used to be required, so a call with one
- * argument always failed and none that worked can change meaning.
+ * count alone decides: the command used to be required, so every call written as
+ * documented had two and means what it did.
  */
 export function defineInstallCommand(opts: {
   target: string
