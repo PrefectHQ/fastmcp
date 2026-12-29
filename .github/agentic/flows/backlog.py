@@ -613,6 +613,17 @@ def assign_protected(item: dict) -> str | None:
 CAME_BACK = "it came back after triage closed it"
 
 
+def author_hold(read: Read, number: int) -> str | None:
+    """Why a pull request's author wants it left alone, when they said so on it."""
+    pull = read(f"{ROOT}/pulls/{number}")
+    if not isinstance(pull, dict):
+        return "the pull request is unreadable"
+    hold = hold_reason(pull)
+    if hold and hold != "it is a draft":
+        return f"the author is holding it back: {hold}"
+    return None
+
+
 def close_refusal(
     read: Read, disposition: Disposition, item: dict, gathered: dict, now: datetime
 ) -> str | None:
@@ -620,13 +631,8 @@ def close_refusal(
     reason = disposition.close_reason
     if why := protected(item):
         return why
-    if is_pr(item):
-        pull = read(f"{ROOT}/pulls/{item['number']}")
-        if not isinstance(pull, dict):
-            return "the pull request is unreadable"
-        hold = hold_reason(pull)
-        if hold and hold != "it is a draft":
-            return f"the author is holding it back: {hold}"
+    if is_pr(item) and (why := author_hold(read, item["number"])):
+        return why
     if reason in JUDGMENT_CLOSES:
         return CAME_BACK if gathered.get("came_back") else None
     canonical = read(f"{ROOT}/issues/{disposition.canonical}")
@@ -861,7 +867,7 @@ def asked_author(comments: list[dict], mark: str, author: int) -> datetime | Non
 def ask_author(step: Step) -> Planned:
     """Ask a pull request's author to finish it, or close it when they never answered."""
     item, number = step.item, step.item["number"]
-    if why := protected(item):
+    if why := protected(item) or author_hold(step.read, number):
         return None, why
     said: list[dict] = []
     # An author can answer in the conversation, on a review's lines or with a review.

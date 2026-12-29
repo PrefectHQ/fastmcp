@@ -46,6 +46,9 @@ MAINTAINER_ASSOCIATIONS = {"COLLABORATOR", "MEMBER", "OWNER"}
 ESTABLISHED_ASSOCIATIONS = {"CONTRIBUTOR", *MAINTAINER_ASSOCIATIONS}
 
 MRE_LABEL = "needs MRE"
+# Nothing here closes a duplicate any more, but the ones it closed until 2026-12-29 were
+# told that a reply reopens them.
+DUPLICATE_LABEL = "duplicate"
 MRE_COOLDOWN = timedelta(days=7)
 # How long an assignment is quiet before we ask about it, and then before we let it go.
 ASSIGNMENT_CHECK = timedelta(days=2)
@@ -62,6 +65,7 @@ CLOSING_LINES = {
         "reproducible example (MRE) 7 days ago and haven't received a response "
         "from the issue author."
     ),
+    DUPLICATE_LABEL: "Closing this issue as a duplicate based on the automated analysis above.",
 }
 MRE_NOTICE = (
     f"{CLOSING_LINES[MRE_LABEL]}\n\n"

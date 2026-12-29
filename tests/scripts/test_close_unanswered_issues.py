@@ -225,6 +225,8 @@ def reply(github: FakeGitHub, user=REPORTER, association="NONE", at=None, **fiel
 REOPEN = ("PATCH", "issues/1", {"state": "open"})
 REOPENED = {
     "needs MRE": [REOPEN, ("DELETE", "issues/1/labels/needs MRE", None)],
+    # Closed before 2026-12-29, and told that a reply reopens it.
+    "duplicate": [REOPEN],
 }
 
 

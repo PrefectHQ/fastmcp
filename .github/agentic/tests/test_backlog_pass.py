@@ -1030,7 +1030,9 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     gathered["items"][0].update(kind="pr", pull={"head_sha": "a" * 40})
     comments: list[dict] = []
     inline: list[dict] = []
+    pull = {"title": "Add an option", "labels": []}
     state = {
+        f"{ROOT}/pulls/10": pull,
         f"{ROOT}/issues/10": target,
         f"{ROOT}/issues/10/comments?per_page=100": comments,
         f"{ROOT}/pulls/10/comments?per_page=100": inline,
@@ -1069,6 +1071,11 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     assert (plan["act"], plan["held"]) == ("close", None)
     assert plan["disposition"].close_reason == "not_planned"
     assert "no answer" in plan["disposition"].public_note
+    # Unless they said to leave it alone.
+    pull["title"] = "[DNM] Add an option"
+    (kept,) = run()
+    assert kept["held"].startswith("the author is holding it back")
+    pull["title"] = "Add an option"
     # They answered on a line of the review and went quiet again, so they are asked again.
     later = "2026-12-02T00:00:00Z"
     inline.append({"user": author, "created_at": later, "body": "On it"})
