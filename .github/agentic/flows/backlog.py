@@ -284,7 +284,19 @@ def linked(read: Read, pages: Pages, item: dict) -> list[dict]:
     return found
 
 
-def checks(read: Read, head: str) -> dict:
+GATE_CHECK = "check-issue-link"
+GATE_BYPASS = "bypass-issue-check"
+# The labelers' jobs (label-pr-type.yml). They fail when GitHub or the model does, and
+# say nothing about the code.
+LABELERS = frozenset({"label", "language", "format"})
+
+
+def says_nothing(check: str, labels: set[str]) -> bool:
+    """Whether a check's result is no evidence about the pull request's code."""
+    return check in LABELERS or (check == GATE_CHECK and GATE_BYPASS in labels)
+
+
+def checks(read: Read, head: str, labels: set[str]) -> dict:
     runs = read(f"{ROOT}/commits/{head}/check-runs?per_page=100")
     rows = (runs or {}).get("check_runs") if isinstance(runs, dict) else None
     if not isinstance(rows, list):
@@ -292,6 +304,8 @@ def checks(read: Read, head: str) -> dict:
     counts: dict[str, int] = {}
     failing = []
     for run in rows:
+        if says_nothing(run.get("name") or "", labels):
+            continue
         outcome = run.get("conclusion") or run.get("status") or "unknown"
         counts[outcome] = counts.get(outcome, 0) + 1
         if outcome in ("failure", "timed_out", "cancelled", "action_required"):
@@ -326,7 +340,7 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
         "draft": bool(pull.get("draft")),
         "mergeable_state": pull.get("mergeable_state"),
         "hold": hold_reason(pull),
-        "ci": checks(read, head) if head else {"unavailable": True},
+        "ci": checks(read, head, labels_of(pull)) if head else {"unavailable": True},
         "files": [
             {
                 "path": f.get("filename"),
@@ -559,15 +573,23 @@ def assign_protected(item: dict) -> str | None:
     return None
 
 
+# How many times over its goal a kind is before being finished or likely is no longer
+# reason enough to keep an item. The backlog prompt says the same.
+FAR_OVER = 2
+
+
 def judgment_refusal(
-    disposition: Disposition, item: dict, gathered: dict
+    disposition: Disposition, item: dict, gathered: dict, times_goal: float
 ) -> str | None:
     """Why a close on judgment can't be carried out, or None."""
     if gathered.get("came_back"):
         return "it came back after triage closed it"
     if is_pr(item) and disposition.close_reason != "not_now":
         return f"a {disposition.close_reason} pull request is the maintainer's call"
-    if disposition.confidence != "high":
+    # Far over the goal, it is keeping an item that has to be the sure thing. Two agents
+    # agreed that nothing shows a need for it, and a reply brings it back.
+    far_over = disposition.close_reason == "not_now" and times_goal >= FAR_OVER
+    if disposition.confidence != "high" and not far_over:
         return "the verdict isn't high confidence"
     if item.get("assignees"):
         return "someone is assigned to it"
@@ -667,6 +689,7 @@ def close_refusal(
     item: dict,
     gathered: dict,
     now: datetime,
+    times_goal: float,
 ) -> str | None:
     """Why this upheld CLOSE can't be carried out now, or None when it can."""
     reason = disposition.close_reason
@@ -682,7 +705,7 @@ def close_refusal(
     if reason == "competing":
         return competing_refusal(disposition, item, gathered)
     if reason in JUDGMENT_CLOSES:
-        return judgment_refusal(disposition, item, gathered)
+        return judgment_refusal(disposition, item, gathered, times_goal)
     if reason == "abandoned":
         if not is_pr(item):
             return "only pull requests are closed as abandoned"
@@ -744,6 +767,11 @@ def plan_writes(
         )
         number = disposition.number
         challenge = upheld.get(number)
+        if challenge:
+            # Whoever either agent takes for a person is one.
+            disposition.machines = [
+                login for login in disposition.machines if login not in challenge.people
+            ]
         entry = {
             "disposition": disposition,
             "upheld": bool(challenge and challenge.upheld),
@@ -809,7 +837,14 @@ def plan_writes(
             elif number in held:
                 why = "someone else claimed it"
             elif disposition.verdict == "CLOSE":
-                why = close_refusal(read, disposition, item, evidence[number], now)
+                why = close_refusal(
+                    read,
+                    disposition,
+                    item,
+                    evidence[number],
+                    now,
+                    pressure.times_goal(goals, evidence[number]["kind"]),
+                )
             elif disposition.verdict == "ASK":
                 why = ask_refusal(read, disposition, item)
             elif takes_over:

@@ -110,7 +110,7 @@ class BacklogConfig(Section):
         "about it changed. It shrinks with how far over the goals are.",
     )
     close_toward_goal: bool = Field(
-        False,
+        True,
         description="While more is open than the goals allow, close what nothing "
         "shows is needed now.",
     )
