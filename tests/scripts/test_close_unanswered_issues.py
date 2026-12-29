@@ -66,7 +66,11 @@ class FakeGitHub:
             return httpx.Response(200, json={"data": {"repository": {"issue": edits}}})
         if request.method != "GET":
             self.writes.append((request.method, path, body))
+            if path == "issues/1" and body:
+                self.issue = {**self.issue, **body}
             return httpx.Response(200, json={"id": 77})
+        if path == "issues" and self.issue["state"] != "open":
+            return httpx.Response(200, json=[])
         if path == "issues" and "assignee" in request.url.params:
             assigned = self.issue.get("assignees")
             return httpx.Response(200, json=[self.issue] if assigned else [])
@@ -404,3 +408,19 @@ def test_a_quiet_assignment_is_let_go(github: FakeGitHub):
 def test_an_assignment_someone_works_on_is_kept(github: FakeGitHub):
     assert github.run()
     assert github.writes == []
+
+
+def test_an_issue_one_rule_closed_is_left_alone_by_the_others():
+    old = days_ago(20)
+    github = FakeGitHub(
+        issue("potential-duplicate", "needs MRE", assignees=[KIM]),
+        [
+            did("assigned", OTHER, old, assignee=KIM),
+            labeled("needs MRE", old),
+            said(BOT, WARNINGS[0], old, id=5),
+        ],
+    )
+    assert github.run()
+    notices = [body for _, path, body in github.writes if path == "issues/1/comments"]
+    assert notices == [{"body": closer.DUPLICATE_NOTICE}]
+    assert ("DELETE", "issues/1/assignees", {"assignees": ["kim"]}) not in github.writes

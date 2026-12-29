@@ -372,12 +372,13 @@ def reopen_on_reply(github: GitHub, event: dict) -> None:
 def close_unanswered(github: GitHub, now: datetime) -> bool:
     """Run every rule; False if any issue could not be checked."""
     ok = True
+    # Each rule lists its issues when its turn comes, without the ones just closed.
     for issues, check in (
-        (github.open_issues(MAYBE_DUPLICATE_LABEL), check_duplicate),
-        (github.open_issues(MRE_LABEL), check_mre),
-        (github.assigned_issues(), check_assignment),
+        (lambda: github.open_issues(MAYBE_DUPLICATE_LABEL), check_duplicate),
+        (lambda: github.open_issues(MRE_LABEL), check_mre),
+        (github.assigned_issues, check_assignment),
     ):
-        for issue in issues:
+        for issue in issues():
             try:
                 check(github, issue, now)
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
