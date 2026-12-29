@@ -1,5 +1,6 @@
 """The server decorators accept `functools.partial` objects, like `add_tool` does."""
 
+from datetime import date
 from functools import partial
 
 from fastmcp import Client, FastMCP
@@ -64,3 +65,48 @@ async def test_resource_decorator_accepts_partial():
 
     assert static[0].text == "p-data"
     assert item[0].text == "item-5"
+
+
+def report(team: str, day: "date") -> str:
+    return f"{team} report for {day.isoformat()}"
+
+
+async def test_partial_tool_with_postponed_annotation() -> None:
+    mcp = FastMCP()
+    mcp.tool(partial(report, "Sales"), name="report")
+
+    async with Client(mcp) as client:
+        [tool] = await client.list_tools()
+        assert tool.input_schema["required"] == ["day"]
+        assert tool.input_schema["properties"]["day"]["format"] == "date"
+        result = await client.call_tool("report", {"day": "2026-12-21"})
+
+    assert result.data == "Sales report for 2026-12-21"
+
+
+async def test_partial_prompt_with_postponed_annotation() -> None:
+    mcp = FastMCP()
+
+    async def summary(day: "date", team: str) -> str:
+        return report(team, day)
+
+    mcp.prompt(partial(summary, team="Sales"), name="report")
+
+    async with Client(mcp) as client:
+        default = await client.get_prompt("report", {"day": "2026-12-21"})
+        override = await client.get_prompt(
+            "report", {"day": "2026-12-21", "team": "Support"}
+        )
+
+    assert default.messages[0].content.text == "Sales report for 2026-12-21"
+    assert override.messages[0].content.text == "Support report for 2026-12-21"
+
+
+async def test_partial_template_with_postponed_annotation() -> None:
+    mcp = FastMCP()
+    mcp.resource("reports://sales/{day}")(partial(report, "Sales"))
+
+    async with Client(mcp) as client:
+        [result] = await client.read_resource("reports://sales/2026-12-21")
+
+    assert result.text == "Sales report for 2026-12-21"
