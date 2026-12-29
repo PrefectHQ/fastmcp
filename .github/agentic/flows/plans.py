@@ -913,6 +913,8 @@ or how something is meant to be used, or they ask again after silence. It is fal
 - a question another contributor has already settled, or one put to another contributor.
 - a question the comment answers itself, or asks only out of form ("happy to adjust if
   you prefer").
+- a request to list, link or integrate the person's own product. The contribution policy
+  already answers it: third-party integrations belong in their own package.
 
 who is about the one person in login, the one whose question it is:
 """
