@@ -10,7 +10,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterMapping, ResponseInfo } from './types'
-import { deepEqual, isPlainObject, truthy } from './internal'
+import { deepEqual, isJsonMediaType, isPlainObject, truthy } from './internal'
 import { acceptsNull, convertOpenAPISchemaToJsonSchema } from './jsonSchema'
 
 export const EXTERNAL_REF_MESSAGE = 'External or non-local reference not supported'
@@ -377,14 +377,26 @@ export function combineSchemasAndMapParams(
   }
 
   // Decided on the converted schema, where OpenAPI 3.0 `nullable` is already
-  // a JSON Schema null type. Only a JSON body can carry an explicit null;
-  // elsewhere null means "omitted", since clients often send null for
-  // optional arguments they did not set (Python parity, fastmcp#5633).
-  const contentType = Object.keys(requestBody?.contentSchema ?? {})[0] ?? ''
-  const mediaType = contentType.split(';')[0].trim().toLowerCase()
-  const isJsonBody = mediaType === 'application/json' || mediaType.endsWith('+json')
+  // a JSON Schema null type. Only a JSON body, query parameter or header can
+  // carry an explicit null; elsewhere null means "omitted", since clients often
+  // send null for optional arguments they did not set (Python parity,
+  // fastmcp#5633).
+  const isJsonBody = isJsonMediaType(Object.keys(requestBody?.contentSchema ?? {})[0])
   const flatProperties = isPlainObject(result.properties) ? result.properties : {}
   const defs = isPlainObject(result.$defs) ? result.$defs : {}
+  const jsonParams = new Set(
+    route.parameters
+      .filter((p) => ['query', 'header'].includes(p.location) && isJsonMediaType(p.contentType))
+      .map((p) => `${p.location}:${p.name}`),
+  )
+  for (const [name, mapping] of Object.entries(parameterMap)) {
+    if (
+      jsonParams.has(`${mapping.location}:${mapping.openapiName}`) &&
+      acceptsNull(flatProperties[name], defs)
+    ) {
+      mapping.sendsNull = true
+    }
+  }
   for (const name of bodyArgNames) {
     parameterMap[name] = {
       location: 'body',

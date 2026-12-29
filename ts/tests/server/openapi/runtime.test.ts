@@ -184,7 +184,52 @@ const RUNTIME_SPEC: Record<string, unknown> = {
             schema: { type: 'array', items: { type: 'integer' } },
           },
           { name: 'flag', in: 'query', schema: { type: 'boolean' } },
+          {
+            name: 'filter',
+            in: 'query',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { status: { type: 'string' } } },
+              },
+            },
+          },
+          {
+            name: 'groups',
+            in: 'query',
+            content: {
+              'application/vnd.api+json; charset=utf-8': {
+                schema: { type: 'array', items: { type: 'integer' } },
+              },
+            },
+          },
           { name: 'X-Trace', in: 'header', schema: { type: 'string' } },
+          {
+            name: 'cursor',
+            in: 'query',
+            content: { 'application/json': { schema: { type: ['string', 'null'] } } },
+          },
+          {
+            name: 'X-Filter',
+            in: 'header',
+            content: {
+              'application/json': {
+                schema: {
+                  type: ['object', 'null'],
+                  properties: { status: { type: 'string' }, tags: { type: 'array', items: {} } },
+                },
+              },
+            },
+          },
+          {
+            name: 'X-Name',
+            in: 'header',
+            content: { 'application/vnd.api+json': { schema: { type: 'string' } } },
+          },
+          {
+            name: 'X-Plain',
+            in: 'header',
+            content: { 'text/plain': { schema: { type: 'string' } } },
+          },
         ],
         responses: {
           '200': {
@@ -623,6 +668,36 @@ describe('OpenAPI runtime over the MCP wire', () => {
     expect(request.headers['x-default']).toBe('client')
     expect(request.headers['x-trace']).toBe('from-arg')
     expect(request.headers.authorization).toBe('Bearer secret-token')
+  })
+
+  it('sends each JSON query parameter as one value alongside form parameters', async () => {
+    await call('getList', { filter: { status: 'active' }, groups: [1, 2], ids: [3, 4] })
+    const { query } = stub.lastRequest()
+    expect(query.getAll('filter')).toEqual(['{"status":"active"}'])
+    expect(query.has('status')).toBe(false)
+    expect(query.getAll('groups')).toEqual(['[1,2]'])
+    expect(query.getAll('ids')).toEqual(['3', '4'])
+  })
+
+  it('sends JSON headers as JSON', async () => {
+    const filter = { status: 'open', tags: ['a', 1] }
+    await call('getList', { 'X-Filter': filter, 'X-Name': 'Zoë 🐱', 'X-Plain': 'as is' })
+    const { headers } = stub.lastRequest()
+    expect(JSON.parse(headers['x-filter'] as string)).toEqual(filter)
+    // fetch rejects a header value outside Latin-1, so the JSON is escaped.
+    expect(headers['x-name']).toBe('"Zo\\u00eb \\ud83d\\udc31"')
+    expect(headers['x-plain']).toBe('as is')
+  })
+
+  it('sends null in JSON parameters whose schema allows it', async () => {
+    await call('getList', { cursor: null, 'X-Filter': null })
+    const { query, headers } = stub.lastRequest()
+    expect(query.get('cursor')).toBe('null')
+    expect(headers['x-filter']).toBe('null')
+
+    await call('getList')
+    expect(stub.lastRequest().query.has('cursor')).toBe(false)
+    expect(stub.lastRequest().headers).not.toHaveProperty('x-filter')
   })
 
   it('sends JSON bodies with the right content type', async () => {
