@@ -22,8 +22,8 @@ npx changeset
 This prompts you for:
 
 1. The bump level — `patch` (bug fixes), `minor` (new features), or `major`
-   (breaking changes). We are pre-1.0, so use your judgment; `0.0.x` already
-   signals the package is pre-production.
+   (breaking changes). The [versioning policy](../docs/development/releases.mdx#versioning-policy)
+   says what belongs in each.
 2. A short summary that will appear in the changelog.
 
 It writes a file under `.changeset/` at the repository root. **Commit that file with your PR.**
