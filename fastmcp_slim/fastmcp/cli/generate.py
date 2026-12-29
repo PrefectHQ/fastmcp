@@ -597,6 +597,18 @@ def generate_cli_script(
 
 
         async def _call_tool(tool_name: str, arguments: dict) -> None:
+            # Both typed flags and decoded JSON can contain non-finite floats.
+            # The transport would silently turn them into null.
+            for name, value in arguments.items():
+                try:
+                    json.dumps(value, allow_nan=False)
+                except ValueError:
+                    console.print(
+                        f"[bold red]Error:[/bold red] Argument {_safe(name)}: "
+                        "JSON cannot represent NaN or Infinity"
+                    )
+                    sys.exit(1)
+
             async with Client(CLIENT_SPEC) as client:
                 result = await client.call_tool(tool_name, arguments, raise_on_error=False)
                 _print_tool_result(result)
