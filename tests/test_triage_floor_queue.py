@@ -79,6 +79,12 @@ def review(outcome, head=HEAD, at="2026-12-05T00:00:00Z"):
 def test_triage_review_reads_only_the_current_head():
     assert queue.triage_review([review("no_findings")], HEAD) == "no_findings"
     assert queue.triage_review([review("no_findings", head="c" * 40)], HEAD) is None
+    extended = review("no_findings", head="c" * 40)
+    extended["body"] += (
+        f"\n\n<!-- fastmcp-triage-review-covers:v1 head:{HEAD} -->\nAlso covers it."
+    )
+    assert queue.triage_review([extended], HEAD) == "no_findings"
+    assert queue.triage_review([extended], "d" * 40) is None
 
 
 def test_pr_groups():
