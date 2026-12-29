@@ -57,7 +57,12 @@ def test_digest_posts_every_morning_and_checks_only_on_weekdays():
     }
 
 
-def _ask(number, verdict="DECIDE", question="Ship it? Yes: users hit this.", **extra):
+def _ask(
+    number,
+    verdict="DECIDE",
+    question="Ship it? Recommend yes: users hit this.",
+    **extra,
+):
     return {
         "number": number,
         "kind": "issue",
@@ -69,18 +74,29 @@ def _ask(number, verdict="DECIDE", question="Ship it? Yes: users hit this.", **e
     }
 
 
+CASE = {
+    "problem": "Calls fail.",
+    "behavior_change": "An unset name is refused now.",
+    "noticeable": True,
+}
+
+
 def test_every_open_question_is_listed_with_its_link():
     asks = [
         _ask(1),
         _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
+        _ask(5, "MERGE", None, kind="pr", case=CASE),
         _ask(3, "CLOSE", None),
+        _ask(4, question="Which name? Recommend `x`."),
     ]
     root = "https://github.com/PrefectHQ/fastmcp"
     assert digest.ask_messages(asks) == [
-        "*Waiting on your yes or no: 3*\n"
-        f"• <{root}/issues/1|#1> *Decide:* Ship it? Yes: users hit this.\n"
-        f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;. it is sound\n"
-        f"• <{root}/issues/3|#3> *Close?* Item 3. it is sound"
+        "*Waiting on your yes or no: 5*\n"
+        f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;\n"
+        f"• <{root}/pull/5|#5> *Merge?* Calls fail. An unset name is refused now.\n"
+        f"• <{root}/issues/3|#3> *Close?* Item 3: it is sound\n"
+        f"• <{root}/issues/1|#1> *Decide:* Ship it? Recommend yes\n"
+        f"• <{root}/issues/4|#4> *Decide:* Which name? Recommend `x`."
     ]
     assert digest.ask_messages([]) == []
 
@@ -105,6 +121,28 @@ def test_the_questions_go_out_on_a_day_the_agent_says_nothing(monkeypatch):
     assert sent == [("", [_ask(1)])]
 
 
+def test_messages_are_sent_one_after_another(monkeypatch):
+    done = []
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def create_artifact(self, artifact):
+            done.append(artifact.data["asks"])
+
+    monkeypatch.setattr(digest, "get_client", lambda **kwargs: Client())
+    monkeypatch.setattr(digest.time, "sleep", lambda seconds: done.append("wait"))
+    monkeypatch.setattr(
+        digest, "emit_event", lambda **event: done.append(event["payload"]["text"])
+    )
+    digest.post("The batch", [_ask(1)])
+    assert done == ["The batch", "wait", digest.ask_messages([_ask(1)])[0], [1]]
+
+
 def test_a_check_does_not_repeat_a_question_from_the_morning():
     assert digest.repeats("Look at #5", [{"text": "", "asks": [5]}])
     assert not digest.repeats("Look at #5 and #6", [{"text": "", "asks": [5]}])
@@ -120,20 +158,6 @@ def test_waiting_drops_pull_requests_and_the_issues_they_fix():
     waits, fixed = {"number": 1, **queued}, {"number": 3, **queued}
     fix = {"number": 2, "pull_request": {}, "body": "Fixes #3", **queued}
     assert digest.waiting([waits, fix, fixed, {"number": 4}]) == [waits]
-
-
-def test_the_batch_opens_the_morning_post_word_for_word(monkeypatch):
-    sent = []
-    monkeypatch.setattr(digest, "post", lambda text, asks: sent.append(text))
-    context = {
-        "context": {"mode": "morning", "batch": {"text": "*Fix batch: 2 ready*"}}
-    }
-    says = {"post": True, "text": "Review #1", "why": "it waits"}
-    digest.deliver(says, context)
-    # A quiet day for the agent doesn't hold the batch back.
-    quiet = {"post": False, "text": "", "why": "quiet day"}
-    assert digest.deliver(quiet, context)["delivery"]["posted"] is True
-    assert sent == ["*Fix batch: 2 ready*\n\nReview #1", "*Fix batch: 2 ready*"]
 
 
 def test_queue_entry_carries_the_recorded_next_step(monkeypatch):

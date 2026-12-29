@@ -564,24 +564,23 @@ class RequestDirector:
         # Step 4: Prepare request data
         method: str = route.method.upper()
         params = query_params if query_params else None
-        # Header parameters always use the OpenAPI "simple" style; values must
-        # be strings or httpx rejects the request outright.
+        # Header parameters default to the OpenAPI "simple" style; headers
+        # declared with a JSON content media type carry a single JSON value.
         header_lookup: dict[str, ParameterInfo] = {
             p.name: p for p in route.parameters if p.location == "header"
         }
-        headers = (
-            {
-                k: self._simple_param_to_str(
-                    v,
-                    explode=bool(header_lookup[k].explode)
-                    if k in header_lookup
-                    else False,
-                )
-                for k, v in header_params.items()
-            }
-            if header_params
-            else None
-        )
+        headers: dict[str, str] | None = None
+        if header_params:
+            headers = {}
+            for name, value in header_params.items():
+                parameter = header_lookup.get(name)
+                if parameter and _is_json_media_type(parameter.content_type):
+                    headers[name] = _json.dumps(value, allow_nan=False)
+                else:
+                    headers[name] = self._simple_param_to_str(
+                        value,
+                        explode=bool(parameter and parameter.explode),
+                    )
         json_body: dict[str, Any] | list[Any] | str | int | float | bool | None = None
         content: str | bytes | None = None
 
@@ -768,10 +767,11 @@ class RequestDirector:
         body_props = {}
 
         route, parameter_map = _prepare_parameter_map(route)
-        json_params = {
-            (p.name, p.location)
+        json_parameters = {
+            (p.location, p.name)
             for p in route.parameters
-            if p.location in {"path", "query"} and _is_json_media_type(p.content_type)
+            if p.location in {"path", "query", "header"}
+            and _is_json_media_type(p.content_type)
         }
         null_validator: Validator | None = None
         null_properties: dict[str, Any] = {}
@@ -794,9 +794,9 @@ class RequestDirector:
             openapi_name = mapping["openapi_name"]
 
             if value is None:
-                # JSON bodies and JSON path and query parameters can carry an
-                # explicit null when the normalized input schema permits it.
-                is_json_param = (openapi_name, location) in json_params
+                # JSON bodies and JSON path, query, and header parameters can
+                # carry an explicit null if the normalized schema permits it.
+                is_json_parameter = (location, openapi_name) in json_parameters
                 is_json_body = (
                     location == "body"
                     and route.request_body is not None
@@ -804,7 +804,7 @@ class RequestDirector:
                         next(iter(route.request_body.content_schema), "")
                     )
                 )
-                if not (is_json_param or is_json_body):
+                if not (is_json_parameter or is_json_body):
                     continue
                 if null_validator is None:
                     schema = route.flat_param_schema

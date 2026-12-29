@@ -18,9 +18,11 @@ from pathlib import Path
 from triage_floor_feed import NSID, REPO, parse_time
 
 AGENTIC = Path(__file__).resolve().parents[1] / ".github/agentic"
-# Intake's and the item plan's runs are published on their own, step by step, and
-# contributor-reassess only runs by hand.
-LEFT_OUT = {"intake", "item", "contributor-reassess"}
+# Intake's and the item plan's runs are published on their own, step by step.
+LEFT_OUT = {"intake", "item"}
+
+
+ENTRIES = tomllib.loads((AGENTIC / "jobs.toml").read_text())
 
 
 def minutes_between(crons: list[str]) -> int | None:
@@ -37,10 +39,9 @@ def minutes_between(crons: list[str]) -> int | None:
 
 def floor_jobs() -> dict[str, tuple[str, int | None]]:
     """Each Prefect job the floor shows: its flow, and the minutes between runs."""
-    entries = tomllib.loads((AGENTIC / "jobs.toml").read_text())
     return {
         name: (job["flow"], minutes_between(job.get("cron", [])))
-        for name, job in entries.items()
+        for name, job in ENTRIES.items()
         if "flow" in job and name not in LEFT_OUT
     }
 

@@ -6,6 +6,7 @@ The plan is built in `plans.py`; `gather_context` and `deliver` are its code nod
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -30,6 +31,7 @@ from flows.github import (
     can_write,
     clip,
     directly_addresses,
+    first_sentence,
     followed,
     labels_of,
     mrkdwn,
@@ -56,11 +58,9 @@ from flows.vouch import load_standing
 # `morning` runs every morning for the digest. `check` runs twice in the working
 # day and posts only something new that shouldn't wait for the next morning. The
 # morning run also carries the audit of triage's own writes and decisions
-# (`audit.py`), the day's fix batch (`fix_batch.py`) and any new finding of the goals
-# check (`goals.py`), which code puts at the top word for word, and every open question
-# of the backlog pass (`backlog.asks`), which code lists at the end. So the maintainer
-# gets every yes or no triage wants from him once a day, until he answers it. A check never
-# sees the closed contributions (those wait for the digest), and `deliver` drops a
+# (`audit.py`) and every open question of the backlog pass (`backlog.asks`), which code
+# lists at the end. So the maintainer gets every yes or no triage wants from him once a
+# day, until he answers it. A check never sees the closed contributions (those wait for the digest), and `deliver` drops a
 # check post that only names items an earlier post already named.
 
 REPOSITORY = "PrefectHQ/fastmcp"
@@ -79,11 +79,15 @@ GATE_PER_SENDER = 5
 STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 # Every number written as an issue reference, in any form `directly_addresses` reads.
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
+# In the order the list shows them: the quickest to answer first.
 ASK_WORDS = {"MERGE": "Merge?", "CLOSE": "Close?", "DECIDE": "Decide:"}
-# A question and its recommended answer fit in 600 characters (`Disposition.question`).
-ASK_LENGTH = 600
+# "Should X? Recommend yes", without the reasons that follow.
+RECOMMENDED = re.compile(r".*?\?\s+Recommend\w*:?\s+(?:yes|no)\b", re.I | re.S)
+ASK_LENGTH = 300
 # Slack asks for messages under 4,000 characters.
 MESSAGE_LENGTH = 3500
+# Slack gets messages sent together in any order.
+BETWEEN_MESSAGES = 5
 
 
 def next_key(number: int) -> str:
@@ -309,16 +313,29 @@ def intake_runs(since: datetime) -> dict:
     return {"since": since.isoformat(), "states": states, "problems": problems[:20]}
 
 
+def ask_words(ask: dict) -> str:
+    """The question without its reasons, short enough to read a long list on a phone."""
+    if question := ask["question"]:
+        short = RECOMMENDED.match(question)
+        return short.group() if short else question
+    if case := ask.get("case"):
+        # What works today and won't is the one thing a yes can break.
+        change = case["behavior_change"] if case["noticeable"] else ""
+        return f"{case['problem']} {change}".strip()
+    if ask["verdict"] == "CLOSE":
+        return f"{ask['title']}: {first_sentence(ask['why'])}"
+    return ask["title"]
+
+
 def ask_messages(asks: list[dict]) -> list[str]:
     """Every open question, one linked line each, in as many messages as Slack needs."""
     lines = []
-    for ask in asks:
+    for ask in sorted(asks, key=lambda ask: [*ASK_WORDS].index(ask["verdict"])):
         path = "pull" if ask["kind"] == "pr" else "issues"
         link = f"https://github.com/{REPOSITORY}/{path}/{ask['number']}"
-        words = ask["question"] or f"{ask['title']}. {ask['why']}"
         lines.append(
             f"• <{link}|#{ask['number']}> *{ASK_WORDS[ask['verdict']]}* "
-            f"{mrkdwn(clip(words, ASK_LENGTH))}"
+            f"{mrkdwn(clip(ask_words(ask), ASK_LENGTH))}"
         )
     chunks: list[list[str]] = []
     for line in lines:
@@ -337,9 +354,10 @@ def ask_messages(asks: list[dict]) -> list[str]:
 
 def post(text: str, asks: list[dict]) -> None:
     """Send `text`, then the open questions, and keep what was said."""
-    for message in [text, *ask_messages(asks)]:
-        if not message:
-            continue
+    messages = [message for message in (text, *ask_messages(asks)) if message]
+    for index, message in enumerate(messages):
+        if index:
+            time.sleep(BETWEEN_MESSAGES)
         emit_event(
             event="fastmcp.triage.outcome",
             # The Slack automation (fastmcp-triage-outcome) matches fastmcp.triage.intake.*
@@ -365,7 +383,7 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
 
     The morning run audits the last `hours` of triage's writes too.
     """
-    from flows import audit, backlog, fix_batch, goals
+    from flows import audit, backlog
 
     now = datetime.now(UTC)
     read = GitHub(secret_sync("fastmcp-triage-gh-token"))
@@ -374,27 +392,17 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
         f"repos/{REPOSITORY}/issues?state=open&sort=created&direction=asc"
     )
     recent = artifacts(POSTED_KEY, 8)
-    latest = artifacts(fix_batch.LATEST_KEY, 1)
-    batch = fix_batch.unposted(latest[0] if latest else None, recent)
-    finding = artifacts(goals.LATEST_KEY, 1)
     asks = []
     if morning:
         parked = settings.load().fix_batch.parked
-        judged = {
-            number: record["at"]
-            for number, record in fix_batch.latest_items().items()
-            if not record.get("broke")
-        }
-        asks = backlog.asks(backlog.latest_records(), open_items, judged, set(parked))
+        pulls = read.pages(f"repos/{REPOSITORY}/pulls?state=open")
+        heads = {pull["number"]: pull["head"]["sha"] for pull in pulls}
+        asks = backlog.asks(backlog.latest_records(), open_items, set(parked), heads)
     return {
         "context": {
             "mode": mode,
             "now": now.isoformat(),
             "queue_url": QUEUE_URL,
-            "batch": batch,
-            "goals": goals.unposted(
-                finding[0] if finding else None, recent, open_items, now
-            ),
             "asks": asks,
             "queue": [queue_entry(item, now) for item in waiting(open_items)],
             "closed_contributions": gate_closed(read.request, load_standing(), now)
@@ -446,16 +454,11 @@ def deliver(decision: dict, context: dict | None = None) -> dict:
         and repeats(result.text, gathered.get("recent") or [])
     ):
         posted, why = False, f"Dropped as a repeat of a recent post. {why}"[:1000]
-    # The agent knows the batch is there but doesn't write it: a rephrased "ready"
-    # could promise something the proof didn't show.
-    batch = (gathered.get("batch") or {}).get("text") or ""
-    goals = (gathered.get("goals") or {}).get("text") or ""
-    own = result.text if posted else ""
-    said = [part for part in (batch, goals, own) if part.strip()]
+    said = result.text if posted else ""
     asks = gathered.get("asks") or []
     posted = bool(said or asks)
     if posted:
-        post("\n\n".join(said), asks)
+        post(said, asks)
     return {
         "delivery": {
             "posted": posted,

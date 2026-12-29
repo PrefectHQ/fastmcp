@@ -152,12 +152,12 @@ def test_backlog_cli_does_not_require_optional_triage(backlog, tmp_path, monkeyp
 
 def test_goals_grow_with_each_sdk(backlog):
     declared = {
-        "issues": {"shared": 40, "each_sdk": 30, "slack": 0},
-        "prs": {"shared": 4, "each_sdk": 3, "slack": 2},
+        "issues": {"shared": 40, "each_sdk": 30},
+        "prs": {"shared": 4, "each_sdk": 3},
     }
     assert backlog.goals(declared, 2) == {
-        "issues": {"goal": 100, "slack": 0},
-        "prs": {"goal": 10, "slack": 2},
+        "issues": {"goal": 100},
+        "prs": {"goal": 10},
     }
     assert backlog.goals(declared, 5)["prs"]["goal"] == 19
 

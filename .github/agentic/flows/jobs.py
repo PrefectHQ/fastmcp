@@ -27,6 +27,7 @@ class Job(BaseModel):
     starts: str
     cron: tuple[str, ...] = ()
     late_after: timedelta | None = None
+    red_is_an_answer: tuple[str, ...] = ()
     does: str
     changes: str
     next: str = Field(min_length=1)

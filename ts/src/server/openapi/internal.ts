@@ -36,6 +36,12 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return false
 }
 
+/** Whether a media type is JSON, including any `+json` type (RFC 6839). Ignores parameters. */
+export function isJsonMediaType(contentType: string | undefined): boolean {
+  const mediaType = contentType?.split(';', 1)[0].trim().toLowerCase()
+  return mediaType === 'application/json' || Boolean(mediaType?.endsWith('+json'))
+}
+
 export function warn(message: string, logger?: ResolvedLogger): void {
   if (logger) logger.warn(message, { component: 'openapi' })
   else console.warn(`[fastmcp] ${message}`)

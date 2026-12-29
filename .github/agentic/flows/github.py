@@ -31,11 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 from flows.plans import (
     MARKER,
     Area,
-    PublicReview,
-    attach_feedback,
     digest,
     normalized,
-    read_feedback,
     same_json,
 )
 from flows.plans import keys as language_keys
@@ -94,13 +91,25 @@ class GitHub:
     def request(
         self, path: str, body: dict | None = None, *, method: str | None = None
     ) -> dict | list | None:
+        answer = self._send(path, body, method, "application/vnd.github+json")
+        return None if answer is None else json.loads(answer)
+
+    def diff(self, base: str, head: str) -> str | None:
+        """What `head` changes since it left `base`, as git prints it."""
+        path = f"repos/{REPOSITORY}/compare/{base}...{head}"
+        answer = self._send(path, None, None, "application/vnd.github.diff")
+        return None if answer is None else answer.decode("utf-8", "surrogateescape")
+
+    def _send(
+        self, path: str, body: dict | None, method: str | None, accept: str
+    ) -> bytes | None:
         request = urllib.request.Request(
             self.url + "/" + path,
             data=json.dumps(body).encode() if body is not None else None,
             method=method,
             headers={
                 "Authorization": "Bearer " + self.token,
-                "Accept": "application/vnd.github+json",
+                "Accept": accept,
                 "Content-Type": "application/json",
                 "X-GitHub-Api-Version": "2026-03-10",
             },
@@ -112,7 +121,7 @@ class GitHub:
             last = attempt == len(delays)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
-                    return None if response.status == 204 else json.load(response)
+                    return None if response.status == 204 else response.read()
             except urllib.error.HTTPError as error:
                 # Absent (404) or deleted (410): a read finds nothing.
                 if error.code in (404, 410) and body is None:
@@ -155,8 +164,6 @@ REVIEW_PERMISSIONS = {
 }
 # Comments and labels on issues; nothing else.
 LABEL_PERMISSIONS = {"issues": "write"}
-# Assignments, plus reopening a gate-closed PR when GitHub refuses the assignee.
-ASSIGN_PERMISSIONS = {"issues": "write", "pull_requests": "write"}
 # Re-running the issue-link gate's failed runs after such a reopen. Kept apart so
 # an installation without it still assigns; the re-run is cosmetic.
 RERUN_PERMISSIONS = {"actions": "write"}
@@ -366,32 +373,6 @@ def plain(value: object) -> str:
     return html.escape(text, quote=False).replace("|", "&#124;")
 
 
-def published_reviews(result: dict) -> list[dict]:
-    receipts = {}
-
-    def collect(item: dict) -> None:
-        posted = [
-            *item.get("published_reviews", []),
-            *item.get("review_delivery", {}).get("posted", []),
-        ]
-        for receipt in posted:
-            identity = (receipt["pr_number"], receipt["review_id"])
-            if identity in receipts and {
-                key: value
-                for key, value in receipts[identity].items()
-                if key != "status"
-            } != {key: value for key, value in receipt.items() if key != "status"}:
-                raise ValueError("Conflicting retained public review receipts")
-            receipts[identity] = receipt
-        for retained in item.get("retained_outcomes", []):
-            collect(retained["result"])
-
-    for items in result.get("bins", {}).values():
-        for item in items:
-            collect(item)
-    return list(receipts.values())
-
-
 def retain_markdown(owner: UUID, key: str, markdown: str) -> str:
     return retain_artifact(
         owner, key, markdown, "markdown", "FastMCP maintainer review"
@@ -441,7 +422,7 @@ def retain_artifact(
 #   fix a reproduced bug, decide a direction, ask the reporter for something, or
 #   close it. A person removing it clears the hand-off, and triage never re-adds it.
 #   An issue triage takes on for the first time gets it on admission, before any
-#   outcome, so a run that fails still leaves the issue where follow-through and
+#   outcome, so a run that fails still leaves the issue where the health check and
 #   maintainers look (#6814).
 #
 # Two labels start a closing clock (scripts/close_unanswered_issues.py): `needs MRE`
@@ -452,7 +433,7 @@ def retain_artifact(
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
-# {"labels": "on", "assign": "dry_run"}; default "dry_run") is read on every run, so
+# {"labels": "on", "backlog": "dry_run"}; default "dry_run") is read on every run, so
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
@@ -561,7 +542,7 @@ def admission_labels(
     """`needs:triage` on each issue intake takes on for the first time.
 
     Until triage records a result for an issue, it owes one. Labeling on admission
-    makes that debt GitHub state instead of a private retry queue: follow-through
+    makes that debt GitHub state instead of a private retry queue: the health check
     restarts the issue if the run fails, and after the last try it stays in the
     maintainer's queue.
     """
@@ -606,7 +587,7 @@ def summary(writes: list[dict], current_mode: str) -> str:
 # triage run, and a failure alert, for each. Intake counts what the event's sender
 # opened in the repository within `window_hours`; past `max_items` it doesn't
 # assess the event's issues itself. It labels them `needs:triage` instead, and the
-# hourly follow-through pass triages them a few at a time, so a burst queues up
+# hourly health check has them triaged a few at a time, so a burst queues up
 # rather than dropping out of view. Slack gets one line, from the event that first
 # crosses the limit.
 #
@@ -662,7 +643,7 @@ def burst_line(found: dict) -> str:
     return (
         f"*Triage paused for @{login}:* {found['count']} issues and PRs opened in "
         f"{found['window_hours']}h, over the limit. Their issues are labeled needs:triage "
-        f"and follow-through triages them a few an hour. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
+        f"and the health check has them triaged a few an hour. <https://github.com/{REPOSITORY}/issues?q=author%3A{login}|their items>"
     )
 
 
@@ -671,6 +652,11 @@ def burst_line(found: dict) -> str:
 # Bins whose items wait on a maintainer, in the order they are listed. Unchanged
 # items need nothing, and operational ones go through the failure alert.
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
+
+
+# A recorded next step holds the whole question or change: the digest, the floor and the
+# backlog pass read it from the record, and cut it to fit where they show it.
+STEP_LENGTH = 400
 
 
 def clip(text: object, limit: int) -> str:
@@ -735,7 +721,7 @@ def review_action(item: dict, live: Live | None) -> str:
         who = f"@{author}" if author else "its author"
         return f"PR #{number} is gate-closed: assign {who} to reopen it, or decline"
     return "linked PRs are closed: " + clip(
-        first_sentence(item.get("next_step") or "decide on the issue"), 60
+        first_sentence(item.get("next_step") or "decide on the issue"), STEP_LENGTH
     )
 
 
@@ -753,24 +739,14 @@ def evidence_action(item: dict) -> str:
         prefix += f", @{offered} offered a fix"
     if not detail:
         return prefix
-    return f"{prefix}: " + clip(first_sentence(detail), 70)
+    return f"{prefix}: " + clip(first_sentence(detail), STEP_LENGTH)
 
 
 def duplicate_of(item: dict) -> int | None:
-    """The canonical issue a reviewed close_duplicate recommendation names."""
+    """The issue a reviewed closure says this one repeats."""
     review = item.get("adversarial_review")
-    if not isinstance(review, dict):
-        return None
-    for recommendation in review.get("recommendations") or []:
-        canonical = recommendation.get("canonical_issue")
-        if (
-            recommendation.get("action") == "close_duplicate"
-            and recommendation.get("target_number") == item.get("issue_number")
-            and isinstance(canonical, int)
-            and canonical != item.get("issue_number")
-        ):
-            return canonical
-    return None
+    canonical = review.get("canonical_issue") if isinstance(review, dict) else None
+    return canonical if canonical != item.get("issue_number") else None
 
 
 def action(name: str, item: dict, live: Live | None = None) -> str:
@@ -780,11 +756,13 @@ def action(name: str, item: dict, live: Live | None = None) -> str:
         canonical = duplicate_of(item)
         if canonical is not None:
             return f"possible duplicate of #{canonical}: close it?"
-        return "close? " + clip(first_sentence(item.get("reason")), 60)
+        return "close? " + clip(first_sentence(item.get("reason")), STEP_LENGTH)
     if name == "evidence":
         return evidence_action(item)
     detail = first_sentence(item.get("next_step") or item.get("reason") or "")
-    return clip(item.get("question") or detail or "needs a maintainer decision", 60)
+    return clip(
+        item.get("question") or detail or "needs a maintainer decision", STEP_LENGTH
+    )
 
 
 def still_open(live: Live | None, number: int) -> bool:
@@ -834,9 +812,7 @@ EVIDENCE_AREAS = {
 CONTROL_LABELS = {
     "missing-issue-link",
     "bypass-issue-check",
-    "trusted-contributor",
     "prs welcome",
-    "triage-martian",
 }
 # An author holds a PR with GitHub's draft flag, a hold label, or an explicit
 # marker in the title or description. A bare word is not a marker: "draft" turns up
@@ -1316,7 +1292,7 @@ def open_pulls(read: Callable[[str], object], pages: int = 3) -> list[dict]:
         pulls.extend(row for row in rows if isinstance(row, dict))
         if len(rows) < 100:
             return with_discussion(read, pulls)
-    raise ValueError("More open pull requests than the follow-through bound")
+    raise ValueError("More open pull requests than the health check's bound")
 
 
 def gated_pulls(read: Callable[[str], object], now: datetime) -> list[dict]:
@@ -1374,14 +1350,14 @@ def with_discussion(read: Callable[[str], object], pulls: list[dict]) -> list[di
                 counts[row["number"]] = row.get("comments", 0)
         if len(rows) < 100:
             return [{**pull, "comments": counts.get(pull["number"])} for pull in pulls]
-    raise ValueError("More open issues than the follow-through bound")
+    raise ValueError("More open issues than the health check's bound")
 
 
 def handoffs(read: Callable[[str], object], numbers: list[int]) -> dict[str, str]:
     """The hand-off revision of each issue as it is now, keyed by issue number.
 
     Taken when intake admits the issues, so anything that changes while triage
-    works on them shows up as a change on the next follow-through pass.
+    works on them shows up as a change on the next health check.
     """
     if not numbers:
         return {}
@@ -1448,42 +1424,8 @@ def settle(
 class EvidenceChanged(ValueError):
     """The issue or PR moved after review; the new revision is triaged on its own."""
 
-    def __init__(self, reason: str, posted: list[dict] | None = None):
-        super().__init__(reason)
-        self.posted = posted or []
 
-
-def before_delivery(evidence: dict, receipts: list[dict], reviewer: str) -> dict:
-    result = deepcopy(evidence)
-    for receipt in receipts:
-        for pr in result["prs"]:
-            if pr["number"] != receipt["pr_number"]:
-                continue
-            pr.pop("updated_at", None)
-            own = {
-                review["id"]
-                for review in pr.get("reviews", [])
-                if review["id"] == receipt["review_id"]
-                and review.get("user", {}).get("login") == reviewer
-                and review.get("user", {}).get("type") == "Bot"
-                and review.get("state") == "COMMENTED"
-                and review.get("commit_id") == receipt.get("head_sha")
-                and hashlib.sha256((review.get("body") or "").encode()).hexdigest()
-                == receipt.get("body_sha256")
-            }
-            pr["reviews"] = [
-                review for review in pr.get("reviews", []) if review["id"] not in own
-            ]
-            pr["timeline"] = [
-                event
-                for event in pr.get("timeline", [])
-                if not (event.get("id") in own and event.get("event") == "reviewed")
-            ]
-    return result
-
-
-# The first words of every review, whichever lane wrote it, so a reader sees the
-# verdict before anything else and both lanes read the same way.
+# The first words of every review, so a reader sees the verdict before anything else.
 VERDICTS = {
     "no_findings": "No blocking issues.",
     "findings": "Needs changes.",
@@ -1513,25 +1455,6 @@ def format_review(
             "</details>",
         ]
     )
-
-
-def review_body(number: int, head: str, baseline: str, result: dict) -> str:
-    review = result["adversarial_review"]
-    if review["decision"] != "review_existing":
-        raise ValueError("Publication requires an independent contribution review")
-    candidates = [
-        item
-        for item in review.get("public_reviews", [])
-        if item.get("pr_number") == number
-    ]
-    if len(candidates) != 1:
-        raise ValueError("Review needs one retained public-feedback entry for this PR")
-    public = PublicReview.model_validate(candidates[0])
-    summary = verdict(public.outcome) + " " + public.summary
-    if public.requested_change:
-        summary += "\n\n" + public.requested_change
-    body = format_review(number, head, baseline, summary, public.evidence)
-    return attach_feedback(body, public)
 
 
 def post_review(
@@ -1589,50 +1512,12 @@ def post_review(
         # Reconcile an accepted POST whose response was lost, without posting again.
         review = latest
     else:
-        feedback = read_feedback(body, number, head)
-        previous = (
-            read_feedback(
-                latest.get("body") or "", number, latest.get("commit_id") or ""
-            )
-            if latest and latest.get("state") == "COMMENTED"
-            else None
-        )
         guard()
         current()
-        # Unchanged findings on the head already reviewed need no new post. A new
-        # head always gets its own review, even when nothing changed: a reader
-        # (and the merge check) needs the latest review to name the latest
-        # commit, and when this lane stayed silent the PR review lane's catch-up
-        # posted a second review in its own format an hour later. Older
-        # reviews are folded instead, so the PR shows one current review.
-        if (
-            latest is not None
-            and latest.get("commit_id") == head
-            and feedback is not None
-            and feedback["outcome"] != "inconclusive"
-            and feedback == previous
-        ):
-            return {
-                "pr_number": number,
-                "status": "unchanged_feedback",
-                "verified_head_sha": head,
-                "verified_baseline_sha": baseline,
-                "reason": "Fresh review and verification found unchanged public feedback",
-                "previous_review": review_receipt(number, latest, reviewer),
-            }
-        # A review this app posted on the same head and baseline without
-        # comparable findings (the PR reviewer's format, older prose, or a human
-        # edit) already stands for this revision. Don't adopt it as this
-        # review, and don't post a second one over it: report it as kept. This
-        # used to fail delivery, and follow-through re-ran the whole triage on
-        # the unchanged revision up to three times per deploy, failing the same
-        # way each time. Structured changed findings, including resolutions, can
-        # still produce a new guarded review.
-        if (
-            latest
-            and (latest.get("body") or "").startswith(marker)
-            and (feedback is None or previous is None)
-        ):
+        # A review of this head and baseline already stands. Don't adopt it as this one,
+        # and don't post a second over it. A new head always gets its own post, even with
+        # the same findings: a merge needs the latest review to name the latest commit.
+        if latest and (latest.get("body") or "").startswith(marker):
             return {
                 "pr_number": number,
                 "status": "kept_existing_review",
