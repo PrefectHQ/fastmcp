@@ -8,6 +8,7 @@ using the uncalled-for DI engine. The docket-specific dependencies
 
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 import inspect
 import sys
@@ -1028,6 +1029,31 @@ def without_injected_parameters(
     return wrapper
 
 
+def _resolve_foreground_docket_retry(dependency: Any) -> Any | None:
+    """Resolve a Docket Retry dependency when a tool runs in the foreground.
+
+    In a Docket worker, ``Retry.__aenter__`` reads ``current_execution`` to copy
+    itself with the active attempt number. Foreground calls have no Docket
+    execution context, so return a shallow copy with ``attempt = 1`` to match
+    ``Retry.__aenter__``'s per-call copy semantics.
+    """
+    docket_deps = sys.modules.get("docket.dependencies")
+    if docket_deps is None:
+        return None
+    retry_cls = getattr(docket_deps, "Retry", None)
+    current_execution = getattr(docket_deps, "current_execution", None)
+    if (
+        retry_cls is None
+        or current_execution is None
+        or not isinstance(dependency, retry_cls)
+        or current_execution.get(None) is not None
+    ):
+        return None
+    retry_copy = copy.copy(dependency)
+    retry_copy.attempt = 1
+    return retry_copy
+
+
 # --- Dependency resolution ---
 
 
@@ -1074,7 +1100,7 @@ async def _resolve_fastmcp_dependencies(
                 with frame_scope(fn, arguments) as frame:
                     resolved: dict[str, Any] = {}
 
-                    for parameter in dependency_params:
+                    for parameter, dependency in dependency_params.items():
                         # Resolve the dependency. The frame returns an
                         # explicitly provided argument as-is.
                         try:
@@ -1087,6 +1113,13 @@ async def _resolve_fastmcp_dependencies(
                             # would only hide that.
                             raise
                         except Exception as error:
+                            if isinstance(error, LookupError):
+                                foreground_retry = _resolve_foreground_docket_retry(
+                                    dependency
+                                )
+                                if foreground_retry is not None:
+                                    resolved[parameter] = foreground_retry
+                                    continue
                             fn_name = getattr(fn, "__name__", repr(fn))
                             raise RuntimeError(
                                 f"Failed to resolve dependency '{parameter}' "

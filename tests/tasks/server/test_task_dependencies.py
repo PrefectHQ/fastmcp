@@ -437,3 +437,43 @@ async def test_background_tool_resolves_call_argument_binding():
     assert final.status == "completed"
     assert final.result is not None
     assert final.result["structuredContent"] == {"result": "alice:pro"}
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        pytest.param(Retry(attempts=2), id="retry"),
+        pytest.param(
+            ExponentialRetry(attempts=2, minimum_delay=timedelta(0)),
+            id="exponential",
+        ),
+        pytest.param(Retry.forever(), id="forever"),
+    ],
+)
+async def test_foreground_tool_with_docket_retry_resolves(policy: Retry):
+    """A task=True tool declaring a Docket Retry still runs in the foreground."""
+    from fastmcp import Client
+
+    server = FastMCP("foreground-retry")
+    server.add_extension(TasksExtension())
+    seen: list[tuple[Retry, int]] = []
+
+    @server.tool(task=True)
+    async def deliver(retry: Retry = policy) -> str:
+        seen.append((retry, retry.attempt))
+        return f"delivered:{retry.attempt}"
+
+    async with Client(server, mode="legacy") as client:
+        first = await client.call_tool("deliver", {}, raise_on_error=False)
+        second = await client.call_tool("deliver", {}, raise_on_error=False)
+
+    assert not first.is_error
+    assert first.structured_content == {"result": "delivered:1"}
+    assert not second.is_error
+    assert second.structured_content == {"result": "delivered:1"}
+    assert len(seen) == 2
+    assert seen[0][0] is not policy
+    assert seen[1][0] is not policy
+    assert seen[0][0] is not seen[1][0]
+    assert seen[0][1] == 1
+    assert seen[1][1] == 1
