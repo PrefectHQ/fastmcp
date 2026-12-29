@@ -1,4 +1,5 @@
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -331,6 +332,31 @@ def test_a_fix_is_committed_on_the_main_it_was_proven_on(checkout):
     shown = open_fixes.git(repo, "log", "-1", "--format=%an%n%P%n%B")
     assert shown.startswith(f"{open_fixes.BOT}\n{base}\nKeep the port\n")
     assert "Co-authored-by: sam" in shown
+
+
+def test_a_fix_pushed_without_its_pull_request_is_finished_by_the_next_run(checkout):
+    repo, base = checkout
+    record = finished(base_sha=base, title="x", body="", patch=patch("tests/test_y.py"))
+    down = True
+
+    class Api:
+        def request(self, path, body):
+            if down:
+                raise OSError("502")
+            return {"number": 7}
+
+    with pytest.raises(OSError):
+        open_fixes.open_pull(Api(), repo, record)
+    time.sleep(1.1)  # a commit's date counts whole seconds
+    down = False
+    assert open_fixes.open_pull(Api(), repo, record) == 7
+
+    branch = branch_of(record)
+    who = ("-c", "user.name=a", "-c", "user.email=a@example.invalid")
+    open_fixes.git(repo, *who, "commit", "--quiet", "--allow-empty", "-m", "theirs")
+    open_fixes.git(repo, "push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
+    with pytest.raises(subprocess.CalledProcessError):
+        open_fixes.open_pull(Api(), repo, record)
 
 
 def test_a_recorded_fix_that_touches_ci_is_never_committed(checkout):

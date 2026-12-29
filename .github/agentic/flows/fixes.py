@@ -200,7 +200,8 @@ def pick(numbers: list[int]) -> dict:
         elif len(chosen) < room and heard_since(pages, number, attempts.get(number)):
             chosen.append(item)
     main = read(f"{ROOT}/commits/main")
-    assert isinstance(main, dict)
+    if not isinstance(main, dict):
+        raise ValueError("GitHub didn't return main's latest commit")
     return {
         "work": [
             {

@@ -33,11 +33,14 @@ CLOSING = (
 )
 
 
-def git(repo: Path, *arguments: str, text: str | None = None) -> str:
+def git(
+    repo: Path, *arguments: str, text: str | None = None, env: dict | None = None
+) -> str:
     return subprocess.run(
         ["git", *arguments],
         cwd=repo,
         input=text,
+        env={**os.environ, **(env or {})},
         check=True,
         capture_output=True,
         text=True,
@@ -60,12 +63,16 @@ def commit(repo: Path, attempt: dict) -> str:
     message = attempt["title"]
     if attempt.get("credit"):
         message += f"\n\n{attempt['credit']}"
+    # The attempt's own time makes the commit the same one every run. A run that pushed
+    # it and couldn't open the pull request is finished by the next, and a branch
+    # someone else has pushed to since is refused.
     git(
         repo,
         *("-c", f"user.name={BOT}", "-c", f"user.email={BOT_EMAIL}"),
         *("-c", "core.hooksPath=/dev/null"),
         *("commit", "--quiet", "--file", "-"),
         text=message,
+        env={"GIT_AUTHOR_DATE": attempt["at"], "GIT_COMMITTER_DATE": attempt["at"]},
     )
     return branch
 
@@ -87,7 +94,8 @@ def open_pull(github: GitHub, repo: Path, attempt: dict) -> int:
             "base": "main",
         },
     )
-    assert isinstance(pull, dict)
+    if not isinstance(pull, dict):
+        raise ValueError("GitHub didn't return the pull request")
     return pull["number"]
 
 
