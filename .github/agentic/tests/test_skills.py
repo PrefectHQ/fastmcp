@@ -55,6 +55,7 @@ def test_loads_exact_pinned_content_and_stage_specific_skills():
         "pr_review_instructions",
         "reproduce_instructions",
         "triage_review_instructions",
+        "write_fix_instructions",
     ]
     for key, value in bundle.items():
         role = key.removesuffix("_instructions")

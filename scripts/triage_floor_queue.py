@@ -70,6 +70,9 @@ MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 # each item run costs one more request for its steps
 ITEM_RUNS = 60
 TRIAGE_REVIEWER = "fastmcp-triage-reviewer[bot]"
+# Opens the fixes triage wrote, from branches with this name, among other bot PRs.
+FIX_AUTHOR = "marvin-context-protocol[bot]"
+FIX_BRANCH = "triage-fix-"
 REVIEW_MARK = re.compile(r"<!-- fastmcp-triage-review:v1 pr:\d+ head:([a-f0-9]{40}) ")
 REVIEW_OUTCOME = re.compile(r'"outcome":\s*"([a-z_]+)"')
 
@@ -130,7 +133,8 @@ GROUPS = {
     "takeover": (
         "maintainer",
         "outside PRs worth landing that their author won't finish",
-        "finish the PR here, with credit to its author",
+        "triage asks the author, and finishes the PR with credit to them after three "
+        "days without an answer; finish one sooner, or one triage couldn't",
     ),
     "gate-assign": (
         "maintainer",
@@ -155,7 +159,8 @@ GROUPS = {
     "reproduced": (
         "maintainer",
         "reproduced bugs nobody is fixing",
-        "write the fix or ask for one",
+        "triage writes these when there is room under the goal for open PRs; "
+        "write one sooner, or ask for it",
     ),
     "pr-clean": (
         "maintainer",
@@ -221,7 +226,8 @@ GROUPS = {
     "assigned": (
         "contributor",
         "issues assigned to a contributor",
-        "the contributor opens or finishes a PR",
+        "the contributor opens or finishes a PR; one quiet for two days is asked, "
+        "and unassigned three days later",
     ),
     "asked": (
         "contributor",
@@ -388,7 +394,7 @@ def pr_group(
     """
     if GATE_LABEL in row["labels"]:
         return "gated", None
-    if row["bot"]:
+    if row["bot"] and not (detail or {}).get("triage_fix"):
         return "bot-prs", None
     if fix and detail and fix.get("head_sha") == detail.get("head"):
         # A run that broke says nothing about the PR; the next batch judges it again.
@@ -461,6 +467,8 @@ def pr_detail(number: int, author: str) -> dict:
     )
     return {
         "head": head,
+        "triage_fix": author == FIX_AUTHOR
+        and pull["head"]["ref"].startswith(FIX_BRANCH),
         # null while GitHub works it out, which isn't a conflict
         "conflicts": pull.get("mergeable") is False,
         "review": triage_review(reviews, head),
@@ -748,7 +756,7 @@ def main() -> int:
         row["n"]: pr_detail(row["n"], row["a"])
         for row in open_items
         if row["pr"]
-        and not row["bot"]
+        and (not row["bot"] or row["a"] == FIX_AUTHOR)
         and not row["draft"]
         and (
             row["as"] not in MAINTAINERS

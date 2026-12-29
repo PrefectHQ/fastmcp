@@ -26,10 +26,17 @@ from flows.github import (
     GitHub,
     directly_addresses,
     hold_reason,
+    is_triage_fix,
     labels_of,
     referenced_issues,
 )
-from flows.plans import FixVerdict, digest, language_of_test_file, read_feedback
+from flows.plans import (
+    FixVerdict,
+    digest,
+    is_library,
+    language_of_test_file,
+    read_feedback,
+)
 from flows.settings import FixBatchConfig
 
 # The PR reviewer answers "is this change correct?" and finds nothing wrong with most
@@ -60,13 +67,6 @@ LATEST_KEY = "fastmcp-fix-batch-latest"
 # Bump to judge every PR again after changing what the judge is asked.
 POLICY = 2
 REVISIT = timedelta(days=14)
-LIBRARY = (
-    "fastmcp_slim/",
-    "fastmcp_tasks/",
-    "fastmcp_events/",
-    "fastmcp_remote/",
-    "ts/src/",
-)
 NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
 GATE_CHECK = "check-issue-link"
 GATE_BYPASS = "bypass-issue-check"
@@ -142,7 +142,7 @@ def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
 
 def out_of_scope(pull: dict, config: FixBatchConfig) -> str | None:
     """Why this PR isn't a ready library fix, from the PR alone."""
-    if is_bot(pull.get("user")):
+    if is_bot(pull.get("user")) and not is_triage_fix(pull):
         return "opened by a bot"
     if pull["base"]["ref"] != "main":
         return "not based on main"
@@ -161,7 +161,7 @@ def not_ready(
     pull: dict, files: list[dict], reviews: list[dict], runs: list[dict], reviewer: str
 ) -> str | None:
     """Why this fix can't be judged yet, from its files, reviews and CI."""
-    if not any(f["filename"].startswith(LIBRARY) for f in files):
+    if not any(is_library(f["filename"]) for f in files):
         return "doesn't change library code"
     if pull.get("mergeable") is False:
         return "conflicts with main"
@@ -303,13 +303,12 @@ def gather(limit: int, numbers: list[int]) -> dict:
 # --- sort ------------------------------------------------------------------------
 
 
-def own_run() -> dict:
-    """This plan run's live snapshot. A code node isn't told its run, so take the one
-    run of this flow that is going, and refuse to guess between two."""
+def running(flow_name: str) -> list[dict]:
+    """The flow's runs that are going, the first started first."""
     from flows.runtime import api
 
-    flow = api("GET", f"/flows/name/{FLOW}")
-    running = api(
+    flow = api("GET", f"/flows/name/{flow_name}")
+    found = api(
         "POST",
         "/flow_runs/filter",
         {
@@ -317,13 +316,30 @@ def own_run() -> dict:
             "flow_runs": {"state": {"type": {"any_": ["RUNNING"]}}},
         },
     )
-    if len(running) != 1:
-        raise RuntimeError(f"Expected one running {FLOW} run, found {len(running)}")
-    return api("GET", f"/flow_runs/{running[0]['id']}/execution-plan")
+    return sorted(found, key=lambda run: run.get("start_time") or "")
+
+
+def snapshot(run: dict) -> dict:
+    from flows.runtime import api
+
+    return api("GET", f"/flow_runs/{run['id']}/execution-plan")
+
+
+def own_run() -> dict:
+    """This plan run's live snapshot. A code node isn't told its run, so take the one
+    run of this flow that is going, and refuse to guess between two."""
+    found = running(FLOW)
+    if len(found) != 1:
+        raise RuntimeError(f"Expected one running {FLOW} run, found {len(found)}")
+    return snapshot(found[0])
 
 
 def finished_items(
-    results: dict | None, items: list[dict], step: str, output: str
+    results: dict | None,
+    items: list[dict],
+    step: str,
+    output: str,
+    own: Callable[[], dict] | None = None,
 ) -> dict[int, dict]:
     """What a mapped step returned for each PR. When one PR's item fails, the step
     fails as a whole and hands on nothing, so read the finished ones one by one."""
@@ -333,7 +349,7 @@ def finished_items(
         return {int(key): value for key, value in results.items()}
     if not items:
         return {}
-    run = own_run()
+    run = (own or own_run)()
     (node,) = [n for n in run["nodes"] if n["node"] == step]
     path = f"/flow_runs/{run['snapshot']['flow_run_id']}/execution-plan/activations"
     return {
@@ -782,8 +798,8 @@ def message(batch: list[dict], fresh: list[dict], composed: dict, url: str) -> s
     return "\n".join(lines)
 
 
-def latest_items() -> dict[int, dict]:
-    """The latest record of every PR a batch has judged."""
+def latest_items(kind: str = ITEM_TYPE) -> dict[int, dict]:
+    """The latest record of every PR a batch has judged, or of another `kind`."""
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.filters import (
         ArtifactCollectionFilter,
@@ -795,7 +811,7 @@ def latest_items() -> dict[int, dict]:
         while True:
             page = client.read_latest_artifacts(
                 artifact_filter=ArtifactCollectionFilter(
-                    type=ArtifactCollectionFilterType(any_=[ITEM_TYPE])
+                    type=ArtifactCollectionFilterType(any_=[kind])
                 ),
                 limit=200,
                 offset=len(found),

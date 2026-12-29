@@ -7,6 +7,7 @@
     "reproduce": [".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md"],
     "pr_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md"],
     "fix_batch": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md"],
+    "write_fix": [".agents/skills/fix-issue/SKILL.md", ".agents/skills/python-tests/SKILL.md", ".agents/skills/ts-tests/SKILL.md", ".agents/skills/docs/SKILL.md", ".agents/skills/adversarial-review/SKILL.md", "docs/development/tests.mdx"],
     "triage_review": [".agents/skills/adversarial-review/SKILL.md", ".agents/skills/review-issue/SKILL.md", ".agents/skills/review-pr/SKILL.md", ".agents/skills/python-tests/SKILL.md", "docs/development/tests.mdx", ".agents/skills/ts-tests/SKILL.md"]
   }
 }

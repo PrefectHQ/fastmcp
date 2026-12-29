@@ -1,13 +1,16 @@
 import inspect
 import json
+import re
 from pathlib import Path
 
 from flows.plans import (
+    is_library,
     keys,
     label,
     language_of_test_file,
     languages,
 )
+from flows.verification import RUNNERS
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -34,16 +37,25 @@ def test_every_language_testing_skill_reaches_the_roles_that_run_tests():
     )
     for path in [language["skill"] for language in languages().values()]:
         assert (REPO / path).is_file(), path
-        for role in ("reproduce", "pr_review", "triage_review"):
+        for role in ("reproduce", "pr_review", "triage_review", "write_fix"):
             assert path in manifest["roles"][role], (role, path)
-    assert all(language["tests"] for language in languages().values())
+
+
+def test_every_language_can_be_tested_judged_and_fixed():
+    assert set(RUNNERS) == set(languages())
+    for key, language in languages().items():
+        assert re.compile(language["tests"]), key
+        for folder in language["library"]:
+            assert (REPO / folder).is_dir(), (key, folder)
+            assert is_library(f"{folder}x"), (key, folder)
+    assert not is_library("tests/test_x.py") and not is_library(".github/x.py")
 
 
 def test_typescript_roles_can_install_the_verifier_node_release():
     from flows.plans import COMMON, NODE_SETUP, OBJECTIVES
     from flows.verification import install_tools
 
-    for role in ("reproduce", "pr_review"):
+    for role in ("reproduce", "pr_review", "write_fix"):
         assert NODE_SETUP in OBJECTIVES[role]
     prompts = COMMON + "".join(OBJECTIVES.values())
     assert "NODE_SETUP" not in prompts and "TIME_BUDGET" not in prompts

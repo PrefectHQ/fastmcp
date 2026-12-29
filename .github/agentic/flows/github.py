@@ -1275,6 +1275,21 @@ def followed(open_items: list[dict]) -> set[int]:
     return found
 
 
+# Branches triage's own fixes are opened from (flows.fixes).
+FIX_BRANCH = "triage-fix-"
+
+
+def is_triage_fix(pull: dict) -> bool:
+    """Whether triage wrote this pull request. Only this repository's branches count, so
+    a fork can't borrow the name."""
+    head = pull.get("head") or {}
+    return (
+        (pull.get("user") or {}).get("type") == "Bot"
+        and str(head.get("ref") or "").startswith(FIX_BRANCH)
+        and (head.get("repo") or {}).get("full_name") == REPOSITORY
+    )
+
+
 def handoff_revision(issue: dict, pulls: list[dict]) -> str:
     """What a handed-off issue looks like to the person who has to act on it.
 

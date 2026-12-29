@@ -136,10 +136,12 @@ jobs:
         uses: ./.github/actions/run-pytest
         with:
           test-type: integration
+        # Triage writes a `triage-fix-` branch from a stranger's report, so it gets no
+        # secrets, like a fork's pull request.
         env:
-          FASTMCP_GITHUB_TOKEN: ${{ secrets.FASTMCP_GITHUB_TOKEN }}
-          FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID: ${{ secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID }}
-          FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET: ${{ secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET }}
+          FASTMCP_GITHUB_TOKEN: ${{ !startsWith(github.head_ref, 'triage-fix-') && secrets.FASTMCP_GITHUB_TOKEN || '' }}
+          FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID: ${{ !startsWith(github.head_ref, 'triage-fix-') && secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_ID || '' }}
+          FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET: ${{ !startsWith(github.head_ref, 'triage-fix-') && secrets.FASTMCP_TEST_AUTH_GITHUB_CLIENT_SECRET || '' }}
 
   package_install_smoke:
     name: "Package install smoke"

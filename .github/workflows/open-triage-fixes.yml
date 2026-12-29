@@ -1,0 +1,69 @@
+name: Open triage's fixes
+
+# Opens a pull request for each fix triage wrote and proved on Prefect Cloud
+# (.github/agentic/flows/fixes.py), and closes the ones a review turned down.
+#
+# SECURITY: a fix is written from a stranger's report. This workflow commits it and never
+# runs it, and refuses one that touches CI or packaging. CI runs a `triage-fix-` branch
+# without the repository's secrets, as it does a fork's (run-tests.yml).
+
+on:
+  schedule:
+    - cron: "55 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: open-triage-fixes
+  cancel-in-progress: false
+
+jobs:
+  open:
+    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PREFECT_WORKSPACE_ID: b2ae5e38-e3b3-420c-a774-60b1b582b581
+    steps:
+      - name: Generate Marvin App token
+        id: marvin-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.MARVIN_APP_ID }}
+          private-key: ${{ secrets.MARVIN_APP_PRIVATE_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: triage
+          persist-credentials: false
+      # Only ever holds the fixes' commits. Nothing in it runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: fixes
+          token: ${{ steps.marvin-token.outputs.token }}
+          persist-credentials: true
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "triage/.github/agentic/uv.lock"
+      - run: uv sync --locked
+        working-directory: triage/.github/agentic
+      - name: Resolve workspace API URL
+        env:
+          PREFECT_API_KEY: ${{ secrets.PREFECT_API_KEY }}
+        run: |
+          url=$(curl -fsS -H "Authorization: Bearer $PREFECT_API_KEY" \
+            https://api.prefect.cloud/api/me/workspaces | jq -er \
+            --arg id "$PREFECT_WORKSPACE_ID" '
+              [.[] | select(.workspace_id == $id)]
+              | if length != 1 then error("Workspace not visible to PREFECT_API_KEY")
+                else "https://api.prefect.cloud/api/accounts/\(.[0].account_id)/workspaces/\(.[0].workspace_id)" end')
+          echo "PREFECT_API_URL=$url" >> "$GITHUB_ENV"
+      - name: Open and close
+        working-directory: triage/.github/agentic
+        env:
+          PREFECT_API_KEY: ${{ secrets.PREFECT_API_KEY }}
+          GH_TOKEN: ${{ steps.marvin-token.outputs.token }}
+        run: uv run python -m flows.open_fixes "$GITHUB_WORKSPACE/fixes"
