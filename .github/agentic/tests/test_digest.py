@@ -59,7 +59,7 @@ def test_digest_posts_every_morning_and_checks_only_on_weekdays():
 
 def _ask(
     number,
-    verdict="DECIDE",
+    verdict="MERGE",
     ask="Ship it?",
     **extra,
 ):
@@ -78,7 +78,6 @@ CASE = {
     "ask": "Stop calls from failing?",
     "today": "Calls fail.",
     "after": "They work, but an unset name is refused.",
-    "pick": "yes",
     "because": "Someone hit it.",
     "noticeable": True,
 }
@@ -86,20 +85,14 @@ CASE = {
 
 def test_every_open_question_is_listed_with_its_link():
     asks = [
-        _ask(1),
         _ask(2, "MERGE", None, kind="pr", title="Fix <Tool>"),
         _ask(5, "MERGE", None, kind="pr", case=CASE),
-        _ask(3, "CLOSE", None),
-        _ask(4, ask="Rename it?"),
     ]
     root = "https://github.com/PrefectHQ/fastmcp"
     assert digest.ask_messages(asks) == [
-        "*Waiting on your yes or no: 5*\n"
+        "*Waiting on your yes or no: 2*\n"
         f"• <{root}/pull/2|#2> *Merge?* Fix &lt;Tool&gt;\n"
-        f"• <{root}/pull/5|#5> *Merge?* Stop calls from failing? I'd say yes. They work, but an unset name is refused.\n"
-        f"• <{root}/issues/3|#3> *Close?* Item 3: it is sound\n"
-        f"• <{root}/issues/1|#1> *Decide:* Ship it? I'd say yes.\n"
-        f"• <{root}/issues/4|#4> *Decide:* Rename it? I'd say yes."
+        f"• <{root}/pull/5|#5> *Merge?* Stop calls from failing? I'd say yes. They work, but an unset name is refused."
     ]
     assert digest.ask_messages([]) == []
 

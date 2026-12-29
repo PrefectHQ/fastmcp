@@ -20,7 +20,7 @@ What triage may change on GitHub. `dry_run` records what it would have done. One
 | --- | --- | --- |
 | `labels` | `"dry_run"` | Labels on issues. |
 | `ignore` | `"dry_run"` | Closing issues from people maintainers denounced. |
-| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, guidance, questions to reporters and duplicates. |
+| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, questions to authors and reporters, and duplicates. |
 
 ## pr_review
 

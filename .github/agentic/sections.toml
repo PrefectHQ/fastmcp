@@ -47,34 +47,30 @@ groups = [
   "pr-answered",
   "fix-pr-closed",
   "gate-assign",
-  "guide",
   "ask",
+  "other",
 ]
 jobs = ["backlog"]
 
 [[section]]
 id = "writing"
 name = "fixes"
-what = "Agreed bugs and unfinished pull requests that need someone to write the fix."
-acts = "maintainer"
-limit = 168
-groups = ["reproduced", "takeover"]
+what = "Triage kept it open because it is worth fixing. Anyone can pick it up."
+acts = "follows"
+groups = ["reproduced"]
 jobs = []
 
 [[section]]
 id = "asking"
 name = "maintainer"
-what = "A maintainer has to answer, merge or close it."
+what = "A merge waiting on a yes, or something a maintainer opened."
 acts = "maintainer"
 limit = 168
 groups = [
   "merge",
-  "close",
-  "decision",
   "own-prs",
   "own-issues",
   "bot-prs",
-  "other",
 ]
 jobs = ["digest", "waiting"]
 
@@ -84,7 +80,7 @@ name = "contributor"
 what = "Its author or reporter has the next move."
 acts = "contributor"
 limit = 168
-groups = ["pr-findings", "drafts", "assigned", "asked", "guided"]
+groups = ["pr-findings", "drafts", "assigned", "asked"]
 jobs = ["unanswered-issues"]
 
 [[section]]

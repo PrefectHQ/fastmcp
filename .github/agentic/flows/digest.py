@@ -31,7 +31,6 @@ from flows.github import (
     can_write,
     clip,
     directly_addresses,
-    first_sentence,
     followed,
     labels_of,
     mrkdwn,
@@ -79,8 +78,6 @@ GATE_PER_SENDER = 5
 STANDING_ORDER = {"vouched": 0, "skeptical": 2}
 # Every number written as an issue reference, in any form `directly_addresses` reads.
 ISSUE_NUMBER = re.compile(r"(?:#|/issues/)(\d+)")
-# In the order the list shows them: the quickest to answer first.
-ASK_WORDS = {"MERGE": "Merge?", "CLOSE": "Close?", "DECIDE": "Decide:"}
 ASK_LENGTH = 300
 # Slack asks for messages under 4,000 characters.
 MESSAGE_LENGTH = 3500
@@ -317,20 +314,18 @@ def ask_words(ask: dict) -> str:
     if "ask" in case:
         # A yes that changes a setup that works today says so here too.
         change = f" {case['after']}" if case["noticeable"] else ""
-        return f"{case['ask']} I'd say {case['pick']}.{change}"
-    if ask["verdict"] == "CLOSE":
-        return f"{ask['title']}: {first_sentence(ask['why'])}"
+        return f"{case['ask']} I'd say yes.{change}"
     return ask["title"]
 
 
 def ask_messages(asks: list[dict]) -> list[str]:
     """Every open question, one linked line each, in as many messages as Slack needs."""
     lines = []
-    for ask in sorted(asks, key=lambda ask: [*ASK_WORDS].index(ask["verdict"])):
+    for ask in asks:
         path = "pull" if ask["kind"] == "pr" else "issues"
         link = f"https://github.com/{REPOSITORY}/{path}/{ask['number']}"
         lines.append(
-            f"• <{link}|#{ask['number']}> *{ASK_WORDS[ask['verdict']]}* "
+            f"• <{link}|#{ask['number']}> *Merge?* "
             f"{mrkdwn(clip(ask_words(ask), ASK_LENGTH))}"
         )
     chunks: list[list[str]] = []

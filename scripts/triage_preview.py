@@ -19,7 +19,7 @@ def said(item: dict) -> list[str]:
     case = item.get("case") or {}
     fields = [(name, case.get(name)) for name in ("ask", "today", "after")]
     if case:
-        fields.append(("pick", f"{case['pick']}, because {case['because']}"))
+        fields.append(("because", case["because"]))
     fields += [("change", item.get("change")), ("note", item.get("public_note"))]
     return [
         f"  {name}: {'(kept private)' if KEPT_PRIVATE.search(text) else text}"

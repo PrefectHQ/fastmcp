@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -67,7 +68,6 @@ CASE = {
     "ask": "Stop calls from failing?",
     "today": "Calls fail.",
     "after": "They work.",
-    "pick": "yes",
     "because": "Someone hit it.",
     "noticeable": False,
     "attacked": "Tried an unset name; it still works.",
@@ -89,7 +89,7 @@ def disposition(number: int = 10, **overrides) -> dict:
     }
 
 
-def decided(number: int, verdict: str = "WAIT", **changes) -> dict:
+def decided(number: int, verdict: str = "KEEP", **changes) -> dict:
     """A verdict with everything one of its kind needs."""
     needs = {"close_reason": None, "canonical": None, "pr": 11, "assignee": "dev"}
     return disposition(number, verdict=verdict, case=CASE, **needs) | changes
@@ -166,7 +166,7 @@ def test_dispositions_must_name_what_a_close_or_assignment_rests_on():
         Disposition.model_validate(disposition(verdict="ASSIGN", close_reason=None))
     with pytest.raises(ValidationError):
         Disposition.model_validate(
-            disposition(verdict="DECIDE", close_reason=None, canonical=None)
+            disposition(verdict="MERGE", close_reason=None, canonical=None)
         )
     Disposition.model_validate(
         disposition(close_reason="abandoned", canonical=None, public_note="")
@@ -186,7 +186,9 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     ]
     records = {
         # unchanged since its verdict, and recent: skipped
-        6: decided(6, item_updated_at=OLD, at="2026-12-10T00:00:00Z"),
+        6: decided(
+            6, item_updated_at=OLD, at="2026-12-10T00:00:00Z", upheld=True, done=True
+        ),
         # changed since: due again
         1: decided(1, item_updated_at=OLD, at="2026-12-10T00:00:00Z"),
         # unchanged but past revisit_days: due again
@@ -218,8 +220,8 @@ def test_a_flagged_duplicate_is_left_to_its_clock():
 
 def test_a_verdict_that_lacks_what_one_needs_now_is_judged_again_once():
     judged = {"at": NOW.isoformat(), "item_updated_at": OLD, "upheld": True}
-    whole = decided(10, "FIX", change="Keep the title.")
-    # Judged before a fix had to say who needs it, and before a question had a case.
+    whole = decided(10, change="Keep the title.")
+    # Judged before keeping it took a need, and when a decision could wait on someone.
     nobody = {**whole, "needed_by": "", "question": ""}
     asked = {**nobody, "verdict": "DECIDE", "question": "Should X?", "case": None}
 
@@ -227,7 +229,7 @@ def test_a_verdict_that_lacks_what_one_needs_now_is_judged_again_once():
         record = {**verdict, **judged, **changes}
         return due(issue(10), record, BacklogConfig(), NOW)
 
-    assert not again({**whole, "question": ""})
+    assert not again({**whole, "question": ""}, done=True)
     assert again(nobody) and again(asked)
     # Its author was already told what to change.
     assert not again({**nobody, "verdict": "GUIDE"}, done=True)
@@ -235,8 +237,9 @@ def test_a_verdict_that_lacks_what_one_needs_now_is_judged_again_once():
 
 def test_an_answered_question_is_picked_up_before_older_items():
     question = {
-        **decided(2, "DECIDE"),
+        **decided(2, "ASK"),
         "upheld": True,
+        "done": True,
         "item_updated_at": OLD,
         "at": "2026-12-10T00:00:00Z",
     }
@@ -314,15 +317,16 @@ def test_closes_are_held_unless_every_check_passes(change, held):
         ({}, {}, {}, None),
         ({}, {}, {"maintainer_commented": False}, None),
         ({}, {}, {"linked": [{"kind": "pr", "state": "closed"}]}, None),
-        ({"confidence": "medium"}, {}, {}, "high confidence"),
-        ({}, {"pull_request": {"merged_at": None}}, {}, "maintainer's call"),
-        ({}, {"assignees": [{"login": "someone"}]}, {}, "assigned"),
+        ({"confidence": "medium"}, {}, {}, None),
+        ({}, {"pull_request": {"merged_at": None}}, {}, None),
+        ({}, {"assignees": [{"login": "someone"}]}, {}, None),
         ({}, {"author_association": "MEMBER"}, {}, "a maintainer opened it"),
-        ({}, {}, {"maintainer_commented": True}, "has commented"),
-        ({}, {}, {"linked": [{"kind": "pr", "state": "open"}]}, "open pull request"),
+        ({}, {}, {"maintainer_commented": True}, None),
+        ({}, {}, {"linked": [{"kind": "pr", "state": "open"}]}, None),
+        ({}, {"labels": [{"name": "breaking change"}]}, {}, "`breaking change`"),
     ],
 )
-def test_judgment_closes_are_only_for_issues_nobody_took_up(
+def test_a_judgment_close_stands_unless_the_item_is_protected(
     reason, proposed, item, gathered, held
 ):
     target = issue(10, **item)
@@ -372,7 +376,7 @@ def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
         ({"assignees": [{"login": "someone"}]}, {}, None),
         ({}, {"linked": [{"kind": "pr", "state": "open"}]}, None),
         ({}, {"came_back": "nobody_hit"}, "came back"),
-        ({}, {"maintainer_commented": True}, "has commented"),
+        ({}, {"maintainer_commented": True}, None),
         ({"author_association": "MEMBER"}, {}, "a maintainer opened it"),
         ({"labels": [{"name": "security"}]}, {}, "security"),
     ],
@@ -464,7 +468,7 @@ def test_already_fixed_needs_a_merged_fix():
     assert plans[0]["act"] == "close"
 
 
-def test_superseded_close_waits_for_the_replacement_to_merge():
+def test_a_superseded_item_closes_unless_its_replacement_was_turned_down():
     target = issue(10)
     replacement = issue(5, pull_request={"merged_at": None})
     state = {f"{ROOT}/issues/10": target, f"{ROOT}/issues/5": replacement}
@@ -473,10 +477,10 @@ def test_superseded_close_waits_for_the_replacement_to_merge():
     )
     args = (context(target), batch(proposal), challenges(10))
     plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
-    assert "hasn't merged" in plans[0]["held"]
-    state[f"{ROOT}/issues/5"] = issue(5, pull_request={"merged_at": OLD})
-    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
     assert plans[0]["act"] == "close"
+    state[f"{ROOT}/issues/5"] = {**replacement, "state": "closed"}
+    plans = plan_writes(*args, reader(state), never_assign, set(), NOW)
+    assert "without landing" in plans[0]["held"]
 
 
 def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
@@ -512,23 +516,11 @@ def test_abandoned_close_is_only_for_idle_drafts_and_unlinked_prs():
         NOW,
     )
     assert "active in the last" in plans[0]["held"]
-    state[f"{ROOT}/pulls/10"]["title"] = "[DNM] keep"
-    state[f"{ROOT}/issues/10"] = pull
-    plans = plan_writes(
-        context(pull),
-        batch(proposal),
-        challenges(10),
-        reader(state),
-        never_assign,
-        set(),
-        NOW,
-    )
-    assert "holding it back" in plans[0]["held"]
 
 
-def test_every_upheld_close_is_carried_out_and_other_verdicts_never_are():
+def test_every_upheld_close_is_carried_out_and_a_merge_waits_for_a_yes():
     numbers = list(range(10, 15))
-    state = {f"{ROOT}/issues/5": issue(5)}
+    state = {f"{ROOT}/issues/5": issue(5), f"{ROOT}/issues/20": issue(20)}
     targets = []
     for n in numbers:
         state[f"{ROOT}/issues/{n}"] = issue(n)
@@ -690,7 +682,7 @@ def test_on_comments_closes_and_records_a_decision():
     assert "via" not in decisions[0]
 
 
-def test_duplicate_pull_requests_are_not_flagged():
+def test_a_duplicate_pull_request_closes_instead_of_being_flagged():
     target = issue(10, pull_request={"url": "x"})
     state = {
         f"{ROOT}/issues/10": target,
@@ -706,8 +698,7 @@ def test_duplicate_pull_requests_are_not_flagged():
         set(),
         NOW,
     )
-    assert plans[0]["act"] is None
-    assert "duplicate pull request" in plans[0]["held"]
+    assert (plans[0]["act"], plans[0]["held"]) == ("close", None)
 
 
 def test_dropped_assignment_posts_nothing():
@@ -752,16 +743,16 @@ def test_summary_lists_what_waits_on_the_maintainer():
             {"number": 3, "verdict": "MERGE", "confidence": "high", "upheld": True},
             {
                 "number": 4,
-                "verdict": "DECIDE",
+                "verdict": "CLOSE",
                 "confidence": "medium",
                 "upheld": True,
-                "case": {**CASE, "ask": "Support X?"},
+                "held": "`breaking change` is on it",
             },
             {"number": 5, "verdict": "CLOSE", "done": True, "upheld": True},
         ]
     )
-    assert "## Merge (sound, CI green) (1)" in text
-    assert "Support X?" in text
+    assert "## MERGE (1)" in text
+    assert "`breaking change` is on it" in text
     assert "#5" not in text
 
 
@@ -1066,17 +1057,15 @@ def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
     stopped = verdict(1, "ASSIGN", 3, held="the author is in a burst", why="private")
     records = {
         1: stopped,
-        2: verdict(2, "GUIDE", 3),
-        3: verdict(3, "FIX", 3, upheld=False),
-        # Too recent, carried out, a person's to answer and a fix to write.
+        # Decided when a decision could still be left for someone else.
+        2: verdict(2, "DECIDE", 3),
+        3: verdict(3, "KEEP", 3, upheld=False),
+        # Too recent, carried out, and a merge the maintainer was asked about.
         4: verdict(4, "ASSIGN", 1, held="the author is in a burst"),
-        5: verdict(5, "GUIDE", 3, done=True),
-        6: verdict(6, "DECIDE", 3),
-        7: verdict(7, "FIX", 3),
-        # The author of an open pull request has its review already.
-        8: verdict(8, "GUIDE", 3),
+        5: verdict(5, "KEEP", 3, done=True),
+        6: verdict(6, "MERGE", 3),
     }
-    items = [issue(n) for n in range(1, 8)] + [issue(8, pull_request={})]
+    items = [issue(n) for n in range(1, 7)]
     found = gather(
         repository_files,
         lambda path: items if "state=open" in path else [],
@@ -1093,20 +1082,12 @@ def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
     assert "why" not in last
 
 
-def test_guidance_with_nobody_to_tell_says_so():
-    gathered, state = guided_issue([])
-    nobody = {**GUIDE, "pr": None, "assignee": None}
-    arguments = (batch(nobody), challenges(10), reader(state))
-    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
-    assert plan["act"] is None
-    assert plan["held"] == "it names no pull request whose author to tell"
-
-
 def test_asks_are_upheld_open_and_decided_nowhere_else():
     def verdict(number: int, **changes) -> dict:
         return {
             "number": number,
-            "verdict": "DECIDE",
+            "verdict": "MERGE",
+            "head_sha": "new",
             "upheld": True,
             "case": CASE,
             "why": "it depends",
@@ -1117,78 +1098,29 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
     records = {
         1: verdict(1),
         2: verdict(2, upheld=False),
-        3: verdict(3, verdict="WAIT"),
+        3: verdict(3, verdict="KEEP"),
         4: verdict(4, verdict="CLOSE", done=True),
         5: verdict(5),
-        6: verdict(6, verdict="MERGE", head_sha="new"),
+        6: verdict(6),
         7: verdict(7),
         8: verdict(8),
     }
-    items = [issue(n) for n in (1, 2, 3, 4, 5, 7)]
-    items.append(issue(6, pull_request={}, body="Fixes #7"))
-    # 5 is on hold, 7 follows its PR and 8 is closed.
-    heads = {6: "new"}
+    items = [issue(n, pull_request={}) for n in range(1, 7)]
+    # 5 is on hold, 7 and 8 aren't open.
+    heads = dict.fromkeys(range(1, 7), "new")
     found = asks(records, items, {5}, heads)
-    assert [(a["number"], a["kind"]) for a in found] == [(1, "issue"), (6, "pr")]
+    assert [(a["number"], a["kind"]) for a in found] == [(1, "pr"), (6, "pr")]
     # A push after the verdict, or a check that failed, takes the merge back.
-    assert [a["number"] for a in asks(records, items, {5}, {6: "newer"})] == [1]
+    assert [a["number"] for a in asks(records, items, {5}, {**heads, 6: "newer"})] == [
+        1
+    ]
     records[6]["held"] = "none of its tests fail on main, so no bug shown"
     assert [a["number"] for a in asks(records, items, {5}, heads)] == [1]
 
 
-def guided_issue(comments: list[dict]) -> tuple[dict, dict]:
-    target = issue(10)
-    target_context = context(target)
-    target_context["items"][0]["fix_pulls"] = {"11": {"head_sha": "a" * 40}}
-    state = {
-        f"{ROOT}/issues/10": target,
-        f"{ROOT}/issues/11/comments?per_page=100": comments,
-    }
-    return target_context, state
-
-
-GUIDE = disposition(
-    verdict="GUIDE",
-    close_reason=None,
-    canonical=None,
-    pr=11,
-    assignee="dev",
-    public_note="Keep the retry when the timeout is unset, and test that case.",
-)
-
-
-def test_the_author_of_a_gate_closed_fix_is_told_what_to_change_once():
-    gathered, state = guided_issue([])
-    arguments = (batch(GUIDE), challenges(10), reader(state))
-    plans = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
-    calls = []
-    records, decisions = deliver_plans(
-        plans,
-        "on",
-        lambda path, body, method=None: calls.append((path, body)),
-        reader(state),
-        {10: "issue"},
-        NOW,
-    )
-    ((path, posted),) = calls
-    # On the pull request: its author is notified, and the issue doesn't look changed.
-    assert path == f"{ROOT}/issues/11/comments"
-    assert posted["body"].startswith("@dev ")
-    assert "Keep the retry when the timeout is unset" in posted["body"]
-    assert records[0]["done"] is True and decisions == []
-
-    gathered, state = guided_issue([posted])
-    arguments = (batch(GUIDE), challenges(10), reader(state))
-    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
-    assert (plan["act"], plan["held"]) == (None, "its author was already told")
-    # Still carried out, so the floor keeps waiting on the author.
-    (kept,), _ = deliver_plans([plan], "on", None, reader(state), {10: "issue"}, NOW)
-    assert kept["done"] is True
-
-
 def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     verdict = disposition(
-        verdict="TAKEOVER",
+        verdict="ASK",
         close_reason=None,
         canonical=None,
         public_note="The new option needs a test.",
@@ -1227,12 +1159,14 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     asked = {"user": bot, "created_at": "2026-12-12T00:00:00Z", **posted}
     comments.append(asked)
     (kept,) = run()
-    assert (kept["done"], kept["held"]) == (True, "its author was already told")
-    # Three days without an answer: judged again, and left open for a maintainer.
+    assert (kept["done"], kept["held"]) == (True, "it was already asked")
+    # Three days without an answer: judged again, and closed.
     assert due(target, kept, BacklogConfig(), NOW + timedelta(days=4))
     asked["created_at"] = "2026-12-01T00:00:00Z"
-    (kept,) = run()
-    assert (kept["done"], kept["held"]) == (None, "its author didn't answer")
+    (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
+    assert (plan["act"], plan["held"]) == ("close", None)
+    assert plan["disposition"].close_reason == "abandoned"
+    assert "no answer" in plan["disposition"].public_note
     # They answered and went quiet again, so they are asked again.
     later = "2026-12-02T00:00:00Z"
     comments.append({"user": author, "created_at": later, "body": "On it"})
@@ -1240,7 +1174,7 @@ def test_the_author_of_an_unfinished_pull_request_is_asked_once():
 
     target["author_association"] = "MEMBER"
     (kept,) = run()
-    assert kept["held"] == "its author maintains the project"
+    assert kept["held"] == "a maintainer opened it"
 
 
 def account(login: str, **known) -> dict:
@@ -1279,27 +1213,18 @@ def machine_pull(verdict: dict, others: list[dict]) -> dict:
     return plan
 
 
-def test_pull_requests_of_several_machines_close_or_wait_without_asking():
+def test_pull_requests_of_several_machines_close_together():
     close = disposition(
         close_reason="competing",
         canonical=None,
         public_note="Several pull requests for this overlap and none is ready.",
         machines=["a", "b"],
     )
-    take = disposition(
-        verdict="TAKEOVER",
-        close_reason=None,
-        canonical=None,
-        public_note="It needs a test.",
-        machines=["a", "b"],
-    )
     both = [account("b")]
     assert machine_pull(close, both)["act"] == "close"
-    assert machine_pull(take, both)["act"] is None
-    # One machine on its own is asked like anyone, and so is a person among them.
+    # Not with one machine on its own, or a person among them.
     for others in ([], [account("b", merged_here=2)]):
         assert machine_pull(close, others)["act"] is None
-        assert machine_pull(take, others)["act"] == "takeover"
 
 
 def test_an_account_the_second_agent_takes_for_a_person_is_one():
@@ -1315,7 +1240,7 @@ def test_an_account_the_second_agent_takes_for_a_person_is_one():
     )
     doubted = {"number": 10, "upheld": True, "why": "tried", "people": ["a"]}
     second = Challenges.model_validate({"items": [doubted], "why": "checked"})
-    rest = (reader({}), lambda *_: None, set(), NOW)
+    rest = (reader({f"{ROOT}/issues/10": target}), lambda *_: None, set(), NOW)
     (plan,) = plan_writes(gathered, batch(verdict), second, *rest)
     assert plan["upheld"] and plan["disposition"].machines == ["b"]
 
@@ -1340,7 +1265,7 @@ def test_machines_share_one_clock_on_an_issue():
         events: list[dict], assignees: list[str], linked=(), pulls=(), **live
     ) -> list[str]:
         verdict = disposition(
-            verdict="FIX", close_reason=None, canonical=None, machines=["a", "b"]
+            verdict="KEEP", close_reason=None, canonical=None, machines=["a", "b"]
         )
         target = issue(10)
         gathered = context(target)
@@ -1497,7 +1422,7 @@ def test_a_question_whose_label_failed_is_not_posted_again():
 @pytest.mark.parametrize(
     ("change", "events", "why"),
     [
-        ({"labels": [{"name": "needs MRE"}]}, [], "its reporter was already asked"),
+        ({"labels": [{"name": "needs MRE"}]}, [], "it was already asked"),
         ({}, [{"label": {"name": "needs MRE"}}], "its reporter was asked before"),
         ({"author_association": "MEMBER"}, [], "a maintainer opened it"),
         ({"assignees": [{"login": "dev"}]}, [], "someone is assigned to it"),
@@ -1512,15 +1437,6 @@ def test_a_reporter_is_left_alone(change: dict, events: list, why: str):
     arguments = (batch(ASK), challenges(10), reader(state))
     (plan,) = plan_writes(context(target), *arguments, lambda *_: None, set(), NOW)
     assert (plan["act"], plan["held"]) == (None, why)
-
-
-def test_guidance_passes_the_checks_an_assignment_does():
-    gathered, state = guided_issue([])
-    arguments = (batch(GUIDE), challenges(10), reader(state))
-    (plan,) = plan_writes(
-        gathered, *arguments, lambda *_: "the PR changed since the review", set(), NOW
-    )
-    assert (plan["act"], plan["held"]) == (None, "the PR changed since the review")
 
 
 @pytest.mark.parametrize(
@@ -1538,7 +1454,8 @@ def test_a_merge_stands_only_when_code_agrees(not_ready, proofs, held, shown):
     gathered = context(target)
     gathered["items"][0].update(not_ready=not_ready, pull={"head_sha": "a" * 40})
     merge = disposition(verdict="MERGE", close_reason=None, canonical=None, case=CASE)
-    rest = (challenges(10), reader({}), never_assign, set(), NOW, proofs)
+    state = reader({f"{ROOT}/issues/10": target})
+    rest = (challenges(10), state, never_assign, set(), NOW, proofs)
     (plan,) = plan_writes(gathered, batch(merge), *rest)
     kept = record(plan, "on", NOW, None)
     assert (kept["held"], kept["proof"], kept["head_sha"]) == (held, shown, "a" * 40)
@@ -1553,10 +1470,11 @@ def test_a_wait_for_ci_comes_up_again_soon(not_ready):
     target = issue(10, pull_request={})
     gathered = context(target)
     gathered["items"][0].update(not_ready=not_ready, pull={"head_sha": "a" * 40})
-    wait = disposition(verdict="WAIT", close_reason=None, canonical=None)
-    rest = (challenges(10), reader({}), never_assign, set(), NOW)
+    wait = disposition(verdict="KEEP", close_reason=None, canonical=None)
+    state = reader({f"{ROOT}/issues/10": target})
+    rest = (challenges(10), state, never_assign, set(), NOW)
     (plan,) = plan_writes(gathered, batch(wait), *rest)
-    kept = record(plan, "on", NOW, None)
+    (kept,), _ = deliver_plans([plan], "on", print, state, {10: "pr"}, NOW)
     fresh = {**target, "updated_at": kept["item_updated_at"]}
     later = NOW + timedelta(days=3)
     assert due(fresh, kept, BacklogConfig(), later) == bool(not_ready)
@@ -1568,8 +1486,14 @@ def test_a_merge_says_why_we_want_it():
 
 
 def test_one_unusable_verdict_leaves_the_rest_of_the_batch_standing():
-    nobody = disposition(11, verdict="FIX", close_reason=None, needed_by="")
+    nobody = disposition(11, verdict="KEEP", close_reason=None, needed_by="")
     answer = {"items": [disposition(10), nobody], "why": "read"}
     assert [d.number for d in usable(answer).items] == [10]
     with pytest.raises(ValidationError, match="the person who needs it"):
         usable({**answer, "items": [nobody]})
+
+
+def test_every_verdict_ends_in_something_triage_does():
+    # A verdict that only described work for someone else is how decided items piled up.
+    verdicts = get_args(Disposition.model_fields["verdict"].annotation)
+    assert set(verdicts) == set(backlog.ACTIONS)

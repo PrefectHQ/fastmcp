@@ -26,7 +26,7 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
     decide = {
         **ITEM,
         "number": 8,
-        "verdict": "DECIDE",
+        "verdict": "MERGE",
         "close_reason": None,
         "act": None,
         "upheld": False,
@@ -35,7 +35,6 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
             "ask": "Keep the title?",
             "today": "It's lost.",
             "after": "It fixes a security hole.",
-            "pick": "yes",
             "because": "it's safe.",
             "attacked": "Private argument.",
         },
@@ -46,11 +45,11 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
     assert block.splitlines()[1:] == [
         "7: CLOSE nobody_hit, high confidence; the second agent agreed; would close",
         "  note: Thanks @dev. '''We wait''' until someone hits #9.",
-        "8: DECIDE, high confidence; the second agent refused it; would change nothing",
+        "8: MERGE, high confidence; the second agent refused it; would change nothing",
         "  ask: Keep the title?",
         "  today: It's lost.",
         "  after: (kept private)",
-        "  pick: yes, because it's safe.",
+        "  because: it's safe.",
     ]
 
 

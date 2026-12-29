@@ -40,9 +40,9 @@ flow = "fastmcp-stack-backlog"
 starts = "Hourly, at :40."
 cron = ["40 * * * * UTC"]
 late_after = 180
-does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies."
-changes = "Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`)."
-next = "The digest asks the maintainer about the rest: merges, closes and open questions."
+does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. An item closes unless it earns its place. The further over its goals the backlog is, the more it takes on and the stronger the case for keeping an item has to be. It looks again at anything it closed once someone replies."
+changes = "When the second agent agrees, closes and reopens issues and pull requests, assigns authors, asks authors and reporters for what is missing, and flags duplicates (`github_writes`: `backlog`)."
+next = "The digest asks the maintainer about the merges it recommends."
 
 [digest]
 flow = "fastmcp-stack-digest"

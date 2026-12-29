@@ -53,7 +53,7 @@ class GitHubWrites(Section):
     )
     backlog: WriteMode = Field(
         "dry_run",
-        description="The backlog pass's closes, assignments, guidance, questions to reporters and duplicates.",
+        description="The backlog pass's closes, assignments, questions to authors and reporters, and duplicates.",
     )
 
     @model_validator(mode="before")
