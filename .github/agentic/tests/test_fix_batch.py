@@ -12,7 +12,7 @@ from flows.fix_batch import (
     collect,
     credit,
     finished_items,
-    is_library_code,
+    is_library,
     item_record,
     message,
     not_ready,
@@ -312,7 +312,7 @@ def test_a_batch_with_go_fixes_runs_go_checks(monkeypatch, tmp_path, status):
     ],
 )
 def test_library_code_is_what_ships(path, ships):
-    assert is_library_code(path) == ships
+    assert is_library(path) == ships
 
 
 @pytest.mark.parametrize(

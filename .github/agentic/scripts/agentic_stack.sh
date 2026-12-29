@@ -23,13 +23,14 @@ DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-th
 # intake); deploy removes them. The batch controller and verification deployment
 # became the item plan (code-plans/item.json).
 RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
-# Flows whose code-node plan was folded into another plan; deploy removes them.
-RETIRED_FLOWS=(fastmcp-stack-audit)
+# Flows whose code-node plan was folded into another plan or dropped; deploy removes them.
+RETIRED_FLOWS=(fastmcp-stack-audit fastmcp-fixes)
 # The one agent plan published by itself. The others are nodes of code-plans/.
 REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
 # Runs that must finish before a deploy. Scheduled jobs always have a run queued, so
 # they are registered but never waited on.
 DRAIN=(cloud-triage-intake)
+DRAIN_WAIT=${DRAIN_WAIT:-2700} DRAIN_POLL=${DRAIN_POLL:-15}
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
@@ -152,11 +153,14 @@ publish_code_plans() {
 # Publish and activate the PR reviewer's plan, and pin the new version in the triage
 # config: a review refuses to run any version but the active one.
 publish_review_plan() {
-  local config=$1 work=$2 flow version
+  local work=$1 config=$1/config.json flow version
   flow=$(jq -er '.value.pr_review.plan.flow_id' "$config")
   fill . "$REVIEW_PLAN" "$UNPINNED" > "$work/plan.json"
   version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
   api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+  # The variable is written whole, so read it again: someone may have changed another
+  # setting while the deploy waited.
+  api GET /variables/name/fastmcp_triage_config > "$config"
   jq --arg version "$version" '{value: (.value | .pr_review.plan.version_id = $version)}' \
     "$config" > "$work/config-patch.json"
   api PATCH /variables/name/fastmcp_triage_config --data "@$work/config-patch.json" >/dev/null
@@ -216,16 +220,23 @@ case "${1:-}" in
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
-    api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json"
-    jq -e 'length == 0' "$scratch/runs.json" >/dev/null || {
-      echo 'Triage runs are in flight; deploy once they finish:' >&2
-      jq -r '.[] | "  \(.name) \(.state_type)"' "$scratch/runs.json" >&2
-      exit 1
-    }
+    # New runs keep starting, so take the first moment none is in flight.
+    SECONDS=0
+    until api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json" &&
+      jq -e 'length == 0' "$scratch/runs.json" >/dev/null; do
+      jq -r '.[] | "Waiting for \(.name) \(.state_type)"' "$scratch/runs.json" >&2
+      if ((SECONDS >= DRAIN_WAIT)); then
+        echo "Triage runs were still in flight after ${DRAIN_WAIT}s; nothing was deployed" >&2
+        exit 1
+      fi
+      sleep "$DRAIN_POLL"
+    done
+    # An automation may have been edited during the wait.
+    api POST /automations/filter --data "@$scratch/filter.json" > "$scratch/automations.json"
     register
     publish_code_plans "$revision"
     if [[ -n $review_changed ]]; then
-      publish_review_plan "$scratch/config.json" "$scratch"
+      publish_review_plan "$scratch"
     fi
     # Intake used to take a controller id and pinned agent plans. A rollback to a commit
     # that still does needs both again; it checks that they are there and reads neither.

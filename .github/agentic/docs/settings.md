@@ -20,7 +20,7 @@ What triage may change on GitHub. `dry_run` records what it would have done. One
 | `labels` | `"dry_run"` | Labels on issues. |
 | `assign` | `"dry_run"` | Assigning the author of a fix the issue-link check closed, which reopens their pull request. |
 | `ignore` | `"dry_run"` | Closing issues from people maintainers denounced. |
-| `backlog` | `"dry_run"` | The backlog pass's closes, assignments and duplicates. |
+| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, guidance, questions to reporters and duplicates. |
 
 ## pr_review
 
@@ -40,8 +40,9 @@ The backlog pass.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `per_run` | `4` | Items decided in one run. |
-| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. |
+| `per_run` | `4` | Items decided in one run while no more is open than the goals allow. It rises with how far over they are. |
+| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. It shrinks with how far over the goals are. |
+| `close_toward_goal` | `true` | While more is open than the goals allow, close what nothing shows is needed now. |
 
 ## burst
 
@@ -110,3 +111,13 @@ The contributor graph: who triage trusts, and who it is careful with.
 | `merge_vouch_days` | `90` | Days one clean merge vouches for its author. 0 turns that off. |
 | `skeptical_days` | `180` | Days triage stays careful after a red flag. |
 | `burst_skeptical_days` | `30` | The same after a burst. |
+
+## waiting
+
+The Slack message when a real person is waiting for a maintainer's answer.
+
+| key | default | what it does |
+| --- | --- | --- |
+| `mode` | `"off"` | Whether triage looks for them. |
+| `slack_block` | `null` | The Slack Webhook block it posts through. |
+| `mention` | `null` | The Slack member ID it notifies. |

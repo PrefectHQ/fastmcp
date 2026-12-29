@@ -4,7 +4,14 @@ from copy import deepcopy
 
 from flows.assessment import Item, evidence_revision
 from flows.github import route_intake
-from flows.item import find_settled, is_settled, keep_settled, revision
+from flows.item import (
+    find_settled,
+    is_settled,
+    keep_settled,
+    reviewed_heads,
+    revision,
+    same_changes_revision,
+)
 from flows.plans import REPAIR_PREFIX
 
 BOT = "fastmcp-triage-reviewer[bot]"
@@ -217,3 +224,30 @@ def test_settled_outcome_is_found_only_on_its_revision():
         # An outcome that isn't settled is never recorded.
         keep_settled(6732, "rev-1", "operational", outcome(), "c" * 40, "run-2")
         assert find_settled(6732, "rev-1") is None
+
+
+def test_catching_up_with_main_finds_the_settled_outcome(monkeypatch):
+    before = evidence()
+    pr = before["prs"][0]
+    pr["timeline"].append({"event": "committed"})
+    route, asked = {"route": "triage"}, Item(issue_number=6731)
+    kept = same_changes_revision(before, route, asked, SETTINGS)
+    after = deepcopy(before)
+    own_review(after, 1)
+    after["prs"][0].update(head_sha="f" * 40, base_sha="e" * 40)
+    after["prs"][0]["timeline"].append({"event": "committed"})
+    assert revision(after, route, asked, SETTINGS) != revision(
+        before, route, asked, SETTINGS
+    )
+
+    same = {"answer": True}
+    monkeypatch.setattr("flows.item.still_stands", lambda *args: same["answer"])
+    heads = reviewed_heads(None, after, BOT)
+    assert heads == {7097: HEAD}
+    assert same_changes_revision(after, route, asked, SETTINGS, heads) == kept
+    same["answer"] = False
+    assert reviewed_heads(None, after, BOT) == {}
+    # New commits and new comments still get a new look.
+    assert same_changes_revision(after, route, asked, SETTINGS) != kept
+    after["comments"].append({"id": 8, "body": "A repro", "user": {"login": "x"}})
+    assert same_changes_revision(after, route, asked, SETTINGS, heads) != kept

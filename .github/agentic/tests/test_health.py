@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from flows.followup import (
     POST_LIMIT,
     REPAIR_PREFIX,
+    REPEAT,
     SCHEDULED,
     WATCHED_WORKFLOWS,
     announce,
@@ -66,6 +67,22 @@ def test_the_digest_is_late_when_it_misses_a_weekend_morning():
     assert keys == {"job-late:digest"}
 
 
+def test_a_job_that_ran_and_failed_is_not_called_late():
+    finished = {name: NOW for name in SCHEDULED}
+    finished["fix-batch"] = NOW - timedelta(days=9)
+    bad = {"fix-batch": {"state": "Failed", "message": "an answer was refused"}}
+    (problem,) = scheduled_jobs(finished, NOW, bad)
+    assert problem["key"] == "runs-bad:fix-batch:Failed"
+    assert "an answer was refused" in problem["what"]
+
+
+def test_one_bad_run_among_many_is_a_flake():
+    runs = [{"job": "pr-review", "state": "Completed", "message": ""}] * 9
+    failed = {"job": "pr-review", "state": "Failed", "message": "refused"}
+    assert bad_runs([*runs, failed]) == []
+    assert len(bad_runs([*runs, *[failed] * 9])) == 1
+
+
 def test_bad_runs_groups_by_job():
     runs = [
         {"job": "item", "state": "Degraded", "message": "bins"},
@@ -78,7 +95,7 @@ def test_bad_runs_groups_by_job():
         "runs-bad:digest:Failed",
         "runs-bad:item:Degraded",
     ]
-    assert "2 item" in problems[1]["what"]
+    assert "2 of 2 item" in problems[1]["what"]
 
 
 def healthy_workflows() -> dict:
@@ -126,6 +143,25 @@ def test_workflow_starts_flags_a_stopped_floor_feed():
     assert [p["key"] for p in workflow_starts(runs, NOW)] == [
         "schedule-late:triage-floor-feed.yml"
     ]
+
+
+def test_workflow_starts_flags_one_that_mostly_fails():
+    runs = healthy_workflows()
+    bad = {"event": "schedule", "conclusion": "failure", "html_url": "u"}
+    good = {"event": "schedule", "conclusion": "success"}
+    runs["backlog-status.yml"] = [bad, bad, good]
+    runs["label-pr-type.yml"] = [bad, good, good]  # one flake among good runs
+    problems = workflow_starts(runs, NOW)
+    assert [p["key"] for p in problems] == ["actions-failed:backlog-status.yml"]
+    assert "2 of its 3" in problems[0]["what"]
+
+
+def test_the_gate_turning_a_pull_request_red_is_its_answer():
+    runs = healthy_workflows()
+    runs[GATE].append({"event": "pull_request_target", "conclusion": "failure"})
+    assert workflow_starts(runs, NOW) == []
+    runs[GATE][0]["conclusion"] = "failure"
+    assert [p["key"] for p in workflow_starts(runs, NOW)] == [f"actions-failed:{GATE}"]
 
 
 def test_workflow_starts_unreadable_is_a_problem():
@@ -251,7 +287,18 @@ def test_office_hours_are_weekdays_8_to_5_chicago():
     assert not office_hours(NOW + timedelta(days=1, hours=3))  # Saturday 9am
 
 
-def test_announce_says_each_problem_once():
+def test_announce_repeats_a_problem_each_day_it_is_still_there():
+    a = {"key": "a", "what": "A"}
+    told, held, posts = {}, {}, []
+    for hour in range(70):  # Monday 9:20am to Thursday 7:20am
+        now = datetime(2026, 12, 7, 15, 20, tzinfo=UTC) + timedelta(hours=hour)
+        new, told, held = announce([a], told, held, now)
+        posts += [(now.date().day, p["what"]) for p in new]
+    assert [what for _, what in posts] == ["A", "A" + REPEAT, "A" + REPEAT]
+    assert [day for day, _ in posts] == [7, 8, 9]
+
+
+def test_announce_says_each_problem_once_a_day():
     a = {"key": "a", "what": "A"}
     b = {"key": "b", "what": "B"}
     new, told, held = announce([a], {}, {}, MORNING)
@@ -269,7 +316,7 @@ def test_announce_ignores_a_problem_that_flickers():
     _, told, _ = announce([], told, {}, MORNING + timedelta(hours=1))
     new, told, _ = announce([a], told, {}, MORNING + timedelta(hours=2))
     assert new == []  # back within a day: already said
-    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=3))
+    _, told, _ = announce([], told, {}, MORNING + timedelta(days=2))
     new, _, _ = announce([a], told, {}, MORNING + timedelta(days=3))
     assert new == [a]  # gone for days, then back: say it again
 

@@ -94,13 +94,25 @@ class GitHub:
     def request(
         self, path: str, body: dict | None = None, *, method: str | None = None
     ) -> dict | list | None:
+        answer = self._send(path, body, method, "application/vnd.github+json")
+        return None if answer is None else json.loads(answer)
+
+    def diff(self, base: str, head: str) -> str | None:
+        """What `head` changes since it left `base`, as git prints it."""
+        path = f"repos/{REPOSITORY}/compare/{base}...{head}"
+        answer = self._send(path, None, None, "application/vnd.github.diff")
+        return None if answer is None else answer.decode("utf-8", "surrogateescape")
+
+    def _send(
+        self, path: str, body: dict | None, method: str | None, accept: str
+    ) -> bytes | None:
         request = urllib.request.Request(
             self.url + "/" + path,
             data=json.dumps(body).encode() if body is not None else None,
             method=method,
             headers={
                 "Authorization": "Bearer " + self.token,
-                "Accept": "application/vnd.github+json",
+                "Accept": accept,
                 "Content-Type": "application/json",
                 "X-GitHub-Api-Version": "2026-03-10",
             },
@@ -112,7 +124,7 @@ class GitHub:
             last = attempt == len(delays)
             try:
                 with urllib.request.urlopen(request, timeout=60) as response:
-                    return None if response.status == 204 else json.load(response)
+                    return None if response.status == 204 else response.read()
             except urllib.error.HTTPError as error:
                 # Absent (404) or deleted (410): a read finds nothing.
                 if error.code in (404, 410) and body is None:
@@ -673,6 +685,11 @@ def burst_line(found: dict) -> str:
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
 
 
+# A recorded next step holds the whole question or change: the digest, the floor and the
+# backlog pass read it from the record, and cut it to fit where they show it.
+STEP_LENGTH = 400
+
+
 def clip(text: object, limit: int) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -735,7 +752,7 @@ def review_action(item: dict, live: Live | None) -> str:
         who = f"@{author}" if author else "its author"
         return f"PR #{number} is gate-closed: assign {who} to reopen it, or decline"
     return "linked PRs are closed: " + clip(
-        first_sentence(item.get("next_step") or "decide on the issue"), 60
+        first_sentence(item.get("next_step") or "decide on the issue"), STEP_LENGTH
     )
 
 
@@ -753,7 +770,7 @@ def evidence_action(item: dict) -> str:
         prefix += f", @{offered} offered a fix"
     if not detail:
         return prefix
-    return f"{prefix}: " + clip(first_sentence(detail), 70)
+    return f"{prefix}: " + clip(first_sentence(detail), STEP_LENGTH)
 
 
 def duplicate_of(item: dict) -> int | None:
@@ -780,11 +797,13 @@ def action(name: str, item: dict, live: Live | None = None) -> str:
         canonical = duplicate_of(item)
         if canonical is not None:
             return f"possible duplicate of #{canonical}: close it?"
-        return "close? " + clip(first_sentence(item.get("reason")), 60)
+        return "close? " + clip(first_sentence(item.get("reason")), STEP_LENGTH)
     if name == "evidence":
         return evidence_action(item)
     detail = first_sentence(item.get("next_step") or item.get("reason") or "")
-    return clip(item.get("question") or detail or "needs a maintainer decision", 60)
+    return clip(
+        item.get("question") or detail or "needs a maintainer decision", STEP_LENGTH
+    )
 
 
 def still_open(live: Live | None, number: int) -> bool:
@@ -1600,7 +1619,7 @@ def post_review(
         guard()
         current()
         # Unchanged findings on the head already reviewed need no new post. A new
-        # head always gets its own review, even when nothing changed: a reader
+        # head reviewed here always gets its own post, even with the same findings: a reader
         # (and the merge check) needs the latest review to name the latest
         # commit, and when this lane stayed silent the PR review lane's catch-up
         # posted a second review in its own format an hour later. Older

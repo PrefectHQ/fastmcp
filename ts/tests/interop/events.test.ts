@@ -90,6 +90,9 @@ describe('events over connections that drop', () => {
     const cutter = setInterval(() => { cuts += cut() }, 500)
     cleanups.push(async () => clearInterval(cutter))
     await produce()
+    // A cut poll retries after whole multiples of the interval above, so cuts that never stop
+    // can catch every retry.
+    clearInterval(cutter)
 
     expect(await Promise.all(received)).toEqual([sequence, sequence, sequence, sequence])
     expect(cuts).toBeGreaterThan(0)

@@ -36,7 +36,12 @@ for TypeScript, crates.io for Rust, the release tag for Go and Zig.
 
 ## Approvals
 
-Whenever a release needs the maintainer to act (sign off on the title and notes,
+Nothing is published until the maintainer says to ship this version. That word covers
+the rest of the release: publish the draft, approve the `pypi` deployment, merge the
+docs PRs and publish the advisories, then report what is live. Ask again only if what
+ships changes after they said it. Triage agents never get this skill.
+
+Whenever a release still needs the maintainer to act (sign off on the title and notes,
 publish a draft, approve the `pypi` deployment, merge a docs PR), send them the
 direct link to that exact item: the specific release, pull request, or Actions run,
 never a listing page such as the releases or Actions tab. Send it the moment the
@@ -65,11 +70,6 @@ item is waiting, along with one line on what approving it does.
    are included even when the PR has no linked issue. It excludes known
    agent identities and bots; a GitHub `User` identity alone does not prove someone
    is human. Maintainer permission checks are reused across PRs.
-
-   Supplemental attribution is for community contributors. Keep the PR author's
-   credit and any credit already present, but do not add other maintainers or
-   investigate their first-time status. Routine maintainer backports need no fresh
-   attribution audit and no request for guidance. Preserve existing community credit.
 
    Apply the suggested entries to `/tmp/generated-notes.md`, for example
    `Fix issue #123 by @jlowin and @reporter in <PR URL>`. Check the flagged exceptions:
@@ -155,7 +155,7 @@ item is waiting, along with one line on what approving it does.
 
    (`@latest` on purpose: the hosted Mintlify build is always current.) Commit,
    push, open the PR titled `docs: add v<new> changelog entries` with base
-   `main` and a one-line body, and merge it. Branch policy needs `--admin` on a maintainer-driven release.
+   `main` and a one-line body, and merge it once the triage reviewer has reviewed its latest commit. Branch policy needs `--admin` on a maintainer-driven release.
    The docs PR itself appears in the GitHub notes but not in the mirror; that is
    expected.
 
@@ -175,9 +175,8 @@ item is waiting, along with one line on what approving it does.
    preview when new changes enter the release. The docs-only changelog PR can appear
    in the GitHub notes without appearing in its own mirror, as described above.
 
-   The maintainer publishes the draft from the releases page (or
-   `gh release edit v<new> --draft=false`). Agents prepare the draft; they do not
-   publish it.
+   Publish it with `gh release edit v<new> --draft=false` once the maintainer has said
+   to ship. Until then, leave it a draft.
 
    `v<prev>` is the last stable tag on that branch, passed as `previous_tag_name` in
    the notes preview. The compare link at the bottom of the draft must
@@ -186,11 +185,18 @@ item is waiting, along with one line on what approving it does.
 
 7. **Watch the fan-out.** The slim run is keyed to the tag; the others are
    `workflow_run` events on the default branch, so select them by workflow name.
-   The slim run appears within a minute of the tag and waits for the maintainer to
-   approve the `pypi` deployment. As soon as it appears, send the maintainer the
-   run's own page, `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`,
-   where the **Review deployments** button is, and nothing else for them to
-   find. The `fastmcp` run is queued the
+   The slim run appears within a minute of the tag and waits for the `pypi` deployment
+   to be approved. Approve it with the maintainer's `gh` login, taking the environment
+   id from the GET:
+
+   ```bash
+   gh api repos/PrefectHQ/fastmcp/actions/runs/<run id>/pending_deployments
+   gh api -X POST repos/PrefectHQ/fastmcp/actions/runs/<run id>/pending_deployments \
+     -F 'environment_ids[]=<id>' -f state=approved -f comment="v<new>"
+   ```
+
+   If that login can't approve it, send the maintainer the run's own page,
+   `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`. The `fastmcp` run is queued the
    moment slim succeeds, so watch slim to completion first and the newest `fastmcp`
    run is the right one.
 

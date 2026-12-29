@@ -9,6 +9,7 @@
 # starts      what starts it, in words
 # cron        its schedules, when it has any ("<cron> <time zone>")
 # late_after  minutes without a finished run before the health check reports it
+# red_is_an_answer  the events on which a failed run is the job's verdict, not a fault
 # does        what it does
 # changes     what it may change on GitHub, and the setting that turns that off
 # next        who acts on the result
@@ -29,7 +30,7 @@ next = "An issue that needs a person keeps `needs:triage` and a recorded next st
 
 [pr-review]
 flow = "fastmcp-pr-review"
-starts = "A new commit on a ready pull request by a maintainer, or follow-through when any ready pull request's latest commit has had no review for an hour."
+starts = "A new commit that changes what a maintainer's ready pull request does, or follow-through when any ready pull request's latest commit has had no review for an hour."
 does = "Tries to find what is wrong with a pull request."
 changes = "Posts a comment-only review (`pr_review`)."
 next = "The pull request's author fixes or answers the findings."
@@ -48,8 +49,8 @@ flow = "fastmcp-stack-backlog"
 starts = "Hourly, at :40."
 cron = ["40 * * * * UTC"]
 late_after = 180
-does = "Decides what should happen to the oldest items nothing else is moving, and has a second agent argue against each decision."
-changes = "Closes issues and pull requests, assigns authors and flags duplicates when the second agent agrees (`github_writes`: `backlog`)."
+does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. The further over its goals the backlog is, the more it takes on and the more readily it closes what nothing shows is needed now. It looks again at anything it closed once someone replies."
+changes = "Closes and reopens issues and pull requests, assigns authors, tells them what to change, asks reporters for what is missing and flags duplicates when the second agent agrees (`github_writes`: `backlog`)."
 next = "The digest asks the maintainer about the rest: merges, closes and open questions."
 
 [fix-batch]
@@ -82,6 +83,15 @@ does = "Compares how much is open with the goals in `.github/goals.json`. When a
 changes = "Nothing."
 next = "Undecided items go to the front of the backlog pass, and the digest opens with what the agent found."
 
+[waiting]
+flow = "fastmcp-waiting"
+starts = "Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time."
+cron = ["10 * * * * UTC"]
+late_after = 180
+does = "Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer."
+changes = "Nothing on GitHub (`waiting` turns it on)."
+next = "The maintainer, who gets a Slack mention naming the person and the question."
+
 [health]
 flow = "fastmcp-triage-health"
 starts = "Hourly, at :20."
@@ -89,7 +99,7 @@ cron = ["20 * * * * UTC"]
 late_after = 120
 does = "Checks that every job here ran and that no open item was dropped."
 changes = "Nothing."
-next = "New problems go to Slack in Chicago office hours."
+next = "Problems go to Slack in Chicago office hours, and again each day they are still there."
 
 [memory-sync]
 flow = "triage-memory-sync"
@@ -121,6 +131,7 @@ workflow = "require-issue-link.yml"
 starts = "A pull request opens or changes, an issue is assigned, and hourly for events GitHub never delivered."
 cron = ["17 * * * * UTC"]
 late_after = 120
+red_is_an_answer = ["pull_request_target"]
 does = "Closes an outside pull request until its author is assigned to an issue it fixes, and reopens it once they are."
 changes = "Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow)."
 next = "The backlog pass, intake or a maintainer assigns the author."
@@ -151,9 +162,9 @@ next = "Nobody. Release notes are grouped by these labels."
 workflow = "close-unanswered-issues.yml"
 starts = "Daily at 9:00 UTC, and on each comment."
 cron = ["0 9 * * * UTC"]
-does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it."
-changes = "Comments on, closes and reopens issues."
-next = "The reporter, if they disagree."
+does = "Closes an issue 3 days after it was flagged as a duplicate, or 7 days after a maintainer asked for a reproduction, when nobody answered. A reply reopens it. It also unassigns a contributor who has done nothing about an issue for 14 days, so triage or someone else can take it."
+changes = "Comments on, closes and reopens issues, and removes assignees."
+next = "The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass."
 
 [resolved-reviews]
 workflow = "minimize-resolved-reviews.yml"

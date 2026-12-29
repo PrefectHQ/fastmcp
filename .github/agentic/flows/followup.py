@@ -47,7 +47,7 @@ from flows.github import (
     open_pulls,
 )
 from flows.jobs import jobs
-from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
+from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, covered_head, digest
 from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
@@ -64,7 +64,8 @@ from flows.runtime import secret_sync
 #
 # - every scheduled job in jobs.toml ran recently;
 # - no triage run ended failed, crashed, timed out or degraded in the last two hours;
-# - the GitHub Actions in jobs.toml start, and the ones with a limit there keep running;
+# - the GitHub Actions in jobs.toml start and mostly succeed, and the ones with a limit
+#   there keep running;
 # - every open issue from outside the maintainers opened in the last 30 days either
 #   carries `needs:triage` or has a triage record;
 # - every issue waiting on a person has a readable next step, and none says triage's
@@ -76,11 +77,10 @@ from flows.runtime import secret_sync
 #
 # Each failed check is a problem with a stable key. The full list is saved as the
 # `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
-# it. Slack hears only about problems it hasn't been told of, and only on weekdays
-# between 8 and 5 Chicago time: a problem found at night is held and posted the next
-# morning, even if it has cleared by then.
-# Each line says what broke, on which issue or job. Problems that clear are not posted;
-# a problem that clears and comes back within a day is not posted again.
+# it. Slack hears about a problem when it is found and again each day it is still there,
+# only on weekdays between 8 and 5 Chicago time: a problem found at night is held and
+# posted the next morning, even if it has cleared by then.
+# Each line says what broke, on which issue or job. Problems that clear are not posted.
 #
 # Nothing here writes to GitHub.
 
@@ -92,6 +92,7 @@ NEXT_KEY = "fastmcp-triage-next-{number}"
 SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
 BAD_STATES = frozenset({"Failed", "Crashed", "TimedOut", "Degraded"})
 RUN_WINDOW = timedelta(hours=2)
+AGENT_PLAN = "fastmcp-stack-"
 
 # GitHub Actions, by file name. A scheduled one can only be late by up to RUN_WINDOW,
 # the span of runs read.
@@ -105,13 +106,15 @@ REVIEW_GRACE = timedelta(hours=2)
 # Older heads are backlog from before the reviewer ran, not a review it dropped.
 HEALTH_REVIEW_WINDOW = timedelta(days=7)
 
-# When Slack may hear about problems, and how long a cleared problem is remembered
-# so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
-# resets its clock) isn't announced again.
+# When Slack may hear about problems, and how long it isn't told of the same one again.
+# A little under a day, so one still open tomorrow is posted tomorrow, and one that
+# flickers (a bad run aging out of RUN_WINDOW, a record re-run that resets its clock)
+# isn't posted every time it comes back.
 OFFICE = ZoneInfo("America/Chicago")
 OFFICE_HOURS = range(8, 17)
-REMEMBER = timedelta(hours=24)
+REMEMBER = timedelta(hours=20)
 POST_LIMIT = 15
+REPEAT = " (Not the first day of this.)"
 
 Problem = dict[str, str]
 
@@ -136,8 +139,15 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
-def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
-    """Each scheduled job that hasn't finished a run within its normal gap."""
+def scheduled_jobs(
+    last_finished: dict[str, datetime | None],
+    now: datetime,
+    last_bad: dict[str, dict] | None = None,
+) -> list[Problem]:
+    """Each scheduled job that hasn't finished a run within its normal gap.
+
+    `last_bad` is a job's latest run when that one ended badly: it did run, so the
+    problem is the failure and not that nothing started it."""
     problems = []
     for name, job in SCHEDULED.items():
         last = last_finished.get(name)
@@ -145,6 +155,16 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
         assert job.late_after is not None
         if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
+            if bad := (last_bad or {}).get(name):
+                problems.append(
+                    {
+                        "key": f"runs-bad:{name}:{bad['state']}",
+                        "what": f"{name} ran and ended {bad['state']}. It should finish "
+                        f"at least every {job.late_after}, but has {seen}. "
+                        f"Message: {bad['message'][:200] or 'none'}",
+                    }
+                )
+                continue
             problems.append(
                 {
                     "key": f"job-late:{name}",
@@ -156,20 +176,26 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per job whose recent runs failed or degraded."""
+    """One problem per job where at least half of the recent runs failed or degraded.
+
+    One bad run among many is a flake: the checks below notice the issue or pull
+    request it left behind if nothing picked it up again."""
     by_job: dict[str, list[dict]] = {}
     for run in runs:
-        if run.get("state") in BAD_STATES:
-            by_job.setdefault(run["job"], []).append(run)
+        by_job.setdefault(run["job"], []).append(run)
     problems = []
-    for name, found in sorted(by_job.items()):
+    for name, ended in sorted(by_job.items()):
+        found = [run for run in ended if run.get("state") in BAD_STATES]
+        if not found or 2 * len(found) < len(ended):
+            continue
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
         problems.append(
             {
                 "key": f"runs-bad:{name}:{'+'.join(states)}",
                 "what": (
-                    f"{len(found)} {name} run(s) ended {' or '.join(states)} in the "
+                    f"{len(found)} of {len(ended)} {name} run(s) ended "
+                    f"{' or '.join(states)} in the "
                     f"last {RUN_WINDOW}. First message: {message[:200] or 'none'}"
                 ),
             }
@@ -180,7 +206,7 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """GitHub Actions that failed to start, and scheduled ones that stopped running."""
+    """GitHub Actions that don't start, mostly fail, or stopped running on schedule."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -202,6 +228,25 @@ def workflow_starts(
                         f"last {RUN_WINDOW}, so it isn't running at all."
                     ),
                     "link": blocked[0].get("html_url", ""),
+                }
+            )
+        finished = [
+            run
+            for run in runs
+            if run.get("conclusion") in {"success", "failure", "timed_out"}
+            and run.get("event") not in WATCHED_WORKFLOWS[workflow].red_is_an_answer
+        ]
+        failed = [run for run in finished if run["conclusion"] != "success"]
+        # One failure among many runs is a flake that the next run made up for.
+        if failed and 2 * len(failed) >= len(finished):
+            problems.append(
+                {
+                    "key": f"actions-failed:{workflow}",
+                    "what": (
+                        f"{workflow} failed in {len(failed)} of its {len(finished)} "
+                        f"run(s) in the last {RUN_WINDOW}."
+                    ),
+                    "link": failed[0].get("html_url", ""),
                 }
             )
     for workflow, job in WATCHED_WORKFLOWS.items():
@@ -422,19 +467,23 @@ def announce(
 ) -> tuple[list[Problem], dict[str, str], dict[str, Problem]]:
     """Problems to post now, and the updated `told` and `held` records.
 
-    `told` maps a problem key to the last time it was open after Slack heard of it.
-    Keys stay while the problem is open and for REMEMBER after it clears. Outside
-    office hours new problems go into `held` instead, and are posted the next
+    `told` maps a problem key to when Slack last heard of it. After REMEMBER the key
+    goes, so a problem that is still open is posted again, marked as a repeat. Outside
+    office hours problems to post go into `held` instead, and are posted the next
     morning even if they have cleared by then (a bad run ages out of RUN_WINDOW
     long before 8am).
     """
+    repeats = {key for key, p in held.items() if p["what"].endswith(REPEAT)}
     remembered = {
         key: seen for key, seen in told.items() if (when(seen) or now) > now - REMEMBER
     }
-    for problem in current:
-        if problem["key"] in remembered:
-            remembered[problem["key"]] = now.isoformat()
-    fresh = [problem for problem in current if problem["key"] not in remembered]
+    fresh = [
+        {**problem, "what": problem["what"] + REPEAT}
+        if problem["key"] in told or problem["key"] in repeats
+        else problem
+        for problem in current
+        if problem["key"] not in remembered
+    ]
     if not office_hours(now):
         return [], remembered, {**held, **{p["key"]: p for p in fresh}}
     open_keys = {problem["key"] for problem in current}
@@ -496,6 +545,25 @@ def last_finished() -> dict[str, datetime | None]:
     return found
 
 
+def last_bad() -> dict[str, dict]:
+    """Each scheduled job's latest ended run, when it ended badly."""
+    found = {}
+    with get_client(sync_client=True) as client:
+        for name, job in SCHEDULED.items():
+            runs = client.read_flow_runs(
+                flow_filter=FlowFilter(name={"any_": [job.flow]}),
+                flow_run_filter=FlowRunFilter(
+                    state={"type": {"any_": ["COMPLETED", "FAILED", "CRASHED"]}}
+                ),
+                sort=FlowRunSort.END_TIME_DESC,
+                limit=1,
+            )
+            state = runs[0].state if runs else None
+            if state and state.name in BAD_STATES:
+                found[name] = {"state": state.name, "message": state.message or ""}
+    return found
+
+
 def recent_runs(since: datetime) -> list[dict]:
     """Runs that ended since `since`, however long ago they started."""
     with get_client(sync_client=True) as client:
@@ -504,15 +572,21 @@ def recent_runs(since: datetime) -> list[dict]:
         )
         flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
     names = {job.flow: name for name, job in jobs().items() if job.flow}
-    return [
-        {
-            # A flow that isn't a job (someone's experiment) goes by its own name.
-            "job": names.get(flow := flows.get(run.flow_id, "unknown"), flow),
-            "state": run.state.name if run.state else None,
-            "message": (run.state.message or "") if run.state else "",
-        }
-        for run in runs
-    ]
+    found = []
+    for run in runs:
+        flow = flows.get(run.flow_id, "unknown")
+        # An agent plan that a job called fails its job too, so it is counted there.
+        if flow.startswith(AGENT_PLAN) and flow not in names:
+            continue
+        found.append(
+            {
+                # A flow that isn't a job (someone's experiment) goes by its own name.
+                "job": names.get(flow, flow),
+                "state": run.state.name if run.state else None,
+                "message": (run.state.message or "") if run.state else "",
+            }
+        )
+    return found
 
 
 def workflow_runs(read: Callable[[str], object], since: datetime) -> dict:
@@ -590,14 +664,14 @@ def ready_at(
 
 
 def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
-    """The head the reviewer's latest review of this PR judged."""
+    """The newest head the reviewer's latest review of this PR covers."""
     try:
         reviews = github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
     except Exception:  # unreadable: report it as unreviewed rather than drop it
         return None
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     latest = max(mine, key=lambda review: review["id"], default=None)
-    return latest.get("commit_id") if latest else None
+    return covered_head(latest) if latest else None
 
 
 def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:
@@ -644,8 +718,12 @@ def health_check() -> dict:
 
     problems = [
         *setting_problems(Variable.get(settings.VARIABLE, default={})),
-        *scheduled_jobs(last_finished(), now),
-        *bad_runs(recent_runs(now - RUN_WINDOW)),
+        *(late := scheduled_jobs(last_finished(), now, last_bad())),
+        *(
+            problem
+            for problem in bad_runs(recent_runs(now - RUN_WINDOW))
+            if problem["key"] not in {p["key"] for p in late}
+        ),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
         *untracked_issues(issues, lambda n: latest(handled_key(n)) is not None, now),
         *stuck_handoffs(
@@ -718,7 +796,8 @@ def health_check() -> dict:
 # It also starts the triage reviewer (`cloud-pr-review`, with `catch_up`) on any ready
 # PR head, a contributor's included, that has gone an hour without a review: the
 # review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
-# a contributor PR, which the review automation doesn't hear. Two tries per head.
+# a contributor PR, which the review automation doesn't hear. Two tries per head. A PR
+# whose issue is about to go through intake waits for that, because intake reviews both.
 #
 # An issue whose recorded next step says triage's reviewer found the record wrong
 # also goes back through intake, once per issue revision and per version of the
@@ -952,11 +1031,31 @@ def plan(
     return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
 
 
+def reviewed_with_issue(
+    due: list[dict], running: set[int], pulls: list[dict]
+) -> set[int]:
+    """PRs whose issue has an intake running or due because something changed on it.
+
+    That intake reviews the PR too. If it doesn't, the issue is no longer due and the
+    next pass starts the review.
+    """
+    issues = running | {
+        item["issue_number"] for item in due if item["why"] == "changed since triage"
+    }
+    return {
+        pull["number"]
+        for number, found in addressed(pulls).items()
+        if number in issues
+        for pull in found
+    }
+
+
 def unreviewed(
     pulls: list[dict],
     reviewed_head: Callable[[int], str | None],
     committed_at: Callable[[str], datetime | None],
     now: datetime,
+    with_issue: set[int] | frozenset[int] = frozenset(),
 ) -> list[dict]:
     """Ready PR heads the reviewer should have reviewed by now, oldest head first.
 
@@ -969,6 +1068,7 @@ def unreviewed(
         head = (pull.get("head") or {}).get("sha")
         if (
             not head
+            or pull["number"] in with_issue
             or skip_reason({"merged": False, **pull}, catch_up=True)
             or reviewed_head(pull["number"]) == head
         ):
@@ -1254,13 +1354,14 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
     issues = owed(read, github.pages, contributed)
     for number, item in unseen(github.pages, handled, datetime.now(UTC)).items():
         issues.setdefault(number, item)
+    in_flight = busy(unfinished(deployment_id), contributed)
     found = plan(
         issues,
         contributed,
         handled,
         source_sha,
         max_dispatch,
-        busy(unfinished(deployment_id), contributed),
+        in_flight,
         attempts(deployment_id, pinned["runtime"]),
         needs_repair,
     )
@@ -1281,6 +1382,7 @@ def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
             lambda n: reviewed_head(github, reviewer, n),
             lambda sha: commit_time(read, sha),
             datetime.now(UTC),
+            reviewed_with_issue(found["due"], in_flight, contributed),
         ),
         running,
         tries,

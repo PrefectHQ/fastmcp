@@ -203,6 +203,17 @@ test("renaming code to documentation still runs that code's tests", async () => 
     only("python", "python-docs"),
   );
 });
+test("a change to the triage floor's page runs no language's tests", async () => {
+  const page = [
+    { filename: "triage-floor/site/main.js" },
+    { filename: ".github/workflows/triage-floor-page.yml" },
+  ];
+  assert.deepEqual((await classify(page)).result, NONE);
+  assert.deepEqual(
+    (await classify([...page, { filename: "scripts/x.py" }])).result,
+    ALL,
+  );
+});
 test("renaming documentation to unowned code runs everything", async () => {
   assert.deepEqual(
     (await classify([{ filename: "new.py", previous_filename: "docs/old.md" }]))

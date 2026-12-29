@@ -538,6 +538,8 @@ Query parameters declared with `content: {"application/json": ...}` are JSON-enc
 
 Header parameters are automatically converted to strings and included in the HTTP request.
 
+When a header parameter declares JSON content (such as `content: {"application/json": ...}` or a `+json` media type), pass the native value to the tool. FastMCP JSON-encodes it once as a single header value, including quotes around strings. Omitting an optional argument leaves the header unset by the tool, and passing `None` sends JSON `null` only when the parameter schema allows it. Schema-based headers keep their normal simple-style serialization.
+
 ### Cookies
 
 Cookie parameters use the OpenAPI `form` style, where `explode` defaults to `true`. Exploded arrays repeat the parameter name and exploded objects send one pair per property. With `explode=false`, arrays join with commas and objects use alternating key/value pairs. In that non-exploded form, commas, semicolons, and equals signs inside an item are percent-encoded so item boundaries stay unambiguous. Nested arrays and objects are rejected because form-style cookies carry only scalar values.

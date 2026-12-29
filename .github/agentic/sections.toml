@@ -1,0 +1,117 @@
+# The sections of triage: where an open item is, and what the parts of triage are called.
+#
+# This is the one place the names are written. The floor's public record carries them to
+# whatever shows them, so renaming a section is a change to its `name` line and nothing
+# else. Code, prompts, docs and tests read the names and never copy one.
+#
+# id      what code and stored records key on; it never changes and nobody is shown it
+# name    what everyone calls it. Show it as a label, never inside a sentence that only
+#         works with today's word
+# what    the question it answers, or what it waits for
+# acts    who moves its items: triage, maintainer, contributor, or follows (nobody, until
+#         something else happens)
+# limit   hours an item may stay before it counts as late
+# groups  the kinds of item in it (GROUPS in scripts/triage_floor_queue.py)
+# jobs    the jobs that do its work (jobs.toml)
+#
+# Sections are in the order an item goes through them. An item nobody has sorted yet is
+# in the first one. Tests hold every group and every job to exactly one section.
+
+[[section]]
+id = "arriving"
+name = "intake"
+what = "It just came in: labels, the issue-link check and permission to run CI."
+acts = "triage"
+limit = 2
+groups = ["not-assessed", "gated", "lost"]
+jobs = ["intake", "issue-link-gate", "contributor-ci", "issue-labels", "pr-labels"]
+
+[[section]]
+id = "checking"
+name = "review"
+what = "Is the bug real, and does the pull request work?"
+acts = "triage"
+limit = 2
+groups = ["pr-unreviewed", "repair"]
+jobs = ["item", "pr-review", "follow-through", "resolved-reviews"]
+
+[[section]]
+id = "deciding"
+name = "verdict"
+what = "Does the project want it? Triage decides, a second agent argues, and triage carries it out."
+acts = "triage"
+limit = 24
+groups = [
+  "pr-clean",
+  "pr-inconclusive",
+  "pr-answered",
+  "fix-pr-closed",
+  "gate-assign",
+  "guide",
+  "ask",
+]
+jobs = ["backlog", "fix-batch", "goals"]
+
+[[section]]
+id = "writing"
+name = "fixes"
+what = "Agreed bugs and unfinished pull requests that need someone to write the fix."
+acts = "maintainer"
+limit = 168
+groups = ["reproduced", "takeover"]
+jobs = []
+
+[[section]]
+id = "asking"
+name = "maintainer"
+what = "A maintainer has to answer, merge or close it."
+acts = "maintainer"
+limit = 168
+groups = [
+  "batch-ready",
+  "batch-question",
+  "batch-unwanted",
+  "batch-changes",
+  "batch-apart",
+  "batch-unproven",
+  "merge",
+  "close",
+  "decision",
+  "own-prs",
+  "own-issues",
+  "bot-prs",
+  "other",
+]
+jobs = ["digest", "waiting"]
+
+[[section]]
+id = "answering"
+name = "contributor"
+what = "Its author or reporter has the next move."
+acts = "contributor"
+limit = 168
+groups = ["pr-findings", "drafts", "assigned", "asked", "guided"]
+jobs = ["unanswered-issues"]
+
+[[section]]
+id = "holding"
+name = "parked"
+what = "It moves when something else does: its pull request lands, a dependency ships or a hold is lifted."
+acts = "follows"
+groups = ["on-hold", "waiting", "has-pr", "bot-issues"]
+jobs = []
+
+[[section]]
+id = "watching"
+name = "health"
+what = "Checks that triage itself is working, and keeps its records."
+acts = "follows"
+groups = []
+jobs = [
+  "health",
+  "memory-sync",
+  "stats",
+  "contributor-reassess",
+  "backlog-history",
+  "floor-feed",
+]

@@ -17,6 +17,12 @@
       "^docs/.*\\.(md|mdx)$",
       "^docs/python-sdk-pages\\.json$"
     ],
+    "library": [
+      "fastmcp_slim/",
+      "fastmcp_tasks/",
+      "fastmcp_events/",
+      "fastmcp_remote/"
+    ],
     "tests": "^tests/(.+/)?test_[^/]+\\.py$",
     "skill": ".agents/skills/python-tests/SKILL.md"
   },
@@ -30,6 +36,7 @@
       "^\\.github/workflows/ts-ci\\.yml$"
     ],
     "docs": [],
+    "library": ["ts/src/"],
     "tests": "^ts/tests/(.+/)?[^/]+\\.test\\.ts$",
     "skill": ".agents/skills/ts-tests/SKILL.md"
   },
@@ -40,6 +47,7 @@
       "^\\.github/workflows/go-(ci|release)\\.yml$"
     ],
     "docs": [],
+    "library": ["go/"],
     "tests": "^go/(.+/)?[^/]+_test\\.go$",
     "skill": ".agents/skills/go-tests/SKILL.md"
   },
@@ -51,6 +59,7 @@
       "^\\.github/actions/setup-rust/"
     ],
     "docs": [],
+    "library": ["rust/crates/"],
     "tests": "^rust/(.+/)?tests/[^/]+\\.rs$",
     "skill": ".agents/skills/rust-tests/SKILL.md"
   },
@@ -62,6 +71,7 @@
       "^\\.github/actions/setup-zig/"
     ],
     "docs": [],
+    "library": ["zig/src/"],
     "tests": "^zig/(src/[^/]*tests\\.zig|pbt/[^/]+\\.zig)$",
     "skill": ".agents/skills/zig-tests/SKILL.md"
   }

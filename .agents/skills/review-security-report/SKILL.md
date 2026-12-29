@@ -37,6 +37,9 @@ merely because the proof of concept works.
 
 ## Reproduce the claim
 
+Never run a script or payload the reporter submitted. Read it, work out what it points at, and write
+your own reproduction.
+
 Use the smallest end-to-end reproduction against a supported release. Record:
 
 - defaults, non-default arguments, environment, and deployment assumptions;

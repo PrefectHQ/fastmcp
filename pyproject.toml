@@ -45,8 +45,18 @@ only-include = []
 exclude = ["/*"]
 
 [tool.hatch.build.targets.sdist]
-# The other languages ship to their own registries, not in the Python sdist.
-exclude = ["/ts", "/.changeset", "/package.json", "/package-lock.json", "/go", "/rust", "/zig"]
+# The other languages ship to their own registries, not in the Python sdist, and
+# triage-floor/ is a website.
+exclude = [
+    "/ts",
+    "/.changeset",
+    "/package.json",
+    "/package-lock.json",
+    "/go",
+    "/rust",
+    "/zig",
+    "/triage-floor",
+]
 
 [tool.hatch.metadata]
 allow-direct-references = true
@@ -295,8 +305,10 @@ known-first-party = ["fastmcp", "fastmcp_remote"]
 [tool.codespell]
 # Words after "te" come from ts/: test hooks and identifiers (afterAll, clientA,
 # optIn), a deliberate typo under test (ture), an escaped café (caf) in zig/, and words that are spelled as meant.
-ignore-words-list = "asend,caf,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable"
+# From "dout" on they are names in triage-floor/.
+ignore-words-list = "asend,caf,shttp,te,afterall,clienta,optin,statics,ture,invokable,inferrable,dout,inout,tread"
 ignore-regex = "caf%C3%A9|prompts/get's"
 # go/ and rust/ run their own spell checks (typos, in go-ci.yml and rust-ci.yml).
 # zig/ misspells names on purpose, to test its compile errors.
-skip = "package-lock.json,go/*,./go/*,rust/*,./rust/*,zig/compile_errors/*,./zig/compile_errors/*,zig/build.zig,./zig/build.zig"
+# three.js is vendored into triage-floor/ as published.
+skip = "package-lock.json,go/*,./go/*,rust/*,./rust/*,zig/compile_errors/*,./zig/compile_errors/*,zig/build.zig,./zig/build.zig,*/vendor/three-*,*/three.module.min.js"

@@ -21,7 +21,13 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from flows import settings
-from flows.backlog import MAINTAINERS, bundle, is_bot, security_related
+from flows.backlog import (
+    MAINTAINERS,
+    bundle,
+    is_bot,
+    says_nothing,
+    security_related,
+)
 from flows.github import (
     REPOSITORY,
     GitHub,
@@ -32,10 +38,11 @@ from flows.github import (
 )
 from flows.plans import (
     FixVerdict,
+    covered_head,
     digest,
+    is_library,
     language_of_test_file,
     languages,
-    read_feedback,
 )
 from flows.settings import FixBatchConfig
 
@@ -67,28 +74,13 @@ LATEST_KEY = "fastmcp-fix-batch-latest"
 # Bump to judge every PR again after changing what the judge is asked.
 POLICY = 2
 REVISIT = timedelta(days=14)
-LIBRARY = (
-    "fastmcp_slim/",
-    "fastmcp_tasks/",
-    "fastmcp_events/",
-    "fastmcp_remote/",
-    "ts/src/",
-    "go/",
-    "rust/crates/",
-    "zig/src/",
-)
 # What compiles all of a compiled library, where its tests alone wouldn't.
 COMPILE = {
     "go": ["go", "vet", "./..."],
     "rust": ["cargo", "check", "--locked", "--workspace", "--all-targets"],
 }
 NOT_FIXES = frozenset({"enhancement", "feature", "breaking change", "proposal"})
-GATE_CHECK = "check-issue-link"
-GATE_BYPASS = "bypass-issue-check"
 PASSING = frozenset({"success", "skipped", "neutral"})
-# The labelers' jobs (label-pr-type.yml). They fail when GitHub or the model does, and
-# say nothing about the code.
-LABELERS = frozenset({"label", "language", "format"})
 STRIPPED = {
     "user_error": "User error, not a FastMCP bug",
     "not_worth_it": "Real, but not worth carrying",
@@ -104,19 +96,16 @@ Read = Callable[[str], object]
 
 
 def review_outcome(reviews: list[dict], reviewer: str, number: int, head: str) -> str:
-    """What the reviewer's newest review says about this exact head."""
-    from flows.pr_review import review_state
+    """What the reviewer's newest review says about this head."""
+    from flows.pr_review import finished_outcome
 
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     if not mine:
         return "missing"
     latest = max(mine, key=lambda review: review["id"])
-    if latest.get("commit_id") != head:
+    if covered_head(latest) != head:
         return "stale"
-    body = latest.get("body") or ""
-    if feedback := read_feedback(body, number, head):
-        return str(feedback["outcome"])
-    return review_state(body)[1] or "unreadable"
+    return finished_outcome(latest, number) or "unreadable"
 
 
 def changes_requested(reviews: list[dict]) -> str | None:
@@ -146,9 +135,7 @@ def ci_problem(runs: list[dict], labels: set[str]) -> str | None:
     ):
         return "its tests never ran on the latest commit"
     for name, run in latest.items():
-        if name == GATE_CHECK and GATE_BYPASS in labels:
-            continue
-        if name in LABELERS:
+        if says_nothing(name, labels):
             continue
         outcome = run.get("conclusion") or run.get("status")
         if outcome not in PASSING:
@@ -173,20 +160,11 @@ def out_of_scope(pull: dict, config: FixBatchConfig) -> str | None:
     return None
 
 
-def is_library_code(path: str) -> bool:
-    """Whether a changed file ships. Go and Zig keep tests and docs beside the code."""
-    return (
-        path.startswith(LIBRARY)
-        and not path.endswith(".md")
-        and language_of_test_file(path) is None
-    )
-
-
 def not_ready(
     pull: dict, files: list[dict], reviews: list[dict], runs: list[dict], reviewer: str
 ) -> str | None:
     """Why this fix can't be judged yet, from its files, reviews and CI."""
-    if not any(is_library_code(f["filename"]) for f in files):
+    if not any(is_library(f["filename"]) for f in files):
         return "doesn't change library code"
     if pull.get("mergeable") is False:
         return "conflicts with main"

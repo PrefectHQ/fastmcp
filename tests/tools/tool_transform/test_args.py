@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 import pytest
 from mcp_types import TextContent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing_extensions import TypedDict
 
 from fastmcp import FastMCP
@@ -631,3 +631,105 @@ class TestInvalidArgumentErrors:
             result = await client.call_tool("find", {}, raise_on_error=False)
         assert isinstance(result.content[0], TextContent)
         assert result.content[0].text == "Missing required argument(s): query"
+
+
+class TestArgTransformTypeIsEnforced:
+    """A call must fit the type `ArgTransform(type=...)` advertises."""
+
+    Limit = Annotated[int, Field(ge=1, le=50)]
+
+    @pytest.mark.parametrize("with_fn", [False, True])
+    @pytest.mark.parametrize("strict", [False, True])
+    async def test_tightened_argument(self, with_fn: bool, strict: bool):
+        received: list[int] = []
+
+        def search(query: str, limit: int = 10) -> str:
+            received.append(limit)
+            return query
+
+        async def custom(**kwargs: Any):
+            return await forward(**kwargs)
+
+        mcp = FastMCP(strict_input_validation=strict)
+        mcp.add_tool(
+            Tool.from_tool(
+                search,
+                name="find",
+                transform_fn=custom if with_fn else None,
+                transform_args={
+                    "limit": ArgTransform(name="max_results", type=self.Limit)
+                },
+            )
+        )
+
+        async with Client(mcp) as client:
+            for refused in (0, 51):
+                with pytest.raises(
+                    ToolError, match=r"(?s)call\[find\]\nmax_results\n.*equal to"
+                ):
+                    await client.call_tool(
+                        "find", {"query": "q", "max_results": refused}
+                    )
+            assert received == []
+
+            await client.call_tool("find", {"query": "q", "max_results": 50})
+            await client.call_tool("find", {"query": "q"})
+            assert received == [50, 10]
+
+    async def test_every_bad_argument_is_reported(self):
+        def add(a: int, b: int) -> int:
+            return a + b
+
+        tool = Tool.from_tool(
+            add,
+            transform_args={
+                "a": ArgTransform(type=self.Limit),
+                "b": ArgTransform(type=self.Limit),
+            },
+        )
+        with pytest.raises(
+            ValidationError, match=r"(?s)2 validation errors.*\na\n.*\nb\n"
+        ):
+            await tool.run({"a": 0, "b": 0})
+
+    async def test_parent_receives_the_arguments_as_sent(self):
+        """Checking an argument neither converts it nor lets a validator change it."""
+
+        class Filter(BaseModel):
+            tag: str
+
+            @model_validator(mode="before")
+            @classmethod
+            def drop_legacy_key(cls, data: Any) -> Any:
+                data.pop("legacy", None)
+                return data
+
+        def search(filters: dict[str, Any]) -> dict[str, Any]:
+            return filters
+
+        tool = Tool.from_tool(
+            search, transform_args={"filters": ArgTransform(type=Filter)}
+        )
+        sent = {"tag": "news", "legacy": 1}
+        result = await tool.run({"filters": sent})
+        assert result.structured_content == {"tag": "news", "legacy": 1}
+
+        with pytest.raises(ValidationError, match=r"filters\.tag"):
+            await tool.run({"filters": {}})
+
+    async def test_transform_fn_may_forward_the_parent_type(self):
+        """The advertised type binds the caller, not what `forward()` is given."""
+
+        def double(x: int) -> int:
+            return x * 2
+
+        async def from_text(x: str):
+            return await forward(x=len(x))
+
+        tool = Tool.from_tool(
+            double,
+            transform_fn=from_text,
+            transform_args={"x": ArgTransform(type=str)},
+        )
+        result = await tool.run({"x": "abc"})
+        assert result.structured_content == {"result": 6}
