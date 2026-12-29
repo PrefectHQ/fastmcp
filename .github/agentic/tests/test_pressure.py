@@ -156,6 +156,50 @@ def test_not_now_closes_stop_at_the_goal(pr):
     assert all(plan["over_goal"] for plan in plans)
 
 
+def test_other_closes_use_up_the_room_first():
+    not_now, worthless = item(1), item(2)
+    context = {
+        "items": [
+            {
+                "number": target["number"],
+                "kind": "issue",
+                "state": "open",
+                "updated_at": OLD,
+            }
+            for target in (not_now, worthless)
+        ],
+        "pressure": pressure(101, 0),
+    }
+    items = [
+        {
+            "number": number,
+            "verdict": "CLOSE",
+            "confidence": "high",
+            "why": "checked",
+            "close_reason": reason,
+            "public_note": "Nothing here is a report about the library.",
+        }
+        for number, reason in ((1, "not_now"), (2, "low_value"))
+    ]
+    plans = plan_writes(
+        context,
+        Dispositions.model_validate({"items": items, "why": "checked"}),
+        Challenges.model_validate(
+            {
+                "items": [
+                    {"number": n, "upheld": True, "why": "tried"} for n in (1, 2)
+                ],
+                "why": "checked",
+            }
+        ),
+        {f"{ROOT}/issues/{t['number']}": t for t in (not_now, worthless)}.get,
+        lambda *_: "not used",
+        set(),
+        NOW,
+    )
+    assert {p["disposition"].number: p["act"] for p in plans} == {1: None, 2: "close"}
+
+
 def test_nothing_closes_as_not_now_until_the_setting_is_on():
     [plan] = judged([item(1)], None)
     assert plan["act"] is None and "than the goal allows" in plan["held"]
@@ -277,6 +321,20 @@ def test_a_closed_item_reopens_unless_both_agents_agree_it_should_not(
     else:
         assert not sent and records[0]["came_back"] is None
         assert measure(GOALS, [], {1: records[0]})["closed_as_not_now"] == 1
+
+
+def test_a_reply_after_the_evidence_was_read_is_not_lost():
+    closed = item(1, state="closed")
+    plans = judged([closed], pressure(900, 90), evidence={"came_back": "not_now"})
+    replied = {**closed, "updated_at": "2026-12-28T23:59:00Z"}
+    read = {f"{ROOT}/issues/1": replied}.get
+
+    def request(*_args, **_kwargs):
+        raise AssertionError("nothing to write")
+
+    records, _ = deliver_plans(plans, "on", request, read, {1: "issue"}, NOW)
+    # The record of the close stands, so the next run reads the new reply.
+    assert records == []
 
 
 def test_a_reopen_that_failed_is_tried_again():
