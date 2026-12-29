@@ -49,8 +49,7 @@
     "docs": [],
     "library": ["go/"],
     "tests": "^go/(.+/)?[^/]+_test\\.go$",
-    "skill": ".agents/skills/go-tests/SKILL.md",
-    "triage": false
+    "skill": ".agents/skills/go-tests/SKILL.md"
   },
   "rust": {
     "name": "Rust",
@@ -62,8 +61,7 @@
     "docs": [],
     "library": ["rust/crates/"],
     "tests": "^rust/(.+/)?tests/[^/]+\\.rs$",
-    "skill": ".agents/skills/rust-tests/SKILL.md",
-    "triage": false
+    "skill": ".agents/skills/rust-tests/SKILL.md"
   },
   "zig": {
     "name": "Zig",
@@ -75,7 +73,6 @@
     "docs": [],
     "library": ["zig/src/"],
     "tests": "^zig/(src/[^/]*tests\\.zig|pbt/[^/]+\\.zig)$",
-    "skill": ".agents/skills/zig-tests/SKILL.md",
-    "triage": false
+    "skill": ".agents/skills/zig-tests/SKILL.md"
   }
 }

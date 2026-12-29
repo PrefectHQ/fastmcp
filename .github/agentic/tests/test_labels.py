@@ -212,9 +212,14 @@ def test_assessed_issues_get_a_language_label_unless_they_have_one() -> None:
 
 
 def test_assessor_must_name_languages_from_the_shared_map() -> None:
-    from flows.plans import OBJECTIVES, Assessment, languages
+    import json
+    from pathlib import Path
 
-    configured = languages()
+    from flows.plans import OBJECTIVES, Assessment
+
+    configured = json.loads(
+        (Path(__file__).resolve().parents[2] / "languages.json").read_text()
+    )
     schema = Assessment.model_json_schema()
     assert "languages" in schema["required"]
     assert schema["properties"]["languages"]["items"]["enum"] == list(configured)
