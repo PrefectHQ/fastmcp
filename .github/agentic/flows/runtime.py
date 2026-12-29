@@ -252,7 +252,6 @@ def project_assessment(item: dict, read: Read, now: datetime | None = None) -> d
         "evidence": evidence,
         "route": item["route"],
         "group_rationale": item["group_rationale"],
-        "retained_intake_sha256": digest(raw),
         "people": people(evidence, read, now or datetime.now(UTC), load_standing()),
         "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit; closed contributions in omitted_revision_evidence lost their diffs to the size budget. Verification work belongs to agents, not maintainer questions.",
     }

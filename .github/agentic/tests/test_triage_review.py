@@ -49,7 +49,6 @@ def test_repairing_triage_evidence_never_asks_the_reporter_for_a_reproducer():
         "reason": "Both reported behaviors reproduced at the pinned base",
         "next_action": "Identify the reporter and the assignment requester separately",
         "findings": ["The record conflates the reporter and a commenter"],
-        "recommendations": [],
     }
     outcome = {"issue_number": 6692, "decision": "maintainer", "question": "Assign?"}
     category, result = apply_disposition(
@@ -121,7 +120,7 @@ def test_prepare_disposition_carries_scope_controls_to_preparation():
     category, result = apply_disposition(
         "evidence",
         {},
-        {**review, "decision": "propose_closure", "recommendations": []},
+        {**review, "decision": "propose_closure"},
         "review-run",
         {"route": "triage"},
     )
@@ -168,23 +167,6 @@ def test_review_existing_accepts_contributions_found_at_intake():
     assert result["adversarial_review"] == review
 
 
-def test_closure_recommendation_stays_on_the_review_without_github_reads():
-    recommendation = {"action": "close_duplicate", "target": {"number": 2}}
-    review = {
-        "decision": "propose_closure",
-        "reason": "Duplicate of #2",
-        "next_action": "Close as a duplicate of #2",
-        "findings": [],
-        "recommendations": [recommendation],
-    }
-    category, result = apply_disposition(
-        "decisions", {"issue_number": 1}, review, "review-run", {"route": "triage"}
-    )
-    assert category == "pruning"
-    assert result["adversarial_review"]["recommendations"] == [recommendation]
-    assert "mutation_recommendations" not in result
-
-
 @pytest.mark.parametrize(
     "destination", ["evidence", "existing_review", "pruning", "decisions", "unchanged"]
 )
@@ -217,25 +199,3 @@ def test_adversarial_standards_live_in_an_editable_repository_skill():
         "triage_review"
     ]["objective"]
     assert "adversarial-review skill in instructions.files" in objective
-
-
-def test_repeated_norm_check_keeps_the_first_evidence():
-    from flows.plans import MutationRecommendation
-
-    evidence = {
-        "check": "prior_discussion",
-        "summary": "Maintainer asked for a fix",
-        "evidence_urls": ["https://github.com/PrefectHQ/fastmcp/issues/1"],
-    }
-    recommendation = MutationRecommendation.model_validate(
-        {
-            "action": "review_pr",
-            "target_number": 1,
-            "reason": "Linked fix",
-            "next_step": "Review it",
-            "norm_evidence": [evidence, {**evidence, "summary": "Again"}],
-        }
-    )
-    assert [item.summary for item in recommendation.norm_evidence] == [
-        "Maintainer asked for a fix"
-    ]
