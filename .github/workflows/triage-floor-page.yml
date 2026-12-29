@@ -48,11 +48,12 @@ jobs:
       - name: Check the live build stamp
         run: |
           sha=$(git rev-parse --short HEAD)
-          for _ in 1 2 3 4 5 6; do
+          # wisp has taken more than a minute to switch to a new deploy
+          for _ in {1..30}; do
             curl -fsS "https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/?ci=$sha" | grep -q "class=\"build\">$sha<" && { echo "serving $sha"; exit 0; }
             sleep 10
           done
-          echo "site is not serving $sha" >&2
+          echo "site is not serving $sha after 5 minutes" >&2
           exit 1
 
   check:
