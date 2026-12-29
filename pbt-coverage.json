@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2026-12-29T05:30:09+00:00",
- "source_commit": "fc80dfd4ac1302193d39ef373f8d9cbf4a1ffbda",
+ "generated_at": "2026-12-29T05:37:24+00:00",
+ "source_commit": "0dd6b65102b831d0365c971804f20e44bc15b1f4",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -5078,8 +5078,8 @@
    "module": "fastmcp.utilities.openapi.director",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/director.py",
    "public": false,
-   "statements": 489,
-   "hit": 254,
+   "statements": 496,
+   "hit": 260,
    "functions": 35,
    "functions_hit": 25,
    "symbols": [],
