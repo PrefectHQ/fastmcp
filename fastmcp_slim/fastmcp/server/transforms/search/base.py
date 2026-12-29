@@ -30,6 +30,7 @@ Example::
 import json
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import Annotated, Any
 
 from fastmcp.exceptions import NotFoundError
@@ -359,6 +360,12 @@ class BaseSearchTransform(CatalogTransform):
         self._search_result_serializer: SearchResultSerializer = (
             search_result_serializer or serialize_tools_for_output_json
         )
+        # Collects the synthetic tools `get_tool` serves while
+        # `_shadowing_synthetic_tool` resolves a name, so the guard follows
+        # the server's own lookup path through any outer transforms.
+        self._synthetic_tool_hits: ContextVar[list[str] | None] = ContextVar(
+            f"_search_synthetic_tool_hits_{self._instance_id}", default=None
+        )
 
     # ------------------------------------------------------------------
     # Transform interface
@@ -369,15 +376,42 @@ class BaseSearchTransform(CatalogTransform):
         pinned = [t for t in tools if t.name in self._always_visible]
         return [*pinned, self._make_search_tool(), self._make_call_tool()]
 
-    async def get_tool(
-        self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
-    ) -> Tool | None:
-        """Intercept synthetic tool names; delegate everything else."""
+    def _get_synthetic_tool(self, name: str) -> Tool | None:
         if name == self._search_tool_name:
             return self._make_search_tool()
         if name == self._call_tool_name:
             return self._make_call_tool()
+        return None
+
+    async def get_tool(
+        self, name: str, call_next: GetToolNext, *, version: VersionSpec | None = None
+    ) -> Tool | None:
+        """Intercept synthetic tool names; delegate everything else."""
+        synthetic_tool = self._get_synthetic_tool(name)
+        if synthetic_tool is not None:
+            hits = self._synthetic_tool_hits.get()
+            if hits is not None:
+                hits.append(synthetic_tool.name)
+            return synthetic_tool
         return await call_next(name, version=version)
+
+    async def _shadowing_synthetic_tool(self, ctx: Context, name: str) -> str | None:
+        """Return the synthetic tool a server-level call to `name` would reach.
+
+        Catalog names are server-level: transforms added after this search
+        transform (a `Namespace` or `ToolTransform`, say) may have already
+        renamed them. Resolving the name through the server walks those
+        transforms back down to this transform's layer, so `name` is blocked
+        only when this transform would actually serve one of its own synthetic
+        tools for it.
+        """
+        hits: list[str] = []
+        token = self._synthetic_tool_hits.set(hits)
+        try:
+            await ctx.fastmcp.get_tool(name)
+        finally:
+            self._synthetic_tool_hits.reset(token)
+        return hits[0] if hits else None
 
     # ------------------------------------------------------------------
     # Synthetic tools
@@ -403,7 +437,7 @@ class BaseSearchTransform(CatalogTransform):
 
             Use this to execute tools discovered via search_tools.
             """
-            if name in {transform._call_tool_name, transform._search_tool_name}:
+            if await transform._shadowing_synthetic_tool(ctx, name) is not None:
                 raise ValueError(
                     f"'{name}' is a synthetic search tool and cannot be called via the call_tool proxy"
                 )

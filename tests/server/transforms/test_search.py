@@ -11,9 +11,10 @@ import pytest
 from mcp_types import TextContent
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.server.transforms import Visibility
+from fastmcp.server.transforms import Namespace, ToolTransform, Visibility
 from fastmcp.server.transforms.search.bm25 import (
     BM25SearchTransform,
     _BM25Index,
@@ -21,6 +22,7 @@ from fastmcp.server.transforms.search.bm25 import (
 )
 from fastmcp.server.transforms.search.regex import RegexSearchTransform
 from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.tool_transform import ToolTransformConfig
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -590,6 +592,111 @@ class TestCallToolGuard:
             with pytest.raises(Exception):
                 await client.call_tool(
                     "run_tool", {"name": "find_tools", "arguments": {"pattern": "add"}}
+                )
+
+    @pytest.mark.parametrize(
+        ("transform_cls", "query_key"),
+        [
+            (RegexSearchTransform, "pattern"),
+            (BM25SearchTransform, "query"),
+        ],
+    )
+    async def test_call_tool_proxy_rejects_namespaced_synthetic_tools(
+        self, transform_cls, query_key: str
+    ):
+        """Guard resolves synthetic tools through an outer Namespace transform."""
+        mcp = _make_server_with_tools()
+        mcp.add_transform(transform_cls())
+        mcp.add_transform(Namespace("api"))
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool", {"name": "api_call_tool", "arguments": {}}
+                )
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_search_tools", "arguments": {query_key: "add"}},
+                )
+
+    async def test_call_tool_proxy_rejects_shadowed_backend_under_namespace(self):
+        """Shadowed backend tools under a Namespace still hit the synthetic guard."""
+        mcp = FastMCP("test")
+
+        @mcp.tool
+        def search_tools(query: str) -> str:
+            return f"backend:{query}"
+
+        @mcp.tool
+        def call_tool(x: int) -> int:
+            return x + 1
+
+        mcp.add_transform(BM25SearchTransform())
+        mcp.add_transform(Namespace("api"))
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_search_tools", "arguments": {"query": "call"}},
+                )
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_call_tool", "arguments": {"x": 1}},
+                )
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {
+                        "name": "api_call_tool",
+                        "arguments": {"name": "api_call_tool", "arguments": {}},
+                    },
+                )
+
+    async def test_call_tool_proxy_reaches_backend_when_synthetic_renamed_under_namespace(
+        self,
+    ):
+        """A renamed synthetic tool under a Namespace does not block the backend tool."""
+        mcp = FastMCP("test")
+
+        @mcp.tool
+        def search_tools(query: str) -> str:
+            return f"backend:{query}"
+
+        mcp.add_transform(BM25SearchTransform(search_tool_name="api_search_tools"))
+        mcp.add_transform(Namespace("api"))
+
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "api_call_tool",
+                {"name": "api_search_tools", "arguments": {"query": "docs"}},
+            )
+            assert any(
+                "backend:docs" in c.text
+                for c in result.content
+                if isinstance(c, TextContent)
+            )
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_api_search_tools", "arguments": {"query": "docs"}},
+                )
+
+    async def test_call_tool_proxy_rejects_tool_transform_renamed_synthetic_tool(self):
+        """Guard catches synthetic tools renamed by an outer ToolTransform."""
+        mcp = _make_server_with_tools()
+        mcp.add_transform(RegexSearchTransform())
+        mcp.add_transform(
+            ToolTransform({"search_tools": ToolTransformConfig(name="find_tools")})
+        )
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "call_tool",
+                    {"name": "find_tools", "arguments": {"pattern": "add"}},
                 )
 
 
