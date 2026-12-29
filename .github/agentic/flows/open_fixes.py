@@ -17,7 +17,14 @@ from pathlib import Path
 from flows import settings
 from flows.backlog import MAINTAINERS, is_bot
 from flows.fix_batch import latest_items, review_outcome
-from flows.fixes import ROOT, branch_of, latest_attempts, path_problem, unopened
+from flows.fixes import (
+    ROOT,
+    branch_of,
+    latest_attempts,
+    path_problem,
+    still_quiet,
+    unopened,
+)
 from flows.github import GitHub, is_triage_fix
 
 BOT = "marvin-context-protocol[bot]"
@@ -207,8 +214,13 @@ def main(repo: Path) -> int:
             failed += 1
     # Read again, so what just opened counts, and one an earlier run missed does too.
     for attempt, pull in replaced(attempts, pages(f"{ROOT}/pulls?state=open")):
-        hand_over(github, attempt, pull)
-        print(f"closed #{attempt['takes_over']['number']}: #{pull['number']} goes on")
+        theirs = attempt["takes_over"]
+        if still_quiet(pages, theirs):
+            hand_over(github, attempt, pull)
+            print(f"closed #{theirs['number']}: #{pull['number']} goes on")
+        else:
+            close(github, pull, f"the author of #{theirs['number']} is back on it")
+            print(f"closed #{pull['number']}: #{theirs['number']} goes on")
     return min(failed, 1)
 
 
