@@ -89,10 +89,7 @@ class ElicitationJsonSchema(GenerateJsonSchema):
             # If items have oneOf pattern, convert to anyOf for multi-select per SEP-1330
             if "oneOf" in items:
                 items = {"anyOf": items["oneOf"]}
-            return {
-                "type": "array",
-                "items": items,  # Will be {"enum": [...]} or {"anyOf": [...]}
-            }
+            return self._multi_select_schema(schema, items)
 
         # Check if items are Literal (which Pydantic represents differently)
         if items_schema:
@@ -107,13 +104,22 @@ class ElicitationJsonSchema(GenerateJsonSchema):
                 # Convert oneOf to anyOf for multi-select
                 if "oneOf" in items_result:
                     items_result = {"anyOf": items_result["oneOf"]}
-                return {
-                    "type": "array",
-                    "items": items_result,
-                }
+                return self._multi_select_schema(schema, items_result)
 
         # Default behavior for non-enum arrays
         return super().list_schema(schema)
+
+    @staticmethod
+    def _multi_select_schema(
+        schema: core_schema.ListSchema, items: JsonSchemaValue
+    ) -> JsonSchemaValue:
+        """Build a multi-select array schema, keeping length constraints."""
+        json_schema: JsonSchemaValue = {"type": "array", "items": items}
+        if (min_length := schema.get("min_length")) is not None:
+            json_schema["minItems"] = min_length
+        if (max_length := schema.get("max_length")) is not None:
+            json_schema["maxItems"] = max_length
+        return json_schema
 
     def default_schema(self, schema: core_schema.WithDefaultSchema) -> JsonSchemaValue:
         """Offer an optional `T | None` field as a plain `T` property.

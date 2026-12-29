@@ -185,6 +185,35 @@ def test_enum_elicitation_schema_inline_when_enum_reused():
     }
 
 
+def test_multi_select_schema_preserves_length_constraints():
+    """Multi-select fields keep Field length bounds as minItems/maxItems."""
+
+    class Color(Enum):
+        RED = "red"
+        GREEN = "green"
+        BLUE = "blue"
+
+    class Selection(BaseModel):
+        colors: list[Color] = Field(min_length=1, max_length=2)
+        tags: list[Literal["a", "b", "c"]] = Field(min_length=1, max_length=2)
+        at_least_one: list[Color] = Field(min_length=1)
+        at_most_two: list[Literal["a", "b", "c"]] = Field(max_length=2)
+        unconstrained: list[Color]
+
+    properties = get_elicitation_schema(Selection)["properties"]
+
+    assert properties["colors"]["minItems"] == 1
+    assert properties["colors"]["maxItems"] == 2
+    assert properties["tags"]["minItems"] == 1
+    assert properties["tags"]["maxItems"] == 2
+    assert properties["at_least_one"]["minItems"] == 1
+    assert "maxItems" not in properties["at_least_one"]
+    assert "minItems" not in properties["at_most_two"]
+    assert properties["at_most_two"]["maxItems"] == 2
+    assert "minItems" not in properties["unconstrained"]
+    assert "maxItems" not in properties["unconstrained"]
+
+
 async def test_elicit_model_with_reused_enum():
     """ctx.elicit() accepts a response type whose fields share an enum."""
 
