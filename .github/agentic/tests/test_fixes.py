@@ -207,7 +207,7 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
         "number": 9,
         "at": "2026-12-19T00:00:00+00:00",
         "author": "kim",
-        "people": ["kim", "max"],
+        "others": ["max"],
         "head_sha": HEAD,
         "credit": kim,
     }
@@ -224,6 +224,12 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     bug = issue(1, assignees=[{"login": "max"}])
     items = [bug, issue(9, pull_request={}, body="Fixes #1")]
     assert unopened({1: record}, items, pages) == [record]
+    # Most are taken over from their author alone.
+    alone = {**record, "takes_over": {**theirs, "others": []}}
+    assert not unopened({1: alone}, items, pages)
+    bug["assignees"] = [{"login": "kim"}]
+    del alone["takes_over"]["others"]
+    assert unopened({1: alone}, items, pages) == [alone]
     # They answered while the fix was being written, before it was recorded.
     answer = {"user": {"login": "kim"}, "created_at": "2026-12-19T12:00:00Z"}
     replies["comments"] = [answer]
@@ -259,7 +265,7 @@ def test_whoever_comes_back_before_the_handover_keeps_their_work(back, monkeypat
         "number": 9,
         "at": "2026-12-19T00:00:00+00:00",
         "author": "kim",
-        "people": ["kim", "max"],
+        "others": ["max"],
         "head_sha": HEAD,
     }
     record = finished(takes_over=theirs)

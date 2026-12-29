@@ -111,11 +111,15 @@ def closers(open_items: list[dict]) -> dict[int, set[int]]:
 def nobody_else(item: dict, closing: set[int], takes_over: dict | None) -> bool:
     """Whether an issue has no assignee and no open pull request, besides the one being
     taken over and the people it is taken over from."""
-    theirs = takes_over or {}
     people = {person["login"] for person in item.get("assignees") or []}
-    return people <= set(theirs.get("people") or []) and closing <= {
-        theirs.get("number")
-    }
+    if not takes_over:
+        return not people and not closing
+    return people <= taken_from(takes_over) and closing <= {takes_over["number"]}
+
+
+def taken_from(takes_over: dict) -> set[str]:
+    """Its author, and the other accounts it is taken over from at once, if any."""
+    return {takes_over["author"], *(takes_over.get("others") or [])}
 
 
 def still_quiet(pages: Callable[[str], list[dict]], takes_over: dict) -> bool:
@@ -221,7 +225,6 @@ def left(github: GitHub, number: int) -> dict:
         "number": number,
         "at": at,
         "author": pull["user"]["login"],
-        "people": [pull["user"]["login"]],
         "head_sha": pull["head"]["sha"],
         "credit": reporter(pull),
     }
@@ -256,7 +259,7 @@ def unfinished(
             continue
         pull = left(github, number)
         # An issue one of several machines holds is freed along with the author's.
-        pull["people"] += record.get("at_once") or []
+        pull["others"] = record.get("at_once") or []
         if not nobody_else(issue, closing[issue["number"]], pull):
             continue
         if record.get("at_once"):
