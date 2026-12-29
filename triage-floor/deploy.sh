@@ -18,7 +18,6 @@ out=$(mktemp -d)
 cp -R site/. "$out/"
 for f in "$out"/*.js "$out"/map/*.js "$out"/history/*.js; do sed -i.bak -E "s#from \"(\.\.?)/([a-z-]+)\.js\"#from \"\1/\2.js?v=$sha\"#g" "$f"; done
 sed -i.bak -E -e "s#href=\"\./style\.css\"#href=\"./style.css?v=$sha\"#" -e "s#src=\"\./floor\.js\"#src=\"./floor.js?v=$sha\"#" "$out/map/index.html"
-sed -i.bak -E "s#\./measured\.json#./measured.json?v=$sha#" "$out/model.js"
 sed -i.bak -E \
   -e "s#href=\"\./style\.css\"#href=\"./style.css?v=$sha\"#" \
   -e "s#src=\"\./(main|world)\.js\"#src=\"./\1.js?v=$sha\"#" \
