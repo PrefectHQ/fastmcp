@@ -21,7 +21,9 @@ out=$(mktemp -d)
 cp status-site/*.html status-site/*.css status-site/*.js "$out/"
 cp -R status-site/rules "$out/rules"
 cp -R triage-floor/site "$out/floor"
-find "$out" -name '*.js' -not -path '*/vendor/*' -not -name 'three.module.min.js' \
+# two older floor pages that people may still have links to
+for page in map history; do mkdir "$out/floor/$page"; cp status-site/moved/index.html "$out/floor/$page/"; done
+find "$out" -name '*.js' -not -path '*/vendor/*' \
   -exec sed -i.bak -E "s#from \"(\.\.?)/([a-z-]+)\.js\"#from \"\1/\2.js?v=$sha\"#g" {} +
 find "$out" -name '*.html' -exec sed -i.bak -E \
   -e "s#(href|src)=\"([a-z./-]+\.(css|js))\"#\1=\"\2?v=$sha\"#g" \
