@@ -23,6 +23,9 @@ AGENTIC = Path(__file__).resolve().parents[1] / ".github/agentic"
 LEFT_OUT = {"intake", "item", "contributor-reassess"}
 
 
+ENTRIES = tomllib.loads((AGENTIC / "jobs.toml").read_text())
+
+
 def minutes_between(crons: list[str]) -> int | None:
     """The minutes between a job's runs, or None when its gaps vary."""
     if len(crons) != 1:
@@ -37,10 +40,9 @@ def minutes_between(crons: list[str]) -> int | None:
 
 def floor_jobs() -> dict[str, tuple[str, int | None]]:
     """Each Prefect job the floor shows: its flow, and the minutes between runs."""
-    entries = tomllib.loads((AGENTIC / "jobs.toml").read_text())
     return {
         name: (job["flow"], minutes_between(job.get("cron", [])))
-        for name, job in entries.items()
+        for name, job in ENTRIES.items()
         if "flow" in job and name not in LEFT_OUT
     }
 

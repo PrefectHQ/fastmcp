@@ -22,6 +22,10 @@ The record also says how much is open against the goals in `.github/goals.json`,
 is what decides how readily triage closes things, and what triage's hourly health check
 found wrong (`health`): the kind of problem and the job, workflow or item it is on.
 
+`sections` is the short version: one entry per section of triage, with how much is in
+it, what came and left in the last day, and what is late. Their names and which groups
+each holds come from `.github/agentic/sections.toml`.
+
 The same run publishes how triage's own jobs are doing (triage_floor_jobs.py).
 """
 
@@ -31,9 +35,10 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +61,8 @@ from triage_floor_feed import (  # noqa: E402
     xrpc_get,
 )
 from triage_floor_jobs import (  # noqa: E402
+    AGENTIC,
+    ENTRIES,
     FINISHED,
     JOBS,
     LIMIT,
@@ -91,187 +98,153 @@ REPO_LINK = re.compile(
 )
 NEEDS_LENGTH = 1500
 
-# Who acts next. "follows" groups wait on another open item and are shown last.
-OWNERS = ("maintainer", "triage", "contributor", "follows")
+# The sections of triage, in order: their names, who acts in each and which groups it holds.
+SECTIONS = tomllib.loads((AGENTIC / "sections.toml").read_text())["section"]
+SECTION_OF = {group: section for section in SECTIONS for group in section["groups"]}
 
-# id: (owner, what the group holds, what has to happen)
+# id: (what the group holds, what has to happen)
 GROUPS = {
     "batch-ready": (
-        "maintainer",
         "fixes proven and ready to merge together",
         "say yes to the batch, or hold one back",
     ),
     "batch-question": (
-        "maintainer",
         "fixes that need a decision before they can merge",
         "answer the question in the batch",
     ),
     "batch-unwanted": (
-        "maintainer",
         "fixes the batch advises against",
         "close the PR, or say it's wanted",
     ),
     "batch-changes": (
-        "maintainer",
         "fixes that need changes first",
         "tell the author what to change, or take it over",
     ),
     "batch-apart": (
-        "maintainer",
         "fixes that pass alone and fail together",
         "read which check failed in the batch before merging any",
     ),
     "batch-unproven": (
-        "maintainer",
         "fixes whose bug our own test couldn't show",
         "read why in the batch, then merge or close",
     ),
     "close": (
-        "maintainer",
         "issues and PRs triage would close",
         "say yes to closing it, or keep it",
     ),
     "merge": (
-        "maintainer",
         "PRs triage would merge",
         "say yes to merging it, or say what's wrong",
     ),
     "takeover": (
-        "maintainer",
         "outside PRs worth landing that their author won't finish",
         "triage asks the author, and finishes the PR with credit to them after three "
         "days without an answer; finish one sooner, or one triage couldn't",
     ),
     "gate-assign": (
-        "maintainer",
         "contributor fixes closed by the issue-link gate",
         "assign the author so the PR reopens, or decline it",
     ),
     "guide": (
-        "maintainer",
         "issues whose contributor fix needs changes first",
         "tell the author what to change",
     ),
     "ask": (
-        "maintainer",
         "issues missing something only their reporter has",
         "ask the reporter for it",
     ),
     "decision": (
-        "maintainer",
         "questions only a maintainer can answer",
         "answer yes or no",
     ),
     "reproduced": (
-        "maintainer",
         "reproduced bugs nobody is fixing",
         "triage writes these when there is room under the goal for open PRs; "
         "write one sooner, or ask for it",
     ),
     "pr-clean": (
-        "maintainer",
         "outside PRs the triage reviewer passed",
         "merge or close",
     ),
     "pr-inconclusive": (
-        "maintainer",
         "outside PRs the triage reviewer couldn't settle",
         "read the PR and decide",
     ),
     "pr-answered": (
-        "maintainer",
         "outside PRs where the author answered review",
         "look at the new push or reply",
     ),
     "fix-pr-closed": (
-        "maintainer",
         "issues whose fix PR is closed",
         "reopen the PR, fix it here, or close the issue",
     ),
     "own-prs": (
-        "maintainer",
         "maintainers' own open PRs",
         "finish, merge or close",
     ),
     "own-issues": (
-        "maintainer",
         "maintainers' own open issues",
         "work them or close them",
     ),
-    "bot-prs": ("maintainer", "bot PRs", "merge or close"),
+    "bot-prs": ("bot PRs", "merge or close"),
     "other": (
-        "maintainer",
         "issues with a next step the floor does not sort",
         "read the issue's next step",
     ),
     "lost": (
-        "maintainer",
         "open issues with no next step recorded",
         "run triage on them or close them",
     ),
     "repair": (
-        "triage",
         "triage records the reviewer sent back for repair",
         "triage re-runs them",
     ),
     "not-assessed": (
-        "triage",
         "issues triage has not assessed yet",
         "triage assesses them",
     ),
     "pr-unreviewed": (
-        "triage",
         "outside PRs with no triage review on their latest commit",
         "the triage reviewer reviews them",
     ),
     "pr-findings": (
-        "contributor",
         "outside PRs waiting on the author after review",
         "the author pushes a fix or replies",
     ),
     "assigned": (
-        "contributor",
         "issues assigned to a contributor",
         "the contributor opens or finishes a PR; one quiet for two days is asked, "
         "and unassigned three days later",
     ),
     "asked": (
-        "contributor",
         "issues only their reporter can move",
         "the reporter answers; the issue closes after seven days without a reply",
     ),
     "guided": (
-        "contributor",
         "issues whose contributor was told what to change",
         "the contributor pushes the change and comments on the issue",
     ),
     "drafts": (
-        "contributor",
         "outside draft PRs",
         "the author marks them ready; triage closes a draft after 14 quiet days",
     ),
     "gated": (
-        "contributor",
         "PRs missing an issue link",
         "the author links an issue",
     ),
     "on-hold": (
-        "follows",
         "issues and PRs a maintainer put on hold",
         "nothing until the hold is lifted",
     ),
     "waiting": (
-        "follows",
         "issues waiting on a reporter, an author or a dependency",
         "nothing until what they wait for arrives",
     ),
     "has-pr": (
-        "follows",
         "issues with an open fix PR",
         "they close when their PR lands",
     ),
     "bot-issues": (
-        "follows",
         "issues a bot opened and keeps up to date",
         "nothing; the bot updates them",
     ),
@@ -535,6 +508,63 @@ def pressure(rows: list[dict], goals: dict) -> dict:
     }
 
 
+def departures(record: dict, previous: dict | None, now: datetime) -> list[dict]:
+    """The items that left a section in the last day, and the group they were in."""
+    here = {i["n"]: SECTION_OF[g["id"]] for g in record["groups"] for i in g["items"]}
+    gone = [
+        {"n": item["n"], "group": group["id"], "at": record["updatedAt"]}
+        for group in (previous or {}).get("groups", [])
+        for item in group["items"]
+        if here.get(item["n"]) is not SECTION_OF.get(group["id"])
+    ]
+    recent = now - timedelta(days=1)
+    kept = [
+        left
+        for left in (previous or {}).get("left", [])
+        if parse_time(left["at"]) > recent
+    ]
+    return kept + gone
+
+
+def sections(record: dict, now: datetime) -> list[dict]:
+    """How each section is doing: what is in it, what moved in the last day, what is
+    past its limit and which of its jobs the health check found a problem with."""
+    day = now - timedelta(days=1)
+    # The health check names a GitHub Action by its file.
+    job_at = {job.get("workflow", name): name for name, job in ENTRIES.items()}
+    found = [p["on"] for p in record.get("health", {}).get("problems", []) if "on" in p]
+    broken = {job_at.get(on, on) for on in found}
+    # A problem with no job of its own, such as a setting, goes with the health check.
+    general = broken - ENTRIES.keys()
+    out = []
+    for section in SECTIONS:
+        entry = {key: section[key] for key in ("id", "name", "what", "acts", "groups")}
+        mine = broken.intersection(section["jobs"])
+        entry["problems"] = sorted(
+            mine | (general if "health" in section["jobs"] else set())
+        )
+        if section["groups"]:
+            since = sorted(
+                item["since"]
+                for group in record["groups"]
+                if group["id"] in section["groups"]
+                for item in group["items"]
+            )
+            entry["open"] = len(since)
+            entry["cameToday"] = sum(parse_time(at) > day for at in since)
+            entry["leftToday"] = sum(
+                left["group"] in section["groups"] for left in record["left"]
+            )
+            if since:
+                entry["oldest"] = since[0]
+            if limit := section.get("limit"):
+                late = now - timedelta(hours=limit)
+                entry["limitHours"] = limit
+                entry["late"] = sum(parse_time(at) < late for at in since)
+        out.append(entry)
+    return out
+
+
 def health(report: dict | None, shown: set[int]) -> dict | None:
     """What the hourly health check found, without its words.
 
@@ -677,7 +707,7 @@ def queue_record(
     fixes: dict[int, dict] | None = None,
     verdicts: dict[int, dict] | None = None,
 ) -> dict:
-    """The published record. An item keeps its `since` while its group holds."""
+    """The published record. An item keeps its `since` while its section holds."""
     fixes, verdicts = fixes or {}, verdicts or {}
     before: dict[int, tuple[str, str]] = {}
     for group in (previous or {}).get("groups", []):
@@ -688,7 +718,7 @@ def queue_record(
     for n, (gid, start) in groups.items():
         row = rows[n]
         kept = before.get(n)
-        if kept and kept[0] == gid:
+        if kept and SECTION_OF.get(kept[0]) is SECTION_OF[gid]:
             since = kept[1]
         else:
             since = stamp(start) or stamp(row["updated"]) or stamp(row["created"])
@@ -703,11 +733,11 @@ def queue_record(
         if not items:
             continue
         items.sort(key=lambda i: i["since"])
-        owner, label, action = GROUPS[gid]
+        label, action = GROUPS[gid]
         out.append(
             {
                 "id": gid,
-                "owner": owner,
+                "owner": SECTION_OF[gid]["acts"],
                 "label": label,
                 "action": action,
                 "items": items,
@@ -800,9 +830,13 @@ def main() -> int:
     record = {
         **queue_record(open_items, groups, previous, now, fixes, verdicts),
         "pressure": pressure(snap["open"], declared_goals()),
+        # Open items the record leaves out, so the sections and this add up to what is open.
+        "unplaced": len(snap["open"]) - len(open_items),
     }
     if checked := health(health_report(), shown):
         record["health"] = checked
+    record["left"] = departures(record, previous, now)
+    record["sections"] = sections(record, now)
     if args.dry_run:
         print(json.dumps({"queue": record, "jobs": read_jobs(shown, now)}, indent=2))
         return 0
