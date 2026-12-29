@@ -53,11 +53,12 @@ export function findAlerts() {
     if (p?.n != null) { const at = spots.get(+p.n), k = `${p.kind}:${at}`; if (at) dropped.set(k, { kind: p.kind, at, ns: [...(dropped.get(k)?.ns || []), +p.n] }); continue; }
     // the jobs record already said this job is broken, and in more detail
     if (!p?.on || (/^(job-late|runs-bad)$/.test(p.kind) && known.has(p.on))) continue;
-    const [level, title, why] = ABOUT[p.kind] || ["amber", "needs a look", "The health check reported it."];
-    add(p.on, level, title, why);
+    // a test holds the page to a line here for every kind, so one without is left from an older check
+    if (ABOUT[p.kind]) add(p.on, ...ABOUT[p.kind]);
   }
   for (const { kind, at, ns } of dropped.values()) {
-    const [one, many, why] = DROPPED[kind] || ["item needs a look", "items need a look", "The health check reported them."];
+    if (!DROPPED[kind]) continue;
+    const [one, many, why] = DROPPED[kind];
     found.push({ at, level: "amber", title: `${ns.length} ${ns.length === 1 ? one : many}`, why, ns });
   }
   alerts = found.sort((a, b) => (a.level === "red" ? 0 : 1) - (b.level === "red" ? 0 : 1));
