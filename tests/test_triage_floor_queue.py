@@ -310,22 +310,29 @@ def test_a_pr_triage_would_merge_waits_on_a_yes():
     assert queue.pr_group(row(1, pr=True), conflicts, verdict)[0] == "pr-clean"
 
 
+def case(ask: str) -> dict:
+    return {
+        "ask": ask,
+        "today": "It fails.",
+        "after": "It works.",
+        "pick": "yes",
+        "because": "It's safe.",
+        "attacked": "Private.",
+    }
+
+
 def test_items_say_what_they_need():
     at = "2026-12-06T00:00:00Z"
     link = "https://github.com/PrefectHQ/fastmcp/issues/7"
     verdicts = {
-        1: {"verdict": "DECIDE", "question": "Should X? Recommend yes: it's safe."},
+        1: {"verdict": "DECIDE", "case": case("Should X?")},
         2: {"verdict": "FIX", "change": f"Correct the docs, as {link} says."},
         3: {"verdict": "CLOSE", "why": "A burner.", "public_note": "Repeats #9."},
         4: {"verdict": "WAIT", "why": "Needs a reply."},
         5: {
             "verdict": "MERGE",
             "head_sha": HEAD,
-            "case": {
-                "problem": "A mounted tool loses its title.",
-                "behavior_change": "None.",
-                "attacked": "Private.",
-            },
+            "case": case("Keep a mounted tool's title?"),
         },
     }
     verdicts = {n: {**v, "upheld": True, "at": at} for n, v in verdicts.items()}
@@ -339,11 +346,12 @@ def test_items_say_what_they_need():
         for item in group["items"]
     }
     assert said == {
-        1: "Should X? Recommend yes: it's safe.",
+        1: "Should X? Today: It fails. After: It works. Triage would say yes: It's safe.",
         2: "Correct the docs, as #7 says.",
         3: "Repeats #9.",
         4: None,
-        5: "A mounted tool loses its title. None.",
+        5: "Keep a mounted tool's title? Today: It fails. After: It works. "
+        "Triage would say yes: It's safe.",
     }
 
 
@@ -356,7 +364,7 @@ def test_items_say_what_they_need():
     ],
 )
 def test_text_that_must_stay_private_is_left_out(title: str, question: str):
-    verdict = {"verdict": "DECIDE", "upheld": True, "question": question}
+    verdict = {"verdict": "DECIDE", "upheld": True, "case": case(question)}
     assert queue.needs({"t": title}, "decision", verdict) is None
 
 
@@ -375,7 +383,7 @@ def test_private_reasoning_is_never_published(name: str):
 
 
 def test_an_old_verdict_never_speaks_for_a_group_it_did_not_choose():
-    verdict = {"verdict": "DECIDE", "upheld": True, "question": "Should X?"}
+    verdict = {"verdict": "DECIDE", "upheld": True, "case": case("Should X?")}
     assert queue.needs({"t": ""}, "assigned", verdict) is None
 
 

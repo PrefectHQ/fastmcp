@@ -138,7 +138,14 @@ def test_pace_follows_how_far_over_the_goal_each_kind_is():
 
 
 def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
-    record = {"item_updated_at": OLD, "at": "2026-12-29T00:00:00+00:00"}
+    record = {
+        "number": 1,
+        "verdict": "WAIT",
+        "confidence": "high",
+        "why": "waiting on a release",
+        "item_updated_at": OLD,
+        "at": "2026-12-29T00:00:00+00:00",
+    }
     assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
 
 

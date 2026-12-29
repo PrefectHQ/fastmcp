@@ -63,8 +63,11 @@ def issue(number: int, **overrides) -> dict:
 
 
 CASE = {
-    "problem": "Calls fail.",
-    "behavior_change": "None.",
+    "ask": "Stop calls from failing?",
+    "today": "Calls fail.",
+    "after": "They work.",
+    "pick": "yes",
+    "because": "Someone hit it.",
     "noticeable": False,
     "attacked": "Tried an unset name; it still works.",
 }
@@ -83,6 +86,12 @@ def disposition(number: int = 10, **overrides) -> dict:
         "public_note": "Closing as a duplicate of #5.",
         **overrides,
     }
+
+
+def decided(number: int, verdict: str = "WAIT", **changes) -> dict:
+    """A verdict with everything one of its kind needs."""
+    needs = {"close_reason": None, "canonical": None, "pr": 11, "assignee": "dev"}
+    return disposition(number, verdict=verdict, case=CASE, **needs) | changes
 
 
 def batch(*items: dict) -> Dispositions:
@@ -176,14 +185,27 @@ def test_select_takes_the_longest_waiting_items_with_no_current_verdict():
     ]
     records = {
         # unchanged since its verdict, and recent: skipped
-        6: {"item_updated_at": OLD, "at": "2026-12-10T00:00:00Z"},
+        6: decided(6, item_updated_at=OLD, at="2026-12-10T00:00:00Z"),
         # changed since: due again
-        1: {"item_updated_at": OLD, "at": "2026-12-10T00:00:00Z"},
+        1: decided(1, item_updated_at=OLD, at="2026-12-10T00:00:00Z"),
         # unchanged but past revisit_days: due again
-        8: {"item_updated_at": "2026-09-01T00:00:00Z", "at": "2026-11-01T00:00:00Z"},
+        8: decided(
+            8, item_updated_at="2026-09-01T00:00:00Z", at="2026-11-01T00:00:00Z"
+        ),
     }
     chosen = select(items, records, {7}, BacklogConfig(per_run=8), NOW)
     assert [i["number"] for i in chosen] == [8, 2, 1]
+
+
+def test_the_kind_furthest_over_its_goal_goes_first():
+    items = [
+        issue(1, updated_at=(NOW - timedelta(days=8)).isoformat()),
+        issue(2, updated_at=(NOW - timedelta(days=20)).isoformat()),
+        issue(3, updated_at=(NOW - timedelta(days=3)).isoformat(), pull_request={}),
+    ]
+    goals = {"issue": {"times_goal": 1.0}, "pr": {"times_goal": 5.0}}
+    chosen = select(items, {}, set(), BacklogConfig(), NOW, goals)
+    assert [i["number"] for i in chosen] == [2, 3, 1]
 
 
 def test_a_flagged_duplicate_is_left_to_its_clock():
@@ -193,9 +215,26 @@ def test_a_flagged_duplicate_is_left_to_its_clock():
     assert [i["number"] for i in chosen] == [2]
 
 
+def test_a_verdict_that_lacks_what_one_needs_now_is_judged_again_once():
+    judged = {"at": NOW.isoformat(), "item_updated_at": OLD, "upheld": True}
+    whole = decided(10, "FIX", change="Keep the title.")
+    # Judged before a fix had to say who needs it, and before a question had a case.
+    nobody = {**whole, "needed_by": "", "question": ""}
+    asked = {**nobody, "verdict": "DECIDE", "question": "Should X?", "case": None}
+
+    def again(verdict: dict, **changes) -> bool:
+        record = {**verdict, **judged, **changes}
+        return due(issue(10), record, BacklogConfig(), NOW)
+
+    assert not again({**whole, "question": ""})
+    assert again(nobody) and again(asked)
+    # Its author was already told what to change.
+    assert not again({**nobody, "verdict": "GUIDE"}, done=True)
+
+
 def test_an_answered_question_is_picked_up_before_older_items():
     question = {
-        "verdict": "DECIDE",
+        **decided(2, "DECIDE"),
         "upheld": True,
         "item_updated_at": OLD,
         "at": "2026-12-10T00:00:00Z",
@@ -715,7 +754,7 @@ def test_summary_lists_what_waits_on_the_maintainer():
                 "verdict": "DECIDE",
                 "confidence": "medium",
                 "upheld": True,
-                "question": "Support X?",
+                "case": {**CASE, "ask": "Support X?"},
             },
             {"number": 5, "verdict": "CLOSE", "done": True, "upheld": True},
         ]
@@ -1016,8 +1055,7 @@ def test_the_judge_sees_which_authors_cannot_be_assigned_before_it_decides():
 def test_a_verdict_nothing_came_of_is_judged_again_with_what_stopped_it():
     def verdict(number: int, kind: str, days: float, **changes) -> dict:
         return {
-            "number": number,
-            "verdict": kind,
+            **decided(number, kind),
             "upheld": True,
             "at": (NOW - timedelta(days=days)).isoformat(),
             "item_updated_at": issue(number)["updated_at"],
@@ -1069,7 +1107,7 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
             "number": number,
             "verdict": "DECIDE",
             "upheld": True,
-            "question": "Should we? Recommend yes.",
+            "case": CASE,
             "why": "it depends",
             "at": f"2026-12-{number:02}T00:00:00+00:00",
             **changes,
