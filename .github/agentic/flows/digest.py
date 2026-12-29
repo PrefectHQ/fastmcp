@@ -9,7 +9,6 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
-from urllib.parse import quote
 from uuid import UUID, uuid4
 
 from prefect.client.orchestration import get_client
@@ -37,7 +36,7 @@ from flows.runtime import secret_sync
 # Triage's Slack voice: an agent reads the day's state and decides what to say.
 #
 # Intake no longer posts a line per issue. When it leaves an issue for a maintainer it
-# labels it `needs:triage` and records the next step under `fastmcp-triage-next-<n>`.
+# labels it `needs:triage`, and the hourly backlog pass settles it.
 # The digest plan's `gather` code node collects that queue, the last day of intake
 # runs and what was already posted (`gather_context`), the `digest` agent decides
 # whether anything is worth a message and writes it, and the `deliver` code node posts
@@ -53,9 +52,6 @@ from flows.runtime import secret_sync
 # check post that only names items an earlier post already named.
 
 REPOSITORY = "PrefectHQ/fastmcp"
-QUEUE_URL = f"https://github.com/{REPOSITORY}/issues?q=" + quote(
-    f'is:open label:"{TRIAGE_LABEL}"'
-)
 NEXT_KEY = "fastmcp-triage-next-{number}"
 POSTED_KEY = "fastmcp-triage-digest-posted"
 ASK_LENGTH = 300
@@ -70,7 +66,7 @@ def next_key(number: int) -> str:
 
 
 def record_next_step(owner: UUID, number: int, line: str) -> None:
-    """Keep the latest next step for an issue so the digest can say it."""
+    """Keep what triage found on an issue, with its date, for the judge to read."""
     with get_client(sync_client=True) as client:
         client.create_artifact(
             ArtifactCreate(
@@ -106,17 +102,14 @@ def waiting(open_items: list[dict]) -> list[dict]:
 
 
 def queue_entry(item: dict, now: datetime) -> dict:
-    number = item["number"]
     created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
-    steps = artifacts(next_key(number), 1)
     return {
-        "number": number,
+        "number": item["number"],
         "title": item.get("title"),
         "author": (item.get("user") or {}).get("login"),
         "labels": sorted(label.get("name") for label in item.get("labels") or []),
         "age_days": (now - created).days,
         "comments": item.get("comments", 0),
-        "next_step": steps[0].get("line") if steps else None,
     }
 
 
@@ -230,7 +223,6 @@ def gather_context(mode: Literal["morning", "check"], hours: int = 26) -> dict:
         "context": {
             "mode": mode,
             "now": now.isoformat(),
-            "queue_url": QUEUE_URL,
             "asks": asks,
             "queue": [queue_entry(item, now) for item in waiting(open_items)],
             "runs": intake_runs(now - timedelta(hours=24)),

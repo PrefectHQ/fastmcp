@@ -55,7 +55,6 @@ from flows.github import (
 )
 from flows.memory import WorkClaims, work_claims
 from flows.plans import (
-    REPAIR_PREFIX,
     Assessment,
     Reproduction,
     TriageReview,
@@ -189,9 +188,9 @@ def is_settled(destination: str, result: dict) -> bool:
     review = result.get("adversarial_review")
     if destination != "unchanged" and not isinstance(review, dict):
         return False
-    if isinstance(review, dict) and review.get("decision") == "repair_evidence":
-        return False
-    return not str(result.get("question") or "").startswith(REPAIR_PREFIX)
+    return not (
+        isinstance(review, dict) and review.get("decision") == "repair_evidence"
+    )
 
 
 def find_settled(number: int, key: str | None, field: str = "revision") -> dict | None:

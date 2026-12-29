@@ -651,8 +651,7 @@ def burst_line(found: dict) -> str:
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
 
 
-# A recorded next step holds the whole question or change: the digest, the floor and the
-# backlog pass read it from the record, and cut it to fit where they show it.
+# What triage found on an issue, which the backlog pass reads as evidence.
 STEP_LENGTH = 400
 
 

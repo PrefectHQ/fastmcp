@@ -26,7 +26,7 @@ flow = "fastmcp-triage-item"
 starts = "Intake, once per issue."
 does = "Reads one issue and its pull requests, reproduces the bug or runs the pull request's tests with and without the change, and has a second agent try to refute the outcome."
 changes = "Nothing."
-next = "An issue that needs a person keeps `needs:triage` and a recorded next step, which the digest and the floor read."
+next = "An issue that needs a person keeps `needs:triage`, and the hourly pass settles it."
 
 [pr-review]
 flow = "fastmcp-pr-review"

@@ -156,14 +156,7 @@ def test_waiting_drops_pull_requests_and_the_issues_they_fix():
     assert digest.waiting([waits, fix, fixed, {"number": 4}]) == [waits]
 
 
-def test_queue_entry_carries_the_recorded_next_step(monkeypatch):
-    keys = []
-
-    def artifacts(key, limit):
-        keys.append((key, limit))
-        return [{"line": "Review #6309 against the repro."}]
-
-    monkeypatch.setattr(digest, "artifacts", artifacts)
+def test_queue_entry_says_only_what_github_shows():
     item = {
         "number": 6303,
         "title": "Tasks break on Valkey",
@@ -172,26 +165,14 @@ def test_queue_entry_carries_the_recorded_next_step(monkeypatch):
         "created_at": "2026-11-20T08:00:00Z",
         "comments": 4,
     }
-    entry = digest.queue_entry(item, datetime(2026, 11, 23, 9, tzinfo=UTC))
-    assert entry == {
+    assert digest.queue_entry(item, datetime(2026, 11, 23, 9, tzinfo=UTC)) == {
         "number": 6303,
         "title": "Tasks break on Valkey",
         "author": "reporter",
         "labels": ["needs:triage", "server"],
         "age_days": 3,
         "comments": 4,
-        "next_step": "Review #6309 against the repro.",
     }
-    assert keys == [("fastmcp-triage-next-6303", 1)]
-
-
-def test_queue_entry_without_a_recorded_step(monkeypatch):
-    monkeypatch.setattr(digest, "artifacts", lambda key, limit: [])
-    item = {"number": 7, "created_at": "2026-11-23T00:00:00Z", "user": None}
-    entry = digest.queue_entry(item, datetime(2026, 11, 23, 9, tzinfo=UTC))
-    assert entry["next_step"] is None
-    assert entry["author"] is None
-    assert entry["labels"] == []
 
 
 def test_digest_output_is_bounded():

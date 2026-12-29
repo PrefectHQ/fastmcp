@@ -23,7 +23,7 @@ name = "intake"
 what = "It just came in: labels, the issue-link check and permission to run CI."
 acts = "triage"
 limit = 2
-groups = ["not-assessed", "gated", "lost"]
+groups = ["not-assessed", "gated"]
 jobs = ["intake", "issue-link-gate", "contributor-ci", "labels"]
 
 [[section]]
@@ -32,7 +32,7 @@ name = "review"
 what = "Is the bug real, and does the pull request work?"
 acts = "triage"
 limit = 2
-groups = ["pr-unreviewed", "repair"]
+groups = ["pr-unreviewed"]
 jobs = ["item", "pr-review"]
 
 [[section]]
@@ -45,7 +45,6 @@ groups = [
   "pr-clean",
   "pr-inconclusive",
   "pr-answered",
-  "fix-pr-closed",
   "gate-assign",
   "ask",
   "other",

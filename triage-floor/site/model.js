@@ -15,7 +15,7 @@ const has = (x, l) => x.labels.includes(l);
 export const colorOf = (x) => x.bot ? INK.bot : x.pr ? (x.draft ? INK.draft : INK.pr) : has(x, "bug") ? INK.bug : has(x, "enhancement") || has(x, "feature") ? INK.enhancement : has(x, "documentation") ? INK.documentation : x.labels.length ? INK.other : INK.none;
 // nothing to do on it until something else happens
 export const quiet = (x) => (sectionOf.get(spots.get(x.n))?.acts === "follows" ? 1 : 0);
-export const SHORT = { merge: "mergeable PRs", "own-prs": "maintainer PRs", "pr-clean": "passed review", "gate-assign": "need an assignee", "bot-prs": "bot PRs", other: "not settled", "own-issues": "maintainer issues", "pr-inconclusive": "couldn't settle", "pr-answered": "author answered", drafts: "drafts", "pr-findings": "author to fix", assigned: "assigned", "has-pr": "close with their PR", "bot-issues": "kept by a bot", "not-assessed": "not assessed", waiting: "waiting on something else", "on-hold": "on hold", repair: "being redone", reproduced: "open to anyone", "fix-pr-closed": "fix PR closed", "pr-unreviewed": "not reviewed yet", gated: "missing an issue link", lost: "no next step" };
+export const SHORT = { merge: "mergeable PRs", "own-prs": "maintainer PRs", "pr-clean": "passed review", "gate-assign": "need an assignee", "bot-prs": "bot PRs", other: "waiting for a verdict", "own-issues": "maintainer issues", "pr-inconclusive": "couldn't settle", "pr-answered": "author answered", drafts: "drafts", "pr-findings": "author to fix", assigned: "assigned", "has-pr": "close with their PR", "bot-issues": "kept by a bot", "not-assessed": "not assessed", waiting: "waiting on something else", "on-hold": "on hold", reproduced: "open to anyone", "pr-unreviewed": "not reviewed yet", gated: "missing an issue link" };
 export const age = (t) => { const ms = NOW - (typeof t === "number" ? t : Date.parse(t)); return ms < DAY ? `${Math.max(1, Math.round(ms / 36e5))}h` : `${Math.floor(ms / DAY)}d`; };
 const roll = (k) => D.days.map((d, i) => ({ day: d.day, v: D.days.slice(Math.max(0, i - 6), i + 1).reduce((n, x) => n + (x[k] || 0), 0) })).slice(6);
 // How far over goal: 0 at the goal or under it, 1 at three times the goal. The colour runs from amber to red along it.
@@ -36,7 +36,9 @@ const isLate = (s, i) => s.limitHours > 0 && waits(i) > s.limitHours * 36e5;
 function findHealth() {
   const rec = state.queue, at = Date.parse(rec?.updatedAt), checked = Date.parse(rec?.health?.checkedAt);
   queue = { read: !!rec?.sections, at, late: !!rec && NOW - at > 1.5 * 36e5 };
-  health = Number.isFinite(checked) && Array.isArray(rec.health.problems) ? { at: checked, late: NOW - checked > 3 * 36e5, problems: rec.health.problems } : null;
+  // a check that stopped says nothing about now, so what it found goes with it
+  const overdue = NOW - checked > 3 * 36e5;
+  health = Number.isFinite(checked) && Array.isArray(rec.health.problems) ? { at: checked, late: overdue, problems: overdue ? [] : rec.health.problems } : null;
   // how many items triage handled by its own rules, and which it didn't
   receipts = rec?.receipts?.items > 0 && Array.isArray(rec.receipts.checks) ? rec.receipts : null;
   const prs = items.filter((x) => x.pr).length, count = (key, open) => { const goal = rec?.pressure?.[key]?.goal; return { open, ...(goal > 0 && { goal, ratio: open / goal }) }; };
