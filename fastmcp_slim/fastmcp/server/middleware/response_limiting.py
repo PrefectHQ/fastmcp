@@ -10,6 +10,8 @@ import mcp_types as mt
 import pydantic_core
 from mcp_types import TextContent
 
+from fastmcp.server.middleware.authorization import _requested_version
+from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.tools.base import InputRequiredToolResult, Tool, ToolResult
 
 from .middleware import CallNext, Middleware, MiddlewareContext
@@ -72,6 +74,29 @@ class ResponseLimitingMiddleware(Middleware):
     def _limits_tool(self, name: str) -> bool:
         return self.tools is None or name in self.tools
 
+    async def _matches_limited_tool(
+        self, context: MiddlewareContext[mt.CallToolRequestParams]
+    ) -> bool:
+        called_name = context.message.name
+        if self._limits_tool(called_name):
+            return True
+        if (
+            not self.tools
+            or context.fastmcp_context is None
+            or (hashed := parse_hashed_backend_name(called_name)) is None
+        ):
+            return False
+
+        server = context.fastmcp_context.fastmcp
+        version = _requested_version(context.message.meta)
+        # Core routing checks display names first and falls back to hashed
+        # backend lookup only when no tool matches that display name.
+        if await server.get_tool(called_name, version=version) is not None:
+            return False
+        digest, local_name = hashed
+        tool = await server.get_tool_by_hash(digest, local_name, version=version)
+        return tool is not None and self._limits_tool(tool.name)
+
     def _truncate_to_result(
         self,
         text: str,
@@ -130,6 +155,7 @@ class ResponseLimitingMiddleware(Middleware):
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         """Intercept tool calls and limit response size."""
+        should_limit = await self._matches_limited_tool(context)
         result = await call_next(context)
 
         # A multi-round-trip ask (SEP-2322) carries no tool content to measure,
@@ -147,7 +173,7 @@ class ResponseLimitingMiddleware(Middleware):
             return result
 
         # Check if we should limit this tool
-        if not self._limits_tool(context.message.name):
+        if not should_limit:
             return result
 
         # Measure serialized size

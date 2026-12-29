@@ -5,8 +5,9 @@ import pytest
 from mcp_types import ImageContent, TextContent
 from pydantic import BaseModel
 
-from fastmcp import Client, FastMCP
+from fastmcp import Client, Context, FastMCP, FastMCPApp
 from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
+from fastmcp.server.providers.addressing import hashed_backend_name
 from fastmcp.tools.base import ToolResult
 
 
@@ -232,3 +233,127 @@ class TestResponseLimitingMiddleware:
         assert len(pydantic_core.to_json(truncated, fallback=str)) <= max_size
         # The cut keeps as much content as the limit allows.
         assert len(first.text) > len(middleware.truncation_suffix)
+
+    @pytest.mark.parametrize("namespace", ["", "crm"])
+    async def test_hashed_app_tool_name_respects_tools_filter(self, namespace: str):
+        """Tools listed by name are still limited when called via hashed app address."""
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def fetch() -> str:
+            return "x" * 500
+
+        @app.tool
+        def other() -> str:
+            return "y" * 500
+
+        mcp_server = FastMCP("test")
+        mcp_server.add_provider(app, namespace=namespace)
+        listed_fetch = f"{namespace}_fetch" if namespace else "fetch"
+        mcp_server.add_middleware(
+            ResponseLimitingMiddleware(max_size=120, tools=[listed_fetch])
+        )
+
+        hashed_fetch = hashed_backend_name("contacts", "fetch")
+        hashed_other = hashed_backend_name("contacts", "other")
+
+        async with Client(mcp_server) as client:
+            by_listed = await client.call_tool(listed_fetch, {})
+            by_hashed = await client.call_tool(hashed_fetch, {})
+            unlisted = await client.call_tool(hashed_other, {})
+
+        listed_block = by_listed.content[0]
+        hashed_block = by_hashed.content[0]
+        unlisted_block = unlisted.content[0]
+        assert isinstance(listed_block, TextContent)
+        assert isinstance(hashed_block, TextContent)
+        assert isinstance(unlisted_block, TextContent)
+        assert "[Response truncated" in listed_block.text
+        assert "[Response truncated" in hashed_block.text
+        assert unlisted_block.text == "y" * 500
+
+    async def test_hashed_app_tool_name_with_empty_tools_list_limits_nothing(self):
+        """An empty tools filter still limits nothing for hashed app tool calls."""
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def fetch() -> str:
+            return "x" * 500
+
+        mcp_server = FastMCP("test", providers=[app])
+        mcp_server.add_middleware(ResponseLimitingMiddleware(max_size=120, tools=[]))
+        hashed = hashed_backend_name("contacts", "fetch")
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(hashed, {})
+
+        first = result.content[0]
+        assert isinstance(first, TextContent)
+        assert first.text == "x" * 500
+
+    async def test_hashed_app_tool_name_matched_directly_in_tools(self):
+        """Naming the hashed address directly in `tools` continues to limit it."""
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def fetch() -> str:
+            return "x" * 500
+
+        hashed = hashed_backend_name("contacts", "fetch")
+        mcp_server = FastMCP("test", providers=[app])
+        mcp_server.add_middleware(
+            ResponseLimitingMiddleware(max_size=120, tools=[hashed])
+        )
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(hashed, {})
+
+        first = result.content[0]
+        assert isinstance(first, TextContent)
+        assert "[Response truncated" in first.text
+
+    async def test_nested_mounted_hashed_app_tool_respects_tools_filter(self):
+        """Hashed app tools behind nested mounts resolve to the parent's listed name."""
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        def fetch() -> str:
+            return "x" * 500
+
+        child = FastMCP("child")
+        child.add_provider(app, namespace="crm")
+        parent = FastMCP("parent")
+        parent.mount(child, namespace="sub")
+        parent.add_middleware(
+            ResponseLimitingMiddleware(max_size=120, tools=["sub_crm_fetch"])
+        )
+
+        hashed = hashed_backend_name("contacts", "fetch")
+        async with Client(parent) as client:
+            result = await client.call_tool(hashed, {})
+
+        first = result.content[0]
+        assert isinstance(first, TextContent)
+        assert "[Response truncated" in first.text
+
+    async def test_self_disabling_hashed_app_tool_still_truncates(self):
+        """Resolving the tool before execution still truncates if the tool disables itself."""
+        app = FastMCPApp("contacts")
+
+        @app.tool
+        async def fetch(ctx: Context) -> str:
+            await ctx.disable_components(names={"fetch"})
+            return "x" * 500
+
+        mcp_server = FastMCP("test", providers=[app])
+        mcp_server.add_middleware(
+            ResponseLimitingMiddleware(max_size=120, tools=["fetch"])
+        )
+
+        hashed = hashed_backend_name("contacts", "fetch")
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(hashed, {})
+
+        first = result.content[0]
+        assert isinstance(first, TextContent)
+        assert "[Response truncated" in first.text
