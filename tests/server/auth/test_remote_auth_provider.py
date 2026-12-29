@@ -220,6 +220,38 @@ class TestRemoteAuthProvider:
 
         assert provider.get_challenge_scopes() == ["read"]
 
+    async def test_provider_required_scopes_appear_in_www_authenticate_challenge(self):
+        import httpx2
+
+        from fastmcp import FastMCP
+        from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+
+        mcp = FastMCP(
+            auth=RemoteAuthProvider(
+                token_verifier=StaticTokenVerifier(
+                    tokens={"tok": {"client_id": "c", "scopes": ["profile"]}}
+                ),
+                authorization_servers=[AnyHttpUrl("https://auth.example.com")],
+                base_url="http://127.0.0.1:8799",
+                required_scopes=["notes:read"],
+            )
+        )
+        app = mcp.http_app()
+        async with app.router.lifespan_context(app):
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8799",
+            ) as client:
+                unauth = await client.post("/mcp", json={})
+                insufficient = await client.post(
+                    "/mcp", headers={"Authorization": "Bearer tok"}, json={}
+                )
+
+        assert unauth.status_code == 401
+        assert 'scope="notes:read"' in unauth.headers["www-authenticate"]
+        assert insufficient.status_code == 403
+        assert 'scope="notes:read"' in insufficient.headers["www-authenticate"]
+
 
 class TestRemoteAuthProviderIntegration:
     """Integration tests for RemoteAuthProvider with FastMCP server."""

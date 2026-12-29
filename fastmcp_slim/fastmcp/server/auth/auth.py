@@ -739,6 +739,7 @@ class RemoteAuthProvider(AuthProvider):
         self._forwarded_metadata_retry_at = 0.0
         self._scopes_supported = scopes_supported
         self._challenge_scopes = challenge_scopes
+        self._has_required_scopes_override = required_scopes is not None
         self.resource_name = resource_name
         self.resource_documentation = resource_documentation
 
@@ -764,7 +765,11 @@ class RemoteAuthProvider(AuthProvider):
         translator = getattr(self.token_verifier, "get_challenge_scopes", None)
         if translator is None:
             return effective_scopes
-        return translator(required_scopes)
+        return translator(
+            effective_scopes
+            if required_scopes is not None or self._has_required_scopes_override
+            else None
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token using the configured token verifier."""
