@@ -8,19 +8,24 @@ import { shouldAnimateStartup } from '../../src/cli/commands/run.js'
 // output — including real errors — for the process lifetime on a TTY.
 describe('shouldAnimateStartup', () => {
   it('never animates for the stdio transport, the default', () => {
-    expect(shouldAnimateStartup('stdio', false)).toBe(false)
+    expect(shouldAnimateStartup('stdio', false, 'linux')).toBe(false)
   })
 
   it('animates for http when not reloading', () => {
-    expect(shouldAnimateStartup('http', false)).toBe(true)
+    expect(shouldAnimateStartup('http', false, 'linux')).toBe(true)
   })
 
   it('animates for sse when not reloading', () => {
-    expect(shouldAnimateStartup('sse', false)).toBe(true)
+    expect(shouldAnimateStartup('sse', false, 'linux')).toBe(true)
+  })
+
+  it('keeps Ctrl-C available on Windows by skipping the startup spinner', () => {
+    expect(shouldAnimateStartup('http', false, 'win32')).toBe(false)
+    expect(shouldAnimateStartup('sse', false, 'win32')).toBe(false)
   })
 
   it('never animates with --reload, regardless of transport', () => {
-    expect(shouldAnimateStartup('http', true)).toBe(false)
-    expect(shouldAnimateStartup('stdio', true)).toBe(false)
+    expect(shouldAnimateStartup('http', true, 'linux')).toBe(false)
+    expect(shouldAnimateStartup('stdio', true, 'linux')).toBe(false)
   })
 })

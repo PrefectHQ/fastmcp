@@ -24,8 +24,9 @@ import { createStartupReporter } from '../ui/startup.js'
  * overriding anything already in the shell's environment — so no separate
  * MCP_TRANSPORT lookup is needed.
  */
-export function shouldAnimateStartup(transport: string, reload: boolean): boolean {
-  return transport !== 'stdio' && !reload
+export function shouldAnimateStartup(transport: string, reload: boolean, platform: NodeJS.Platform = process.platform): boolean {
+  // Clack can leave Windows stdin in raw mode, preventing Ctrl-C from reaching the CLI.
+  return platform !== 'win32' && transport !== 'stdio' && !reload
 }
 
 function spawnServer(
