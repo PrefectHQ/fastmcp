@@ -593,6 +593,52 @@ describe.sequential('CLI — call', () => {
     expect(stdout).toMatch(/Hello from resource/)
   })
 
+  it('reads a concrete URI served by a resource template', async () => {
+    await withTempDir(async (dir) => {
+      const file = join(dir, 'app.mjs')
+      const server = new URL('../dist/server.js', import.meta.url).href
+      await writeFile(file, `
+        import { FastMCP } from '${server}'
+        export const app = new FastMCP({ name: 'reports', version: '1' })
+        app.resource({ name: 'user', uri: 'user://{id}' }, ({ id }) => 'User ' + id)
+      `)
+      const { exitCode, stdout, stderr } = await runCli([
+        'call', 'user://42',
+        '--file', file, '--export', 'app',
+      ])
+      expect(exitCode, stderr).toBe(0)
+      expect(stdout).toMatch(/User 42/)
+    })
+  })
+
+  it('prefers a tool, exact resource, or prompt over a template match', async () => {
+    await withTempDir(async (dir) => {
+      const file = join(dir, 'app.mjs')
+      const server = new URL('../dist/server.js', import.meta.url).href
+      await writeFile(file, `
+        import { FastMCP } from '${server}'
+        export const app = new FastMCP({ name: 'reports', version: '1' })
+        app.resource({ name: 'user', uri: 'user://{id}' }, ({ id }) => 'Template ' + id)
+        app.resource({ name: 'exact', uri: 'user://42' }, () => 'Exact resource')
+        app.tool({ name: 'user://7', description: 'tool' }, () => 'Tool result')
+        app.prompt({ name: 'user://8', description: 'prompt' }, () => 'Prompt result')
+      `)
+      const base = ['call', '--file', file, '--export', 'app']
+
+      const exact = await runCli([...base, 'user://42'])
+      expect(exact.exitCode, exact.stderr).toBe(0)
+      expect(exact.stdout).toMatch(/Exact resource/)
+
+      const tool = await runCli([...base, 'user://7'])
+      expect(tool.exitCode, tool.stderr).toBe(0)
+      expect(tool.stdout).toMatch(/Tool result/)
+
+      const prompt = await runCli([...base, 'user://8'])
+      expect(prompt.exitCode, prompt.stderr).toBe(0)
+      expect(prompt.stdout).toMatch(/Prompt result/)
+    })
+  })
+
   it('gets a prompt by name and prints rendered messages', async () => {
     const { exitCode, stdout } = await runCli([
       'call', 'greet',

@@ -8,6 +8,7 @@ import { log } from '../ui/output.js'
 import { theme } from '../ui/theme.js'
 import { cliError, formatError, EXIT } from '../utils/error.js'
 import { closestMatch } from '../utils/fuzzy.js'
+import { matchTemplate } from '../../server/resource.js'
 
 function parseKvArgs(rawArgs: string[], forPrompt: boolean): Record<string, unknown> {
   const result: Record<string, unknown> = {}
@@ -111,9 +112,10 @@ export default defineCommand({
       cliError(formatError(err), { code: EXIT.CONNECTION })
     }
 
-    const [tools, resources, prompts] = await Promise.all([
+    const [tools, resources, templates, prompts] = await Promise.all([
       client.listTools().catch(() => [] as Awaited<ReturnType<typeof client.listTools>>),
       client.listResources().catch(() => [] as Awaited<ReturnType<typeof client.listResources>>),
+      client.listResourceTemplates().catch(() => [] as Awaited<ReturnType<typeof client.listResourceTemplates>>),
       client.listPrompts().catch(() => [] as Awaited<ReturnType<typeof client.listPrompts>>),
     ])
 
@@ -122,11 +124,17 @@ export default defineCommand({
     const matchedTool = tools.find((t) => t.name === target)
     const matchedResource = resources.find((r) => r.uri === target)
     const matchedPrompt = prompts.find((p) => p.name === target)
+    // A concrete URI can be served by a template (e.g. user://42 for user://{id}).
+    // Templates rank last: tool, exact resource, and prompt all win over them.
+    const matchedTemplate = matchedResource || matchedPrompt
+      ? undefined
+      : templates.find((t) => matchTemplate(t.uriTemplate, target) !== null)
 
-    if (!matchedTool && !matchedResource && !matchedPrompt) {
+    if (!matchedTool && !matchedResource && !matchedTemplate && !matchedPrompt) {
       const allNames = [
         ...tools.map((t) => t.name),
         ...resources.map((r) => r.uri),
+        ...templates.map((t) => t.uriTemplate),
         ...prompts.map((p) => p.name),
       ]
       const suggestion = closestMatch(target, allNames)
@@ -141,7 +149,7 @@ export default defineCommand({
     // bare word to exclude from key=value parsing.
     const flagValues = new Set([target, args.url, args.command, args.file, args.export, args.auth, args['input-json'], args.pin].filter(Boolean) as string[])
     const kvRaw = (rawArgs as string[]).filter((a) => !a.startsWith('-') && !flagValues.has(a))
-    const forPrompt = !matchedTool && !matchedResource && Boolean(matchedPrompt)
+    const forPrompt = !matchedTool && !matchedResource && !matchedTemplate && Boolean(matchedPrompt)
     let input: Record<string, unknown> = args['input-json']
       ? (JSON.parse(args['input-json']) as Record<string, unknown>)
       : parseKvArgs(kvRaw, forPrompt)
@@ -164,7 +172,7 @@ export default defineCommand({
             }
           }
         })
-      } else if (matchedResource) {
+      } else if (matchedResource || matchedTemplate) {
         const result = await withSpinner(`Reading resource ${target}…`, () =>
           client.readResource(target),
         )
