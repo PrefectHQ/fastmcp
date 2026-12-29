@@ -447,18 +447,21 @@ class AuthMiddleware(Middleware):
             )
         context = await self._pin_resource_version(context)
 
-        # get_resource/get_resource_template return None both when the resource
-        # does not exist and when component-level auth denied access, so the two
-        # cases are indistinguishable here. Keep the message ambiguous to avoid
-        # disclosing existence of resources the caller is not authorized to see.
+        # _lookup_resource returns (None, True) when a concrete resource exists
+        # at this URI but is disabled or denied by component-level auth; mirror
+        # core read_resource by shadowing matching templates in that case.
+        # Keep the message ambiguous to avoid disclosing existence of resources
+        # the caller is not authorized to see.
         version = _requested_version(context.message.meta)
-        component = await fastmcp.fastmcp.get_resource(str(uri), version=version)
-        if component is None:
+        component, exists = await fastmcp.fastmcp._lookup_resource(
+            str(uri), version=version
+        )
+        if component is None and not exists:
             component = await fastmcp.fastmcp.get_resource_template(
                 str(uri),
                 version=version,
             )
-        if component is None:
+        if component is None and not exists:
             # Prefab renderer resources (`ui://prefab/renderer/<sha256>/
             # renderer.html`, plus legacy per-tool hashed URIs) are synthesized
             # on demand by core `read_resource` rather than stored on a

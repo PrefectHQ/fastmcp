@@ -2244,3 +2244,112 @@ class TestAuthMiddlewareSynthesizedPrefabResources:
             auth_context_var.reset(tok)
 
         assert exc_info.value.required_scopes == ["ui"]
+
+
+# =============================================================================
+# Tests for AuthMiddleware resource shadowing of templates (issue #7931)
+# =============================================================================
+
+
+class TestAuthMiddlewareResourceShadowing:
+    """A disabled or auth-denied concrete resource must shadow matching
+    resource templates in AuthMiddleware just as it does in core read_resource."""
+
+    async def test_disabled_versioned_resource_does_not_fall_through_to_template(self):
+        mcp = FastMCP(
+            middleware=[AuthMiddleware(auth=restrict_tag("admin", scopes=["admin"]))]
+        )
+
+        @mcp.resource("data://secret", version="2")
+        def secret() -> str:
+            return "concrete secret"
+
+        @mcp.resource("data://{name}", version="1")
+        def template_v1(name: str) -> str:
+            return f"template v1: {name}"
+
+        @mcp.resource("data://{name}", version="2", tags={"admin"})
+        def template_v2(name: str) -> str:
+            return f"template v2: {name}"
+
+        mcp.disable(names={"data://secret"}, components={"resource"})
+
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp.read_resource("data://secret")
+
+            assert type(exc_info.value) is AuthorizationError
+            assert "not found or not authorized" in str(exc_info.value)
+
+            # Neighboring non-shadowed URI still resolves to the listed template version
+            public = await mcp.read_resource("data://public")
+            assert public.contents[0].content == "template v1: public"
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_disabled_resource_does_not_leak_template_scope_or_pass_check(self):
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("special", scopes=["special"]))
+            ]
+        )
+
+        @mcp.resource("data://secret")
+        def secret() -> str:
+            return "concrete secret"
+
+        @mcp.resource("data://{name}", tags={"special"})
+        def template(name: str) -> str:
+            return f"template: {name}"
+
+        mcp.disable(names={"data://secret"}, components={"resource"})
+
+        # Without the template's scope: must raise plain AuthorizationError, not InsufficientScopeError
+        tok = set_token(make_token(scopes=["read"]))
+        try:
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp.read_resource("data://secret")
+            assert type(exc_info.value) is AuthorizationError
+            assert "not found or not authorized" in str(exc_info.value)
+        finally:
+            auth_context_var.reset(tok)
+
+        # With the template's scope: _check_resource_access and read_resource must still fail closed
+        tok = set_token(make_token(scopes=["special"]))
+        try:
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp._check_resource_access("data://secret")
+            assert type(exc_info.value) is AuthorizationError
+            assert "not found or not authorized" in str(exc_info.value)
+
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp.read_resource("data://secret")
+            assert type(exc_info.value) is AuthorizationError
+            assert "not found or not authorized" in str(exc_info.value)
+        finally:
+            auth_context_var.reset(tok)
+
+    async def test_component_auth_denied_resource_shadows_matching_template(self):
+        mcp = FastMCP(
+            middleware=[
+                AuthMiddleware(auth=restrict_tag("special", scopes=["special"]))
+            ]
+        )
+
+        @mcp.resource("data://secret", auth=require_scopes("secret"))
+        def secret() -> str:
+            return "concrete secret"
+
+        @mcp.resource("data://{name}", tags={"special"})
+        def template(name: str) -> str:
+            return f"template: {name}"
+
+        tok = set_token(make_token(scopes=["special"]))
+        try:
+            with pytest.raises(AuthorizationError) as exc_info:
+                await mcp.read_resource("data://secret")
+            assert type(exc_info.value) is AuthorizationError
+            assert "not found or not authorized" in str(exc_info.value)
+        finally:
+            auth_context_var.reset(tok)
