@@ -312,6 +312,44 @@ async with client:
     answer = await client.call_tool("assistant_ask", {"question": "What?"})
 ```
 
+### Skipped Servers
+
+<VersionBadge version="unreleased" />
+
+A server that fails to connect is skipped with a warning, and the others stay available. A skipped server and a server with no tools can look the same in `list_tools()`, so check the transport's `last_connection_report` to see which servers are part of the connection:
+
+```python
+import asyncio
+
+from fastmcp import Client
+
+config = {
+    "mcpServers": {
+        "weather": {"url": "https://weather.example.com/mcp"},
+        "calendar": {"url": "https://calendar.example.com/mcp"},
+    }
+}
+
+
+async def main():
+    client = Client(config)
+
+    async with client:
+        report = client.transport.last_connection_report
+        if report is not None:
+            print(report.included)  # ('weather',) if calendar could not connect
+            print(report.skipped)  # ('calendar',)
+
+
+asyncio.run(main())
+```
+
+Both values are tuples of names from your configuration, and every configured name is in one of them. The report is `None` for a single-server configuration. A connection attempt clears it, and an attempt that fails or is cancelled before the servers are assembled, for example because every server failed, publishes nothing. The report is set before the client finishes initializing, so it can remain if initialization then fails.
+
+Clients that share a transport, such as those created with `client.new()`, share the report. When their connections overlap, it can describe another client's attempt, even after yours failed.
+
+Included means the server is part of the connection, not that it was reached or still works. With a pinned modern `mode` such as `"2026-07-28"`, no protocol request is made while connecting. A server that cannot answer, such as an HTTP URL that is down, or one that does not support that version can then be listed as included while none of its tools appear.
+
 ### Per-server Timeouts
 
 Set `timeout` on a server entry to limit how long its requests can wait. Entry timeouts use **milliseconds**, apply to HTTP, SSE, and STDIO servers, and take precedence over the timeout passed to `Client`. An omitted or `null` entry timeout uses the client timeout; `0` disables the timeout for that backend session.
