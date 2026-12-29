@@ -22,6 +22,17 @@ Update **uv to 0.13.4 or later** and **pip to 26.2.2 or later** where used. Upda
 
 Verify from the actual deployed runtime that the [incident test chains](https://emudhra.we-have-a-problem.com/#check) fail certificate verification and your normal upstream connections still work. A timeout is not evidence of distrust. Do not disable certificate verification to restore connectivity.
 
+## Security Scanning
+
+This repository holds both the Python and TypeScript libraries, and we scan it for security problems as part of normal development:
+
+- **Code:** [CodeQL](https://codeql.github.com/) analyzes pull requests and the main branch, covering Python, TypeScript, and our GitHub Actions workflows. CI also runs [Ruff's security rules](https://docs.astral.sh/ruff/rules/#flake8-bandit-s) on the Python library.
+- **Secrets:** CI scans the repository for committed credentials, and GitHub's push protection blocks pushes that contain credentials it recognizes.
+- **Dependencies:** Dependabot opens a pull request when a dependency we lock has a known vulnerability with a fix, and Renovate handles routine updates.
+- **Releases:** Packages are published to PyPI and npm from GitHub Actions with trusted publishing, which uses short-lived credentials instead of a stored token.
+
+These scans cover our source and the dependency versions we lock. Installing FastMCP can resolve to different versions, so scan your own lockfile or image as well.
+
 ## Reporting a Vulnerability
 
 Please report security vulnerabilities privately using [GitHub's security advisory feature](https://github.com/PrefectHQ/fastmcp/security/advisories/new). Do not open public issues for security concerns.
