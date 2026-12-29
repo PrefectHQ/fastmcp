@@ -211,6 +211,26 @@ class VouchConfig(Section):
     )
 
 
+class WaitingConfig(Section):
+    """The Slack message when a real person is waiting for a maintainer's answer."""
+
+    mode: Switch = Field("off", description="Whether triage looks for them.")
+    slack_block: str | None = Field(
+        None, description="The Slack Webhook block it posts through."
+    )
+    mention: str | None = Field(
+        None,
+        pattern=r"^[UW][A-Z0-9]+$",
+        description="The Slack member ID it notifies.",
+    )
+
+    @model_validator(mode="after")
+    def can_reach_someone(self) -> WaitingConfig:
+        if self.mode == "on" and not (self.slack_block and self.mention):
+            raise ValueError("needs slack_block and mention")
+        return self
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -223,6 +243,7 @@ class Settings(BaseModel):
     memory_server: MemoryServerConfig = MemoryServerConfig()
     work: WorkConfig = WorkConfig()
     vouch: VouchConfig = VouchConfig()
+    waiting: WaitingConfig = WaitingConfig()
 
     @property
     def reviewer(self) -> str:
