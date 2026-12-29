@@ -6,7 +6,8 @@
 # ]
 # ///
 """
-Close issues whose question went unanswered, and reopen them on a reply.
+Close issues whose question went unanswered, reopen them on a reply, and let go of
+assignments nobody is working on.
 
 Once a day it closes:
 - a `potential-duplicate` issue, 3 days after the bot's duplicate notice, if no
@@ -14,6 +15,12 @@ Once a day it closes:
 - a `needs MRE` issue, 7 days after the label, if its author hasn't commented
   or edited the issue since and nobody reopened it. Maintainers' own issues are
   skipped.
+
+It also unassigns a contributor 14 days after their last sign of work on an issue: the
+assignment itself, a comment of theirs, or activity on a pull request of theirs that
+names it. An open pull request keeps the assignment. While an issue is assigned, triage
+leaves it alone and nobody else picks it up, so an assignment nobody works on keeps a
+bug from being fixed.
 
 When the author or an established contributor replies to one of these closures,
 the issue reopens.
@@ -39,6 +46,8 @@ DUPLICATE_LABEL = "duplicate"
 MRE_LABEL = "needs MRE"
 DUPLICATE_COOLDOWN = timedelta(days=3)
 MRE_COOLDOWN = timedelta(days=7)
+ASSIGNMENT_COOLDOWN = timedelta(days=14)
+MAINTAINER_ROLES = {"admin", "maintain", "write"}
 
 # The triage flow's duplicate notice contains this (duplicate_notice in
 # .github/agentic/flows/backlog.py).
@@ -65,6 +74,12 @@ MRE_NOTICE = (
     "If you opened this issue, reply here with an MRE, or say why this was closed "
     "in error, and it will reopen. An MRE should be a complete, runnable code "
     "snippet that demonstrates the problem."
+)
+
+UNASSIGN_NOTICE = (
+    "@{login} I'm unassigning you, since there has been no update here for two weeks and "
+    "that keeps the issue open for someone else. If you're still on it, open your pull "
+    "request with `Fixes #{number}` in it. Triage reads it and can assign you again."
 )
 
 # GitHub's REST timeline has no event for an edit to the issue's description.
@@ -108,6 +123,22 @@ class GitHub:
     def open_issues(self, label: str) -> list[dict]:
         items = self.read_all("issues", state="open", labels=label)
         return [item for item in items if "pull_request" not in item]
+
+    def assigned_issues(self) -> list[dict]:
+        items = self.read_all("issues", state="open", assignee="*")
+        return [item for item in items if "pull_request" not in item]
+
+    def maintains(self, login: str) -> bool:
+        found = self.request("GET", f"collaborators/{login}/permission").json()
+        roles = {found.get("permission"), found.get("role_name")}
+        return bool(roles & MAINTAINER_ROLES)
+
+    def unassign(self, number: int, login: str) -> None:
+        self.request(
+            "DELETE", f"issues/{number}/assignees", json={"assignees": [login]}
+        )
+        notice = UNASSIGN_NOTICE.format(login=login, number=number)
+        self.request("POST", f"issues/{number}/comments", json={"body": notice})
 
     def timeline(self, number: int) -> list[dict]:
         return self.read_all(f"issues/{number}/timeline")
@@ -244,6 +275,41 @@ def check_mre(github: GitHub, issue: dict, now: datetime) -> None:
     print(f"#{number}: closed, no reproducible example")
 
 
+def last_sign(timeline: list[dict], assignee: int) -> datetime | None:
+    """When the assignee last did something about the issue; None while a pull request
+    of theirs is open, or when the timeline doesn't say when they were assigned."""
+    seen, assigned = [], False
+    for entry in timeline:
+        if entry["event"] == "assigned":
+            if (entry.get("assignee") or {}).get("id") == assignee:
+                assigned = True
+                seen.append(when(entry["created_at"]))
+        elif entry["event"] == "commented" and user_of(entry).get("id") == assignee:
+            seen.append(when(entry["created_at"]))
+        elif entry["event"] == "cross-referenced":
+            source = (entry.get("source") or {}).get("issue") or {}
+            if "pull_request" not in source or user_of(source).get("id") != assignee:
+                continue
+            if source["state"] == "open":
+                return None
+            seen.append(when(source["updated_at"]))
+    return max(seen) if assigned else None
+
+
+def check_assignment(github: GitHub, issue: dict, now: datetime) -> None:
+    number = issue["number"]
+    people = [a for a in issue["assignees"] if a.get("type") == "User"]
+    timeline = github.timeline(number) if people else []
+    for person in people:
+        seen = last_sign(timeline, person["id"])
+        if seen is None or now - seen < ASSIGNMENT_COOLDOWN:
+            continue
+        if github.maintains(person["login"]):
+            continue
+        github.unassign(number, person["login"])
+        print(f"#{number}: unassigned {person['login']}, quiet since {seen:%Y-%m-%d}")
+
+
 def closed_by_this_script(timeline: list[dict], issue: dict) -> bool:
     """Whether the issue's current closure is one of ours, with its notice."""
     changes = [
@@ -304,13 +370,14 @@ def reopen_on_reply(github: GitHub, event: dict) -> None:
 
 
 def close_unanswered(github: GitHub, now: datetime) -> bool:
-    """Run both rules; False if any issue could not be checked."""
+    """Run every rule; False if any issue could not be checked."""
     ok = True
-    for label, check in (
-        (MAYBE_DUPLICATE_LABEL, check_duplicate),
-        (MRE_LABEL, check_mre),
+    for issues, check in (
+        (github.open_issues(MAYBE_DUPLICATE_LABEL), check_duplicate),
+        (github.open_issues(MRE_LABEL), check_mre),
+        (github.assigned_issues(), check_assignment),
     ):
-        for issue in github.open_issues(label):
+        for issue in issues:
             try:
                 check(github, issue, now)
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
