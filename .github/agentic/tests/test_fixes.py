@@ -150,12 +150,14 @@ def test_a_pull_request_its_author_left_is_finished_when_they_do_not_answer():
         def pages(self, path: str) -> list[dict]:
             return self.comments if "/issues/" in path else []
 
+    verdict = decided(verdict="TAKEOVER")
+
     def found(comments: list[dict], **bug) -> list[tuple[int, str]]:
         return [
             (item["number"], pull["author"])
             for item, pull in unfinished(
                 [issue(1, **bug), theirs, *others],
-                {9: decided(verdict="TAKEOVER")},
+                {9: verdict},
                 set(),
                 Api(comments),
                 now,
@@ -175,7 +177,14 @@ def test_a_pull_request_its_author_left_is_finished_when_they_do_not_answer():
     old = author_mark("takeover", 9, {"head_sha": "b" * 40})
     assert not found([{**asked, "body": old}])
     assert not found([comment({"login": "sam", "id": 5, "type": "User"}, 16, mark)])
+    # One of several machines wrote it and another holds the issue. Nobody is asked, but
+    # a person on the issue still keeps it.
+    verdict["at_once"] = ["kim", "max"]
+    assert found([], assignees=[{"login": "max"}]) == [(1, "kim")]
+    assert not found([], assignees=[{"login": "max"}, {"login": "sam"}])
     others.append(issue(8, pull_request={}, body="Fixes #1"))
+    assert not found([])
+    verdict["at_once"] = []
     assert not found([asked])
     others[:] = [issue(2)]
     theirs["body"] = "Fixes #1, fixes #2"
@@ -198,6 +207,7 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
         "number": 9,
         "at": "2026-12-19T00:00:00+00:00",
         "author": "kim",
+        "others": ["max"],
         "head_sha": HEAD,
         "credit": kim,
     }
@@ -211,9 +221,15 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     def pages(path: str) -> list[dict]:
         return replies.get(path.rsplit("/", 1)[1], [])
 
-    bug = issue(1, assignees=[{"login": "kim"}])
+    bug = issue(1, assignees=[{"login": "max"}])
     items = [bug, issue(9, pull_request={}, body="Fixes #1")]
     assert unopened({1: record}, items, pages) == [record]
+    # Most are taken over from their author alone.
+    alone = {**record, "takes_over": {**theirs, "others": []}}
+    assert not unopened({1: alone}, items, pages)
+    bug["assignees"] = [{"login": "kim"}]
+    del alone["takes_over"]["others"]
+    assert unopened({1: alone}, items, pages) == [alone]
     # They answered while the fix was being written, before it was recorded.
     answer = {"user": {"login": "kim"}, "created_at": "2026-12-19T12:00:00Z"}
     replies["comments"] = [answer]
@@ -235,7 +251,11 @@ def test_a_finished_takeover_replaces_the_pull_request_it_came_from():
     comment, closed, freed = calls
     assert comment[0] == f"{ROOT}/issues/9/comments" and "#40" in comment[2]["body"]
     assert closed == (f"{ROOT}/pulls/9", "PATCH", {"state": "closed"})
-    assert freed == (f"{ROOT}/issues/1/assignees", "DELETE", {"assignees": ["kim"]})
+    assert freed == (
+        f"{ROOT}/issues/1/assignees",
+        "DELETE",
+        {"assignees": ["kim", "max"]},
+    )
 
 
 @pytest.mark.parametrize("back", [False, True])
@@ -245,6 +265,7 @@ def test_whoever_comes_back_before_the_handover_keeps_their_work(back, monkeypat
         "number": 9,
         "at": "2026-12-19T00:00:00+00:00",
         "author": "kim",
+        "others": ["max"],
         "head_sha": HEAD,
     }
     record = finished(takes_over=theirs)

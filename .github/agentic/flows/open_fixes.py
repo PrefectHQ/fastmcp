@@ -23,6 +23,7 @@ from flows.fixes import (
     latest_attempts,
     path_problem,
     still_quiet,
+    taken_from,
     unopened,
 )
 from flows.github import GitHub, is_triage_fix
@@ -145,7 +146,7 @@ def hand_over(github: GitHub, attempt: dict, pull: dict) -> None:
     )
     github.request(
         f"{ROOT}/issues/{attempt['number']}/assignees",
-        {"assignees": [theirs["author"]]},
+        {"assignees": sorted(taken_from(theirs))},
         method="DELETE",
     )
 

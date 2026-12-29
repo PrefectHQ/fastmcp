@@ -46,7 +46,8 @@ from flows.plans import FixAttempt, digest, is_library, language_of_test_file
 #   pull requests (`.github/goals.json`), longest-waiting first. At or over the goal it
 #   writes nothing: a pile of finished fixes nobody has merged doesn't need more.
 #   It also takes over pull requests worth landing (TAKEOVER) whose author was asked
-#   three days ago whether they want to finish and hasn't answered. The new pull request
+#   three days ago whether they want to finish and hasn't answered, or who is one of
+#   several accounts with nobody behind them. The new pull request
 #   replaces theirs and credits them, so these don't wait for room.
 # - `write` reads the issue, the decision and the repository's skills, fixes the cause
 #   and adds a test.
@@ -109,10 +110,16 @@ def closers(open_items: list[dict]) -> dict[int, set[int]]:
 
 def nobody_else(item: dict, closing: set[int], takes_over: dict | None) -> bool:
     """Whether an issue has no assignee and no open pull request, besides the one being
-    taken over and its author."""
-    theirs = takes_over or {}
+    taken over and the people it is taken over from."""
     people = {person["login"] for person in item.get("assignees") or []}
-    return people <= {theirs.get("author")} and closing <= {theirs.get("number")}
+    if not takes_over:
+        return not people and not closing
+    return people <= taken_from(takes_over) and closing <= {takes_over["number"]}
+
+
+def taken_from(takes_over: dict) -> set[str]:
+    """Its author, and the other accounts it is taken over from at once, if any."""
+    return {takes_over["author"], *(takes_over.get("others") or [])}
 
 
 def still_quiet(pages: Callable[[str], list[dict]], takes_over: dict) -> bool:
@@ -251,7 +258,12 @@ def unfinished(
         if issue is None or issue["number"] in held or security_related(issue):
             continue
         pull = left(github, number)
+        # An issue one of several machines holds is freed along with the author's.
+        pull["others"] = record.get("at_once") or []
         if not nobody_else(issue, closing[issue["number"]], pull):
+            continue
+        if record.get("at_once"):
+            found.append((issue, pull))
             continue
         asked = asked_author(
             github.pages(f"{ROOT}/issues/{number}/comments")
