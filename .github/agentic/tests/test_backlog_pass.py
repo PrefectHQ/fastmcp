@@ -967,6 +967,9 @@ def test_the_author_of_a_gate_closed_fix_is_told_what_to_change_once():
     arguments = (batch(GUIDE), challenges(10), reader(state))
     (plan,) = plan_writes(gathered, *arguments, lambda *_: None, set(), NOW)
     assert (plan["act"], plan["held"]) == (None, "its author was already told")
+    # Still carried out, so the floor keeps waiting on the author.
+    (kept,), _ = deliver_plans([plan], "on", None, reader(state), {10: "issue"}, NOW)
+    assert kept["done"] is True
 
 
 ASK = disposition(

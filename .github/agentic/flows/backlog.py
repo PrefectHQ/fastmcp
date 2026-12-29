@@ -687,6 +687,11 @@ def plan_writes(
     return plans
 
 
+# The person already has this on GitHub, so the verdict counts as carried out.
+ALREADY_TOLD = "its author was already told"
+ALREADY_ASKED = "its reporter was already asked"
+
+
 def guide_mark(disposition: Disposition, evidence: dict) -> str:
     """Hidden in the comment, so the author hears once about each commit."""
     pulls = evidence.get("fix_pulls") or {}
@@ -702,7 +707,7 @@ def guide_refusal(read: Read, disposition: Disposition, evidence: dict) -> str |
         return "the pull request's comments are unreadable"
     mark = guide_mark(disposition, evidence)
     if any(mark in (comment.get("body") or "") for comment in comments):
-        return "its author was already told"
+        return ALREADY_TOLD
     return None
 
 
@@ -727,7 +732,7 @@ def ask_refusal(read: Read, disposition: Disposition, item: dict) -> str | None:
     if item.get("assignees"):
         return "someone is assigned to it"
     if MRE_LABEL in labels_of(item):
-        return "its reporter was already asked"
+        return ALREADY_ASKED
     # A label someone took off means the answer came or the question was wrong.
     events = read(f"{ROOT}/issues/{item['number']}/events?per_page=100")
     if not isinstance(events, list) or len(events) >= 100:
@@ -1018,7 +1023,7 @@ def deliver_plans(
     """
     records, decisions = [], []
     for entry in plans:
-        done = None
+        done = True if entry["held"] in (ALREADY_TOLD, ALREADY_ASKED) else None
         if entry["act"] and mode == "on" and request is not None:
             kind = kinds.get(entry["disposition"].number, "issue")
             try:
