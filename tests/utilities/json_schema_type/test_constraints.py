@@ -72,14 +72,30 @@ class TestStringConstraints:
         with pytest.raises(ValidationError):
             validator.validate_python("not-an-email")
 
-    def test_email_without_email_validator_is_plain_text(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "address",
+        ["bob@corp.local", "root@localhost", "qa@example.test", "Bob@Example.COM"],
+    )
+    def test_email_keeps_any_address_as_written(self, email_string, address):
+        """Special-use and dot-less domains are valid under JSON Schema (#7834)."""
+        assert TypeAdapter(email_string).validate_python(address) == address
+
+    def test_email_keeps_format_in_generated_schema(self, email_string):
+        assert TypeAdapter(email_string).json_schema() == {
+            "type": "string",
+            "format": "email",
+        }
+
+    def test_email_does_not_need_email_validator(self, monkeypatch):
         """email-validator is optional in fastmcp-slim core (#6503)."""
         monkeypatch.setitem(sys.modules, "email_validator", None)
         email_type = json_schema_to_type(
             {"type": "string", "format": "email", "description": "no validator"}
         )
         validator = TypeAdapter(email_type)
-        assert validator.validate_python("not-an-email") == "not-an-email"
+        assert validator.validate_python("root@localhost") == "root@localhost"
+        with pytest.raises(ValidationError):
+            validator.validate_python("not-an-email")
 
 
 class TestNumberConstraints:

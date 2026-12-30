@@ -53,7 +53,6 @@ Example:
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import keyword
 import math
@@ -88,11 +87,11 @@ from urllib.parse import unquote
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     AnyUrl,
     BaseModel,
     BeforeValidator,
     ConfigDict,
-    EmailStr,
     Field,
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
@@ -103,6 +102,7 @@ from pydantic import (
     TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
+    WithJsonSchema,
     create_model,
     model_validator,
 )
@@ -162,6 +162,23 @@ def _reject_all(v: Any) -> Any:
 # during Pydantic validation.
 _UnsatisfiableType = Annotated[Any, BeforeValidator(_reject_all)]
 
+
+def _check_email(value: str) -> str:
+    if "@" not in value:
+        raise ValueError("an email address must contain an @-sign")
+    return value
+
+
+# Pydantic's `EmailStr` is stricter than JSON Schema's `email` format: it rejects
+# special-use and dot-less domains such as `bob@corp.local` or `root@localhost`,
+# and rewrites the addresses it accepts. Check only for an @-sign, as `jsonschema`
+# does, and keep the value as sent.
+_EmailType = Annotated[
+    str,
+    AfterValidator(_check_email),
+    WithJsonSchema({"type": "string", "format": "email"}),
+]
+
 FORMAT_TYPES: dict[str, Any] = {
     "date-time": datetime,
     "date": date,
@@ -173,7 +190,7 @@ FORMAT_TYPES: dict[str, Any] = {
     # encoding back is exact. A custom serializer without a `-> str` return
     # type still reports "binary", and its text comes back as bytes.
     "binary": bytes,
-    "email": EmailStr,
+    "email": _EmailType,
     "uri": AnyUrl,
     "json": Json,
 }
@@ -659,10 +676,6 @@ def _create_string_type(schema: Mapping[str, Any]) -> type | Annotated[Any, ...]
 
     fmt = schema.get("format")
     base: Any = FORMAT_TYPES.get(fmt, str) if fmt else str
-    if base is EmailStr and importlib.util.find_spec("email_validator") is None:
-        # EmailStr needs the optional email-validator package (installed with
-        # the client extra); without it, accept the value as plain text.
-        base = str
 
     constraints = {
         k: v

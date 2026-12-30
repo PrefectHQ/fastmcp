@@ -382,3 +382,32 @@ class TestWrappedResultKeepsDefs:
             data = (await client.call_tool("example")).data
 
         assert data == "example"
+
+
+@pytest.mark.parametrize(
+    "address", ["ann@example.com", "bob@corp.local", "root@localhost"]
+)
+async def test_email_format_survives_tool_result_hydration(address: str) -> None:
+    """An address `EmailStr` rejects must not drop the whole result (#7834)."""
+    mcp = FastMCP()
+    payload = {"name": "Ann", "email": address}
+
+    @mcp.tool(
+        output_schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "email": {"type": "string", "format": "email"},
+            },
+            "required": ["name", "email"],
+        }
+    )
+    def get_user() -> ToolResult:
+        return ToolResult(content=[], structured_content=payload)
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("get_user")
+
+    assert result.data is not None
+    assert result.data.name == "Ann"
+    assert result.data.email == address
