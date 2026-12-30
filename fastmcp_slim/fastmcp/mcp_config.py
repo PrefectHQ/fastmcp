@@ -289,6 +289,10 @@ class RemoteMCPServer(BaseModel):
     """Maximum size in bytes of an incoming SSE event on the streamable HTTP
     transport. Defaults to 1 MiB. None disables the limit. Ignored for SSE
     transport."""
+    keep_open_on_network_error: bool = False
+    """If True, a network error on one request fails that request but keeps
+    the streamable HTTP session open for the others. Defaults to False.
+    Ignored for SSE transport."""
 
     # Metadata
     description: str | None = None  # Human-readable server description
@@ -357,6 +361,7 @@ class RemoteMCPServer(BaseModel):
                 headers=self.headers,
                 auth=self._resolve_auth(),
                 max_sse_event_size=self.max_sse_event_size,
+                keep_open_on_network_error=self.keep_open_on_network_error,
             )
 
 

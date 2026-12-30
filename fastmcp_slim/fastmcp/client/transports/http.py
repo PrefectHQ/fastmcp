@@ -43,6 +43,7 @@ class StreamableHttpTransport(ClientTransport):
         verify: ssl.SSLContext | bool | str | None = None,
         *,
         max_sse_event_size: int | None = 1024 * 1024,
+        keep_open_on_network_error: bool = False,
     ):
         """Initialize a Streamable HTTP transport.
 
@@ -68,6 +69,9 @@ class StreamableHttpTransport(ClientTransport):
                 enabled). Ignored when httpx_client_factory is provided.
             max_sse_event_size: Maximum size in bytes of an incoming SSE event.
                 Defaults to 1 MiB. None disables the limit.
+            keep_open_on_network_error: If True, a network error on one request
+                fails that request but keeps the session open for the others,
+                instead of closing the transport. Defaults to False.
         """
         if isinstance(url, AnyUrl):
             url = str(url)
@@ -82,6 +86,7 @@ class StreamableHttpTransport(ClientTransport):
         self.httpx_client_factory = httpx_client_factory
         self.verify: ssl.SSLContext | bool | str | None = verify
         self.max_sse_event_size = max_sse_event_size
+        self.keep_open_on_network_error = keep_open_on_network_error
 
         if httpx_client_factory is not None and verify is not None:
             import warnings
@@ -235,6 +240,7 @@ class StreamableHttpTransport(ClientTransport):
                 self.url,
                 http_client=http_client,
                 max_sse_event_size=self.max_sse_event_size,
+                keep_open_on_network_error=self.keep_open_on_network_error,
             ) as (
                 read_stream,
                 write_stream,

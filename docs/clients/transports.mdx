@@ -152,6 +152,8 @@ client = Client(transport)
 
 The same field is available as `max_sse_event_size` on an [MCP config](/integrations/mcp-json-configuration)'s remote server entry, which forwards it when building the transport. A client created from a bare URL (`Client("https://api.example.com/mcp")`) keeps the 1 MiB default; pass an explicit `StreamableHttpTransport` as above to raise or disable it.
 
+By default, a network error on one request closes the transport and fails every request in flight on the session. Set `keep_open_on_network_error=True` on `StreamableHttpTransport` (or on an MCP config's remote server entry) to fail only the affected request and keep the session open for the others.
+
 ```python
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
