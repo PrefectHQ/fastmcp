@@ -47,6 +47,49 @@ F = TypeVar("F", bound=Callable[..., Any])
 logger = get_logger(__name__)
 
 
+class _PromptBodyError(Exception):
+    """Carries a pydantic ValidationError raised inside a sync prompt body."""
+
+    def __init__(self, original: pydantic_core.ValidationError) -> None:
+        self.original = original
+
+
+@functools.lru_cache(maxsize=5000)
+def _wrap_sync_body_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap a sync prompt callable so body ValidationErrors are distinguishable
+    from argument-validation errors raised by TypeAdapter.validate_python()."""
+
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except pydantic_core.ValidationError as e:
+            raise _PromptBodyError(e) from None
+
+    try:
+        resolved_hints = get_type_hints(fn, include_extras=True)
+    except Exception:
+        resolved_hints = {}
+    sig = inspect.signature(fn)
+    annotations: dict[str, Any] = {}
+    for param_name, param in sig.parameters.items():
+        if param_name in resolved_hints:
+            annotations[param_name] = resolved_hints[param_name]
+        elif param.annotation is not inspect.Parameter.empty:
+            annotations[param_name] = param.annotation
+    if "return" in resolved_hints:
+        annotations["return"] = resolved_hints["return"]
+    elif sig.return_annotation is not inspect.Signature.empty:
+        annotations["return"] = sig.return_annotation
+
+    cast(Any, wrapper).__signature__ = sig
+    wrapper.__annotations__ = annotations
+    wrapper.__name__ = getattr(fn, "__name__", "wrapper")
+    wrapper.__doc__ = getattr(fn, "__doc__", None)
+    wrapper.__module__ = getattr(fn, "__module__", wrapper.__module__)
+    wrapper.__qualname__ = getattr(fn, "__qualname__", wrapper.__qualname__)
+    return wrapper
+
+
 @runtime_checkable
 class DecoratedPrompt(Protocol):
     """Protocol for functions decorated with @prompt."""
@@ -393,19 +436,29 @@ class FunctionPrompt(Prompt):
         valid_params = set(sig.parameters.keys())
         kwargs = {k: v for k, v in kwargs.items() if k in valid_params}
 
-        # Use type adapter to validate arguments and handle Field() defaults
-        # This matches the behavior of tools in function_tool
-        type_adapter = get_cached_typeadapter(self.fn)
-
+        # Use type adapter to validate arguments and handle Field() defaults.
+        # Wrap pydantic argument-validation errors as fastmcp ValidationError
+        # so they are classified as client errors, matching FunctionTool.
         # self.fn is wrapped by without_injected_parameters which handles
-        # dependency resolution internally
+        # dependency resolution internally.
         if is_coroutine_function(self.fn):
-            result = await type_adapter.validate_python(kwargs)
+            type_adapter = get_cached_typeadapter(self.fn)
+            try:
+                coro = type_adapter.validate_python(kwargs)
+            except pydantic_core.ValidationError as e:
+                raise ValidationError(str(e), log_level=logging.WARNING) from None
+            result = await coro
         else:
-            # Run sync functions in threadpool to avoid blocking the event loop
-            result = await call_sync_fn_in_threadpool(
-                type_adapter.validate_python, kwargs
-            )
+            type_adapter = get_cached_typeadapter(_wrap_sync_body_errors(self.fn))
+            try:
+                # Run sync functions in threadpool to avoid blocking the event loop
+                result = await call_sync_fn_in_threadpool(
+                    type_adapter.validate_python, kwargs
+                )
+            except pydantic_core.ValidationError as e:
+                raise ValidationError(str(e), log_level=logging.WARNING) from None
+            except _PromptBodyError as e:
+                raise e.original from None
             # Handle sync wrappers that return awaitables (e.g., partial(async_fn))
             if inspect.isawaitable(result):
                 result = await result

@@ -1154,3 +1154,63 @@ class TestPromptCallableAndConcurrency:
             prompt.render(),
         )
         assert all(r.messages == [Message("done")] for r in results)
+
+
+class TestPromptArgumentValidation:
+    """Test that argument validation errors are wrapped as fastmcp ValidationError."""
+
+    async def test_sync_prompt_invalid_non_string_argument_raises_validation_error(
+        self,
+    ):
+        def positive_prompt(x: Annotated[int, Field(gt=0)]) -> str:
+            return f"x={x}"
+
+        prompt = Prompt.from_function(positive_prompt)
+
+        with pytest.raises(ValidationError):
+            await prompt.render(arguments={"x": -5})
+
+        with pytest.raises(ValidationError):
+            await prompt.render(arguments={"x": []})
+
+    async def test_async_prompt_invalid_non_string_argument_raises_validation_error(
+        self,
+    ):
+        async def positive_prompt(x: Annotated[int, Field(gt=0)]) -> str:
+            return f"x={x}"
+
+        prompt = Prompt.from_function(positive_prompt)
+
+        with pytest.raises(ValidationError):
+            await prompt.render(arguments={"x": -5})
+
+    async def test_fastmcp_render_prompt_invalid_non_string_argument(self):
+        mcp = FastMCP("test")
+
+        @mcp.prompt
+        def positive_prompt(x: Annotated[int, Field(gt=0)]) -> str:
+            return f"x={x}"
+
+        with pytest.raises(ValidationError):
+            await mcp.render_prompt("positive_prompt", {"x": -5})
+
+    async def test_body_pydantic_validation_error_not_wrapped_as_client_error(self):
+        import pydantic
+        from pydantic import BaseModel
+
+        class InternalModel(BaseModel):
+            count: int
+
+        def sync_prompt(x: int) -> str:
+            InternalModel(count="not-an-int")  # type: ignore[arg-type]
+            return f"x={x}"
+
+        async def async_prompt(x: int) -> str:
+            InternalModel(count="not-an-int")  # type: ignore[arg-type]
+            return f"x={x}"
+
+        for fn in (sync_prompt, async_prompt):
+            prompt = Prompt.from_function(fn)
+            with pytest.raises(pydantic.ValidationError) as exc_info:
+                await prompt.render(arguments={"x": 1})
+            assert not isinstance(exc_info.value, ValidationError)
