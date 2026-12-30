@@ -3,7 +3,7 @@ import { fork } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -35,8 +35,12 @@ describe.runIf(process.platform === 'win32')('Windows CLI without local tsx', ()
     await writeFile(join(pkg, 'package.json'), '{"exports":"./loader.mjs"}')
     await writeFile(join(pkg, 'loader.mjs'), `import ${JSON.stringify(loader)}`)
     await writeFile(join(dir, 'tools', 'npx.cmd'), '@exit /b 1')
-    await writeFile(join(npm, 'npx-cli.js'), `console.log(${JSON.stringify(bin)})`)
-    env['PATH'] = [join(dir, 'tools'), dirname(process.execPath), join(process.env['SystemRoot']!, 'System32')].join(delimiter)
+    // npx runs the PATH probe in a shell even when the CLI was started by absolute path.
+    await writeFile(join(npm, 'npx-cli.js'), `
+      require('node:child_process').execSync('node -p process.env.PATH')
+      console.log(${JSON.stringify(bin)})
+    `)
+    env['PATH'] = [join(dir, 'tools'), join(process.env['SystemRoot']!, 'System32')].join(delimiter)
     env['npm_config_offline'] = 'true'
 
     await writeFile(join(dir, 'server.ts'), `
@@ -70,7 +74,7 @@ describe.runIf(process.platform === 'win32')('Windows CLI without local tsx', ()
     const stop = join(dir, 'stop.cjs')
     await writeFile(stop, "process.once('message', () => process.emit('SIGINT'))")
     const child = fork(cli, ['run', 'server.ts', '--transport', 'http', '--host', '127.0.0.1', '--port', '0'], {
-      cwd: dir, env, silent: true, execArgv: ['--require', stop], timeout: 9_000,
+      cwd: dir, env, silent: true, execArgv: ['--require', stop], timeout: 20_000,
     })
     const exited = new Promise<number | null>((resolve) => child.once('exit', resolve))
     let stderr = ''
@@ -80,7 +84,7 @@ describe.runIf(process.platform === 'win32')('Windows CLI without local tsx', ()
         const match = stderr.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/)
         expect(match, stderr).not.toBeNull()
         return match![1]!
-      }, { timeout: 6_000 })
+      }, { timeout: 15_000 })
       const response = await fetch(url, { headers: { connection: 'close' }, signal: AbortSignal.timeout(1500) })
       await response.body?.cancel()
       child.send('stop')
@@ -90,5 +94,5 @@ describe.runIf(process.platform === 'win32')('Windows CLI without local tsx', ()
       if (child.connected) child.send('stop')
       await exited
     }
-  })
+  }, 25_000)
 })

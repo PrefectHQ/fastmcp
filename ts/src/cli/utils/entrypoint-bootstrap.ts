@@ -47,10 +47,10 @@ export function buildEntrypointEnv(spec: {
  */
 export function resolveEntrypointCommand(spec: FileSpec): [command: string, args: string[]] {
   const bootstrapPath = resolveEntrypointBootstrapPath()
-  if (!spec.isTypeScript) return ['node', [bootstrapPath]]
+  if (!spec.isTypeScript) return [process.execPath, [bootstrapPath]]
 
   const loader = resolveTsxLoader(spec.filePath) ?? (process.platform === 'win32' ? windowsTsxLoader() : undefined)
-  if (loader) return ['node', ['--import', pathToFileURL(loader).href, bootstrapPath]]
+  if (loader) return [process.execPath, ['--import', pathToFileURL(loader).href, bootstrapPath]]
 
   // Installed globally: the tsx command passes signals on to its child.
   const pathDirs = (process.env['PATH'] ?? '').split(delimiter)
@@ -93,13 +93,15 @@ function windowsTsxLoader(): string {
 
   // Use npm only to locate tsx. The CLI must own the server process directly
   // so stopping or reloading it doesn't leave a server behind a .cmd shim.
-  const npx = [...path.split(delimiter), dirname(process.execPath)]
+  const nodeDir = dirname(process.execPath)
+  const npx = [...path.split(delimiter), nodeDir]
     .filter((dir) => isAbsolute(dir) && existsSync(join(dir, 'npx.cmd')))
     .map((dir) => join(dir, 'node_modules', 'npm', 'bin', 'npx-cli.js'))
     .find((file) => existsSync(file))
   if (!npx) throw new Error('Could not find npx. Install tsx locally with npm install tsx.')
 
   const output = execFileSync(process.execPath, [npx, '--package=tsx', '-c', 'node -p process.env.PATH'], {
+    env: { ...process.env, PATH: [nodeDir, path].filter(Boolean).join(delimiter) },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
     timeout: 60_000,
