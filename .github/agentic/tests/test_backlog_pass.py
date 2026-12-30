@@ -87,13 +87,18 @@ SOURCE = {
 }
 
 
+STAKES = {
+    "affected": "Anyone who titles a tool, which most servers do.",
+    "loses": "Clients show the raw name, and there is no setting to change it.",
+    "matters": "a lot",
+}
+
+
 def disposition(number: int = 10, **overrides) -> dict:
     needed = overrides.get("verdict") in WORTH_DOING
     return {
         "needed_by": "#5: hit it running a weather server." if needed else "",
-        "place": "Every titled tool."
-        if overrides.get("verdict") in TAKES_A_PLACE
-        else "",
+        "stakes": STAKES if overrides.get("verdict") in TAKES_A_PLACE else None,
         "change": "Keep the title." if overrides.get("verdict") == "KEEP" else "",
         "waits": False if overrides.get("verdict") == "KEEP" else None,
         "code": CODE if overrides.get("verdict") in SHAPES_CODE else [],
@@ -440,11 +445,11 @@ def test_nothing_is_worth_work_until_it_shows_the_need(verdict):
 
 
 @pytest.mark.parametrize("verdict", sorted(TAKES_A_PLACE))
-def test_an_open_pull_request_says_why_it_deserves_the_place(verdict):
+def test_an_open_pull_request_says_how_much_it_matters(verdict):
     proposal = decided(10, verdict)
     batch(proposal)
-    with pytest.raises(ValidationError, match="deserves a place now"):
-        batch({**proposal, "place": " "})
+    with pytest.raises(ValidationError, match="how much it matters"):
+        batch({**proposal, "stakes": None})
 
 
 def test_a_merge_still_waiting_on_a_person_is_judged_by_the_new_bar():
@@ -457,7 +462,7 @@ def test_a_merge_still_waiting_on_a_person_is_judged_by_the_new_bar():
         "held": None,
     }
     assert not due(issue(10), record, BacklogConfig(), NOW)
-    del record["place"]
+    del record["stakes"]
     assert due(issue(10), record, BacklogConfig(), NOW)
 
 
