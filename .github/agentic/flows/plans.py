@@ -277,7 +277,7 @@ class Disposition(BaseModel):
     # For a verdict that keeps the item: what shows it is needed, linked.
     # Private: it can name a person.
     needed_by: str = Field(default="", max_length=400)
-    # MERGE and ASSIGN: why it deserves an open pull request now. Private too.
+    # MERGE and ASSIGN: who needs it besides the pull request's author. Private too.
     place: str = Field(default="", max_length=600)
     # CLOSE only: what kind of close, and the item that makes it true.
     close_reason: (
@@ -793,14 +793,19 @@ exemption applies. It is private. Leave it empty for other verdicts.
 place carries the second answer a MERGE and an ASSIGN need: why this deserves one of the few
 pull requests the project means to carry, now. Both put one in front of the same few people,
 so context.pressure.pr sets the bar for both, even when the item is an issue and issues are
-at their goal. Say what someone on a released version can't do today without it, how ordinary
-that is, and who it reaches besides whoever wrote it. That it is correct, small, tested,
-reviewed or already assigned is no answer. When all you can show is a narrow case, a
-workaround nobody minds, or that nothing speaks against it, it doesn't clear the bar while
-too many are open. It is private.
+at their goal. Most outside pull requests fix an issue their own author filed, and nearly all
+of those are correct, so correct, small, tested, reviewed or already assigned is no answer.
+While more are open than the goal, someone besides the pull request's author has to need it:
+link where another person hit it or asked for it, in the issue, a duplicate or a linked item.
+An offer to fix it, a review, an agent confirming the report, or your own reasoning that
+others could hit it isn't that. The exceptions are security, lost or corrupted data,
+something that worked in an earlier release, what a maintainer asked for, and an author whose
+standing is "vouched": say which holds and what shows it. At the goal, one person who needs it is enough. It is private.
+Closing a pull request for this isn't closing the report: the issue it fixes stays open, so
+"what is never closed this way" protects the issue, not the pull request.
 A pull request triage opened earlier gets no credit for that. Judge it as if it were still
 closed, and CLOSE it as not_now when it wouldn't be opened today. Its public_note then says
-that we opened it and have changed our mind, and why. An issue it fixes stays open.
+that we opened it and have changed our mind, and why, and that its issue stays open.
 
 Closing is the default, and the guide's "How much stays open" says what earns an item its
 place: someone needs it, something besides its own text backs it up, and there is reason to
@@ -976,12 +981,15 @@ input nobody would send, or agents agreeing don't count, and that alone is a rea
 uphold. That nobody has hit it yet isn't one. When it claims an exemption instead (security, lost or wrong
 data, or a maintainer who reported or asked for it), check only
 that the exemption is true. For a MERGE and an ASSIGN, attack place next:
-with this many pull requests open, would the project miss it if it stayed closed? If you
-can't name who would, don't uphold it. A not_shown close doesn't say the bug isn't real: look for the
+with this many pull requests open, who needs it besides its author? Open what place
+links. Don't uphold it when that is the author, someone offering a fix, or an exception that
+doesn't hold. A not_shown close doesn't say the bug isn't real: look for the
 example of normal use the first reviewer missed, or for security or lost or wrong data, and
 don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
-released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. Then ask
+released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. For a pull
+request that need has to clear the bar in place, so its author's own report doesn't count: the
+issue keeps that. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
