@@ -548,7 +548,7 @@ class OpenAPIResource(Resource):
         _raise_for_status(response)
 
         content_type = response.headers.get("content-type", "").lower()
-        media_type = content_type.split(";")[0].strip()
+        media_type = _response_media_type(response)
 
         # RFC 6839: a "+json" suffix marks a JSON media type
         if media_type == "application/json" or media_type.endswith("+json"):
@@ -563,7 +563,9 @@ class OpenAPIResource(Resource):
         elif any(ct in content_type for ct in ["text/", "application/xml"]):
             return ResourceResult(
                 contents=[
-                    ResourceContent(content=response.text, mime_type=self.mime_type)
+                    ResourceContent(
+                        content=response.text, mime_type=media_type or self.mime_type
+                    )
                 ]
             )
         else:
@@ -576,7 +578,7 @@ class OpenAPIResource(Resource):
                 contents=[
                     ResourceContent(
                         content=response.content if text is None else text,
-                        mime_type=self.mime_type,
+                        mime_type=media_type or self.mime_type,
                     )
                 ]
             )

@@ -6,10 +6,16 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI, Response
-from mcp_types import EmbeddedResource, ImageContent, TextContent
+from mcp_types import (
+    EmbeddedResource,
+    ImageContent,
+    TextContent,
+    TextResourceContents,
+)
 
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.providers.openapi import MCPType, RouteMap
 
 ZIP_BYTES = b"PK\x03\x04\x14\x00\x00\x00\xff\xfe"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\xff"
@@ -341,3 +347,37 @@ async def test_json_scalar_served_as_text_json_stays_structured(media_type: str)
     result = await _call_text_route("true", media_type)
 
     assert result.data is True
+
+
+async def test_resource_read_labels_csv_with_the_response_media_type():
+    """A route declaring JSON and CSV that answers CSV reads back as CSV.
+
+    Regression test for #7958: the resource's declared type prefers JSON
+    whenever a route offers it, but read() labels the returned content with
+    the response's own media type.
+    """
+    app = FastAPI()
+
+    @app.get(
+        "/report",
+        operation_id="get_report",
+        responses={
+            200: {
+                "content": {
+                    "application/json": {"schema": {"type": "object"}},
+                    "text/csv": {"schema": {"type": "string"}},
+                }
+            }
+        },
+    )
+    def report() -> Response:
+        return Response("total\n42\n", media_type="text/csv")
+
+    server = FastMCP.from_fastapi(app, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)])
+    async with Client(server) as client:
+        [resource] = await client.list_resources()
+        [content] = await client.read_resource(resource.uri)
+
+    assert isinstance(content, TextResourceContents)
+    assert content.text == "total\n42\n"
+    assert content.mime_type == "text/csv"
