@@ -673,7 +673,12 @@ def unread(
         return None
     if not disposition.code:
         return "it says what to change without naming any code"
-    heads = [main_sha, (gathered.get("pull") or {}).get("head_sha")]
+    # An ASSIGN is on the issue, and what it quotes can be in the fix it reopens.
+    fix = (gathered.get("fix_pulls") or {}).get(str(disposition.pr))
+    heads = [
+        main_sha,
+        *((pull or {}).get("head_sha") for pull in (gathered.get("pull"), fix)),
+    ]
     for place in disposition.code:
         line = " ".join(place.line.split())
         if ".." in place.path or not any(

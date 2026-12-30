@@ -1077,6 +1077,9 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
         # What an author is told to change rests on code too.
         ("ASK", [], "without naming any code"),
         ("ASK", [{**CODE[0], "path": "src/new.py"}], None),
+        # An ASSIGN can quote the fix it reopens, and only that one.
+        ("ASSIGN", [{**CODE[0], "path": "src/fix.py"}], None),
+        ("KEEP", [{**CODE[0], "path": "src/fix.py"}], "isn't in src/fix.py"),
     ],
 )
 def test_a_recommendation_quotes_code_that_is_there(verdict, code, held):
@@ -1084,11 +1087,17 @@ def test_a_recommendation_quotes_code_that_is_there(verdict, code, held):
     target = issue(10, pull_request={}, user={"login": "dev", "id": 7, "type": "User"})
     evidence = context(target)
     evidence["items"][0].update(kind="pr", pull={"head_sha": "a" * 40})
+    if verdict == "ASSIGN":
+        target.pop("pull_request")
+        evidence["items"][0].update(
+            kind="issue", pull=None, fix_pulls={"11": {"head_sha": "b" * 40}}
+        )
     state = {
         f"{ROOT}/issues/10": target,
         f"{ROOT}/pulls/10": {"title": "Add an option", "labels": []},
         # A file only the pull request has.
         f"{ROOT}/contents/src/new.py?ref={'a' * 40}": SOURCE,
+        f"{ROOT}/contents/src/fix.py?ref={'b' * 40}": SOURCE,
         **{
             f"{ROOT}/{path}?per_page=100": []
             for path in ("issues/10/comments", "pulls/10/comments", "pulls/10/reviews")
@@ -1099,7 +1108,7 @@ def test_a_recommendation_quotes_code_that_is_there(verdict, code, held):
         batch(decided(10, verdict, code=code)),
         challenges(10),
         reader(state),
-        never_assign,
+        lambda *_: None,
         set(),
         NOW,
     )
