@@ -1,10 +1,11 @@
 import { T, Rig, Rides, U, cornersOf } from "./engine.js";
-import { groupOf, byNumber, parts, sections, jobs, piles, quiet, colorOf, groups, heat, spots, working, update } from "./model.js";
+import { D, INK, entry, groupOf, byNumber, parts, sections, jobs, piles, quiet, colorOf, groups, heat, spots, working, update } from "./model.js";
 import { alerts, findAlerts } from "./alerts.js";
 import { build } from "./iso.js";
 import { ui, paint, say } from "./ui.js";
 import { state } from "./data.js";
 import { loadFeed, listen } from "./feed.js";
+import { rewind, initRewind, openHistory } from "./rewind.js";
 await Promise.all([document.fonts.load('700 96px "Geist Mono"'), document.fonts.load('800 96px "Geist Mono"')]);
 const canvas = document.getElementById("view"), stage = document.getElementById("stage"), still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
@@ -52,14 +53,14 @@ function hit(e) {
   let near = 26, mark = null; for (const m of S.marks || []) { tmp.copy(m.position).project(rig.cam); const d = Math.hypot(b.left + ((tmp.x + 1) / 2) * b.width - e.clientX, b.top + ((1 - tmp.y) / 2) * b.height - pinPx() * 0.6 * m.k - e.clientY); if (d < near) near = d, mark = m.to; } if (mark) return mark;
   const best = { d: 1e9, s: null }, test = (box, s, slack = 0) => { const q = ray.ray.intersectBox(box.clone().expandByScalar(slack), tmp); if (q) { const d = q.distanceTo(ray.ray.origin) - slack * 2; if (d < best.d) Object.assign(best, { d, s }); } };
   for (const k in S.boxes) test(S.boxes[k], { kind: "part", id: k.replace(/_y$/, "") });
-  const px = (S.crates[0].places[0].s * b.height) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); if (px > (e.pointerType === "mouse" ? 14 : 30)) for (const c of S.crates) { const q = ray.intersectObject(c)[0]; if (q) return { kind: "item", id: String(c.places[q.instanceId].item.n) }; }
+  const px = (S.crates[0].places[0].s * b.height) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); if (px > (e.pointerType === "mouse" ? 14 : 30)) for (const c of S.crates) { const q = ray.intersectObject(c)[0]; if (q && c.places[q.instanceId].item.n > 0) return { kind: "item", id: String(c.places[q.instanceId].item.n) }; }
   return best.s;
 }
 let last = performance.now(), t = 0, lit = true;
 r.shadowMap.autoUpdate = false; // the light never moves, so shadows are redrawn only when something that casts one does
 r.setAnimationLoop((now) => {
   if (!S || document.hidden) return void (last = now);
-  const live = !still && (rides.live.length > 0 || S.moving), stirred = live || S.crates.some((c) => c.moving), on = state.feed === "live", drift = !still && (on || S.drifting);
+  const live = !still && (rides.live.length > 0 || S.moving), stirred = live || S.crates.some((c) => c.moving), on = rewind.active ? rewind.playing : state.feed === "live", drift = !still && (on || S.drifting);
   // belts idling on their own don't need every frame
   if (drift && !stirred && !dirty && now - last < 30) return;
   const dt = Math.min(0.05, (now - last) / 1000), go = rig.step(dt, still); last = now;
@@ -77,13 +78,15 @@ function refresh() {
   if (gone[sel?.kind]?.()) sel = null;
   face.show(sel, true);
   if (now !== drawn) { drawn = now; open(!!S); }
+  for (const n of stayed.splice(0)) S.crates.forEach((c) => c.hop(n));
 }
-let due = null; const soon = () => (due ??= setTimeout(() => { due = null; refresh(); }, 2000));
+let due = null; const soon = () => rewind.active || (due ??= setTimeout(() => { due = null; refresh(); }, 2000));
 // The only thing that sets a crate moving: a record that came in just now about that item.
 // Everything else (loading, catching up, the clock) puts crates where they are without a ride.
 const news = new Map();
-function heard(n, kind) { if (n == null || still || document.hidden || !S) return soon(); news.set(n, kind); clearTimeout(due); due = setTimeout(() => { due = null; refresh(); }, 100); }
+function heard(n, kind) { if (rewind.active) return; if (n == null || still || document.hidden || !S) return soon(); news.set(n, kind); clearTimeout(due); due = setTimeout(() => { due = null; refresh(); }, 100); }
 function move(was, had) {
+  if (rewind.active) return replayed(was, had);
   if (!news.size) return;
   for (const [n, kind] of news) {
     const from = was.get(n) ?? (kind === "reopened" ? "closed" : null), to = spots.get(n) ?? (kind === "merged" || kind === "closed" ? kind : null);
@@ -93,6 +96,29 @@ function move(was, had) {
   }
   news.clear(); rides.hide(); dirty = true;
 }
+// While history plays, every item that changed places since the last look rides there, up to as many as the belts can show.
+const MOST = 40, MOVES = new Set(["opened", "reopened", "merged", "closed"]); let stayed = [];
+function replayed(was, had) {
+  if (rewind.playing && !still) for (const n of new Set([...was.keys(), ...spots.keys(), ...news.keys()])) {
+    const kind = news.get(n), from = was.get(n) ?? (kind === "reopened" ? "closed" : entry), to = spots.get(n) ?? (kind === "merged" || kind === "closed" ? kind : null);
+    if (!(n > 0) || !to) continue;
+    if (was.get(n) === to) { if (kind) stayed.push(n); continue; }
+    if (from === to || rides.live.length >= MOST) continue;
+    rides.add({ n, from, to, start: S.spot(n), color: colorOf(byNumber.get(n) || had.get(n) || { labels: [] }) });
+  }
+  news.clear(); rides.hide(); dirty = true;
+}
+// A day from before item-level history: its flow rides the floor as unlabeled crates, spread over the time the day
+// takes to play, so busy days look busy. At most 40 crates a day.
+const waiting = new Set(); let unnamed = 0;
+function rideDay(rec, ms) {
+  if (still || !S) return;
+  const f = rec.flow || {}, merged = rec.merged || 0, yard = (k) => sections.find((s) => s.groups.includes(D.like[k].like || D.like[k].id))?.id || entry, out = f.ready?.out || 0;
+  const all = [[f.issues?.in, entry, yard("issues"), INK.none], [f.issues?.out, yard("issues"), "closed", INK.none], [f.ready?.in, entry, yard("ready"), INK.pr], [Math.min(merged, out || merged), yard("ready"), "merged", INK.pr], [out - merged, yard("ready"), "closed", INK.pr], [f.gate?.in, null, yard("gated"), INK.pr]].flatMap(([n, from, to, color]) => Array.from({ length: Math.max(0, n || 0) }, () => ({ from, to, color })));
+  const step = Math.max(1, all.length / MOST), mix = (i) => (i * 0.618034) % 1;
+  all.filter((_, i) => i % step < 1).map((c, i) => [mix(i), c]).sort((a, b) => a[0] - b[0]).forEach(([, c], i, list) => { const id = setTimeout(() => { waiting.delete(id); if (rides.live.length < MOST) rides.add({ n: --unnamed - 1e6, ...c }), dirty = true; }, (i / list.length) * ms); waiting.add(id); });
+}
+const clearRides = () => { news.clear(); rides.clear(); waiting.forEach(clearTimeout); waiting.clear(); dirty = true; };
 document.addEventListener("visibilitychange", () => { if (document.hidden) news.clear(), rides.clear(); });
 // ?d= opens a card: kind:id
 function linked() {
@@ -116,4 +142,6 @@ listen({
   onStatus: say, onSnapshot: soon,
 });
 setInterval(soon, 6e4); setInterval(say, 1e4);
-window.floor = { pick, rides, get S() { return S; }, get rig() { return rig; }, r };
+document.addEventListener("click", (e) => e.target.closest("[data-history-toggle]") && openHistory());
+initRewind({ refresh, event: (e) => e.num != null && (MOVES.has(e.kind) || !news.has(e.num)) && news.set(e.num, e.kind), day: rideDay, clear: clearRides });
+window.floor = { pick, rides, get S() { return S; }, get rig() { return rig; }, r, rewind };

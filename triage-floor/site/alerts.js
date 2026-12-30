@@ -33,6 +33,7 @@ const DROPPED = {
 };
 
 export function findAlerts() {
+  if (state.replayT != null) return void (alerts = []); // the records only say what is wrong now
   const found = [], add = (on, level, title, why) => found.push({ at: homeOf(on)?.id, on, level, title, why, ns: [] });
   if (jobsFresh()) {
     const at = Date.parse(state.jobs.updatedAt);

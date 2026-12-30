@@ -19,10 +19,10 @@ const mat3 turn=mat3(.36,.48,-.8,-.8,.60,0.,.48,.64,.60);`;
 export function paint({ rough = 0.82, grain = 1, wood = 0, tile = 0, atlas = null, face = "y", ...rest } = {}) {
   const m = new T.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: 0, ...rest });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U, { atlas: { value: atlas } });
+    Object.assign(s.uniforms, U, { atlas: { value: atlas }, rows: { value: atlas ? atlas.image.height / 128 : 16 } });
     s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW;varying vec3 vO;varying vec3 vON;${atlas ? "attribute vec4 cell;varying vec4 vCell;" : ""}`)
       .replace("#include <project_vertex>", `#include <project_vertex>\nvec4 w4=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nw4=instanceMatrix*w4;\n#endif\nvW=(modelMatrix*w4).xyz;vO=position;vON=normal;${atlas ? "vCell=cell;" : ""}`);
-    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\n${NOISE}${atlas ? "uniform sampler2D atlas;uniform float ink;varying vec4 vCell;" : ""}`)
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\n${NOISE}${atlas ? "uniform sampler2D atlas;uniform float ink;uniform float rows;varying vec4 vCell;" : ""}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         vec3 q=${wood ? "vW*vec3(1.1,9.,9.)" : "vW*3."};vec3 a=turn*q,b=turn*a;
         float broad=solid(a*1.1),mid=solid(b*3.3),fine=solid(a*13.7),speck=solid(b*39.);
@@ -30,7 +30,7 @@ export function paint({ rough = 0.82, grain = 1, wood = 0, tile = 0, atlas = nul
         ${tile ? `{vec2 g=vW.xz/${tile.toFixed(2)},f=fwidth(g),e=abs(fract(g-.5)-.5);vec2 c=floor(g);float tint=fract(sin(dot(c,vec2(12.9,78.2)))*43758.5);
         float seam=1.-min(smoothstep(.006,.014+f.x,e.x),smoothstep(.006,.014+f.y,e.y));diffuseColor.rgb*=(.93+.14*tint)*(1.-.42*seam);}` : ""}
         ${atlas ? `{vec2 fuv=${face === "y" ? "vec2(vO.x,-vO.z)" : "vec2(vO.x,vO.y)"};float on=step(.9,${face === "y" ? "vON.y" : "vON.z"});
-        vec2 c=(fuv+.5);vec2 uvA=(vCell.xy+vec2(c.x,1.-c.y))*vec2(1./16.,1./16.);
+        vec2 c=(fuv+.5);vec2 uvA=(vCell.xy+vec2(c.x,1.-c.y))*vec2(1./16.,1./rows);
         float letter=texture2D(atlas,uvA).a*on*ink;diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.045,.05,.07),letter*.88);
         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.3,.5,.2)))*.6,vCell.w*.62);diffuseColor.rgb*=mix(1.,.2,vCell.z);}` : ""}`)
       .replace("#include <opaque_fragment>", `
@@ -103,7 +103,9 @@ export function way(points, r = 0.8) {
   const near = (p) => { let b = 0, bd = 1e9; for (let s = 0; s <= total; s += 0.1) { const d = at(s).p.distanceTo(p); if (d < bd) { bd = d; b = s; } } return b; };
   return { pts, L, total, at, near };
 }
-export function atlasOf(numbers) { const c = document.createElement("canvas"); c.width = c.height = 2048; const g = c.getContext("2d"); g.font = `700 52px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; numbers.forEach((n, i) => g.fillText(n, (i % 16) * 128 + 64, (Math.floor(i / 16)) * 128 + 66)); const t = new T.CanvasTexture(c); t.flipY = false; t.anisotropy = 8; return t; }
+// sixteen numbers to a row, and more rows once there are more than 256
+const rowsFor = (n) => 16 * 2 ** max(0, ceil(Math.log2(n / 256)));
+export function atlasOf(numbers) { const c = document.createElement("canvas"); c.width = 2048; c.height = 128 * rowsFor(numbers.length); const g = c.getContext("2d"); g.font = `700 52px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000"; numbers.forEach((n, i) => n > 0 && g.fillText(n, (i % 16) * 128 + 64, (Math.floor(i / 16)) * 128 + 66)); const t = new T.CanvasTexture(c); t.flipY = false; t.anisotropy = 8; return t; }
 // items as instanced crates. places: [{item, x,y,z,s, ry}]
 export function crates(places, colorOf, { face = "y", stale = () => 0, size } = {}) {
   const numbers = places.map((p) => p.item.n), tex = atlasOf(numbers), geo = new RoundedBoxGeometry(1, 1, 1, 3, 0.13); size = size || [1, 1, 1];
@@ -146,7 +148,7 @@ export class Rides {
   // the item's still crate stays out of sight while its ride is on
   has(n) { return this.live.some((c) => c.n === n); }
   add(c) {
-    const g = new T.Group(), k = new Kit(); k.box(1, 1, 1, c.color, 0, 0, 0, { r: 0.12 }); g.add(k.mesh()); const t = words(String(c.n), 0.3, "#10131a", { weight: 800 }); t.rotation.x = -PI / 2; t.position.y = 0.515; g.add(t); g.visible = false;
+    const g = new T.Group(), k = new Kit(); k.box(1, 1, 1, c.color, 0, 0, 0, { r: 0.12 }); g.add(k.mesh()); if (c.n > 0) { const t = words(String(c.n), 0.3, "#10131a", { weight: 800 }); t.rotation.x = -PI / 2; t.position.y = 0.515; g.add(t); } g.visible = false;
     this.group.add(g); this.live.push({ ...c, g, t: 0, way: null });
   }
   // the floor was rebuilt: every ride finds its way again

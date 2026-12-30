@@ -7,7 +7,7 @@
     <link rel="canonical" href="https://sites.wisp.place/prefect.io/fastmcp/" />
     <script>
       // Left at the addresses this site used to have. The rest of the link comes along,
-      // except for the floor's two older pages, which are gone.
+      // except for the floor's two older pages: the map is gone, and history is on the floor itself.
       const site = "https://sites.wisp.place/prefect.io/fastmcp/";
       const moved = [
         ["/fastmcp-triage.prefect.io/triage-floor/", "floor/"],
@@ -18,7 +18,9 @@
       const { pathname, search, hash } = location;
       const [from, to] = moved.find(([path]) => pathname.startsWith(path)) ?? [pathname, ""];
       const page = (to + pathname.slice(from.length)).replace(/^floor\/(map|history)\/.*/, "floor/");
-      location.replace(site + page + search + hash);
+      const query = new URLSearchParams(search);
+      if (/\/history\//.test(pathname)) query.set("history", "1");
+      location.replace(site + page + (query.size ? `?${query}` : "") + hash);
     </script>
     <noscript><meta http-equiv="refresh" content="0; url=https://sites.wisp.place/prefect.io/fastmcp/" /></noscript>
   </head>
