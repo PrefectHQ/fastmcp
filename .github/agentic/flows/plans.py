@@ -815,7 +815,12 @@ exemption applies. It is private. Leave it empty for other verdicts.
 
 stakes is your own judgment of how much a change matters. Make it for every pull request, and
 for every issue that has one in fix_pulls, after reading the code and before you pick a
-verdict.
+verdict. Start with whose job the fix is. People use and configure FastMCP in many valid
+ways: when this is one of them and FastMCP is what gets it wrong, the library should change,
+and when it belongs in somebody's own code, it shouldn't. Say which in why. A workaround
+doesn't answer that. One that gets someone moving in a pinch says how soon the fix is
+needed, not whether there should be one, so it is something to weigh and never the reason
+for a close.
 - affected: who runs into this in normal use, and everything that has to be true first: the
   feature, the setting, the client, the data, something changing while it runs. Supported
   isn't the same as ordinary. Say how many of the people using that part of FastMCP would
@@ -825,8 +830,9 @@ verdict.
 - matters: "a lot" when most people using that part would meet it and it stops them or
   quietly gives them a wrong result, or when it is about safety or losing data; "somewhat"
   when it does that to some of them, because it needs particular data, a particular client
-  or a change at the wrong moment; "little" when it takes an unusual combination, has an easy
-  way around, or only makes things tidier or more complete.
+  or a change at the wrong moment; "little" when the fix isn't FastMCP's to make, when it
+  takes a combination hardly anyone would have, or when it only makes things tidier or more
+  complete.
 Judge the change, not the report. Who filed it, how many people hit it and what a maintainer
 said are evidence of how common and how bad it is, and none of them settles it: one person
 can show something ordinary that is broken, and five can ask for something that matters
@@ -838,11 +844,9 @@ A MERGE and an ASSIGN both take one of the few open pull requests the project me
 so context.pressure.pr decides how much one has to matter, even when the item is an issue and
 issues are at their goal. What matters a lot earns a place however many are open. What matters
 little doesn't while more are open than the goal. In between, the further over the goal, the
-more of them it has to reach and the worse it has to be. More than about twice over, that
-is usually a CLOSE for a pull request and a closed fix left closed for an ASSIGN: it leaves
-people with something else they can do today, and the released version works without it. It
-is your call, so when one earns a place anyway, why says what makes it matter more than the
-others like it, and that it is correct isn't that. Closing a pull request for this
+more of them it has to reach and the worse it has to be. A sound fix for something that is
+FastMCP's to get right has a strong claim to a place, and being correct alone isn't one. It
+is your call, so why says what tipped it. Closing a pull request for this
 isn't closing the report: its issue stays open, so what the guide says never closes this way
 protects the issue, and for the pull request you weigh the same things in stakes.
 A pull request triage opened earlier gets no credit for that. Judge it as if it were still
@@ -1025,15 +1029,16 @@ uphold. That nobody has hit it yet isn't one. When it claims an exemption instea
 data, or a maintainer who reported or asked for it), check only
 that the exemption is true. For a MERGE and an ASSIGN, attack stakes next.
 Read the code it is about and work out for yourself who runs into this and what they can do
-instead. Don't uphold it when affected describes a rarer case as ordinary, when loses leaves
-out an easy way around, or when it doesn't matter enough for how far context.pressure.pr is
-over its goal. A not_shown close doesn't say the bug isn't real: look for the
+instead. Don't uphold it when affected describes a rarer case as ordinary, when the fix
+belongs in somebody's own code and not in FastMCP, or when it doesn't matter enough for how
+far context.pressure.pr is over its goal. A not_shown close doesn't say the bug isn't real: look for the
 example of normal use the first reviewer missed, or for security or lost or wrong data, and
 don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
 released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. For a
 pull request, check stakes the same way: a close without it, or one that makes an ordinary problem sound rare,
-or rests only on who reported it or how many did, is wrong. Then ask
+or rests only on who reported it, how many did or that there is a way around it, is wrong. So
+is one that never says whose job the fix is. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
