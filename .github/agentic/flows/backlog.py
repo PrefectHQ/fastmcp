@@ -112,6 +112,8 @@ STATE_REASON = {
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."
+# On a pull request while `backlog.reopen_pull_requests` is off.
+ASK_US = "If you still need this, reply here and a maintainer can reopen it."
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
 # The agent often cites this repo's items by URL; GitHub renders "#N" the same way,
@@ -539,6 +541,7 @@ def gather(
                 and item.get("state") == "closed"
                 and number not in held
                 and not security_related(item)
+                and (config.reopen_pull_requests or not is_pr(item))
             ):
                 chosen.append(item)
         for item in select(open_items, records, held, config, now, goals):
@@ -691,6 +694,7 @@ def unread(
 
 
 WITHIN_GOAL = "no more is open than the goal allows"
+REOPENING_OFF = "reopening pull requests is switched off"
 
 
 def usable(answer: dict) -> Dispositions:
@@ -932,12 +936,17 @@ def ask_author(step: Step) -> Planned:
     return "ask_author", None
 
 
-def question_to_author(disposition: Disposition, login: str, mark: str) -> str:
+def question_to_author(
+    disposition: Disposition, login: str, mark: str, *, reopening: bool = True
+) -> str:
+    later = (
+        "a later reply opens it again" if reopening else "a maintainer can reopen it"
+    )
     return (
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
         f"Push it here, or reply if you need longer. Without an answer in three days "
-        f"this closes, and a later reply opens it again.\n\n{mark}"
+        f"this closes, and {later}.\n\n{mark}"
     )
 
 
@@ -973,6 +982,8 @@ def assign_checker(
     standing: Callable[[str], str],
     burst_limits: BurstConfig,
     now: datetime,
+    *,
+    reopening: bool = True,
 ) -> Callable[[Disposition, dict, int], str | None]:
     """`triage.live_refusal`, against the PR head the agents read.
 
@@ -980,6 +991,8 @@ def assign_checker(
     """
 
     def check(disposition: Disposition, evidence: dict, pending: int) -> str | None:
+        if not reopening:
+            return REOPENING_OFF
         if evidence.get("kind") != "issue":
             return "only issues are assigned"
         reviewed = (evidence.get("fix_pulls") or {}).get(str(disposition.pr)) or {}
@@ -1007,9 +1020,12 @@ def apply(
     read: Read,
     kind: str,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> bool:
     """Carry out one checked write and read it back. `rerun` runs the issue-link
-    gate's failed checks on a head again."""
+    gate's failed checks on a head again; `reopening` is whether a reply reopens a
+    pull request."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1054,7 +1070,9 @@ def apply(
         if not isinstance(item, dict):
             return False
         mark = author_mark(number, {"head_sha": entry["head_sha"]})
-        body = question_to_author(disposition, item["user"]["login"], mark)
+        body = question_to_author(
+            disposition, item["user"]["login"], mark, reopening=reopening
+        )
         request(f"{ROOT}/issues/{number}/comments", {"body": body})
         return True
     if entry["act"] == "ask":
@@ -1074,9 +1092,10 @@ def apply(
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)
+    way_back = WAY_BACK if reopening or kind == "issue" else ASK_US
     note = request(
         f"{ROOT}/issues/{number}/comments",
-        {"body": f"{disposition.public_note.strip()}\n\n{WAY_BACK}"},
+        {"body": f"{disposition.public_note.strip()}\n\n{way_back}"},
     )
     body: dict = {"state": "closed"}
     if kind == "issue":
@@ -1220,6 +1239,8 @@ def deliver_plans(
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1240,7 +1261,7 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind, rerun)
+                done = apply(entry, request, read, kind, rerun, reopening=reopening)
                 if done and entry["act"] in ("ask", "ask_author", "assign"):
                     # Triage's own comment isn't news about the item.
                     changed = read(f"{ROOT}/issues/{entry['disposition'].number}")
@@ -1384,6 +1405,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         return facts(login, read.request, standing)
 
     def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not current.backlog.reopen_pull_requests:
+            return REOPENING_OFF
         if not pull.get("author") or not pull.get("head_sha"):
             return "the PR is unreadable"
         try:
@@ -1468,7 +1491,13 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
         usable(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(read.request, standing, config.burst, now),
+        assign_checker(
+            read.request,
+            standing,
+            config.burst,
+            now,
+            reopening=config.backlog.reopen_pull_requests,
+        ),
         claimed(config) | set(config.fix_batch.parked),
         now,
         proofs,
@@ -1518,6 +1547,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
                 now,
                 over_goal,
                 rerun,
+                reopening=config.backlog.reopen_pull_requests,
             )
     else:
         records, decisions = deliver_plans(
