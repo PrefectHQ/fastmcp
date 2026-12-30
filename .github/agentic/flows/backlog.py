@@ -539,6 +539,7 @@ def gather(
                 and item.get("state") == "closed"
                 and number not in held
                 and not security_related(item)
+                and (config.reopen_pull_requests or not is_pr(item))
             ):
                 chosen.append(item)
         for item in select(open_items, records, held, config, now, goals):
@@ -691,6 +692,7 @@ def unread(
 
 
 WITHIN_GOAL = "no more is open than the goal allows"
+REOPENING_OFF = "reopening pull requests is switched off"
 
 
 def usable(answer: dict) -> Dispositions:
@@ -973,6 +975,8 @@ def assign_checker(
     standing: Callable[[str], str],
     burst_limits: BurstConfig,
     now: datetime,
+    *,
+    reopening: bool = True,
 ) -> Callable[[Disposition, dict, int], str | None]:
     """`triage.live_refusal`, against the PR head the agents read.
 
@@ -980,6 +984,8 @@ def assign_checker(
     """
 
     def check(disposition: Disposition, evidence: dict, pending: int) -> str | None:
+        if not reopening:
+            return REOPENING_OFF
         if evidence.get("kind") != "issue":
             return "only issues are assigned"
         reviewed = (evidence.get("fix_pulls") or {}).get(str(disposition.pr)) or {}
@@ -1384,6 +1390,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         return facts(login, read.request, standing)
 
     def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not current.backlog.reopen_pull_requests:
+            return REOPENING_OFF
         if not pull.get("author") or not pull.get("head_sha"):
             return "the PR is unreadable"
         try:
@@ -1468,7 +1476,13 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
         usable(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(read.request, standing, config.burst, now),
+        assign_checker(
+            read.request,
+            standing,
+            config.burst,
+            now,
+            reopening=config.backlog.reopen_pull_requests,
+        ),
         claimed(config) | set(config.fix_batch.parked),
         now,
         proofs,

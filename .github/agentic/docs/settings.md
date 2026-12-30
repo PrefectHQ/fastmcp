@@ -43,6 +43,7 @@ The backlog pass.
 | `per_run` | `4` | Items decided in one run while no more is open than the goals allow. It rises with how far over they are. |
 | `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. It shrinks with how far over the goals are. |
 | `close_toward_goal` | `true` | While more is open than the goals allow, close what nothing shows is needed now. |
+| `reopen_pull_requests` | `false` | Reopen closed pull requests, by assigning their author or because someone replied. Off until a maintainer turns it on; issues still reopen. |
 
 ## burst
 
