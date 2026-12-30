@@ -1,7 +1,7 @@
 {
   "schema": "fastmcp-maintenance/1",
   "publisher": "fastmcp-actions",
-  "as_of": "2026-12-29T23:41:03Z",
+  "as_of": "2026-12-30T00:40:27Z",
   "automations": [
     {
       "id": "issue-link-gate",
@@ -10,20 +10,14 @@
       "cadence": "on each external PR change and issue assignment, plus hourly",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-29",
+      "last_ok_day": "2026-12-30",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml",
       "window": "7d",
       "counts": {
-        "passed": 502,
-        "blocked": 100
+        "passed": 437,
+        "blocked": 86
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 69,
-          "failed": 0,
-          "blocked": 14
-        },
         {
           "day": "2026-12-24",
           "succeeded": 83,
@@ -56,9 +50,15 @@
         },
         {
           "day": "2026-12-29",
-          "succeeded": 123,
+          "succeeded": 124,
           "failed": 0,
           "blocked": 17
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 3,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -69,20 +69,14 @@
       "cadence": "every 30 minutes",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-29",
+      "last_ok_day": "2026-12-30",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 336,
+        "succeeded": 289,
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 48,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-24",
           "succeeded": 48,
@@ -116,6 +110,12 @@
         {
           "day": "2026-12-29",
           "succeeded": 48,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 1,
           "failed": 0,
           "blocked": 0
         }
@@ -128,20 +128,14 @@
       "cadence": "on each new or edited issue or PR",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-29",
+      "last_ok_day": "2026-12-30",
       "evidence_url": "https://github.com/PrefectHQ/fastmcp/actions/workflows/label.yml",
       "window": "7d",
       "counts": {
-        "succeeded": 124,
+        "succeeded": 130,
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-24",
           "succeeded": 0,
@@ -174,7 +168,13 @@
         },
         {
           "day": "2026-12-29",
-          "succeeded": 124,
+          "succeeded": 125,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 5,
           "failed": 0,
           "blocked": 0
         }
@@ -196,12 +196,6 @@
       },
       "daily": [
         {
-          "day": "2026-12-23",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
-        {
           "day": "2026-12-24",
           "succeeded": 0,
           "failed": 0,
@@ -234,6 +228,12 @@
         {
           "day": "2026-12-29",
           "succeeded": 1,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 0,
           "failed": 0,
           "blocked": 0
         }
@@ -251,15 +251,9 @@
       "window": "7d",
       "counts": {
         "succeeded": 4,
-        "failed": 3
+        "failed": 2
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 0,
-          "failed": 1,
-          "blocked": 0
-        },
         {
           "day": "2026-12-24",
           "succeeded": 0,
@@ -293,6 +287,12 @@
         {
           "day": "2026-12-29",
           "succeeded": 1,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 0,
           "failed": 0,
           "blocked": 0
         }
@@ -313,12 +313,6 @@
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-24",
           "succeeded": 0,
@@ -354,6 +348,12 @@
           "succeeded": 0,
           "failed": 0,
           "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
         }
       ]
     },
@@ -372,12 +372,6 @@
         "failed": 0
       },
       "daily": [
-        {
-          "day": "2026-12-23",
-          "succeeded": 0,
-          "failed": 0,
-          "blocked": 0
-        },
         {
           "day": "2026-12-24",
           "succeeded": 0,
@@ -410,6 +404,12 @@
         },
         {
           "day": "2026-12-29",
+          "succeeded": 0,
+          "failed": 0,
+          "blocked": 0
+        },
+        {
+          "day": "2026-12-30",
           "succeeded": 0,
           "failed": 0,
           "blocked": 0
@@ -473,9 +473,9 @@
           "age_days": 0
         },
         {
-          "number": 8063,
-          "title": "fix(ts): preserve multipart array values as repeated fields",
-          "url": "https://github.com/PrefectHQ/fastmcp/pull/8063",
+          "number": 8067,
+          "title": "Expand environment variables in discovered Claude Code servers",
+          "url": "https://github.com/PrefectHQ/fastmcp/pull/8067",
           "age_days": 0
         }
       ],
@@ -485,27 +485,27 @@
       "cadence": "twice daily",
       "runs_on": "github-actions",
       "state": "ok",
-      "last_ok_day": "2026-12-29",
-      "evidence_url": "https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aclosed+is%3Aunmerged+label%3Amissing-issue-link+closed%3A%3E%3D2026-12-23",
+      "last_ok_day": "2026-12-30",
+      "evidence_url": "https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aclosed+is%3Aunmerged+label%3Amissing-issue-link+closed%3A%3E%3D2026-12-24",
       "window": "7d",
       "counts": {
-        "closed_by_gate": 84
+        "closed_by_gate": 75
       }
     }
   ],
   "main": {
-    "sha": "ab3f752cc5b911c843be97622410cf768d3d253a",
-    "url": "https://github.com/PrefectHQ/fastmcp/commit/ab3f752cc5b911c843be97622410cf768d3d253a",
+    "sha": "ba5ba8e537f7deb016d8435fe14a91c7c2567d16",
+    "url": "https://github.com/PrefectHQ/fastmcp/commit/ba5ba8e537f7deb016d8435fe14a91c7c2567d16",
     "checks": [
       {
         "name": "CI",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/52638667468"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/52647597954"
       },
       {
         "name": "CodeQL",
         "state": "pending",
-        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/52638664968"
+        "url": "https://github.com/PrefectHQ/fastmcp/actions/runs/52647597654"
       }
     ]
   },
@@ -523,7 +523,7 @@
   "attention": {
     "schema": "fastmcp-attention/1",
     "repo": "PrefectHQ/fastmcp",
-    "as_of": "2026-12-29T23:40:06.721468+00:00",
+    "as_of": "2026-12-30T00:39:28.649286+00:00",
     "profile": "public-issue-signals",
     "judge": "jev",
     "assessment_model": "jev:jev-latest",
@@ -2518,6 +2518,77 @@
         "linked_prs": []
       },
       {
+        "number": 8066,
+        "title": "`fastmcp call claude-code:<name>` passes `${VAR}` from `.mcp.json` to the server unexpanded",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/8066",
+        "updated_at": "2026-12-30T00:35:50+00:00",
+        "score": 10.09,
+        "kind": "bug",
+        "judged": true,
+        "assessment": {
+          "kind": {
+            "bug": 1.0,
+            "regression": 0.0,
+            "feature": 0.0,
+            "question": 0.0,
+            "docs": 0.0,
+            "other": 0.0
+          },
+          "repro": 0.98,
+          "actionable": 1.0,
+          "severity": 0.7333333333333334,
+          "security": 0.21,
+          "spec": 0.51,
+          "downstream": 0.15
+        },
+        "input_digest": "bcde0c04bdbabd86370d8cef69f866f38e4e8f254facb6155079ae521719eb2a",
+        "reasons": [
+          {
+            "signal": "regression",
+            "text": "possible regression",
+            "contribution": 2.4
+          },
+          {
+            "signal": "severity",
+            "text": "potential impact",
+            "contribution": 2.2
+          },
+          {
+            "signal": "repro",
+            "text": "reproduction provided",
+            "contribution": 1.47
+          },
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 1.44
+          },
+          {
+            "signal": "actionable",
+            "text": "actionable report",
+            "contribution": 1.0
+          },
+          {
+            "signal": "security",
+            "text": "security-sensitive report",
+            "contribution": 0.84
+          },
+          {
+            "signal": "spec",
+            "text": "protocol conformance",
+            "contribution": 0.51
+          },
+          {
+            "signal": "downstream",
+            "text": "downstream integration affected",
+            "contribution": 0.22
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
         "number": 8072,
         "title": "JWTVerifier: a valid token that's missing a required scope gets a 401 invalid_token, not a 403 insufficient_scope",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/8072",
@@ -4102,84 +4173,6 @@
         "linked_prs": []
       },
       {
-        "number": 8066,
-        "title": "`fastmcp call claude-code:<name>` passes `${VAR}` from `.mcp.json` to the server unexpanded",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/8066",
-        "updated_at": "2026-12-29T18:36:28+00:00",
-        "score": 8.59,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.98,
-          "actionable": 1.0,
-          "severity": 0.7333333333333334,
-          "security": 0.21,
-          "spec": 0.51,
-          "downstream": 0.15
-        },
-        "input_digest": "bcde0c04bdbabd86370d8cef69f866f38e4e8f254facb6155079ae521719eb2a",
-        "reasons": [
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 2.4
-          },
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 2.2
-          },
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.47
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 1.44
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 1.0
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.84
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.51
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.22
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          8067
-        ]
-      },
-      {
         "number": 7506,
         "title": "ResourceResult read drops declared mime_type",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/7506",
@@ -4488,6 +4481,77 @@
           {
             "signal": "spec",
             "text": "protocol conformance",
+            "contribution": 0.14
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
+        "number": 8036,
+        "title": "BaseSearchTransform call_tool proxy guard breaks under Namespace and renaming transforms",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/8036",
+        "updated_at": "2026-12-29T07:00:54+00:00",
+        "score": 8.35,
+        "kind": "bug",
+        "judged": true,
+        "assessment": {
+          "kind": {
+            "bug": 1.0,
+            "regression": 0.0,
+            "feature": 0.0,
+            "question": 0.0,
+            "docs": 0.0,
+            "other": 0.0
+          },
+          "repro": 0.98,
+          "actionable": 0.995,
+          "severity": 0.8766666666666666,
+          "security": 0.25,
+          "spec": 0.17,
+          "downstream": 0.09
+        },
+        "input_digest": "1e2cde2d9828572436c8a482a65ccee8430f2662b9a3f8eba062d95772ec6c77",
+        "reasons": [
+          {
+            "signal": "severity",
+            "text": "potential impact",
+            "contribution": 2.63
+          },
+          {
+            "signal": "repro",
+            "text": "reproduction provided",
+            "contribution": 1.47
+          },
+          {
+            "signal": "regression",
+            "text": "possible regression",
+            "contribution": 1.22
+          },
+          {
+            "signal": "security",
+            "text": "security-sensitive report",
+            "contribution": 1.0
+          },
+          {
+            "signal": "actionable",
+            "text": "actionable report",
+            "contribution": 0.99
+          },
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 0.73
+          },
+          {
+            "signal": "spec",
+            "text": "protocol conformance",
+            "contribution": 0.17
+          },
+          {
+            "signal": "downstream",
+            "text": "downstream integration affected",
             "contribution": 0.14
           }
         ],
@@ -5290,6 +5354,82 @@
         ]
       },
       {
+        "number": 8039,
+        "title": "Multi-select Enum and Literal elicitation fields drop minItems and maxItems from requested schema",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/8039",
+        "updated_at": "2026-12-30T00:36:01+00:00",
+        "score": 7.89,
+        "kind": "bug",
+        "judged": true,
+        "assessment": {
+          "kind": {
+            "bug": 1.0,
+            "regression": 0.0,
+            "feature": 0.0,
+            "question": 0.0,
+            "docs": 0.0,
+            "other": 0.0
+          },
+          "repro": 0.95,
+          "actionable": 1.0,
+          "severity": 0.6633333333333333,
+          "security": 0.04,
+          "spec": 0.8,
+          "downstream": 0.14
+        },
+        "input_digest": "957a2cbe08b1bc6e0faf9fa2e30745b6d1505f8c5302cf7ddfe1dd8e8a0a86ff",
+        "reasons": [
+          {
+            "signal": "severity",
+            "text": "potential impact",
+            "contribution": 1.99
+          },
+          {
+            "signal": "repro",
+            "text": "reproduction provided",
+            "contribution": 1.42
+          },
+          {
+            "signal": "regression",
+            "text": "possible regression",
+            "contribution": 1.22
+          },
+          {
+            "signal": "actionable",
+            "text": "actionable report",
+            "contribution": 1.0
+          },
+          {
+            "signal": "spec",
+            "text": "protocol conformance",
+            "contribution": 0.8
+          },
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 0.73
+          },
+          {
+            "signal": "engagement",
+            "text": "community engagement",
+            "contribution": 0.36
+          },
+          {
+            "signal": "downstream",
+            "text": "downstream integration affected",
+            "contribution": 0.21
+          },
+          {
+            "signal": "security",
+            "text": "security-sensitive report",
+            "contribution": 0.16
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
         "number": 7958,
         "title": "OpenAPI resource reads label CSV as JSON when both formats are declared",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/7958",
@@ -5496,6 +5636,82 @@
             "signal": "release_proximity",
             "text": "reported near a relevant release",
             "contribution": 0.6
+          },
+          {
+            "signal": "security",
+            "text": "security-sensitive report",
+            "contribution": 0.12
+          },
+          {
+            "signal": "downstream",
+            "text": "downstream integration affected",
+            "contribution": 0.12
+          },
+          {
+            "signal": "spec",
+            "text": "protocol conformance",
+            "contribution": 0.09
+          }
+        ],
+        "maintainer_replied": false,
+        "assigned": false,
+        "linked_prs": []
+      },
+      {
+        "number": 8028,
+        "title": "Generated CLI crashes with UnicodeEncodeError when its output is redirected on Windows",
+        "url": "https://github.com/PrefectHQ/fastmcp/issues/8028",
+        "updated_at": "2026-12-30T00:05:21+00:00",
+        "score": 7.75,
+        "kind": "bug",
+        "judged": true,
+        "assessment": {
+          "kind": {
+            "bug": 0.99,
+            "regression": 0.01,
+            "feature": 0.0,
+            "question": 0.0,
+            "docs": 0.0,
+            "other": 0.0
+          },
+          "repro": 0.97,
+          "actionable": 1.0,
+          "severity": 0.8866666666666667,
+          "security": 0.03,
+          "spec": 0.09,
+          "downstream": 0.08
+        },
+        "input_digest": "02a7228562d69f4aafe889014e452f849f26689b2a51cf656ad2971ae1283ffe",
+        "reasons": [
+          {
+            "signal": "severity",
+            "text": "potential impact",
+            "contribution": 2.66
+          },
+          {
+            "signal": "repro",
+            "text": "reproduction provided",
+            "contribution": 1.46
+          },
+          {
+            "signal": "regression",
+            "text": "possible regression",
+            "contribution": 1.21
+          },
+          {
+            "signal": "actionable",
+            "text": "actionable report",
+            "contribution": 1.0
+          },
+          {
+            "signal": "release_proximity",
+            "text": "reported near a relevant release",
+            "contribution": 0.73
+          },
+          {
+            "signal": "engagement",
+            "text": "community engagement",
+            "contribution": 0.36
           },
           {
             "signal": "security",
@@ -5766,77 +5982,6 @@
             "signal": "spec",
             "text": "protocol conformance",
             "contribution": 0.05
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": []
-      },
-      {
-        "number": 8028,
-        "title": "Generated CLI crashes with UnicodeEncodeError when its output is redirected on Windows",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/8028",
-        "updated_at": "2026-12-29T06:17:36+00:00",
-        "score": 7.39,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 0.99,
-            "regression": 0.01,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.97,
-          "actionable": 1.0,
-          "severity": 0.8866666666666667,
-          "security": 0.03,
-          "spec": 0.09,
-          "downstream": 0.08
-        },
-        "input_digest": "02a7228562d69f4aafe889014e452f849f26689b2a51cf656ad2971ae1283ffe",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 2.66
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.46
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.21
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 1.0
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.73
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.12
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.12
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.09
           }
         ],
         "maintainer_replied": false,
@@ -6424,84 +6569,6 @@
         "linked_prs": []
       },
       {
-        "number": 8036,
-        "title": "BaseSearchTransform call_tool proxy guard breaks under Namespace and renaming transforms",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/8036",
-        "updated_at": "2026-12-29T07:00:54+00:00",
-        "score": 6.85,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.98,
-          "actionable": 0.995,
-          "severity": 0.8766666666666666,
-          "security": 0.25,
-          "spec": 0.17,
-          "downstream": 0.09
-        },
-        "input_digest": "1e2cde2d9828572436c8a482a65ccee8430f2662b9a3f8eba062d95772ec6c77",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 2.63
-          },
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.47
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.22
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 1.0
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 0.99
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.73
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.17
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.14
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          8037
-        ]
-      },
-      {
         "number": 8060,
         "title": "TypeScript OpenAPI tools send multipart string arrays as a single comma-separated field",
         "url": "https://github.com/PrefectHQ/fastmcp/issues/8060",
@@ -6748,89 +6815,6 @@
         "maintainer_replied": false,
         "assigned": false,
         "linked_prs": []
-      },
-      {
-        "number": 8039,
-        "title": "Multi-select Enum and Literal elicitation fields drop minItems and maxItems from requested schema",
-        "url": "https://github.com/PrefectHQ/fastmcp/issues/8039",
-        "updated_at": "2026-12-29T14:03:11+00:00",
-        "score": 6.39,
-        "kind": "bug",
-        "judged": true,
-        "assessment": {
-          "kind": {
-            "bug": 1.0,
-            "regression": 0.0,
-            "feature": 0.0,
-            "question": 0.0,
-            "docs": 0.0,
-            "other": 0.0
-          },
-          "repro": 0.95,
-          "actionable": 1.0,
-          "severity": 0.6633333333333333,
-          "security": 0.04,
-          "spec": 0.8,
-          "downstream": 0.14
-        },
-        "input_digest": "957a2cbe08b1bc6e0faf9fa2e30745b6d1505f8c5302cf7ddfe1dd8e8a0a86ff",
-        "reasons": [
-          {
-            "signal": "severity",
-            "text": "potential impact",
-            "contribution": 1.99
-          },
-          {
-            "signal": "handled",
-            "text": "assigned or linked to a fix",
-            "contribution": -1.5
-          },
-          {
-            "signal": "repro",
-            "text": "reproduction provided",
-            "contribution": 1.42
-          },
-          {
-            "signal": "regression",
-            "text": "possible regression",
-            "contribution": 1.22
-          },
-          {
-            "signal": "actionable",
-            "text": "actionable report",
-            "contribution": 1.0
-          },
-          {
-            "signal": "spec",
-            "text": "protocol conformance",
-            "contribution": 0.8
-          },
-          {
-            "signal": "release_proximity",
-            "text": "reported near a relevant release",
-            "contribution": 0.73
-          },
-          {
-            "signal": "engagement",
-            "text": "community engagement",
-            "contribution": 0.36
-          },
-          {
-            "signal": "downstream",
-            "text": "downstream integration affected",
-            "contribution": 0.21
-          },
-          {
-            "signal": "security",
-            "text": "security-sensitive report",
-            "contribution": 0.16
-          }
-        ],
-        "maintainer_replied": false,
-        "assigned": false,
-        "linked_prs": [
-          8041
-        ]
       },
       {
         "number": 7960,

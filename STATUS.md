@@ -1,19 +1,19 @@
 # FastMCP maintenance status
 
-As of 2026-12-29T23:41:03Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
+As of 2026-12-30T00:40:27Z. Generated twice a day by [maintenance-status](https://github.com/PrefectHQ/fastmcp/actions/workflows/maintenance-status.yml); machine-readable as [status.json](status.json). How the project is run: [Development guide](https://github.com/PrefectHQ/fastmcp/blob/main/docs/development/contributing.mdx#maintenance-and-automation).
 
 | automation | state | last ok | runs on | cadence |
 |---|---|---|---|---|
-| [issue-link gate](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml) | ok | 2026-12-29 | github-actions | on each external PR change and issue assignment, plus hourly |
-| [contributor CI approval](https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml) | ok | 2026-12-29 | github-actions | every 30 minutes |
-| [labels and format](https://github.com/PrefectHQ/fastmcp/actions/workflows/label.yml) | ok | 2026-12-29 | github-actions | on each new or edited issue or PR |
+| [issue-link gate](https://github.com/PrefectHQ/fastmcp/actions/workflows/require-issue-link.yml) | ok | 2026-12-30 | github-actions | on each external PR change and issue assignment, plus hourly |
+| [contributor CI approval](https://github.com/PrefectHQ/fastmcp/actions/workflows/approve-contributor-ci.yml) | ok | 2026-12-30 | github-actions | every 30 minutes |
+| [labels and format](https://github.com/PrefectHQ/fastmcp/actions/workflows/label.yml) | ok | 2026-12-30 | github-actions | on each new or edited issue or PR |
 | [unanswered issues](https://github.com/PrefectHQ/fastmcp/actions/workflows/close-unanswered-issues.yml) | ok | 2026-12-29 | github-actions | daily, and on replies to issues it closed |
 | [upgrade checks](https://github.com/PrefectHQ/fastmcp/actions/workflows/run-upgrade-checks.yml) | ok | 2026-12-29 | github-actions | nightly |
 | [release publishing](https://github.com/PrefectHQ/fastmcp/actions/workflows/publish-fastmcp-slim.yml) | ok | 2026-12-28 | github-actions | on each release |
 | [docs deploy](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-docs.yml) | ok | 2026-12-28 | github-actions | on each docs publication |
-| [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aclosed+is%3Aunmerged+label%3Amissing-issue-link+closed%3A%3E%3D2026-12-23) | ok | 2026-12-29 | github-actions | twice daily |
+| [contributor queue](https://github.com/PrefectHQ/fastmcp/pulls?q=is%3Apr+is%3Aclosed+is%3Aunmerged+label%3Amissing-issue-link+closed%3A%3E%3D2026-12-24) | ok | 2026-12-30 | github-actions | twice daily |
 
-**Contributor queue:** the issue-link gate closed 84 PRs in the last 7 days that are still closed.
+**Contributor queue:** the issue-link gate closed 75 PRs in the last 7 days that are still closed.
 
 **Needs a maintainer's judgment:**
 
