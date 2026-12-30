@@ -1,7 +1,11 @@
+from typing import Any
+
 import pytest
 from pydantic import AnyUrl, BaseModel
 
-from fastmcp.resources.base import ResourceContent
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import MCPError
+from fastmcp.resources.base import ResourceContent, ResourceResult
 from fastmcp.resources.function_resource import FunctionResource
 
 
@@ -350,3 +354,18 @@ class TestFunctionResourceCallable:
             resource.read(),
         )
         assert results == ["done", "done", "done"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("wrap", [False, True])
+async def test_non_finite_float_is_rejected(value: float, wrap: bool):
+    mcp = FastMCP()
+
+    @mcp.resource("data://stats")
+    def stats() -> Any:
+        data = {"mean": value}
+        return ResourceResult(data) if wrap else data
+
+    async with Client(mcp) as client:
+        with pytest.raises(MCPError, match=r"non-finite float .* at \$\.mean"):
+            await client.read_resource("data://stats")

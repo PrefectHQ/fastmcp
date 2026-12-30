@@ -28,9 +28,24 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
+from fastmcp.exceptions import ResourceError
 from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent, public_result_meta
+from fastmcp.utilities.nonfinite import find_nonfinite
 from fastmcp.utilities.types import CacheScope
+
+
+def _to_json(value: Any) -> str:
+    """Serialize a resource value, rejecting NaN and Infinity as tools do."""
+    try:
+        return json.dumps(value, allow_nan=False)
+    except ValueError as exc:
+        if found := find_nonfinite(value, "$"):
+            raise ResourceError(
+                f"Resource result contains a non-finite float ({found.value!r}) at "
+                f"{found.path}; JSON cannot represent NaN or Infinity"
+            ) from exc
+        raise
 
 
 class ResourceContent(pydantic.BaseModel):
@@ -203,7 +218,7 @@ class ResourceResult(pydantic.BaseModel):
             isinstance(contents, dict | list | tuple | int | float | bool)
             or contents is None
         ):
-            return [ResourceContent(json.dumps(contents), mime_type="application/json")]
+            return [ResourceContent(_to_json(contents), mime_type="application/json")]
         raise TypeError(
             f"contents must be str, bytes, or list[ResourceContent], got {type(contents).__name__}"
         )
@@ -330,7 +345,7 @@ def convert_raw_to_resource_result(
         return ResourceResult(
             [
                 ResourceContent(
-                    json.dumps(raw_value),
+                    _to_json(raw_value),
                     mime_type=mime_type or "application/json",
                     meta=meta,
                 )
