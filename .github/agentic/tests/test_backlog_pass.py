@@ -34,6 +34,7 @@ from flows.github import BurstConfig
 from flows.plans import (
     AGENTIC_DIR,
     OUTPUTS,
+    SHAPES_CODE,
     WORTH_DOING,
     Challenges,
     Disposition,
@@ -73,12 +74,25 @@ CASE = {
 }
 
 
+CODE = [
+    {
+        "path": "src/titles.py",
+        "line": "def keep_title(tool):",
+        "shows": "Titles are already kept here.",
+    }
+]
+SOURCE = {
+    "content": base64.b64encode(b"import re\n\ndef  keep_title(tool):\n").decode()
+}
+
+
 def disposition(number: int = 10, **overrides) -> dict:
     needed = overrides.get("verdict") in WORTH_DOING
     return {
         "needed_by": "#5: hit it running a weather server." if needed else "",
         "change": "Keep the title." if overrides.get("verdict") == "KEEP" else "",
         "waits": False if overrides.get("verdict") == "KEEP" else None,
+        "code": CODE if overrides.get("verdict") in SHAPES_CODE else [],
         "number": number,
         "verdict": "CLOSE",
         "confidence": "high",
@@ -119,12 +133,17 @@ def context(*items: dict) -> dict:
                 **({"pull": i["_pull"]} if "_pull" in i else {}),
             }
             for i in items
-        ]
+        ],
+        "main_sha": MAIN,
     }
 
 
+MAIN = "d" * 40
+
+
 def reader(state: dict):
-    return lambda path: state.get(path)
+    files = {f"{ROOT}/contents/src/titles.py?ref={MAIN}": SOURCE}
+    return lambda path: (files | state).get(path)
 
 
 def never_assign(disposition, evidence, pending):
@@ -1047,12 +1066,70 @@ def test_asks_are_upheld_open_and_decided_nowhere_else():
     assert [a["number"] for a in asks(records, items, {5}, heads)] == [1]
 
 
+@pytest.mark.parametrize(
+    ("verdict", "code", "held"),
+    [
+        ("KEEP", CODE, None),
+        ("KEEP", [{**CODE[0], "line": "class TitleCache:"}], "isn't in src/titles.py"),
+        ("KEEP", [{**CODE[0], "path": "src/cache.py"}], "isn't in src/cache.py"),
+        ("KEEP", [CODE[0], {**CODE[0], "path": "src/cache.py"}], "src/cache.py"),
+        ("KEEP", [{**CODE[0], "path": "../titles.py"}], "isn't in ../titles.py"),
+        # What an author is told to change rests on code too.
+        ("ASK", [], "without naming any code"),
+        ("ASK", [{**CODE[0], "path": "src/new.py"}], None),
+    ],
+)
+def test_a_recommendation_quotes_code_that_is_there(verdict, code, held):
+    # #7732: triage recommended building a bounded cache that main already had.
+    target = issue(10, pull_request={}, user={"login": "dev", "id": 7, "type": "User"})
+    evidence = context(target)
+    evidence["items"][0].update(kind="pr", pull={"head_sha": "a" * 40})
+    state = {
+        f"{ROOT}/issues/10": target,
+        f"{ROOT}/pulls/10": {"title": "Add an option", "labels": []},
+        # A file only the pull request has.
+        f"{ROOT}/contents/src/new.py?ref={'a' * 40}": SOURCE,
+        **{
+            f"{ROOT}/{path}?per_page=100": []
+            for path in ("issues/10/comments", "pulls/10/comments", "pulls/10/reviews")
+        },
+    }
+    [plan] = plan_writes(
+        evidence,
+        batch(decided(10, verdict, code=code)),
+        challenges(10),
+        reader(state),
+        never_assign,
+        set(),
+        NOW,
+    )
+    if held:
+        assert plan["act"] is None and held in plan["held"]
+    else:
+        assert plan["act"] and plan["held"] is None
+
+
+@pytest.mark.parametrize("verdict", ["KEEP", "ASSIGN"])
+def test_a_verdict_that_says_what_to_build_needs_the_code(verdict):
+    Disposition.model_validate(decided(10, verdict))
+    with pytest.raises(ValidationError, match="needs the code"):
+        Disposition.model_validate(decided(10, verdict, code=[]))
+
+
+def test_the_judge_and_its_challenger_are_told_how_to_get_the_code():
+    nodes = build_code_plans(AGENTIC_DIR / "workflows")["backlog"]["plan"]["nodes"]
+    for role in ("backlog", "backlog_challenge"):
+        assert "fastmcp.git MAIN_SHA" in nodes[role]["objective"]
+        assert "CHECKOUT_COMMANDS" not in nodes[role]["objective"]
+
+
 def test_the_author_of_an_unfinished_pull_request_is_asked_once():
     verdict = disposition(
         verdict="ASK",
         close_reason=None,
         canonical=None,
         public_note="The new option needs a test.",
+        code=CODE,
     )
     author = {"login": "dev", "id": 7, "type": "User"}
     target = issue(10, pull_request={}, user=author)
