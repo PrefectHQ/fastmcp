@@ -86,3 +86,13 @@ test("the labeler runs the base branch's scripts, never a pull request's", () =>
   assert.match(text, /sparse-checkout: \.github\/scripts/);
   assert.doesNotMatch(text, /\bref:/);
 });
+
+test("a label another run already took off is not an error", async () => {
+  const github = fake(["fastmcp_slim/fastmcp/a.py"]);
+  github.rest.issues.removeLabel = async () => {
+    throw Object.assign(new Error("Label does not exist"), { status: 404 });
+  };
+  const context = pull({ title: "fix: a", labels: [{ name: "ignore in release notes" }] });
+  await labelType(github, context, { info() {} });
+  assert.deepEqual(github.changes, ["+bug"]);
+});

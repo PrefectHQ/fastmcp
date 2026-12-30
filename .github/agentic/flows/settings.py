@@ -5,12 +5,13 @@ effect without a deploy. `python -m flows.settings` writes docs/settings.md from
 
 A section that doesn't validate falls back to its defaults, which write nothing, so a
 mistake in one can't stop the rest of triage. `problems` names every such mistake and
-every key that isn't a setting, and the health check reports them.
+every key nothing reads, and the health check reports them. A deploy removes those keys.
 """
 
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
@@ -52,7 +53,7 @@ class GitHubWrites(Section):
     )
     backlog: WriteMode = Field(
         "dry_run",
-        description="The backlog pass's closes, assignments, guidance, questions to reporters and duplicates.",
+        description="The backlog pass's closes, assignments, questions to authors and reporters, and duplicates.",
     )
 
     @model_validator(mode="before")
@@ -108,6 +109,11 @@ class BacklogConfig(Section):
         True,
         description="While more is open than the goals allow, close what nothing "
         "shows is needed now.",
+    )
+    reopen_pull_requests: bool = Field(
+        False,
+        description="Reopen closed pull requests, by assigning their author or because "
+        "someone replied. Off until a maintainer turns it on; issues still reopen.",
     )
 
 
@@ -204,12 +210,6 @@ class VouchConfig(Section):
     assess_per_run: int = Field(
         40, ge=0, le=500, description="People assessed in one sync."
     )
-    merge_vouch_days: int = Field(
-        90,
-        ge=0,
-        le=730,
-        description="Days one clean merge vouches for its author. 0 turns that off.",
-    )
     skeptical_days: int = Field(
         180, ge=1, le=730, description="Days triage stays careful after a red flag."
     )
@@ -294,6 +294,10 @@ def load() -> Settings:
     return read(Variable.get(VARIABLE, default={}))
 
 
+# A renamed or removed setting, or a typo.
+UNUSED = "does nothing, because triage has no setting by that name"
+
+
 def problems(raw: object) -> dict[str, str]:
     """What is wrong with `raw`, by setting. It never quotes a value."""
     if not isinstance(raw, dict):
@@ -302,9 +306,9 @@ def problems(raw: object) -> dict[str, str]:
     for name, value in raw.items():
         model = SECTIONS.get(name)
         if model is None:
-            found[name] = "isn't a setting"
+            found[name] = UNUSED
             continue
-        found |= dict.fromkeys(unknown(value, model, name), "isn't a setting")
+        found |= dict.fromkeys(unknown(value, model, name), UNUSED)
         try:
             model.model_validate(value)
         except ValidationError as error:
@@ -333,6 +337,20 @@ def unknown(value: object, model: type[BaseModel], path: str) -> Iterator[str]:
             yield from unknown(inner, nested, f"{path}.{key}")
 
 
+def used(value: object, model: type[BaseModel] = Settings) -> object:
+    """`value` without the keys nothing reads. A key inside a mapping, like an org,
+    stays."""
+    if not isinstance(value, dict):
+        return value
+    return {
+        key: used(inner, nested)
+        if (nested := model_of(model.model_fields[key].annotation))
+        else inner
+        for key, inner in value.items()
+        if key in model.model_fields
+    }
+
+
 def page() -> str:
     """`docs/settings.md`: every setting, its default and what it does."""
     lines = [
@@ -343,7 +361,8 @@ def page() -> str:
         f"Triage reads these from the `{VARIABLE}` variable on Prefect Cloud, a JSON",
         "object with one key per section. Every run reads it again, so a change needs no",
         "deploy. The health check reports a key that isn't here or a value that isn't",
-        "allowed, and a section with a mistake runs on its defaults.",
+        "allowed, and a section with a mistake runs on its defaults. A deploy removes the",
+        "keys that aren't here.",
         "",
         "How many open issues and pull requests are okay is in",
         "[`.github/goals.json`](../../goals.json), and each job's schedule is in",
@@ -374,4 +393,7 @@ def rows(model: type[BaseModel], path: str) -> Iterator[str]:
 
 
 if __name__ == "__main__":
-    DOCS.write_text(page())
+    if sys.argv[1:] == ["used"]:
+        json.dump(used(json.load(sys.stdin)), sys.stdout)
+    else:
+        DOCS.write_text(page())

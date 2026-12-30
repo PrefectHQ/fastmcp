@@ -150,7 +150,7 @@ export async function loadFeed() {
 // Records are only news while they are fresh. The ones Jetstream replays to catch
 // this page up, after loading or an outage, change what it knows and move nothing.
 const FRESH = 20e3;
-export function listen({ onEvent, onSnapshot, onSignal = () => {}, onPlan = () => {}, onStatus = () => {} }) {
+export function listen({ onEvent, onSnapshot, onSignal = () => {}, onStatus = () => {} }) {
   let ws = null, cursor = readAt, tries = 0, idle = null, dayTimer = null, lastLive = Date.now(), skew = 0;
   (async () => {
     for (let wait = 5e3; ; wait = Math.min(60e3, wait * 2)) {
@@ -180,7 +180,7 @@ export function listen({ onEvent, onSnapshot, onSignal = () => {}, onPlan = () =
     if (ws || document.hidden) return;
     const host = JETSTREAMS[tries % JETSTREAMS.length];
     const q = new URLSearchParams({ wantedDids: DID });
-    for (const c of ["snapshot", "event", "day", "ci", "run", "queue", "plan", "jobs"]) q.append("wantedCollections", `${NSID}.${c}`);
+    for (const c of ["snapshot", "event", "day", "ci", "run", "queue", "jobs"]) q.append("wantedCollections", `${NSID}.${c}`);
     q.set("cursor", String(cursor - 5e6));
     ws = new WebSocket(`${host}/subscribe?${q}`);
     ws.onopen = () => { tries = 0; state.feed = "live"; state.error = ""; onStatus(); };
@@ -195,7 +195,6 @@ export function listen({ onEvent, onSnapshot, onSignal = () => {}, onPlan = () =
       if (c.collection === `${NSID}.snapshot`) { fromSnapshot(c.record); onSnapshot(); }
       else if (c.collection === `${NSID}.queue`) { state.queue = readQueue(c.record) || state.queue; onSnapshot(); }
       else if (c.collection === `${NSID}.jobs`) { state.jobs = c.record; onSnapshot(); }
-      else if (c.collection === `${NSID}.plan`) onPlan(c.record, c.rkey);
       // history is data for the drill-in charts; a backfill writes many at once
       else if (c.collection === `${NSID}.day`) { upsertDay(c.record); clearTimeout(dayTimer); dayTimer = setTimeout(onSnapshot, 800); }
       // a CI or flow run record is rewritten as the run moves along; keep the latest

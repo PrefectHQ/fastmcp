@@ -18,13 +18,6 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-health cloud-pr-review fastmcp-stats)
-# Deployments that no longer exist (replaced by code-node plans, or folded into
-# intake); deploy removes them. The batch controller and verification deployment
-# became the item plan (code-plans/item.json).
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
-# Flows whose code-node plan was folded into another plan or dropped; deploy removes them.
-RETIRED_FLOWS=(fastmcp-stack-audit fastmcp-fixes fastmcp-goals fastmcp-fix-batch contributor-reassess fastmcp-triage-follow-through)
 # The one agent plan published by itself. The others are nodes of code-plans/.
 REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
 # Runs that must finish before a deploy. Scheduled jobs always have a run queued, so
@@ -95,26 +88,32 @@ register() {
   [[ $published == "$revision" ]] || {
     echo 'Source commit must be available in PrefectHQ/fastmcp' >&2; exit 1;
   }
-  for name in "${DEPLOYMENTS[@]}"; do args+=(--name "$name"); done
   scratch=$(mktemp -d)
   locked prefect-file "$scratch/prefect.json"
+  while read -r name; do args+=(--name "$name"); done < <(jq -r '.deployments[].name' "$scratch/prefect.json")
   FASTMCP_AGENTIC_REF=$revision uv run --locked prefect --no-prompt deploy \
     --prefect-file "$scratch/prefect.json" "${args[@]}"
   rm -rf "$scratch"
 }
 
-# Publish each plan in code-plans/ with its code nodes loading `revision`, activate
-# it, and make its schedules match (the item plan has none: intake starts it). A run
+# Publish the plan in FILE to the flow NAME, its code nodes loading `revision`, and
+# activate it. Sets `flow` and `version`.
+publish_plan() {
+  local file=$1 name=$2 revision=$3 work=$4
+  jq -n --arg name "$name" '{name: $name}' > "$work/flow.json"
+  flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
+  fill .plan "$file" "$revision" > "$work/plan.json"
+  version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+  api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+}
+
+# Publish each plan in code-plans/, and make its schedules match (the item plan has none: intake starts it). A run
 # uses whichever version is active when it starts, so there is nothing to repin.
 publish_code_plans() {
   local revision=$1 work file flow version schedule name existing
   work=$(mktemp -d)
   for file in code-plans/*.json; do
-    jq '{name: .flow}' "$file" > "$work/flow.json"
-    flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    fill .plan "$file" "$revision" > "$work/plan.json"
-    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
-    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+    publish_plan "$file" "$(jq -r .flow "$file")" "$revision" "$work"
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
     while read -r schedule; do
       name=$(jq -r .name <<<"$schedule")
@@ -130,22 +129,6 @@ publish_code_plans() {
     jq -r --slurpfile file "$file" '.schedules[] | select(.name | IN($file[0].schedules[].name) | not) | .id' "$work/existing.json" \
       | while read -r stale; do api DELETE "/flows/$flow/execution-plan/schedules/$stale" >/dev/null; done
     echo "published $file to $(jq -r .flow "$file") as $version"
-  done
-  for name in "${RETIRED[@]}"; do
-    if api GET "/deployments/name/$name" > "$work/retired.json" 2>/dev/null; then
-      api DELETE "/deployments/$(jq -er .id "$work/retired.json")" >/dev/null
-      echo "removed deployment $name"
-    fi
-  done
-  for name in "${RETIRED_FLOWS[@]}"; do
-    # An older checkout (a rollback) may still publish this flow's plan.
-    if jq -se --arg name "$name" 'any(.[]; .flow == $name)' code-plans/*.json >/dev/null; then
-      continue
-    fi
-    if api GET "/flows/name/$name" > "$work/retired.json" 2>/dev/null; then
-      api DELETE "/flows/$(jq -er .id "$work/retired.json")" >/dev/null
-      echo "removed flow $name"
-    fi
   done
   rm -rf "$work"
 }
@@ -167,6 +150,79 @@ publish_review_plan() {
   echo "published $REVIEW_PLAN to $flow as $version"
 }
 
+# The name and code of each deployment in the prefect.yaml on stdin.
+declared() {
+  uv run --locked python -c 'import json, sys, yaml
+print(json.dumps([{k: d[k] for k in ("name", "entrypoint")} for d in yaml.safe_load(sys.stdin)["deployments"]]))'
+}
+
+# Pause the jobs the live commit declares and this checkout doesn't, so deleting a job's
+# file is all it takes to stop it. Both sides come from the repo, so nothing a deploy
+# didn't set up is ever touched. Pausing keeps the run history, and a deploy of a
+# checkout that declares the job again starts it again.
+pause_cut_jobs() {
+  local work=$1 current=$2 file flow id name schedule
+  git ls-tree --name-only "$current" code-plans/ > "$work/live-plans.txt"
+  while read -r file; do
+    git show "$current:./$file" > "$work/live-plan.json"
+    flow=$(jq -er .flow "$work/live-plan.json")
+    if jq -se --arg flow "$flow" 'any(.[]; .flow == $flow)' code-plans/*.json >/dev/null; then
+      continue
+    fi
+    jq -n --arg flow "$flow" '{flows: {name: {any_: [$flow]}}}' > "$work/filter-cut.json"
+    api POST /flows/filter --data "@$work/filter-cut.json" > "$work/cut.json"
+    id=$(jq -r '.[0].id // ""' "$work/cut.json")
+    [[ -n $id ]] || continue
+    api GET "/flows/$id/execution-plan/schedules" > "$work/existing.json"
+    # As the live commit's file wrote each schedule, only inactive.
+    jq -c --slurpfile live "$work/existing.json" '.schedules[] | . as $schedule
+      | $live[0].schedules[] | select(.name == $schedule.name)
+      | {id, body: ($schedule + {active: false})}' "$work/live-plan.json" > "$work/pause.jsonl"
+    while read -r schedule; do
+      jq .body <<<"$schedule" > "$work/schedule.json"
+      api PATCH "/flows/$id/execution-plan/schedules/$(jq -r .id <<<"$schedule")" --data "@$work/schedule.json" >/dev/null
+    done < "$work/pause.jsonl"
+    echo "paused $flow: this commit has no plan for it"
+  done < "$work/live-plans.txt"
+
+  git show "$current:./prefect.yaml" | declared > "$work/live-deployments.json"
+  declared < prefect.yaml > "$work/kept-deployments.json"
+  jq --slurpfile kept "$work/kept-deployments.json" 'map(select(.name | IN($kept[0][].name) | not))' \
+    "$work/live-deployments.json" > "$work/cut-deployments.json"
+  jq -e 'length > 0' "$work/cut-deployments.json" >/dev/null || return 0
+  jq '{deployments: {name: {any_: map(.name)}}}' "$work/cut-deployments.json" > "$work/filter-cut.json"
+  api POST /deployments/filter --data "@$work/filter-cut.json" > "$work/cut.json"
+  # Another project may use the same name; the code it runs has to match too.
+  jq -r --slurpfile cut "$work/cut-deployments.json" '.[]
+    | select([.name, .entrypoint] | IN($cut[0][] | [.name, .entrypoint])) | [.id, .name] | @tsv' \
+    "$work/cut.json" > "$work/pause.tsv"
+  echo '{"paused": true}' > "$work/paused.json"
+  while IFS=$'\t' read -r id name; do
+    api PATCH "/deployments/$id" --data "@$work/paused.json" >/dev/null
+    echo "paused deployment $name: this commit doesn't declare it"
+    # Pausing stops its schedules. An automation can still start it, and a deploy
+    # doesn't own those.
+    jq -r --arg id "$id" --arg name "$name" '.[] | select(.enabled and any(.actions[]; .deployment_id? == $id))
+      | "::warning::the automation \(.name) still starts \($name); disable it"' "$work/automations.json"
+  done < "$work/pause.tsv"
+}
+
+# Take the settings this checkout no longer reads out of the live config, so removing a
+# setting's last reader is all it takes to retire it. A rollback keeps them: the commits
+# after it still read them.
+drop_unused_settings() {
+  local work=$1 config=$1/settings.json current=$2 revision=$3
+  git merge-base --is-ancestor "$current" "$revision" || return 0
+  grep -qs '^def used' flows/settings.py || return 0
+  api GET /variables/name/fastmcp_triage_config > "$config"
+  jq .value "$config" | uv run --locked python -m flows.settings used > "$work/used.json"
+  jq -e --slurpfile used "$work/used.json" '.value != $used[0]' "$config" >/dev/null || return 0
+  jq '{value: .}' "$work/used.json" > "$work/settings-patch.json"
+  api PATCH /variables/name/fastmcp_triage_config --data "@$work/settings-patch.json" >/dev/null
+  jq -r --slurpfile used "$work/used.json" '.value | paths | select(. as $path
+    | ($used[0] | getpath($path[:-1]) | has($path[-1]) | not)?) | "removed unused setting \(join("."))"' "$config"
+}
+
 # Distinct source_sha values pinned by the two triage automations, as a JSON list.
 live_sources() {
   jq -ec --argjson names "$(json_list "${TRIGGERS[@]}")" '
@@ -183,6 +239,31 @@ case "${1:-}" in
     ;;
   register)
     register
+    ;;
+  # What this checkout's backlog pass would decide about the items in NUMBERS (a JSON
+  # list), written to OUT. It runs on a flow of its own that nothing schedules, and a
+  # preview run records and posts nothing.
+  preview)
+    numbers=${2:?JSON list of item numbers required} out=${3:?output file required}
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    publish_plan code-plans/backlog.json fastmcp-stack-backlog-preview "$(git rev-parse HEAD)" "$scratch"
+    jq -n --argjson numbers "$numbers" \
+      '{name: "preview", parameters: {numbers: $numbers, preview: true}}' > "$scratch/run.json"
+    run=$(api POST "/flows/$flow/execution-plan/runs" --data "@$scratch/run.json" | jq -er .id)
+    echo "preview run $run"
+    # A finished run can still be writing its output.
+    until api GET "/flow_runs/$run/execution-plan" > "$scratch/seen.json" &&
+      jq -e '(.status | IN("failed", "cancelled", "blocked")) or
+        (.status == "completed" and all(.outputs[]?; .status == "available"))' "$scratch/seen.json" >/dev/null; do
+      sleep "$DRAIN_POLL"
+    done
+    [[ $(jq -r .status "$scratch/seen.json") == completed ]] || {
+      echo "The preview run ended $(jq -r .status "$scratch/seen.json")" >&2; exit 1;
+    }
+    api GET "/flow_runs/$run/execution-plan/outputs/result" > "$scratch/result.json"
+    jq -e --arg run "$run" '.delivery | select(.mode == "preview") | {run: $run, items}' \
+      "$scratch/result.json" > "$out"
     ;;
   code-plans)
     validate
@@ -238,6 +319,9 @@ case "${1:-}" in
     if [[ -n $review_changed ]]; then
       publish_review_plan "$scratch"
     fi
+    # Before the repin, so a deploy that stops here is retried whole.
+    pause_cut_jobs "$scratch" "$current"
+    drop_unused_settings "$scratch" "$current" "$revision"
     # Intake used to take a controller id and pinned agent plans. A rollback to a commit
     # that still does needs both again; it checks that they are there and reads neither.
     needs_pins=$(grep -q controller_id flows/triage.py 2>/dev/null && echo true || echo false)

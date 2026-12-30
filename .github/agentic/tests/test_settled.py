@@ -12,7 +12,6 @@ from flows.item import (
     revision,
     same_changes_revision,
 )
-from flows.plans import REPAIR_PREFIX
 
 BOT = "fastmcp-triage-reviewer[bot]"
 HEAD = "a" * 40
@@ -195,8 +194,6 @@ def test_only_actionable_outcomes_settle():
     assert not is_settled("existing_review", outcome(adversarial_review=None))
     flagged = outcome(adversarial_review={"decision": "repair_evidence"})
     assert not is_settled("evidence", flagged)
-    asked = outcome(question=f"{REPAIR_PREFIX}: recheck the reproduction")
-    assert not is_settled("decisions", asked)
 
 
 def test_settled_outcome_is_found_only_on_its_revision():

@@ -5,9 +5,9 @@ no credentials and no installed packages.
 
     python .agents/skills/triage/scripts/open_work.py                # waits on a maintainer
     python .agents/skills/triage/scripts/open_work.py --state        # how it's doing, only
-    python .agents/skills/triage/scripts/open_work.py --owner triage   # triage's own, fixes to write included
+    python .agents/skills/triage/scripts/open_work.py --owner triage   # triage's own, what it settles next
     python .agents/skills/triage/scripts/open_work.py --owner all
-    python .agents/skills/triage/scripts/open_work.py --group decision --group merge
+    python .agents/skills/triage/scripts/open_work.py --group merge --group reproduced
 """
 
 import argparse

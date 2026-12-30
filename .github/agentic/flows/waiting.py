@@ -38,6 +38,11 @@ from flows.plans import WaitingPeople
 # - `deliver` (code) posts the people to Slack with a mention, and records every answer
 #   so the same comment is never judged twice.
 #
+# His own pull requests get two more cases. A teammate's comment there counts as a
+# maintainer's answer above, so `teammates` (code) finds those and nothing judges them.
+# And someone the contributor graph vouches for is named for reporting a problem with
+# the change, not only for asking a question.
+#
 # It looks every hour and does nothing outside Chicago office hours, so what comes in
 # overnight or on a weekend is in the next working morning's first message. Someone still
 # unanswered after `AGAIN` is named once more, then left to the morning digest.
@@ -47,6 +52,8 @@ from flows.plans import WaitingPeople
 
 REPOSITORY = "PrefectHQ/fastmcp"
 ROOT = f"repos/{REPOSITORY}"
+# The maintainer this check interrupts, whose pull requests are "yours" in its messages.
+LEAD = "zzstoatzz"
 LATEST_KEY = "fastmcp-waiting-latest"
 CHICAGO = ZoneInfo("America/Chicago")
 OFFICE_HOURS = range(9, 17)
@@ -86,6 +93,10 @@ def login_of(row: dict) -> str:
 def number_of(comment: dict) -> int:
     url = comment.get("issue_url") or comment["pull_request_url"]
     return int(url.rsplit("/", 1)[1])
+
+
+def leads_pr(item: dict) -> bool:
+    return is_pr(item) and login_of(item) == LEAD
 
 
 class Maintainers:
@@ -153,13 +164,46 @@ def candidates(
         if (
             not waiting
             or security_related(item)
-            or settled(item, waiting)
+            # His pull requests often merge within the hour, and a problem reported just
+            # before that still needs him.
+            or (settled(item, waiting) and not leads_pr(item))
             or parse_time(waiting[-1]["created_at"]) > now - GRACE
             or judged.get(str(number), {}).get("last") == waiting[-1]["id"]
         ):
             continue
         found.append((item, waiting))
     return sorted(found, key=lambda pair: pair[1][-1]["created_at"], reverse=True)
+
+
+def teammates(
+    items: list[dict],
+    comments: list[dict],
+    maintainer: Callable[[dict], bool],
+    now: datetime,
+) -> list[dict]:
+    """The last thing another maintainer said on each of the lead's pull requests since
+    the lead last spoke there."""
+    his = {item["number"] for item in items if leads_pr(item)}
+    latest: dict[int, dict] = {}
+    for row in sorted(comments, key=lambda row: row["created_at"]):
+        number = number_of(row)
+        if number not in his or is_bot(row.get("user")) or not login_of(row):
+            continue
+        if login_of(row) == LEAD:
+            latest.pop(number, None)
+        elif maintainer(row):
+            latest[number] = row
+    return [
+        {
+            "number": number,
+            "login": login_of(row),
+            "since": row["created_at"],
+            "last": row["id"],
+            "text": trim(" ".join((row.get("body") or "").split()), 240),
+        }
+        for number, row in latest.items()
+        if now - WINDOW <= parse_time(row["created_at"]) <= now - GRACE
+    ]
 
 
 # --- who they are ---------------------------------------------------------------------
@@ -330,6 +374,7 @@ def check(preview: bool) -> dict:
     maintainer = Maintainers(github.request)
     latest = artifacts(LATEST_KEY, 1)
     judged = latest[0]["judged"] if latest else {}
+    told = latest[0].get("teammates", {}) if latest else {}
     since = (now - WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
     items = github.pages(f"{ROOT}/issues?state=all&since={since}")
     comments = [
@@ -344,6 +389,12 @@ def check(preview: bool) -> dict:
         if judged.get(str(item["number"]), {}).get("last") == said[-1]["id"]
     }
     due = [pair for pair in everyone if str(pair[0]["number"]) not in still]
+    said_by_teammates = teammates(items, comments, maintainer, now)
+    new = [
+        record
+        for record in said_by_teammates
+        if told.get(str(record["number"])) != record["last"]
+    ]
     standing = load_standing()
     people: dict[str, dict] = {}
     asked = []
@@ -371,7 +422,7 @@ def check(preview: bool) -> dict:
             maintainer,
         )
     ]
-    if not asked and not again:
+    if not asked and not again and not new:
         return {"done": {"open_conversations": len(everyone), "new": 0}}
     return {
         "context": {
@@ -382,6 +433,10 @@ def check(preview: bool) -> dict:
             "maintainers": sorted(k for k, yes in maintainer.known.items() if yes),
             "again": again,
             "judged": {n: r for n, r in judged.items() if n in still},
+            "teammates": new,
+            "told_teammates": {
+                str(record["number"]): record["last"] for record in said_by_teammates
+            },
         }
     }
 
@@ -397,9 +452,30 @@ def ago(since: str, now: datetime) -> str:
     return f"{amount} {unit}{'' if amount == 1 else 's'}"
 
 
+def link_and_who(record: dict) -> tuple[str, str]:
+    return (
+        f"<https://github.com/{REPOSITORY}/issues/{record['number']}|#{record['number']}>",
+        f"<https://github.com/{record['login']}|{record['login']}>",
+    )
+
+
+def teammate_line(record: dict, now: datetime) -> str:
+    link, who = link_and_who(record)
+    return (
+        f"{who} commented on your PR {link} ({ago(record['since'], now)} ago). "
+        f"{mrkdwn(record['text'])}"
+    )
+
+
 def line(record: dict, now: datetime) -> str:
-    link = f"<https://github.com/{REPOSITORY}/issues/{record['number']}|#{record['number']}>"
-    who = f"<https://github.com/{record['login']}|{record['login']}>"
+    link, who = link_and_who(record)
+    if record.get("about") == "problem":
+        still = ", still unanswered" if record.get("told") else ""
+        return (
+            f"{who} reported a problem with your PR {link} "
+            f"({ago(record['since'], now)} ago{still}). {mrkdwn(record['asks'])} "
+            f"_{mrkdwn(record['tell'])}_"
+        )
     on = record.get("on") or "you"
     still = "still " if record.get("told") else ""
     return (
@@ -412,7 +488,7 @@ def line(record: dict, now: datetime) -> str:
 def settle(result: WaitingPeople, context: dict, now: datetime) -> dict[str, dict]:
     """The agent's answer for each conversation it was given, checked against it."""
     answers = {answer.number: answer for answer in result.answers}
-    known = {person["login"] for person in context["people"]}
+    known = {person["login"]: person for person in context["people"]}
     records = {}
     for entry in context["asked"]:
         answer = answers.get(entry["number"])
@@ -420,13 +496,19 @@ def settle(result: WaitingPeople, context: dict, now: datetime) -> dict[str, dic
         if answer is None:
             continue
         real = answer.login in entry["people"] and answer.login in known
+        # A problem interrupts him only on his own pull request, from someone vouched for.
+        counts = answer.about == "question" or (
+            entry["kind"] == "pr"
+            and entry["opened_by"] == LEAD
+            and known.get(answer.login, {}).get("standing") == "vouched"
+        )
         records[str(entry["number"])] = {
             "last": entry["last"],
             # Someone who opened the issue weeks ago and asks today has waited since today.
             "since": entry["last_wrote"].get(answer.login, entry["unanswered_since"]),
             "at": now.isoformat(),
             **answer.model_dump(exclude={"number"}),
-            "waiting": answer.waiting and real,
+            "waiting": answer.waiting and real and counts,
         }
     return records
 
@@ -469,14 +551,17 @@ def deliver(finding: dict, context: dict) -> dict:
         if record["waiting"] and record["who"] == "person"
     ]
     ping = sorted(ping, key=lambda record: record["since"]) + context["again"]
-    lines = [line(record, now) for record in ping]
+    lines = [
+        *(teammate_line(record, now) for record in context["teammates"]),
+        *(line(record, now) for record in ping),
+    ]
     if context["preview"]:
         return {"done": {"would_post": lines, "answers": list(fresh.values())}}
     if lines:
         send(
             lines[0]
             if len(lines) == 1
-            else "\n• ".join([f"{len(lines)} people are waiting:", *lines])
+            else "\n• ".join([f"{len(lines)} conversations need you:", *lines])
         )
     for record in ping:
         told = judged[str(record["number"])]
@@ -486,7 +571,12 @@ def deliver(finding: dict, context: dict) -> dict:
             ArtifactCreate(
                 key=LATEST_KEY,
                 type="fastmcp-waiting",
-                data={"at": now.isoformat(), "judged": judged},
+                data={
+                    "at": now.isoformat(),
+                    "judged": judged,
+                    "teammates": context["told_teammates"],
+                },
             )
         )
-    return {"done": {"judged": len(fresh), "named": [p["number"] for p in ping]}}
+    named = [record["number"] for record in [*context["teammates"], *ping]]
+    return {"done": {"judged": len(fresh), "named": named}}

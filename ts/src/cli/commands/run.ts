@@ -85,12 +85,16 @@ export default defineCommand({
     function attachHandlers(proc: ChildProcess): void {
       const reporter = createStartupReporter({ animate: shouldAnimateStartup(args.transport, args.reload) })
 
-      proc.stdout?.on('data', (chunk: Buffer) => {
-        reporter.onStdout(chunk.toString())
+      // A character can be split across two chunks; the stream's decoder joins it.
+      proc.stdout?.setEncoding('utf8')
+      proc.stderr?.setEncoding('utf8')
+
+      proc.stdout?.on('data', (chunk: string) => {
+        reporter.onStdout(chunk)
       })
 
-      proc.stderr?.on('data', (chunk: Buffer) => {
-        reporter.onStderr(chunk.toString())
+      proc.stderr?.on('data', (chunk: string) => {
+        reporter.onStderr(chunk)
       })
 
       proc.on('exit', (code, signal) => {
