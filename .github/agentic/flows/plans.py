@@ -802,15 +802,17 @@ exemption applies. It is private. Leave it empty for other verdicts.
 stakes is your own judgment of how much a change matters. Make it for every pull request, and
 for every issue that has one in fix_pulls, after reading the code and before you pick a
 verdict.
-- affected: who runs into this in normal use, and what they have to be doing. Say how
-  ordinary that is: whether it is on by default, on a path most servers take, or needs
-  several uncommon choices at once.
+- affected: who runs into this in normal use, and everything that has to be true first: the
+  feature, the setting, the client, the data, something changing while it runs. Supported
+  isn't the same as ordinary. Say how many of the people using that part of FastMCP would
+  meet it, going by its defaults, docs and examples.
 - loses: what happens to them without the change. Say whether they are stopped, get a wrong
   answer nobody notices, or see something a bit less nice, and what they can do instead today.
-- matters: "a lot" when ordinary use fails, or quietly goes wrong, with no easy way around
-  it, or when it is about safety or data; "somewhat" when a less common use does, or the way
-  around costs real effort; "little" when it takes an unusual combination, fails clearly with
-  an easy way around, or only makes things tidier or more complete.
+- matters: "a lot" when most people using that part would meet it and it stops them or
+  quietly gives them a wrong result, or when it is about safety or losing data; "somewhat"
+  when it does that to some of them, because it needs particular data, a particular client
+  or a change at the wrong moment; "little" when it takes an unusual combination, has an easy
+  way around, or only makes things tidier or more complete.
 Judge the change, not the report. Who filed it, how many people hit it and what a maintainer
 said are evidence of how common and how bad it is, and none of them settles it: one person
 can show something ordinary that is broken, and five can ask for something that matters
@@ -822,7 +824,7 @@ A MERGE and an ASSIGN both take one of the few open pull requests the project me
 so context.pressure.pr decides how much one has to matter, even when the item is an issue and
 issues are at their goal. What matters a lot earns a place however many are open. What matters
 little doesn't while more are open than the goal. In between, the further over the goal, the
-better the reason has to be, and why says what tipped it. Closing a pull request for this
+more of them it has to reach and the worse it has to be, and why says what tipped it. Closing a pull request for this
 isn't closing the report: its issue stays open, so what the guide says never closes this way
 protects the issue, and for the pull request you weigh the same things in stakes.
 A pull request triage opened earlier gets no credit for that. Judge it as if it were still
