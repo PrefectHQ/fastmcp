@@ -53,7 +53,7 @@ function hit(e) {
   let near = 26, mark = null; for (const m of S.marks || []) { tmp.copy(m.position).project(rig.cam); const d = Math.hypot(b.left + ((tmp.x + 1) / 2) * b.width - e.clientX, b.top + ((1 - tmp.y) / 2) * b.height - pinPx() * 0.6 * m.k - e.clientY); if (d < near) near = d, mark = m.to; } if (mark) return mark;
   const best = { d: 1e9, s: null }, test = (box, s, slack = 0) => { const q = ray.ray.intersectBox(box.clone().expandByScalar(slack), tmp); if (q) { const d = q.distanceTo(ray.ray.origin) - slack * 2; if (d < best.d) Object.assign(best, { d, s }); } };
   for (const k in S.boxes) test(S.boxes[k], { kind: "part", id: k.replace(/_y$/, "") });
-  const px = (S.crates[0].places[0].s * b.height) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); if (px > (e.pointerType === "mouse" ? 14 : 30)) for (const c of S.crates) { const q = ray.intersectObject(c)[0]; if (q && c.places[q.instanceId].item.n > 0) return { kind: "item", id: String(c.places[q.instanceId].item.n) }; }
+  const px = ((S.crates[0].places[0]?.s ?? 0.6) * b.height) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); if (px > (e.pointerType === "mouse" ? 14 : 30)) for (const c of S.crates) { const q = ray.intersectObject(c)[0]; if (q && c.places[q.instanceId].item.n > 0) return { kind: "item", id: String(c.places[q.instanceId].item.n) }; }
   return best.s;
 }
 let last = performance.now(), t = 0, lit = true;
@@ -65,7 +65,7 @@ r.setAnimationLoop((now) => {
   if (drift && !stirred && !dirty && now - last < 30) return;
   const dt = Math.min(0.05, (now - last) / 1000), go = rig.step(dt, still); last = now;
   if (!go && !stirred && !drift && !dirty) return;
-  const cp = (S.crates[0].places[0].s * stage.clientHeight) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); U.ink.value = Math.min(1, Math.max(0, (cp - (S.inkAt ?? 17)) / 6));
+  const cp = ((S.crates[0].places[0]?.s ?? 0.6) * stage.clientHeight) / (2 * Math.tan((rig.cam.fov * Math.PI) / 360) * rig.now.d); U.ink.value = Math.min(1, Math.max(0, (cp - (S.inkAt ?? 17)) / 6));
   if (live) t += dt, rides.step(dt); S.crates.forEach((c) => c.step(still ? 1 : dt)); if (!still) S.tick(t, dt), S.drift(dt, on);
   if (stirred || lit) r.shadowMap.needsUpdate = true, lit = stirred;
   r.render(scene, rig.cam); dirty = go || stirred;

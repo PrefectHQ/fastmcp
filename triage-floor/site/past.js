@@ -82,7 +82,7 @@ function groupsAt(T, open) {
   const known = new Set((state.queue?.sections || []).flatMap((s) => s.groups)), was = new Map(), named = new Map();
   for (const g of state.queue?.groups || []) { named.set(g.id, g.label); for (const i of g.items) if (Date.parse(i.since) <= T) was.set(i.n, { id: g.id, since: i.since }); }
   // the first one it left after the moment is the one it was in
-  for (const l of [...(state.queue?.left || [])].sort((a, b) => b.at.localeCompare(a.at))) if (Date.parse(l.at) > T && known.has(l.group)) was.set(l.n, { id: l.group, since: "" });
+  if (T >= sectionsKnownFrom()) for (const l of [...(state.queue?.left || [])].sort((a, b) => b.at.localeCompare(a.at))) if (Date.parse(l.at) > T && known.has(l.group)) was.set(l.n, { id: l.group, since: "" });
   const out = new Map(), put = (g, i) => { if (!out.has(g.id)) out.set(g.id, { action: "", ...g, items: [] }); out.get(g.id).items.push(i); };
   for (const x of open) {
     const w = was.get(x.number);
@@ -98,5 +98,5 @@ export function floorAt(T) {
   // what is open now already has the events that came in during the replay, so stepping back needs them too
   if (state.loadedAt.events) index(state.events);
   const open = T < past.start ? placeholders(T) : openAt(T), n = after(past.events, T);
-  return { at: T, open, groups: groupsAt(T, open), days: state.days.filter((d) => d.day < dayKey(T)), events: past.events.slice(0, n), week: weekAt(T), like: KINDS };
+  return { at: T, open, groups: groupsAt(T, open), days: state.days.filter((d) => d.day < dayKey(T)), events: past.events.slice(0, n), week: weekAt(T), like: KINDS, blank: T < past.start && !state.days.length };
 }

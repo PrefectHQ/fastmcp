@@ -128,7 +128,7 @@ function paint() {
   ui.play.textContent = rewind.playing ? "❚❚ pause" : rewind.active ? "▶ play" : "▶ replay";
   ui.play.setAttribute("aria-label", rewind.playing ? "pause" : "replay");
   for (const b of ui.rates.children) b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === (rewind.active && !rewind.playing ? 0 : rewind.speed)));
-  ui.when.textContent = rewind.active ? `${fmt(rewind.t)}${rewind.t < past.start ? " · per-day totals only" : rewind.t < sectionsKnownFrom() ? " · sections not recorded yet" : ""}${loop ? " · looping" : ""}` : "now";
+  ui.when.textContent = rewind.active ? `${fmt(rewind.t)}${rewind.t < past.start ? (state.days.length ? " · per-day totals only" : " · no records from then") : rewind.t < sectionsKnownFrom() ? " · sections not recorded yet" : ""}${loop ? " · looping" : ""}` : "now";
   ui.live.classList.toggle("on", !rewind.active);
   ui.live.textContent = rewind.active ? "back to live" : "● live";
   for (const b of ui.scales.children) b.setAttribute("aria-pressed", String(b.dataset.scale === scale));

@@ -18,7 +18,7 @@ state.queue = {
   updatedAt: new Date(at(14)).toISOString(),
   sections: [{ id: "a", groups: ["other"] }, { id: "b", groups: ["merge"] }],
   groups: [{ id: "merge", label: "merge", items: [{ n: 3, since: new Date(at(13)).toISOString() }] }],
-  left: [{ n: 3, at: new Date(at(13)).toISOString(), group: "other" }, { n: 1, at: new Date(at(13)).toISOString(), group: "gone" }],
+  left: [{ n: 3, at: new Date(at(13)).toISOString(), group: "other" }, { n: 1, at: new Date(at(13)).toISOString(), group: "gone" }, { n: 9, at: new Date(at(12, 20)).toISOString(), group: "other" }],
 };
 state.events = [
   event("opened", 2, at(10)), event("labeled", 1, at(11), { label: "bug" }), event("closed", 2, at(12)),
@@ -38,8 +38,12 @@ test("a moment shows what was open then, as it was then", () => {
 });
 
 test("an item is in the group it left next, or the one it has been in since", () => {
-  assert.equal(groupOf(floorAt(at(12, 12)), 3), "other");
+  assert.equal(groupOf(floorAt(at(12, 23)), 3), "other");
   assert.equal(groupOf(floorAt(at(13, 12)), 3), "merge");
+});
+
+test("what left a group says nothing about before the departures were kept", () => {
+  assert.equal(groupOf(floorAt(at(12, 7)), 3), "then-ready");
 });
 
 test("where the records don't say, the group says so", () => {
@@ -61,7 +65,11 @@ test("an event that comes in during a replay doesn't change the past", () => {
 });
 
 test("before item-level events, a day shows how it began, without names", () => {
+  const { days } = state; state.days = [];
+  assert.equal(floorAt(at(9, 12)).blank, true);
+  state.days = days;
   const floor = floorAt(at(9, 12));
+  assert.equal(floor.blank, false);
   assert.equal(floor.open.length, 4);
   assert.ok(floor.open.every((x) => x.number < 0));
   assert.equal(floor.open.filter((x) => x.pr).length, 2);
