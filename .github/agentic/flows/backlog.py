@@ -112,6 +112,8 @@ STATE_REASON = {
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."
+# On a pull request while `backlog.reopen_pull_requests` is off.
+ASK_US = "If you still need this, reply here and a maintainer can reopen it."
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
 # The agent often cites this repo's items by URL; GitHub renders "#N" the same way,
@@ -934,12 +936,17 @@ def ask_author(step: Step) -> Planned:
     return "ask_author", None
 
 
-def question_to_author(disposition: Disposition, login: str, mark: str) -> str:
+def question_to_author(
+    disposition: Disposition, login: str, mark: str, *, reopening: bool = True
+) -> str:
+    later = (
+        "a later reply opens it again" if reopening else "a maintainer can reopen it"
+    )
     return (
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
         f"Push it here, or reply if you need longer. Without an answer in three days "
-        f"this closes, and a later reply opens it again.\n\n{mark}"
+        f"this closes, and {later}.\n\n{mark}"
     )
 
 
@@ -1013,9 +1020,12 @@ def apply(
     read: Read,
     kind: str,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> bool:
     """Carry out one checked write and read it back. `rerun` runs the issue-link
-    gate's failed checks on a head again."""
+    gate's failed checks on a head again; `reopening` is whether a reply reopens a
+    pull request."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1060,7 +1070,9 @@ def apply(
         if not isinstance(item, dict):
             return False
         mark = author_mark(number, {"head_sha": entry["head_sha"]})
-        body = question_to_author(disposition, item["user"]["login"], mark)
+        body = question_to_author(
+            disposition, item["user"]["login"], mark, reopening=reopening
+        )
         request(f"{ROOT}/issues/{number}/comments", {"body": body})
         return True
     if entry["act"] == "ask":
@@ -1080,9 +1092,10 @@ def apply(
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)
+    way_back = WAY_BACK if reopening or kind == "issue" else ASK_US
     note = request(
         f"{ROOT}/issues/{number}/comments",
-        {"body": f"{disposition.public_note.strip()}\n\n{WAY_BACK}"},
+        {"body": f"{disposition.public_note.strip()}\n\n{way_back}"},
     )
     body: dict = {"state": "closed"}
     if kind == "issue":
@@ -1226,6 +1239,8 @@ def deliver_plans(
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1246,7 +1261,7 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind, rerun)
+                done = apply(entry, request, read, kind, rerun, reopening=reopening)
                 if done and entry["act"] in ("ask", "ask_author", "assign"):
                     # Triage's own comment isn't news about the item.
                     changed = read(f"{ROOT}/issues/{entry['disposition'].number}")
@@ -1532,6 +1547,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
                 now,
                 over_goal,
                 rerun,
+                reopening=config.backlog.reopen_pull_requests,
             )
     else:
         records, decisions = deliver_plans(

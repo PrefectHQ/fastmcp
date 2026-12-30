@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
 
 from flows.backlog import (
+    ASK_US,
     CANNOT_REOPEN,
     ROOT,
     WAY_BACK,
@@ -19,6 +21,7 @@ from flows.backlog import (
     due,
     gather,
     plan_writes,
+    question_to_author,
     without_writes,
 )
 from flows.plans import Challenges, Dispositions
@@ -505,3 +508,23 @@ def test_a_reply_reopens_a_pull_request_only_when_that_is_switched_on(allowed):
     )
     assert [i["number"] for i in found["items"]] == ([1] if allowed else [])
     assert not BacklogConfig().reopen_pull_requests
+
+
+def test_a_closed_pull_request_isnt_told_a_reply_reopens_it_while_that_is_off():
+    sent = []
+
+    def request(path, body=None, *, method=None):
+        sent.append(body)
+        return {"id": 77}
+
+    plans = judged([item(1, pr=True)], pressure(200, 200))
+    deliver_plans(
+        plans, "on", request, {}.get, {1: "pr"}, NOW, lambda kind: True, reopening=False
+    )
+    assert ASK_US in sent[0]["body"] and WAY_BACK not in sent[0]["body"]
+
+    ask = SimpleNamespace(public_note="The empty case still fails.")
+    assert "a maintainer can reopen it" in question_to_author(
+        ask, "ada", "", reopening=False
+    )
+    assert "a later reply opens it again" in question_to_author(ask, "ada", "")
