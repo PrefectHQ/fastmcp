@@ -146,10 +146,15 @@ async def test_exhausted_task_retry_preserves_tool_error(error_type, expected):
     assert final.result["content"][0]["text"] == expected
 
 
+class DecliningRetry(Retry):
+    async def handle_failure(self, execution, outcome):
+        return False
+
+
 @pytest.mark.parametrize(
     "policy",
-    [Retry(attempts=2), ExponentialRetry(attempts=3)],
-    ids=["retry", "exponential"],
+    [Retry(attempts=2), ExponentialRetry(attempts=3), DecliningRetry(attempts=2)],
+    ids=["retry", "exponential", "subclass"],
 )
 async def test_retry_policy_tool_runs_in_the_foreground(policy: Retry):
     server = FastMCP("retry")
