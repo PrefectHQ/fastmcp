@@ -85,9 +85,10 @@ python scripts/advisory_records.py  # print what would change, write nothing
 
 ## Downloads
 
-One panel shows downloads per day, per week, as a running total and as each
-version line's share. The PyPI numbers come from `downloads.json` (`fastmcp-downloads/1`): daily
-downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older,
+One panel shows downloads per day, per week, as a running total, as each
+version line's share, and by single version. The PyPI numbers come from `downloads.json` (`fastmcp-downloads/1`): daily
+downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older, the
+daily counts of every version that was among the five most downloaded in any week,
 plus every published GitHub release so each one can be marked on the
 timeline. `pypi-downloads.yml` rebuilds it once a day from ClickHouse's public
 copy of the PyPI download logs, which keeps every day since late 2024 along
