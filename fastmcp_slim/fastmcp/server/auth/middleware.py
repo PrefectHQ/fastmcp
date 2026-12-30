@@ -11,9 +11,9 @@ authentication (no error attribute) and invalid authentication (with error).
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from mcp.server.auth.middleware.bearer_auth import (
@@ -47,6 +47,9 @@ class UnderscopedTokenRejection:
     claims: Mapping[str, Any]
     missing_scopes: tuple[str, ...]
     challenge_scopes: tuple[str, ...]
+    # Reports whether the serving provider's challenge for a set of required
+    # scopes is a configured list that cannot be narrowed.
+    has_fixed_challenge_scopes: Callable[[list[str]], bool] | None = None
 
 
 _underscoped_token_rejection: ContextVar[UnderscopedTokenRejection | None] = ContextVar(
@@ -103,7 +106,24 @@ class BearerAuthBackend(SDKBearerAuthBackend):
         reset_underscoped_token_rejection()
         token = _http_auth_active.set(True)
         try:
-            return await super().authenticate(conn)
+            result = await super().authenticate(conn)
+            pending = underscoped_token_rejection()
+            has_fixed = getattr(
+                self.token_verifier, "_has_fixed_challenge_scopes", None
+            )
+            translate = getattr(self.token_verifier, "_translate_missing_scopes", None)
+            if pending is not None and has_fixed is not None and translate is not None:
+                translated = translate(
+                    list(pending.missing_scopes), list(pending.challenge_scopes)
+                )
+                _underscoped_token_rejection.set(
+                    replace(
+                        pending,
+                        challenge_scopes=tuple(translated),
+                        has_fixed_challenge_scopes=has_fixed,
+                    )
+                )
+            return result
         finally:
             _http_auth_active.reset(token)
 
@@ -236,26 +256,17 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
     ) -> list[str]:
         """Return request-facing scopes for the shortfall that caused this 403.
 
-        Outer `challenge_scopes` may translate the server's full required set.
-        When those lists are parallel and every missing scope is one of the
-        server's required scopes, map only the missing names. Otherwise use the
-        rejecting verifier's translated missing scopes, so MultiAuth does not
-        advertise an unrelated outer scope.
+        An explicitly configured challenge, such as `RemoteAuthProvider`'s
+        `challenge_scopes`, replaces the full required set and defines no
+        translation for individual scopes. It is kept whole, including when it
+        is empty. Otherwise use the missing scopes as translated by
+        `get_challenge_scopes`; under MultiAuth that is the rejecting
+        verifier's own translation.
         """
-        missing = list(pending.missing_scopes)
-        if (
-            missing
-            and self.required_scopes
-            and len(self.required_scopes) == len(self.challenge_scopes)
-            and all(scope in self.required_scopes for scope in missing)
-        ):
-            translated = dict(
-                zip(self.required_scopes, self.challenge_scopes, strict=True)
-            )
-            return [translated[scope] for scope in missing]
-        if pending.challenge_scopes:
-            return list(pending.challenge_scopes)
-        return missing
+        has_fixed = pending.has_fixed_challenge_scopes
+        if has_fixed is not None and has_fixed(list(self.required_scopes)):
+            return list(self.challenge_scopes)
+        return list(pending.challenge_scopes)
 
     def _challenge_context(
         self, challenge_scopes: list[str] | None = None

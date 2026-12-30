@@ -518,6 +518,27 @@ class AuthProvider(TokenVerifierProtocol):
         """
         return self.required_scopes if required_scopes is None else required_scopes
 
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        """Whether the challenge for `required_scopes` is a configured list.
+
+        A configured list replaces the whole challenge and defines no
+        translation for a subset of the required scopes.
+        """
+        return False
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        """Translate missing scopes through this provider's challenge hook.
+
+        When this provider adds no translation of its own, keep the one from
+        the verifier that rejected the token.
+        """
+        translated = list(self.get_challenge_scopes(list(missing_scopes)))
+        if translated == missing_scopes:
+            return verifier_challenge_scopes
+        return translated
+
     def set_mcp_path(self, mcp_path: str | None) -> None:
         """Set the MCP endpoint path and compute resource URL.
 
@@ -765,6 +786,21 @@ class RemoteAuthProvider(AuthProvider):
         if translator is None:
             return effective_scopes
         return translator(required_scopes)
+
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        return (
+            self._challenge_scopes is not None
+            and required_scopes == self.required_scopes
+        )
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        if self._has_fixed_challenge_scopes(missing_scopes):
+            return verifier_challenge_scopes
+        return super()._translate_missing_scopes(
+            missing_scopes, verifier_challenge_scopes
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token using the configured token verifier."""
@@ -1082,6 +1118,19 @@ class MultiAuth(AuthProvider):
             if translator is not None:
                 return translator(required_scopes)
         return effective_scopes
+
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        # Mirrors get_challenge_scopes(): the server's configured list applies
+        # only when the effective scopes match the server's required scopes.
+        if self.server is None:
+            return False
+        return self.server._has_fixed_challenge_scopes(required_scopes)
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        # Each source may use its own scope format, so keep the rejecting one's.
+        return verifier_challenge_scopes
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify a token by trying the server, then each verifier in order.

@@ -1,12 +1,15 @@
 """JWTVerifier must distinguish invalid tokens from missing required scopes."""
 
 import asyncio
+import re
 
 import httpx2
+import pytest
 from pydantic import AnyHttpUrl
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import MultiAuth, RemoteAuthProvider
+from fastmcp.server.auth.providers.aws import AWSCognitoTokenVerifier
 from fastmcp.server.auth.providers.azure import AzureJWTVerifier
 from fastmcp.server.auth.providers.jwt import JWTVerifier, RSAKeyPair
 
@@ -67,6 +70,45 @@ async def _post(auth, token: str | None) -> httpx2.Response:
             transport=httpx2.ASGITransport(app=app), base_url=BASE_URL
         ) as client:
             return await client.post("/mcp", json=INITIALIZE_REQUEST, headers=headers)
+
+
+def _remote(
+    verifier: JWTVerifier,
+    *,
+    required_scopes: list[str] | None = None,
+    challenge_scopes: list[str] | None = None,
+) -> RemoteAuthProvider:
+    return RemoteAuthProvider(
+        token_verifier=verifier,
+        authorization_servers=[AnyHttpUrl(ISSUER)],
+        base_url=BASE_URL,
+        required_scopes=required_scopes,
+        challenge_scopes=challenge_scopes,
+    )
+
+
+def _challenge_scope(response: httpx2.Response) -> str | None:
+    match = re.search(r'(?:^|, )scope="([^"]*)"', response.headers["www-authenticate"])
+    return match.group(1) if match else None
+
+
+def _azure_verifier(keys: RSAKeyPair, required_scopes: list[str]) -> AzureJWTVerifier:
+    verifier = AzureJWTVerifier(
+        client_id="my-client-id",
+        tenant_id="my-tenant-id",
+        required_scopes=required_scopes,
+    )
+    verifier.public_key = keys.public_key
+    verifier.jwks_uri = None
+    return verifier
+
+
+def _azure_token(keys: RSAKeyPair, scopes: str) -> str:
+    return keys.create_token(
+        issuer="https://login.microsoftonline.com/my-tenant-id/v2.0",
+        audience="api://my-client-id",
+        additional_claims={"scp": scopes},
+    )
 
 
 async def test_valid_token_missing_required_scope_returns_403(
@@ -323,25 +365,178 @@ async def test_multi_auth_outer_scope_does_not_replace_inner_missing_scope(
     assert 'scope="notes:read"' not in www_authenticate
 
 
-async def test_remote_auth_custom_challenge_scopes_translate_missing_scope(
+@pytest.mark.parametrize("token_scopes", [["read"], ["profile"]])
+@pytest.mark.parametrize(
+    "challenge_scopes",
+    [
+        ["api://notes/.default"],
+        [],
+        ["api://notes/write", "api://notes/read"],
+    ],
+    ids=["aggregate", "empty", "same-length"],
+)
+async def test_remote_auth_403_preserves_explicit_challenge_scopes(
+    rsa_key_pair: RSAKeyPair,
+    challenge_scopes: list[str],
+    token_scopes: list[str],
+):
+    auth = _remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"]),
+        challenge_scopes=challenge_scopes,
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=token_scopes))
+
+    missing = "write" if "read" in token_scopes else "read"
+    assert response.status_code == 403
+    assert response.json()["error_description"] == f"Required scope: {missing}"
+    assert _challenge_scope(response) == (" ".join(challenge_scopes) or None)
+
+
+@pytest.mark.parametrize("challenge_scopes", [["api://notes/.default"], []])
+async def test_remote_auth_without_required_scopes_preserves_challenge_override(
+    rsa_key_pair: RSAKeyPair, challenge_scopes: list[str]
+):
+    auth = _remote(
+        _verifier(rsa_key_pair.public_key),
+        required_scopes=[],
+        challenge_scopes=challenge_scopes,
+    )
+    response = await _post(auth, _token(rsa_key_pair, scopes=["profile"]))
+
+    assert response.status_code == 403
+    assert response.json()["error_description"] == "Required scope: notes:read"
+    assert _challenge_scope(response) == (" ".join(challenge_scopes) or None)
+
+
+@pytest.mark.parametrize("challenge_scopes", [["api://notes/.default"], []])
+async def test_multi_auth_403_preserves_server_challenge_override(
+    rsa_key_pair: RSAKeyPair, challenge_scopes: list[str]
+):
+    server = _remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"]),
+        challenge_scopes=challenge_scopes,
+    )
+    response = await _post(
+        MultiAuth(server=server), _token(rsa_key_pair, scopes=["read"])
+    )
+
+    assert response.status_code == 403
+    assert _challenge_scope(response) == (" ".join(challenge_scopes) or None)
+
+
+async def test_multi_auth_without_override_names_server_missing_scope(
     rsa_key_pair: RSAKeyPair,
 ):
-    auth = RemoteAuthProvider(
+    server = _remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"])
+    )
+    response = await _post(
+        MultiAuth(server=server), _token(rsa_key_pair, scopes=["read"])
+    )
+
+    assert response.status_code == 403
+    assert _challenge_scope(response) == "write"
+
+
+async def test_multi_auth_replaced_required_scopes_drop_server_override(
+    rsa_key_pair: RSAKeyPair,
+):
+    server = _remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"]),
+        challenge_scopes=["api://notes/.default"],
+    )
+    auth = MultiAuth(server=server, required_scopes=[])
+    response = await _post(auth, _token(rsa_key_pair, scopes=["read"]))
+
+    assert response.status_code == 403
+    assert _challenge_scope(response) == "write"
+
+
+class _PrefixedRemoteAuthProvider(RemoteAuthProvider):
+    def get_challenge_scopes(
+        self, required_scopes: list[str] | None = None
+    ) -> list[str]:
+        scopes = super().get_challenge_scopes(required_scopes)
+        return [f"api://notes/{scope}" for scope in scopes]
+
+
+async def test_remote_auth_hook_translates_missing_scopes(rsa_key_pair: RSAKeyPair):
+    auth = _PrefixedRemoteAuthProvider(
         token_verifier=_verifier(
-            rsa_key_pair.public_key, required_scopes=["notes:read", "notes:write"]
+            rsa_key_pair.public_key, required_scopes=["read", "write"]
         ),
         authorization_servers=[AnyHttpUrl(ISSUER)],
         base_url=BASE_URL,
-        challenge_scopes=["api://notes/read", "api://notes/write"],
     )
-    response = await _post(auth, _token(rsa_key_pair, scopes=["notes:read"]))
+    response = await _post(auth, _token(rsa_key_pair, scopes=["read"]))
 
     assert response.status_code == 403
-    www_authenticate = response.headers["www-authenticate"]
-    assert response.json()["error_description"] == "Required scope: notes:write"
-    assert 'scope="api://notes/write"' in www_authenticate
-    assert "api://notes/read" not in www_authenticate
-    assert 'scope="notes:write"' not in www_authenticate
+    assert _challenge_scope(response) == "api://notes/write"
+
+
+@pytest.mark.parametrize("wrap", ["remote", "multi", "multi-remote"])
+async def test_wrapped_azure_403_translates_missing_scopes(
+    rsa_key_pair: RSAKeyPair, wrap: str
+):
+    verifier = _azure_verifier(rsa_key_pair, ["read", "write"])
+    auth = {
+        "remote": _remote(verifier),
+        "multi": MultiAuth(verifiers=verifier),
+        "multi-remote": MultiAuth(server=_remote(verifier)),
+    }[wrap]
+    response = await _post(auth, _azure_token(rsa_key_pair, "read"))
+
+    assert response.status_code == 403
+    assert _challenge_scope(response) == "api://my-client-id/write"
+
+
+@pytest.mark.parametrize("required_scopes", [None, [], ["read", "write"]])
+async def test_multi_auth_keeps_rejecting_verifier_translation(
+    rsa_key_pair: RSAKeyPair, required_scopes: list[str] | None
+):
+    auth = MultiAuth(
+        verifiers={
+            "plain": _verifier(
+                rsa_key_pair.public_key, required_scopes=["read", "write"]
+            ),
+            "azure": _azure_verifier(rsa_key_pair, ["read", "write"]),
+        },
+        required_scopes=required_scopes,
+    )
+
+    azure = await _post(auth, _azure_token(rsa_key_pair, "read"))
+    plain = await _post(auth, _token(rsa_key_pair, scopes=["read"]))
+
+    assert azure.status_code == 403
+    assert _challenge_scope(azure) == "api://my-client-id/write"
+    assert plain.status_code == 403
+    assert _challenge_scope(plain) == "write"
+
+
+@pytest.mark.parametrize("order", [("app-a", "app-b"), ("app-b", "app-a")])
+async def test_multi_auth_cognito_order_keeps_rejecting_verifier_challenge(
+    rsa_key_pair: RSAKeyPair, order: tuple[str, str]
+):
+    issuer = "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example"
+    verifiers = {
+        client: AWSCognitoTokenVerifier(
+            public_key=rsa_key_pair.public_key,
+            issuer=issuer,
+            audience=client,
+            required_scopes=[f"{client}/read"],
+        )
+        for client in order
+    }
+    token = rsa_key_pair.create_token(
+        issuer=issuer,
+        scopes=["profile"],
+        additional_claims={"client_id": "app-a"},
+    )
+    response = await _post(MultiAuth(verifiers=verifiers), token)
+
+    assert response.status_code == 403
+    assert response.json()["error_description"] == "Required scope: app-a/read"
+    assert _challenge_scope(response) == "app-a/read"
 
 
 async def test_azure_403_challenge_uses_translated_missing_scopes(
