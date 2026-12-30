@@ -191,7 +191,9 @@ def due(
     if item.get("updated_at") != record.get("item_updated_at"):
         return True
     # What was already carried out stays: its author was told, and may be at work on it.
-    if not record.get("done") and not by_todays_rules(record):
+    # A KEEP told nobody anything.
+    told = record.get("done") and record["verdict"] != "KEEP"
+    if not told and not by_todays_rules(record):
         return True
     kind = pressure.kind_of(item)
     stands = pressure.revisit_after(config, goals, kind)

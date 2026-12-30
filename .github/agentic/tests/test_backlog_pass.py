@@ -78,6 +78,7 @@ def disposition(number: int = 10, **overrides) -> dict:
     return {
         "needed_by": "#5: hit it running a weather server." if needed else "",
         "change": "Keep the title." if overrides.get("verdict") == "KEEP" else "",
+        "waits": False if overrides.get("verdict") == "KEEP" else None,
         "number": number,
         "verdict": "CLOSE",
         "confidence": "high",
