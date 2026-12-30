@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from flows.backlog import REOPENING_OFF, apply, assign_checker, decision
 from flows.github import BurstConfig, addressed, gated_pulls, handoff_revision
-from flows.plans import CodeRead, Disposition
+from flows.plans import CodeRead, Disposition, Stakes
 from flows.triage import failed_gate_runs, live_refusal
 
 NOW = datetime(2026, 12, 12, 20, tzinfo=UTC)
@@ -157,6 +157,7 @@ def assign(request, state: dict, rerun=None) -> tuple[bool, dict]:
         confidence="high",
         why="a sound fix",
         needed_by="#7274: hit it while deploying a server.",
+        stakes=Stakes(affected="Anyone.", loses="A deploy.", matters="a lot"),
         pr=7275,
         assignee="yosefther",
         public_note="Assigned @yosefther.",

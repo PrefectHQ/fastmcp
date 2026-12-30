@@ -248,6 +248,8 @@ Verdict = Literal["MERGE", "CLOSE", "ASSIGN", "ASK", "KEEP"]
 SHAPES_CODE = frozenset({"ASSIGN", "KEEP"})
 # Verdicts an item has to earn: someone needs it.
 WORTH_DOING = frozenset({"MERGE", "ASSIGN", "KEEP"})
+# Verdicts that spend one of the open pull requests the project means to carry.
+TAKES_A_PLACE = frozenset({"MERGE", "ASSIGN"})
 
 
 class CodeRead(BaseModel):
@@ -262,11 +264,22 @@ class CodeRead(BaseModel):
     shows: str = Field(min_length=1, max_length=300)
 
 
+class Stakes(BaseModel):
+    """How much a change matters to the people using FastMCP. Public, like `Case`."""
+
+    model_config = ConfigDict(extra="forbid")
+    affected: str = Field(min_length=1, max_length=400)
+    loses: str = Field(min_length=1, max_length=400)
+    matters: Literal["a lot", "somewhat", "little"]
+
+
 class Disposition(BaseModel):
     """Where one open backlog item should end up, and why."""
 
     model_config = ConfigDict(extra="forbid", json_schema_extra=_require_rule)
     number: int = Field(gt=0)
+    # Before the verdict, which rests on it. Every pull request has it.
+    stakes: Stakes | None = None
     verdict: Verdict
     confidence: Literal["high", "medium", "low"]
     why: str = Field(min_length=1, max_length=1500)
@@ -317,6 +330,8 @@ class Disposition(BaseModel):
             raise ValueError("A MERGE needs its case")
         if self.verdict in WORTH_DOING and not self.needed_by.strip():
             raise ValueError(f"A {self.verdict} needs what shows it is needed")
+        if self.verdict in TAKES_A_PLACE and self.stakes is None:
+            raise ValueError(f"A {self.verdict} needs how much it matters")
         if self.verdict == "ASK" and not self.public_note.strip():
             raise ValueError("An ASK needs its question")
         if self.verdict == "KEEP" and not self.change.strip():
@@ -784,6 +799,44 @@ needed_by carries the answer for MERGE, ASSIGN and KEEP: link the exact issue, p
 or comment, and say what normal use it shows breaking or who asked for it, or which
 exemption applies. It is private. Leave it empty for other verdicts.
 
+stakes is your own judgment of how much a change matters. Make it for every pull request, and
+for every issue that has one in fix_pulls, after reading the code and before you pick a
+verdict.
+- affected: who runs into this in normal use, and everything that has to be true first: the
+  feature, the setting, the client, the data, something changing while it runs. Supported
+  isn't the same as ordinary. Say how many of the people using that part of FastMCP would
+  meet it, going by its defaults, docs and examples.
+- loses: what happens to them without the change. Say whether they are stopped, get a wrong
+  answer nobody notices, or see something a bit less nice, and what they can do instead today.
+- matters: "a lot" when most people using that part would meet it and it stops them or
+  quietly gives them a wrong result, or when it is about safety or losing data; "somewhat"
+  when it does that to some of them, because it needs particular data, a particular client
+  or a change at the wrong moment; "little" when it takes an unusual combination, has an easy
+  way around, or only makes things tidier or more complete.
+Judge the change, not the report. Who filed it, how many people hit it and what a maintainer
+said are evidence of how common and how bad it is, and none of them settles it: one person
+can show something ordinary that is broken, and five can ask for something that matters
+little. That the patch is correct, small, tested, reviewed or already assigned says nothing
+about it, because most of what we get is. When everything in a batch comes out the same, look
+again. stakes is public, so write it plainly, about the software and the people using it.
+
+A MERGE and an ASSIGN both take one of the few open pull requests the project means to carry,
+so context.pressure.pr decides how much one has to matter, even when the item is an issue and
+issues are at their goal. What matters a lot earns a place however many are open. What matters
+little doesn't while more are open than the goal. In between, the further over the goal, the
+more of them it has to reach and the worse it has to be. More than about twice over, that
+is usually a CLOSE for a pull request and a closed fix left closed for an ASSIGN: it leaves
+people with something else they can do today, and the released version works without it. It
+is your call, so when one earns a place anyway, why says what makes it matter more than the
+others like it, and that it is correct isn't that. Closing a pull request for this
+isn't closing the report: its issue stays open, so what the guide says never closes this way
+protects the issue, and for the pull request you weigh the same things in stakes.
+A pull request triage opened earlier gets no credit for that. Judge it as if it were still
+closed, and CLOSE it as not_now when it wouldn't be opened today. Its public_note then says
+that we reopened it and have changed our mind, who it affects and why that isn't enough for
+now, and that its issue stays open. How many are open, our goal and our queue are ours to
+deal with, so leave them out.
+
 Closing is the default, and the guide's "How much stays open" says what earns an item its
 place: someone needs it, something besides its own text backs it up, and there is reason to
 trust whoever is behind it. context.items[].accounts shows what is known about them:
@@ -823,9 +876,14 @@ work for someone else to pick up:
   having: assigning its author reopens it. Name the pull request in pr and its author in
   assignee, and say why it beats any other for the same issue. Pull requests from outside
   the maintainer team start closed, so this is how a good one gets in. When it needs changes first, public_note
-  tells the author exactly what to change. Code has checked the author and the pull request:
-  when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned,
-  so KEEP or CLOSE the issue on its own merits. The reason is private.
+  tells the author exactly what to change. It opens one more pull request, so it has to
+  matter enough, as stakes says. A sound fix that doesn't stays closed for now:
+  KEEP its issue, name the pull request in change, and say it waits until fewer are open or
+  it turns out to matter more. CLOSE the issue too when it hasn't earned its own place. Code has checked the author and the pull request:
+  when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned
+  and nothing will reopen it. Leave it out of the decision: KEEP or CLOSE the issue as if
+  nobody had offered a fix, and never write that the issue waits for it. The reason is
+  private.
 - ASK: put one question to the only person who can answer it. public_note is that question,
   written to them. An unanswered one closes the item.
   On an issue: its reporter has something nobody else can supply, such as a runnable
@@ -842,7 +900,9 @@ work for someone else to pick up:
   move it is: what to build, when anyone may take it, or exactly what it waits for. waits
   says which: false when someone could start on it today and have it merged, true when
   something else has to happen first, such as a release that can take it or a maintainer
-  taking up what they put off. It fits
+  taking up what they put off. Wait only for something that can still happen: a closed pull
+  request, or a review nobody has been asked for, never arrives, so an issue with nothing
+  else in its way is open to anyone. It fits
   an issue that earns its place while no pull request for it is usable (what to build), a
   breaking change that needs a release that can take it, a pull request whose CI or review is
   still running, one whose author pushed or said when they will in the last two days, or an
@@ -883,9 +943,8 @@ closed this way. At the goal, close nothing as not_now. Don't ask a question who
 answer is "not now": close it.
 Finished work is where this is easy to get wrong. A pull request that is green, correct,
 reviewed and assigned still needs a reason to be merged, because every merge is read,
-released and maintained by the same few people. More than about twice over the goal, ask
-who needs this today, and close it when it is a narrow case and the only answer is the
-person who wrote it.
+released and maintained by the same few people. stakes is that reason, or shows there isn't
+one.
 When an ordinary call reaches a crash, say in why which call. Never use not_now for an item
 with came_back set. context.release
 lists the current releases and what was opened since: when those reports show a released
@@ -950,11 +1009,17 @@ were doing, or a person asking for the change. A theory from the code, an exampl
 input nobody would send, or agents agreeing don't count, and that alone is a reason not to
 uphold. That nobody has hit it yet isn't one. When it claims an exemption instead (security, lost or wrong
 data, or a maintainer who reported or asked for it), check only
-that the exemption is true. A not_shown close doesn't say the bug isn't real: look for the
+that the exemption is true. For a MERGE and an ASSIGN, attack stakes next.
+Read the code it is about and work out for yourself who runs into this and what they can do
+instead. Don't uphold it when affected describes a rarer case as ordinary, when loses leaves
+out an easy way around, or when it doesn't matter enough for how far context.pressure.pr is
+over its goal. A not_shown close doesn't say the bug isn't real: look for the
 example of normal use the first reviewer missed, or for security or lost or wrong data, and
 don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
-released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. Then ask
+released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. For a
+pull request, check stakes the same way: a close without it, or one that makes an ordinary problem sound rare,
+or rests only on who reported it or how many did, is wrong. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
