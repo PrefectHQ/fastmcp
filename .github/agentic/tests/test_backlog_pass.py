@@ -1423,3 +1423,50 @@ def test_every_verdict_ends_in_something_triage_does():
     # A verdict that only described work for someone else is how decided items piled up.
     verdicts = get_args(Disposition.model_fields["verdict"].annotation)
     assert set(verdicts) == set(backlog.ACTIONS)
+
+
+def test_bad_wording_is_rewritten_and_the_decision_stands():
+    items = [issue(10), issue(11)]
+    note = "Fixed by #5."
+    planned = plan_writes(
+        context(*items),
+        batch(
+            disposition(10, public_note="Our own work isn't done. Fixed by #5."),
+            disposition(
+                11,
+                verdict="MERGE",
+                close_reason=None,
+                canonical=None,
+                case=CASE,
+                public_note="",
+            ),
+        ),
+        Challenges.model_validate(
+            {
+                "items": [
+                    {
+                        "number": 10,
+                        "upheld": True,
+                        "why": "tried",
+                        "wording": {"public_note": note, "today": "not a merge"},
+                    },
+                    {
+                        "number": 11,
+                        "upheld": True,
+                        "why": "tried",
+                        "wording": {"today": "A list is empty.", "public_note": "no"},
+                    },
+                ],
+                "why": "checked",
+            }
+        ),
+        lambda path: None,
+        never_assign,
+        set(),
+        NOW,
+    )
+    said = {p["disposition"].number: p["disposition"] for p in planned}
+    assert all(p["upheld"] for p in planned)
+    assert said[10].public_note == note and said[10].case is None
+    assert said[11].case.today == "A list is empty."
+    assert said[11].case.after == CASE["after"] and not said[11].public_note
