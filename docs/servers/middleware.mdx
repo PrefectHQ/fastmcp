@@ -766,6 +766,60 @@ class InternalResourceGuard(Middleware):
 
 If you also override `on_read_resource`, call `super().on_read_resource(context, call_next)` so the check still runs. `AuthMiddleware` implements this hook for its resource checks.
 
+### Policy Enforcement with Session State
+
+Policy that depends on earlier calls needs state that survives the request. Use a [`SessionId`](/servers/sessions#distinct-sessions) argument and the session API to record facts as tools run, then refuse the call that would combine them:
+
+```python
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_session
+from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.server.sessions import SessionId, SessionProvider
+
+PRIVATE_READS = {"read_private_document"}
+UNTRUSTED_INPUTS = {"fetch_untrusted_page"}
+EGRESS = {"send_email", "post_to_webhook"}
+
+
+class DataFlowPolicy(Middleware):
+    async def on_call_tool(self, context: MiddlewareContext, call_next):
+        name = context.message.name
+        if name not in PRIVATE_READS | UNTRUSTED_INPUTS | EGRESS:
+            return await call_next(context)
+
+        session_id = (context.message.arguments or {}).get("session_id")
+        if session_id is None:
+            raise ToolError("This tool requires a session_id")
+
+        session = await get_session(session_id)
+        if name in PRIVATE_READS:
+            await session.set("private_data_read", True)
+        elif name in UNTRUSTED_INPUTS:
+            await session.set("untrusted_input", True)
+        elif (
+            name in EGRESS
+            and await session.get("private_data_read")
+            and await session.get("untrusted_input")
+        ):
+            raise ToolError("Refusing egress: untrusted input has seen private data")
+
+        return await call_next(context)
+
+
+mcp = FastMCP("documents")
+mcp.add_provider(SessionProvider())
+mcp.add_middleware(DataFlowPolicy())
+
+
+@mcp.tool
+async def read_private_document(doc_id: str, session_id: SessionId) -> str:
+    return f"contents of {doc_id}"
+```
+
+The policy runs before the tool, so a denied call never executes. Record only what the policy needs, and keep the decision fail-closed: a missing or invalid session should reject the call rather than start a fresh bucket.
+
+
 ### Modifying Requests
 
 Change the message before passing it down the chain.
