@@ -1433,7 +1433,12 @@ def test_bad_wording_is_rewritten_and_the_decision_stands():
         batch(
             disposition(10, public_note="Our own work isn't done. Fixed by #5."),
             disposition(
-                11, verdict="MERGE", close_reason=None, canonical=None, case=CASE
+                11,
+                verdict="MERGE",
+                close_reason=None,
+                canonical=None,
+                case=CASE,
+                public_note="",
             ),
         ),
         Challenges.model_validate(
