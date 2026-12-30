@@ -824,7 +824,11 @@ A MERGE and an ASSIGN both take one of the few open pull requests the project me
 so context.pressure.pr decides how much one has to matter, even when the item is an issue and
 issues are at their goal. What matters a lot earns a place however many are open. What matters
 little doesn't while more are open than the goal. In between, the further over the goal, the
-more of them it has to reach and the worse it has to be, and why says what tipped it. Closing a pull request for this
+more of them it has to reach and the worse it has to be. More than about twice over, that
+is usually a CLOSE for a pull request and a closed fix left closed for an ASSIGN: it leaves
+people with something else they can do today, and the released version works without it. It
+is your call, so when one earns a place anyway, why says what makes it matter more than the
+others like it, and that it is correct isn't that. Closing a pull request for this
 isn't closing the report: its issue stays open, so what the guide says never closes this way
 protects the issue, and for the pull request you weigh the same things in stakes.
 A pull request triage opened earlier gets no credit for that. Judge it as if it were still
