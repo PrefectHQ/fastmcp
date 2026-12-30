@@ -1750,3 +1750,33 @@ def test_proxy_resource_keeps_listed_uri_only_for_namespaced_files(
         mcp_types.Resource(name="doc", uri=listed),
     )
     assert str(resource.uri) == expected
+
+
+async def test_proxy_resource_forwards_cache_hints() -> None:
+    backend = FastMCP("backend")
+
+    @backend.resource("data://static")
+    def static_resource() -> ResourceResult:
+        return ResourceResult("hello", ttl_ms=60_000, cache_scope="public")
+
+    @backend.resource("data://items/{id}")
+    def templated_resource(id: str) -> ResourceResult:
+        return ResourceResult(f"item-{id}", ttl_ms=30_000, cache_scope="public")
+
+    @backend.resource("data://no-cache")
+    def stale_resource() -> ResourceResult:
+        return ResourceResult("fresh", ttl_ms=0, cache_scope="private")
+
+    proxy = create_proxy(backend)
+
+    async with Client(proxy, mode="auto") as client:
+        static_read = await client.session.read_resource("data://static")
+        templated_read = await client.session.read_resource("data://items/42")
+        stale_read = await client.session.read_resource("data://no-cache")
+
+    assert static_read.ttl_ms == 60_000
+    assert static_read.cache_scope == "public"
+    assert templated_read.ttl_ms == 30_000
+    assert templated_read.cache_scope == "public"
+    assert stale_read.ttl_ms == 0
+    assert stale_read.cache_scope == "private"
