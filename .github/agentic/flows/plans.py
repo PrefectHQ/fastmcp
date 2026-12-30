@@ -805,7 +805,9 @@ Closing a pull request for this isn't closing the report: the issue it fixes sta
 "what is never closed this way" protects the issue, not the pull request.
 A pull request triage opened earlier gets no credit for that. Judge it as if it were still
 closed, and CLOSE it as not_now when it wouldn't be opened today. Its public_note then says
-that we opened it and have changed our mind, and why, and that its issue stays open.
+that we reopened it and have changed our mind, that nobody else has run into this yet, and
+that its issue stays open for whoever does. How many are open, our goal and our queue are
+ours to deal with, so leave them out.
 
 Closing is the default, and the guide's "How much stays open" says what earns an item its
 place: someone needs it, something besides its own text backs it up, and there is reason to
