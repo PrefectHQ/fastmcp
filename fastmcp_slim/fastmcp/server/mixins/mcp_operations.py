@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
@@ -34,7 +35,6 @@ from fastmcp.server.completions import CompletionValues, normalize_completion
 from fastmcp.server.dependencies import (
     _serving_client_tool_call,
     bind_request_context,
-    extract_version_spec,
 )
 from fastmcp.tools.base import (
     InputRequiredToolResult,
@@ -138,8 +138,25 @@ def _version_from_ctx(ctx: ServerRequestContext) -> VersionSpec | None:
     """Extract the FastMCP component version from the request's lifted _meta."""
     from fastmcp.server.dependencies import _lift_meta
 
-    version_str = extract_version_spec(_lift_meta(ctx))
-    return VersionSpec(eq=version_str) if version_str else None
+    meta = _lift_meta(ctx)
+    if not meta:
+        return None
+    fastmcp_meta = meta.get("fastmcp")
+    if not isinstance(fastmcp_meta, Mapping):
+        return None
+    version = fastmcp_meta.get("version")
+    if isinstance(version, str):
+        return VersionSpec(eq=version) if version else None
+    if isinstance(version, Mapping):
+        gte = version.get("gte")
+        lt = version.get("lt")
+        eq = version.get("eq")
+        if not all(value is None or isinstance(value, str) for value in (gte, lt, eq)):
+            return None
+        if gte is None and lt is None and eq is None:
+            return None
+        return VersionSpec(gte=gte, lt=lt, eq=eq)
+    return None
 
 
 class MCPOperationsMixin:

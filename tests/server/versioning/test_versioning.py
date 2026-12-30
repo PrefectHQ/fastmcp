@@ -520,3 +520,100 @@ class TestSharedVersionAcrossProviders:
         content = result.content[0]
         assert isinstance(content, TextContent)
         assert content.text == "parent"
+
+
+class TestMetaDictVersionRangeSelectors:
+    """Tests for dict version range selectors in _meta.fastmcp.version."""
+
+    async def test_call_tool_with_dict_version_range(self):
+        mcp = FastMCP("test")
+
+        @mcp.tool(name="greet", version="1.0")
+        def greet_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="greet", version="2.0")
+        def greet_v2() -> str:
+            return "v2"
+
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "greet",
+                {},
+                meta={"fastmcp": {"version": {"gte": "1.0", "lt": "2.0"}}},
+            )
+        content = result.content[0]
+        assert isinstance(content, TextContent)
+        assert content.text == "v1"
+
+    async def test_read_resource_with_dict_version_range(self):
+        mcp = FastMCP("test")
+
+        @mcp.resource("data://item", version="1.0")
+        def item_v1() -> str:
+            return "v1"
+
+        @mcp.resource("data://item", version="2.0")
+        def item_v2() -> str:
+            return "v2"
+
+        async with Client(mcp) as client:
+            contents = await client.read_resource(
+                "data://item",
+                meta={"fastmcp": {"version": {"gte": "1.0", "lt": "2.0"}}},
+            )
+        assert contents[0].text == "v1"
+
+    async def test_get_prompt_with_dict_version_range(self):
+        mcp = FastMCP("test")
+
+        @mcp.prompt(name="ask", version="1.0")
+        def ask_v1() -> str:
+            return "v1"
+
+        @mcp.prompt(name="ask", version="2.0")
+        def ask_v2() -> str:
+            return "v2"
+
+        async with Client(mcp) as client:
+            result = await client.get_prompt(
+                "ask",
+                meta={"fastmcp": {"version": {"gte": "1.0", "lt": "2.0"}}},
+            )
+        content = result.messages[0].content
+        assert isinstance(content, TextContent)
+        assert content.text == "v1"
+
+    async def test_exact_string_dict_eq_and_invalid_meta_versions(self):
+        mcp = FastMCP("test")
+
+        @mcp.tool(name="greet", version="1.0")
+        def greet_v1() -> str:
+            return "v1"
+
+        @mcp.tool(name="greet", version="2.0")
+        def greet_v2() -> str:
+            return "v2"
+
+        async with Client(mcp) as client:
+            res_str = await client.call_tool(
+                "greet", {}, meta={"fastmcp": {"version": "1.0"}}
+            )
+            res_eq = await client.call_tool(
+                "greet", {}, meta={"fastmcp": {"version": {"eq": "1.0"}}}
+            )
+            res_empty = await client.call_tool(
+                "greet", {}, meta={"fastmcp": {"version": {}}}
+            )
+            res_invalid = await client.call_tool(
+                "greet", {}, meta={"fastmcp": {"version": {"gte": 123}}}
+            )
+
+        assert isinstance(res_str.content[0], TextContent)
+        assert res_str.content[0].text == "v1"
+        assert isinstance(res_eq.content[0], TextContent)
+        assert res_eq.content[0].text == "v1"
+        assert isinstance(res_empty.content[0], TextContent)
+        assert res_empty.content[0].text == "v2"
+        assert isinstance(res_invalid.content[0], TextContent)
+        assert res_invalid.content[0].text == "v2"
