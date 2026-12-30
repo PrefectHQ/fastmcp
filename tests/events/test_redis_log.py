@@ -6,6 +6,7 @@ import uuid
 
 import anyio
 import pytest
+from fastmcp_events.extension import Event
 from pydantic import BaseModel
 
 from fastmcp import Client, FastMCP
@@ -170,3 +171,40 @@ def test_xread_replies_are_read_in_every_protocol_shape(response):
 @pytest.mark.parametrize("response", [None, [], {}])
 def test_an_empty_xread_reply_has_no_rows(response):
     assert _rows(response) == []
+
+
+async def test_wait_falls_back_to_stream_start_for_non_stream_id_cursor_when_empty(
+    url: str,
+):
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        assert await log.wait("stream", "inmemory-epoch-1", timeout=0.05) is False
+
+
+async def test_wait_falls_back_to_stream_start_for_non_stream_id_cursor_with_event(
+    url: str,
+):
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        await log.append("stream", Event(data={"ok": True}, event_id="e1"))
+        assert await log.wait("stream", "inmemory-epoch-1", timeout=0.05) is True
+
+
+async def test_wait_with_none_cursor_waits_only_for_new_events(url: str):
+    log = RedisEventLog(url)
+    async with log.lifespan():
+        await log.append("stream", Event(data={"ok": True}, event_id="e1"))
+        assert await log.wait("stream", None, timeout=0.05) is False
+
+        woken = False
+
+        async def waiter():
+            nonlocal woken
+            woken = await log.wait("stream", None, timeout=2.0)
+
+        with anyio.fail_after(3):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(waiter)
+                await anyio.sleep(0.05)
+                await log.append("stream", Event(data={"ok": True}, event_id="e2"))
+        assert woken is True

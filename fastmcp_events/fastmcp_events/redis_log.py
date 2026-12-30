@@ -226,9 +226,12 @@ class RedisEventLog(SourceLog):
 
     async def wait(self, name: str, cursor: str | None, timeout: float) -> bool:
         milliseconds = max(int(timeout * 1000), 1)
+        stream_id = (
+            "$" if cursor is None else (cursor if _STREAM_ID.match(cursor) else _START)
+        )
         async with self.docket.redis() as redis:
             response = await redis.xread(
-                {self._key(name): cursor or "$"}, count=1, block=milliseconds
+                {self._key(name): stream_id}, count=1, block=milliseconds
             )
         return bool(response)
 
