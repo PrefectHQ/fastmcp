@@ -46,16 +46,21 @@ const KILLED_SERVER = resolve(import.meta.dirname, 'fixtures/killed-server.ts')
 const SLOW_SHUTDOWN_SERVER = resolve(import.meta.dirname, 'fixtures/slow-shutdown-server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
-// Claude Desktop's config directory is OS-specific (mirrors the branching in
-// src/cli/utils/config-paths.ts). Resolve it relative to the home directory on the current
-// platform rather than hardcoding the macOS location, so these tests pass on
-// Linux and Windows CI as well as macOS.
+// Claude Desktop's and Goose's config directories are OS-specific (mirrors the
+// branching in src/cli/utils/config-paths.ts). Resolve them relative to the home
+// directory on the current platform, so these tests pass on macOS, Linux and
+// Windows.
 const CLAUDE_DESKTOP_DIR =
   process.platform === 'darwin'
     ? ['Library', 'Application Support', 'Claude']
     : process.platform === 'win32'
       ? ['AppData', 'Roaming', 'Claude']
       : ['.config', 'Claude']
+
+const GOOSE_DIR =
+  process.platform === 'win32'
+    ? ['AppData', 'Roaming', 'Block', 'goose', 'config']
+    : ['.config', 'goose']
 
 /** Environment that makes `dir` the CLI's home directory. Windows reads USERPROFILE and APPDATA, not HOME. */
 function homeEnv(dir: string): NodeJS.ProcessEnv {
@@ -747,9 +752,9 @@ describe.sequential('CLI — discover', () => {
 
   it('finds MCP servers in a Goose config file', async () => {
     await withTempDir(async (dir) => {
-      await mkdir(join(dir, '.config', 'goose'), { recursive: true })
+      await mkdir(join(dir, ...GOOSE_DIR), { recursive: true })
       await writeFile(
-        join(dir, '.config', 'goose', 'config.yaml'),
+        join(dir, ...GOOSE_DIR, 'config.yaml'),
         yaml.stringify({ extensions: { 'goose-tool': { cmd: 'node goose.js', enabled: true, type: 'stdio' } } }),
       )
       const { exitCode, stderr } = await runCli(['discover'], {
@@ -1026,7 +1031,7 @@ describe.sequential('CLI — install goose', () => {
         { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
-      const raw = await readFile(join(dir, '.config', 'goose', 'config.yaml'), 'utf8')
+      const raw = await readFile(join(dir, ...GOOSE_DIR, 'config.yaml'), 'utf8')
       const config = yaml.parse(raw)
       expect(config.extensions['my-server'].cmd).toBe('node server.js')
       expect(config.extensions['my-server'].enabled).toBe(true)
@@ -1041,7 +1046,7 @@ describe.sequential('CLI — install goose', () => {
         { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
-      const raw = await readFile(join(dir, '.config', 'goose', 'config.yaml'), 'utf8')
+      const raw = await readFile(join(dir, ...GOOSE_DIR, 'config.yaml'), 'utf8')
       const config = yaml.parse(raw)
       expect(config.extensions['my-server'].args).toEqual(['--debug', '--verbose'])
     })
