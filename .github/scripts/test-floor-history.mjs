@@ -48,6 +48,18 @@ test("where the records don't say, the group says so", () => {
   assert.match(group.note, /records don't say/);
 });
 
+test("a pull request closed as a draft was one", () => {
+  state.events = [...state.events, event("drafted", 4, at(12), { pr: true }), event("closed", 4, at(13), { pr: true })];
+  assert.equal(floorAt(at(12, 12)).open.find((x) => x.number === 4).draft, true);
+});
+
+test("an event that comes in during a replay doesn't change the past", () => {
+  const before = numbers(floorAt(at(12, 12)));
+  state.open = new Map([[3, state.open.get(3)], [5, item(5)]]);
+  state.events = [...state.events, event("closed", 1, at(15)), event("opened", 5, at(15))];
+  assert.deepEqual(numbers(floorAt(at(12, 12))), before);
+});
+
 test("before item-level events, a day shows how it began, without names", () => {
   const floor = floorAt(at(9, 12));
   assert.equal(floor.open.length, 4);

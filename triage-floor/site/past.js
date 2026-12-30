@@ -11,19 +11,20 @@ export const after = (list, t, key = (x) => x.at) => { let lo = 0, hi = list.len
 
 export const past = { events: [], start: Infinity };
 let source = null, facts = new Map(), ends = new Map();
+export const loadPast = async () => index(state.loadedAt.events ? state.events : await allEvents());
 // every event, oldest first, with what each item looked like when it closed
-export async function loadPast() {
-  const list = state.loadedAt.events ? state.events : await allEvents();
+function index(list) {
   if (list === source) return;
   source = list; past.events = [...list].sort((a, b) => a.at - b.at); past.start = past.events[0]?.at ?? Infinity;
   facts = new Map(); ends = new Map();
   for (const e of past.events) {
     if (e.num == null) continue;
-    let x = facts.get(e.num); if (!x) facts.set(e.num, (x = { labels: [], created: 0, author: "", bot: false }));
+    let x = facts.get(e.num); if (!x) facts.set(e.num, (x = { labels: [], created: 0, author: "", bot: false, draft: false }));
     if (e.kind === "opened") Object.assign(x, { created: e.at, author: e.actor, bot: !!e.bot });
     else if (e.kind === "labeled" || e.kind === "gated") x.labels = [...new Set([...x.labels, e.label])];
     else if (e.kind === "unlabeled" || e.kind === "ungated") x.labels = x.labels.filter((l) => l !== e.label);
-    else if (e.kind === "closed" || e.kind === "merged") ends.set(e, { number: e.num, title: e.title, pr: !!e.pr, draft: false, labels: x.labels, created: x.created, author: x.author || e.author, bot: x.bot });
+    else if (e.kind === "drafted" || e.kind === "updated") x.draft = e.kind === "drafted";
+    else if (e.kind === "closed" || e.kind === "merged") ends.set(e, { number: e.num, title: e.title, pr: !!e.pr, draft: x.draft, labels: x.labels, created: x.created, author: x.author || e.author, bot: x.bot });
   }
 }
 
@@ -94,6 +95,8 @@ function groupsAt(T, open) {
 export const sectionsKnownFrom = () => Math.min(...(state.queue?.left || []).map((l) => Date.parse(l.at)), Date.parse(state.queue?.updatedAt) || Infinity);
 
 export function floorAt(T) {
+  // what is open now already has the events that came in during the replay, so stepping back needs them too
+  if (state.loadedAt.events) index(state.events);
   const open = T < past.start ? placeholders(T) : openAt(T), n = after(past.events, T);
   return { at: T, open, groups: groupsAt(T, open), days: state.days.filter((d) => d.day < dayKey(T)), events: past.events.slice(0, n), week: weekAt(T), like: KINDS };
 }
