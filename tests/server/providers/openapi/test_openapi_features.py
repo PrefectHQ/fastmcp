@@ -1823,3 +1823,85 @@ class TestCookieParameterEncoding:
             {"prefs": {"k; role=admin": "v;x"}},
         )
         assert header == "k%3B%20role%3Dadmin=v%3Bx"
+
+
+class TestResourceTemplateCreateResourceTags:
+    """Test that OpenAPIResourceTemplate.create_resource preserves template tags."""
+
+    @pytest.fixture
+    def tagged_template_spec(self):
+        """OpenAPI spec with a path-parameterized route that has OpenAPI tags."""
+        return {
+            "openapi": "3.0.0",
+            "info": {"title": "Tagged API", "version": "1.0.0"},
+            "servers": [{"url": "https://api.example.com"}],
+            "paths": {
+                "/items/{item_id}": {
+                    "get": {
+                        "operationId": "get_item",
+                        "summary": "Get an item",
+                        "tags": ["route-tag", "removed-tag"],
+                        "parameters": [
+                            {
+                                "name": "item_id",
+                                "in": "path",
+                                "required": True,
+                                "schema": {"type": "string"},
+                            }
+                        ],
+                        "responses": {
+                            "200": {
+                                "description": "Item details",
+                                "content": {
+                                    "application/json": {"schema": {"type": "object"}}
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+
+    async def test_create_resource_preserves_template_tags(self, tagged_template_spec):
+        """create_resource() preserves route, RouteMap, provider, and component_fn tags."""
+
+        def customize(route, component):
+            component.tags.add("custom-tag")
+            component.tags.discard("removed-tag")
+
+        async with httpx2.AsyncClient(base_url="https://api.example.com") as client:
+            provider = OpenAPIProvider(
+                openapi_spec=tagged_template_spec,
+                client=client,
+                route_maps=[
+                    RouteMap(
+                        methods=["GET"],
+                        pattern=r"^/items/\{item_id\}$",
+                        mcp_type=MCPType.RESOURCE_TEMPLATE,
+                        mcp_tags={"routemap-tag"},
+                    )
+                ],
+                tags={"provider-tag"},
+                mcp_component_fn=customize,
+            )
+
+            templates = await provider.list_resource_templates()
+            assert len(templates) == 1
+            template = templates[0]
+
+            expected_tags = {
+                "route-tag",
+                "routemap-tag",
+                "provider-tag",
+                "custom-tag",
+            }
+            assert template.tags == expected_tags
+
+            resource = await template.create_resource(
+                "resource://get_item/123", {"item_id": "123"}
+            )
+            assert resource.tags == expected_tags
+
+            # Modifying the created resource's tags must not mutate template.tags
+            resource.tags.add("mutated-tag")
+            assert template.tags == expected_tags

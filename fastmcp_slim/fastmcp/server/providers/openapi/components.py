@@ -654,7 +654,7 @@ class OpenAPIResourceTemplate(ResourceTemplate):
             name=f"{self.name}-{'-'.join(uri_parts)}",
             description=self.description or f"Resource for {self._route.path}",
             mime_type=self.mime_type,
-            tags=set(self._route.tags or []),
+            tags=set(self.tags),
             arguments=arguments,
             forward_client_headers=self._forward_client_headers,
         )
