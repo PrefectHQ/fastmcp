@@ -983,14 +983,14 @@ input nobody would send, or agents agreeing don't count, and that alone is a rea
 uphold. That nobody has hit it yet isn't one. When it claims an exemption instead (security, lost or wrong
 data, or a maintainer who reported or asked for it), check only
 that the exemption is true. For a MERGE and an ASSIGN, attack place next:
-with this many pull requests open, who needs it besides its author? Open what place
-links. Don't uphold it when that is the author, someone offering a fix, or an exception that
+open what it links. While more pull requests are open than the goal, who needs it
+besides its author? Then don't uphold it when that is the author, someone offering a fix, or an exception that
 doesn't hold. A not_shown close doesn't say the bug isn't real: look for the
 example of normal use the first reviewer missed, or for security or lost or wrong data, and
 don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a
-released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. For a pull
-request that need has to clear the bar in place, so its author's own report doesn't count: the
+released version that breaks, other people hitting it, a maintainer who wants it, a report in context.release of the same area breaking. While
+more pull requests are open than the goal, one has to clear the bar in place, so its author's own report doesn't count: the
 issue keeps that. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
