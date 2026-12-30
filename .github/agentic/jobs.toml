@@ -61,7 +61,7 @@ flow = "fastmcp-waiting"
 starts = "Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time."
 cron = ["10 * * * * UTC"]
 late_after = 180
-does = "Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer."
+does = "Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer. On the lead maintainer's own pull requests it also finds teammates' comments, and problems reported by people the project vouches for."
 changes = "Nothing on GitHub (`waiting` turns it on)."
 next = "The maintainer, who gets a Slack mention naming the person and the question."
 

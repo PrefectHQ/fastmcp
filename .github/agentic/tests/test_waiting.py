@@ -85,6 +85,44 @@ def test_a_comment_after_closing_still_waits():
     assert found([closed], [said(1, 9)]) == [1]
 
 
+LEADS_PR = {"login": waiting.LEAD, "pull_request": {}}
+
+
+def test_a_comment_just_before_the_leads_pr_merged_still_waits():
+    merged = item(1, closed_at=at(4), state="closed", **LEADS_PR)
+    assert found([merged], [said(1, 5)]) == [1]
+
+
+def teammates(items, *comments) -> list[tuple[int, str]]:
+    def team(row):
+        return waiting.login_of(row) in {waiting.LEAD, "nate"}
+
+    rows = waiting.teammates(items, list(comments), team, NOW)
+    return [(row["number"], row["login"]) for row in rows]
+
+
+def test_a_teammates_comment_on_the_leads_pr_is_found():
+    items = [item(1, **LEADS_PR), item(2, pull_request={}), item(3, login=waiting.LEAD)]
+    theirs = [said(n, 5, "nate") for n in (1, 2, 3)]
+    assert teammates(items, *theirs) == [(1, "nate")]
+    # Another person or a bot speaking next doesn't answer for the lead.
+    bot = said(1, 4, "robot[bot]", user=person("robot[bot]", "Bot"))
+    assert teammates(items, *theirs, bot, said(1, 3)) == [(1, "nate")]
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        [said(1, 5)],
+        [said(1, 5, "nate"), said(1, 4, waiting.LEAD)],
+        [said(1, 0.2, "nate")],
+        [said(1, 24 * 8, "nate")],
+    ],
+)
+def test_other_comments_on_the_leads_pr_are_not_a_teammates(comments):
+    assert teammates([item(1, **LEADS_PR)], *comments) == []
+
+
 def test_a_judged_comment_is_not_judged_again_until_they_say_more():
     items = [item(1, hours=24 * 30)]
     first = said(1, 5)
@@ -189,6 +227,7 @@ def answer(number: int, **changes) -> dict:
     return {
         "number": number,
         "waiting": True,
+        "about": "question",
         "login": "ada",
         "who": "person",
         "on": None,
@@ -204,6 +243,8 @@ def context(*numbers: int, **changes) -> dict:
         "asked": [
             {
                 "number": n,
+                "kind": "issue",
+                "opened_by": "ada",
                 "people": ["ada"],
                 "last": n * 10,
                 "unanswered_since": at(500),
@@ -214,6 +255,8 @@ def context(*numbers: int, **changes) -> dict:
         "people": [{"login": "ada"}],
         "again": [],
         "judged": {},
+        "teammates": [],
+        "told_teammates": {},
         **changes,
     }
 
@@ -228,6 +271,26 @@ def test_only_someone_from_the_conversation_can_be_waiting():
     records = settle([answer(1), answer(2, login="eve")], context(1, 2))
     assert records["1"]["waiting"] and not records["2"]["waiting"]
     assert records["1"]["last"] == 10
+
+
+@pytest.mark.parametrize(
+    "standing, kind, opened_by, named",
+    [
+        ("vouched", "pr", waiting.LEAD, True),
+        ("unknown", "pr", waiting.LEAD, False),
+        ("vouched", "pr", "bob", False),
+        ("vouched", "issue", waiting.LEAD, False),
+    ],
+)
+def test_a_problem_counts_on_the_leads_pr_from_someone_vouched_for(
+    standing, kind, opened_by, named
+):
+    given = context(1, people=[{"login": "ada", "standing": standing}])
+    given["asked"][0] |= {"kind": kind, "opened_by": opened_by}
+    record = settle([answer(1, about="problem", asks="Reads fail.")], given)["1"]
+    assert record["waiting"] is named
+    text = waiting.line({**record, "number": 1}, NOW)
+    assert "ada> reported a problem with your PR " in text and "Reads fail." in text
 
 
 def test_each_person_has_waited_since_they_last_wrote():
@@ -251,7 +314,7 @@ def test_the_line_names_who_on_whom_and_what():
 @pytest.fixture
 def posted(monkeypatch):
     """What deliver posts and records."""
-    out = {"sent": [], "saved": []}
+    out = {"sent": [], "saved": [], "told": []}
 
     class Client:
         def __enter__(self):
@@ -262,6 +325,7 @@ def posted(monkeypatch):
 
         def create_artifact(self, artifact):
             out["saved"].append(artifact.data["judged"])
+            out["told"].append(artifact.data["teammates"])
 
     monkeypatch.setattr(waiting, "send", out["sent"].append)
     monkeypatch.setattr(
@@ -285,10 +349,26 @@ def test_deliver_posts_nothing_when_nobody_real_is_waiting(posted):
     assert posted["sent"] == [] and len(posted["saved"]) == 1
 
 
+def test_deliver_names_a_teammate_once(posted):
+    record = {
+        "number": 7,
+        "login": "nate",
+        "since": at(5),
+        "last": 70,
+        "text": "Is <this> right?",
+    }
+    given = context(teammates=[record], told_teammates={"7": 70})
+    result = waiting.deliver({"answers": []}, given)
+    assert result["done"]["named"] == [7]
+    [text] = posted["sent"]
+    assert "nate> commented on your PR " in text and "Is &lt;this&gt; right?" in text
+    assert posted["told"] == [{"7": 70}]
+
+
 def test_a_preview_posts_and_records_nothing(posted):
     result = waiting.deliver({"answers": [answer(1)]}, context(1, preview=True))
     assert len(result["done"]["would_post"]) == 1
-    assert posted == {"sent": [], "saved": []}
+    assert posted == {"sent": [], "saved": [], "told": []}
 
 
 def test_someone_still_waiting_is_named_once_more(posted):
