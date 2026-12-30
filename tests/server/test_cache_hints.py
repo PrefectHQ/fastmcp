@@ -350,3 +350,65 @@ class TestPerReadResourceCacheHints:
 
         assert len(read) == 1
         assert read[0].text == "hinted"
+
+
+class TestProxyResourceCacheHints:
+    """Proxy resource reads forward ttl_ms and cache_scope from the backend."""
+
+    async def test_proxy_static_resource_forwards_cache_hints(self):
+        from fastmcp.server import create_proxy
+
+        backend = FastMCP("backend")
+
+        @backend.resource("data://static")
+        def static_resource() -> ResourceResult:
+            return ResourceResult("hello", ttl_ms=60000, cache_scope="public")
+
+        proxy = create_proxy(backend)
+
+        async with Client(proxy, mode="auto") as client:
+            read = await client.session.read_resource("data://static")
+
+        assert read.ttl_ms == 60000
+        assert read.cache_scope == "public"
+
+    async def test_proxy_templated_resource_forwards_cache_hints(self):
+        from fastmcp.server import create_proxy
+
+        backend = FastMCP("backend")
+
+        @backend.resource("data://items/{id}")
+        def templated_resource(id: str) -> ResourceResult:
+            return ResourceResult(f"item-{id}", ttl_ms=30000, cache_scope="public")
+
+        proxy = create_proxy(backend)
+
+        async with Client(proxy, mode="auto") as client:
+            read = await client.session.read_resource("data://items/42")
+
+        assert read.ttl_ms == 30000
+        assert read.cache_scope == "public"
+
+    async def test_proxy_preserves_explicit_zero_ttl_and_private_scope(self):
+        from fastmcp.server import create_proxy
+
+        backend = FastMCP("backend", cache_ttl=120, cache_scope="public")
+
+        @backend.resource("data://no-cache")
+        def no_cache_resource() -> ResourceResult:
+            return ResourceResult("fresh", ttl_ms=0, cache_scope="private")
+
+        @backend.resource("data://no-cache/{id}")
+        def no_cache_template(id: str) -> ResourceResult:
+            return ResourceResult(f"fresh-{id}", ttl_ms=0, cache_scope="private")
+
+        proxy = create_proxy(backend)
+
+        async with Client(proxy, mode="auto") as client:
+            static_read = await client.session.read_resource("data://no-cache")
+            template_read = await client.session.read_resource("data://no-cache/1")
+
+        assert static_read.ttl_ms == 0
+        assert static_read.cache_scope == "private"
+        assert template_read.ttl_ms == 0
+        assert template_read.cache_scope == "private"

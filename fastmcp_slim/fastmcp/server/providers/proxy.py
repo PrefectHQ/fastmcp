@@ -757,6 +757,8 @@ class ProxyResource(Resource):
             return ResourceResult(
                 contents=contents,
                 meta=_forwardable_server_meta(result.meta, self._identity) or None,
+                ttl_ms=result.ttl_ms,
+                cache_scope=result.cache_scope,
             )
 
     def get_span_attributes(self) -> dict[str, Any]:
@@ -919,6 +921,8 @@ class ProxyTemplate(ResourceTemplate):
         cached_content = ResourceResult(
             contents=contents,
             meta=_forwardable_server_meta(result.meta, self._identity) or None,
+            ttl_ms=result.ttl_ms,
+            cache_scope=result.cache_scope,
         )
 
         return ProxyResource(
