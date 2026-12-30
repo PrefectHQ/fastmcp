@@ -6,6 +6,7 @@ import functools
 import inspect
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from functools import lru_cache
 from types import MethodType
@@ -188,10 +189,27 @@ def _validate_input(
     such as the string ``"10"`` for an ``int``. Python objects passed by an
     in-process caller are validated as Python, since serializing them can lose
     information (a ``SecretStr`` serializes masked).
+
+    A parameter can also declare its own strictness (``Strict()``, a strict
+    model). On a lax server, JSON data that fails to validate as Python is
+    therefore validated again in JSON mode.
     """
-    if not strict or not _is_json_data(value):
+    if strict and _is_json_data(value):
+        return type_adapter.validate_json(to_json(value), strict=True)
+    sent = None
+    if not strict:
+        # Taken before validating, since a validator may change its input. Data
+        # that can't be serialized, or is too deeply nested, isn't retried.
+        with suppress(ValueError, RecursionError):
+            if _is_json_data(value):
+                sent = to_json(value)
+    try:
         return type_adapter.validate_python(value, strict=strict)
-    return type_adapter.validate_json(to_json(value), strict=True)
+    except PydanticValidationError:
+        if sent is not None:
+            with suppress(PydanticValidationError):
+                return type_adapter.validate_json(sent)
+        raise
 
 
 F = TypeVar("F", bound=Callable[..., Any])

@@ -17,6 +17,7 @@ from mcp.shared.exceptions import MCPError
 from mcp_types import ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 
 from fastmcp import Client, FastMCP
+from fastmcp.client.elicitation import ElicitResult
 from fastmcp.server.context import Context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import InputRequiredToolResult
@@ -361,6 +362,11 @@ def _guard_server() -> FastMCP:
     return server
 
 
+async def _never_called(message, response_type, params, ctx) -> ElicitResult:
+    """Declares elicitation support for tests that answer an ask by hand."""
+    raise AssertionError("the test answers this ask itself")
+
+
 class TestAskVisibility:
     async def test_ask_is_the_observed_result_of_a_guard_leg(self):
         """Each MRTR leg is a complete request→response cycle: a guard tool's ask
@@ -386,7 +392,9 @@ class TestAskVisibility:
         probe = AskProbe()
         server.add_middleware(probe)
 
-        async with Client(server, mode="auto") as client:
+        async with Client(
+            server, mode="auto", elicitation_handler=_never_called
+        ) as client:
             result = await client.session.call_tool(
                 "guard", {}, allow_input_required=True
             )
@@ -406,7 +414,9 @@ class TestAskVisibility:
         recorder = HookRecorder()
         server.add_middleware(recorder)
 
-        async with Client(server, mode="auto") as client:
+        async with Client(
+            server, mode="auto", elicitation_handler=_never_called
+        ) as client:
             ask = await client.session.call_tool("guard", {}, allow_input_required=True)
             assert isinstance(ask, InputRequiredResult)
 

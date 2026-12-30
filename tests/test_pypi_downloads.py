@@ -37,6 +37,22 @@ def test_days_carry_every_line_and_a_total(downloads):
     ]
 
 
+def test_versions_line_up_with_the_days(downloads):
+    rows = [
+        {
+            "version": "3.4.7",
+            "days": ["2026-11-30", "2026-11-28"],
+            "downloads": ["4", "1"],
+        },
+        {"version": "4.2.6", "days": ["2026-11-30"], "downloads": ["2"]},
+    ]
+    days = ["2026-11-28", "2026-11-29", "2026-11-30"]
+    assert downloads.group_versions(rows, days) == {
+        "3.4.7": [1, 0, 4],
+        "4.2.6": [0, 0, 2],
+    }
+
+
 @pytest.mark.parametrize(
     ("name", "title"),
     [

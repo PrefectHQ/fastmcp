@@ -1,4 +1,4 @@
-"""What every triage run needs from Prefect Cloud: config, secrets, plan versions and project context."""
+"""What every triage run needs from Prefect Cloud: config, secrets, records and project context."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -19,22 +18,18 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
 from prefect.utilities.asyncutils import run_coro_as_sync
-from prefect.variables import Variable
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from flows import evidence, instructions
+from flows import evidence, instructions, settings
 from flows.github import (
-    CONFIG_VARIABLE,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
-    assessment_candidates,
-    assessment_key,
     people,
 )
 from flows.memory import SECRET_BLOCK as MEMORY_SECRET
-from flows.memory import Index, memory_config, related
-from flows.plans import OUTPUTS, STANDALONE_ROLES, TRIAGE_PLAN_ROLES, digest, same_json
+from flows.memory import Index, related
+from flows.plans import OUTPUTS, digest, same_json
+from flows.settings import AgentPlan, ReviewApp
 from flows.vouch import load_standing
 
 Read = Callable[[str], dict]
@@ -257,7 +252,6 @@ def project_assessment(item: dict, read: Read, now: datetime | None = None) -> d
         "evidence": evidence,
         "route": item["route"],
         "group_rationale": item["group_rationale"],
-        "retained_intake_sha256": digest(raw),
         "people": people(evidence, read, now or datetime.now(UTC), load_standing()),
         "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit; closed contributions in omitted_revision_evidence lost their diffs to the size budget. Verification work belongs to agents, not maintainer questions.",
     }
@@ -278,9 +272,6 @@ def project_assessment(item: dict, read: Read, now: datetime | None = None) -> d
     return projected
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
 def secret_sync(name: str) -> str:
     value = run_coro_as_sync(Secret.aload(name)).get()
     if not isinstance(value, str):
@@ -296,28 +287,12 @@ def github_read(endpoint: str) -> Any:
     return value
 
 
-class AgentPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    flow_id: UUID
-    version_id: UUID
-
-
 class Runtime(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    plans: dict[str, AgentPlan]
-    source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
-    publish_reviews: bool = False
-    reviewer_app: ReviewApp | None = None
+    """What the GitHub automations pin for an intake run."""
 
-    @model_validator(mode="after")
-    def check_roles(self) -> Runtime:
-        if not set(self.plans) <= set(OUTPUTS) - STANDALONE_ROLES - TRIAGE_PLAN_ROLES:
-            raise ValueError("Unexpected stack agent role")
-        if self.publish_reviews and "triage_review" not in self.plans:
-            raise ValueError("Automatic publication requires independent triage review")
-        if self.publish_reviews and self.reviewer_app is None:
-            raise ValueError("Review publication requires a separate GitHub App")
-        return self
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
+    reviewer_app: ReviewApp | None = None
 
 
 @task(
@@ -399,9 +374,9 @@ def record(owner: UUID, key: str, data: dict) -> str:
     retry_jitter_factor=1,
     persist_result=False,
 )
-def collect(issue: int, branch: str, publication: bool = False) -> dict:
+def collect(issue: int, branch: str) -> dict:
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    return evidence.collect(github.request, issue, branch, publication)
+    return evidence.collect(github.request, issue, branch)
 
 
 @task(
@@ -433,7 +408,7 @@ def with_related(projected: dict, issue: dict) -> dict:
     Memory is a hint, so an outage must never stop triage: a failed lookup
     records why and the assessment goes ahead without it.
     """
-    config = memory_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().memory
     if config.mode == "off":
         return projected
     try:
@@ -465,11 +440,6 @@ def judge(
 ) -> tuple[dict, str]:
     owner_alive(owner, deadline)
     parameters = {"instructions": instructions, "context": context}
-    cache_key = (
-        assessment_key(plan.flow_id, plan.version_id, parameters)
-        if role == "assess"
-        else None
-    )
     record(
         owner,
         f"{key}-intent",
@@ -485,57 +455,6 @@ def judge(
         return OUTPUTS[role].model_validate(previous["result"]).model_dump(
             mode="json"
         ), previous["run_id"]
-    if role == "assess":
-        for candidate_id in assessment_candidates(
-            plan.flow_id, plan.version_id, parameters
-        ):
-            candidate = api("GET", f"/flow_runs/{candidate_id}/execution-plan")
-            if (
-                candidate["status"] != "completed"
-                or candidate["snapshot"]["execution_plan_version_id"]
-                != str(plan.version_id)
-                or any(
-                    output["output"] == "result" and output["status"] != "available"
-                    for output in candidate.get("outputs", [])
-                )
-            ):
-                continue
-            output = api(
-                "GET", f"/flow_runs/{candidate_id}/execution-plan/outputs/result"
-            )["decision"]
-            result = OUTPUTS[role].model_validate(output).model_dump(mode="json")
-            if result["decision"] == "environment_failure":
-                continue
-            run_id = str(candidate_id)
-            candidate_run = api("GET", f"/flow_runs/{run_id}")
-            reused = candidate_run.get("idempotency_key") != run_key(
-                owner, key, parameters
-            )
-            admission = {
-                "role": role,
-                "run_id": run_id,
-                "plan_version": str(plan.version_id),
-            }
-            if reused:
-                admission["reused"] = True
-            record(
-                owner,
-                f"{key}-agent-run",
-                admission,
-            )
-            if cache_key is not None:
-                record(owner, cache_key, {"run_id": run_id})
-            record(
-                owner,
-                key,
-                {
-                    "run_id": run_id,
-                    "parameters_sha256": digest(parameters),
-                    "result": result,
-                    "reused": reused,
-                },
-            )
-            return result, run_id
     created = api(
         "POST",
         f"/flows/{plan.flow_id}/execution-plan/runs",
@@ -581,8 +500,6 @@ def judge(
         "decision"
     ]
     result = OUTPUTS[role].model_validate(output).model_dump(mode="json")
-    if cache_key is not None and result["decision"] != "environment_failure":
-        record(owner, cache_key, {"run_id": run_id})
     record(
         owner,
         key,

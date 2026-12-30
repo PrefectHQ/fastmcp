@@ -31,6 +31,32 @@
               "ref": "#group"
             }
           },
+          "sections": {
+            "type": "array",
+            "description": "The state in short, in the order an item goes through.",
+            "items": {
+              "type": "ref",
+              "ref": "#section"
+            }
+          },
+          "receipts": {
+            "type": "ref",
+            "ref": "#receipts",
+            "description": "How many items triage handled by its own rules: every open item it shows, and those it closed in the last day."
+          },
+          "unplaced": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Open items this record leaves out. With the sections' `open`, it adds up to what is open."
+          },
+          "left": {
+            "type": "array",
+            "description": "Items that left a section in the last day.",
+            "items": {
+              "type": "ref",
+              "ref": "#left"
+            }
+          },
           "updatedAt": {
             "type": "string",
             "format": "datetime"
@@ -89,7 +115,218 @@
         "since": {
           "type": "string",
           "format": "datetime",
-          "description": "When the item entered this group."
+          "description": "When the item entered this section."
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "acts",
+        "groups",
+        "jobs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "Stable. Build on this and show `name`."
+        },
+        "name": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "What to call it. It can change, so show it and never store it."
+        },
+        "what": {
+          "type": "string",
+          "maxGraphemes": 300,
+          "maxLength": 3000
+        },
+        "acts": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "Who moves its items; the same values as a group's owner."
+        },
+        "groups": {
+          "type": "array",
+          "description": "The ids of the groups in it.",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          }
+        },
+        "problems": {
+          "type": "array",
+          "description": "What the health check found something wrong with: its jobs, or a setting.",
+          "items": {
+            "type": "string",
+            "maxGraphemes": 40,
+            "maxLength": 400
+          }
+        },
+        "open": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items in it now."
+        },
+        "cameToday": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items in it that arrived in the last day."
+        },
+        "leftToday": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items that left it in the last day."
+        },
+        "oldest": {
+          "type": "string",
+          "format": "datetime",
+          "description": "When its longest-waiting item arrived."
+        },
+        "limitHours": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How long an item may stay before it counts as late."
+        },
+        "late": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items past that limit."
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#job"
+          },
+          "description": "The jobs that do its work."
+        }
+      }
+    },
+    "left": {
+      "type": "object",
+      "required": [
+        "n",
+        "group",
+        "at"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "group": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "The group it was in."
+        },
+        "at": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "description": "One of triage's jobs, as .github/agentic/jobs.toml describes it.",
+      "required": [
+        "id",
+        "starts",
+        "does"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400,
+          "description": "Its name."
+        },
+        "flow": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "Its flow on Prefect Cloud."
+        },
+        "workflow": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "Its GitHub Actions file."
+        },
+        "starts": {
+          "type": "string",
+          "maxGraphemes": 2000,
+          "maxLength": 20000,
+          "description": "What starts it."
+        },
+        "does": {
+          "type": "string",
+          "maxGraphemes": 2000,
+          "maxLength": 20000,
+          "description": "What it does."
+        }
+      }
+    },
+    "receipts": {
+      "type": "object",
+      "required": [
+        "items",
+        "passing",
+        "checks"
+      ],
+      "properties": {
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items checked."
+        },
+        "passing": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Items that fail no check."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#check"
+          }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "failing"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxGraphemes": 40,
+          "maxLength": 400
+        },
+        "label": {
+          "type": "string",
+          "maxGraphemes": 100,
+          "maxLength": 1000,
+          "description": "What holds for an item that passes."
+        },
+        "failing": {
+          "type": "array",
+          "description": "The numbers of the items that fail it.",
+          "items": {
+            "type": "integer"
+          }
         }
       }
     }

@@ -33,10 +33,11 @@ from fastmcp.resources.base import (
     ResourceResult,
 )
 from fastmcp.server.context import Context
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import _task_dispatch, get_access_token
 from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import parse_hashed_backend_name
+from fastmcp.server.transforms.catalog import reading_catalog
 from fastmcp.server.transforms.visibility import get_visibility_rules
 from fastmcp.tools.base import (
     InputRequiredToolResult,
@@ -86,18 +87,25 @@ _NO_SERVER_PRODUCER = "__no_server__"
 
 async def _tool_producer(
     context: MiddlewareContext[mcp_types.CallToolRequestParams],
-) -> str | None:
+) -> tuple[str, str] | None:
+    """The key and name of the tool that answers this call."""
+    name = context.message.name
     fastmcp_ctx = context.fastmcp_context
     if fastmcp_ctx is None:
-        return _NO_SERVER_PRODUCER
+        return _NO_SERVER_PRODUCER, name
     server = fastmcp_ctx.fastmcp
-    name = context.message.name
     version = _requested_version(context.message.meta)
     tool = await server.get_tool(name, version=version)
+    if (
+        tool is not None
+        and _task_dispatch(tool.task_config.mode, fastmcp_ctx) != "inline"
+    ):
+        # Let the tasks extension submit the call or report a missing capability.
+        return None
     if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
-    return tool.key if tool is not None else None
+    return (tool.key, tool.name) if tool is not None else None
 
 
 async def _resource_producer(
@@ -460,7 +468,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Tool]:
         """List tools from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_tools_settings.get("enabled") is False:
+        if self._list_tools_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key = await _get_list_cache_key(context)
@@ -495,7 +503,10 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Resource]:
         """List resources from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_resources_settings.get("enabled") is False:
+        if (
+            self._list_resources_settings.get("enabled") is False
+            or reading_catalog.get()
+        ):
             return await call_next(context)
 
         cache_key = await _get_list_cache_key(context)
@@ -530,7 +541,7 @@ class ResponseCachingMiddleware(Middleware):
     ) -> Sequence[Prompt]:
         """List prompts from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        if self._list_prompts_settings.get("enabled") is False:
+        if self._list_prompts_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
         cache_key = await _get_list_cache_key(context)
@@ -563,14 +574,23 @@ class ResponseCachingMiddleware(Middleware):
     ) -> ToolResult:
         """Call a tool from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        tool_name = context.message.name
-
-        if self._call_tool_settings.get(
-            "enabled"
-        ) is False or not self._matches_tool_cache_settings(tool_name=tool_name):
+        called_name = context.message.name
+        is_hashed = parse_hashed_backend_name(called_name) is not None
+        if (
+            self._call_tool_settings.get("enabled") is False
+            or not (is_hashed or self._matches_tool_cache_settings(called_name))
+            or _is_continuation_leg(context)
+        ):
             return await call_next(context)
 
-        if _is_continuation_leg(context):
+        resolved = await _tool_producer(context)
+        if resolved is None:
+            return await call_next(context)
+        producer, listed_name = resolved
+
+        # App interfaces call tools by hashed name; the settings name them as
+        # the server lists them.
+        if not self._matches_tool_cache_settings(called_name, listed_name):
             return await call_next(context)
 
         cache_key: str = _make_call_tool_cache_key(
@@ -582,7 +602,6 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        producer = await _tool_producer(context)
         cached_value = await self._call_tool_cache.get(key=cache_key)
         if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
@@ -717,15 +736,22 @@ class ResponseCachingMiddleware(Middleware):
 
         return cached_value.unwrap()
 
-    def _matches_tool_cache_settings(self, tool_name: str) -> bool:
-        """Check if the tool matches the cache settings for tool calls."""
+    def _matches_tool_cache_settings(
+        self, tool_name: str, listed_name: str | None = None
+    ) -> bool:
+        """Check if the tool matches the cache settings for tool calls.
+
+        `listed_name` is the name the server lists the tool under, when the
+        call used another one.
+        """
+        names = {tool_name, listed_name}
 
         if included_tools := self._call_tool_settings.get("included_tools"):
-            if tool_name not in included_tools:
+            if names.isdisjoint(included_tools):
                 return False
 
         if excluded_tools := self._call_tool_settings.get("excluded_tools"):
-            if tool_name in excluded_tools:
+            if not names.isdisjoint(excluded_tools):
                 return False
 
         return True

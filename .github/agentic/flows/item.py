@@ -24,28 +24,23 @@ import tarfile
 import tempfile
 import time
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from copy import deepcopy
 from pathlib import Path
-from uuid import UUID, uuid4
 
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 from prefect.events import emit_event
-from prefect.variables import Variable
 
 from flows import evidence as gather
 from flows import instructions
 from flows.assessment import (
-    FAILED_DELIVERIES,
-    KEPT,
     SETTLED_POLICY,
     UNSETTLED_STATUSES,
     Group,
     Item,
     change_kind,
-    claim_work,
     evidence_revision,
     settled_key,
     summary,
@@ -53,21 +48,13 @@ from flows.assessment import (
     verification_specs,
 )
 from flows.github import (
-    CONFIG_VARIABLE,
     EvidenceChanged,
     GitHub,
-    ReviewApp,
-    before_delivery,
-    held,
     policy_outcome,
-    post_review,
-    review_body,
-    review_client,
     route_intake,
 )
-from flows.memory import work_claims
+from flows.memory import WorkClaims, work_claims
 from flows.plans import (
-    REPAIR_PREFIX,
     Assessment,
     Reproduction,
     TriageReview,
@@ -75,7 +62,9 @@ from flows.plans import (
     digest,
     requires_review,
 )
+from flows.pr_review import still_stands
 from flows.runtime import assessment_context, secret_sync
+from flows.settings import load as load_settings
 
 POLICY_ROUTES = {
     "closed": "unchanged",
@@ -131,6 +120,10 @@ def revision(
         seen = evidence_revision(evidence, reviewer(settings))
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
+    return keyed(seen, route, requested, settings)
+
+
+def keyed(seen: str, route: dict, requested: Item, settings: dict) -> str:
     return digest(
         {
             "evidence": seen,
@@ -139,9 +132,53 @@ def revision(
             "policy_version": route.get("policy_version"),
             "settled_policy": SETTLED_POLICY,
             "requested": requested.model_dump(mode="json"),
-            "publish_reviews": bool(settings.get("publish_reviews")),
         }
     )
+
+
+def same_changes_revision(
+    evidence: dict,
+    route: dict,
+    requested: Item,
+    settings: dict,
+    reviewed: dict[int, str] | None = None,
+) -> str | None:
+    """`revision` with each PR named by the change it makes, not by its newest commit.
+
+    `reviewed` gives the head a PR was reviewed at when its newest one makes the same
+    change, so catching up with main finds the outcome that was already settled.
+    """
+    value = deepcopy(evidence)
+    for pr in value.get("prs") or []:
+        pr.pop("base_sha", None)
+        pr["head_sha"] = (reviewed or {}).get(pr["number"], pr.get("head_sha"))
+        pr["timeline"] = [
+            event
+            for event in pr.get("timeline") or []
+            if event.get("event") not in ("committed", "head_ref_force_pushed")
+        ]
+    return revision(value, route, requested, settings)
+
+
+def reviewed_heads(github: GitHub, evidence: dict, login: str | None) -> dict[int, str]:
+    """PRs whose newest head only repeats what our last review of them judged."""
+    found = {}
+    for pr in evidence.get("prs") or []:
+        own = [
+            review
+            for review in pr.get("reviews") or []
+            if login and (review.get("user") or {}).get("login") == login
+        ]
+        latest = max(own, key=lambda review: review["id"], default=None)
+        if (
+            latest
+            and latest.get("commit_id") != pr["head_sha"]
+            and still_stands(
+                github, latest, pr["number"], pr["base_sha"], pr["head_sha"]
+            )
+        ):
+            found[pr["number"]] = latest["commit_id"]
+    return found
 
 
 def is_settled(destination: str, result: dict) -> bool:
@@ -151,17 +188,12 @@ def is_settled(destination: str, result: dict) -> bool:
     review = result.get("adversarial_review")
     if destination != "unchanged" and not isinstance(review, dict):
         return False
-    if isinstance(review, dict) and review.get("decision") == "repair_evidence":
-        return False
-    if str(result.get("question") or "").startswith(REPAIR_PREFIX):
-        return False
-    delivery = result.get("review_delivery")
     return not (
-        isinstance(delivery, dict) and delivery.get("status") in FAILED_DELIVERIES
+        isinstance(review, dict) and review.get("decision") == "repair_evidence"
     )
 
 
-def find_settled(number: int, key: str | None) -> dict | None:
+def find_settled(number: int, key: str | None, field: str = "revision") -> dict | None:
     if key is None:
         return None
     with get_client(sync_client=True) as client:
@@ -174,7 +206,7 @@ def find_settled(number: int, key: str | None) -> dict | None:
     if (
         isinstance(data, dict)
         and data.get("issue_number") == number
-        and data.get("revision") == key
+        and data.get(field) == key
         and isinstance(data.get("result"), dict)
         and isinstance(data.get("destination"), str)
         and is_settled(data["destination"], data["result"])
@@ -184,16 +216,17 @@ def find_settled(number: int, key: str | None) -> dict | None:
 
 
 def keep_settled(
-    number: int, key: str | None, destination: str, result: dict, base: str, run: str
+    number: int,
+    key: str | None,
+    destination: str,
+    result: dict,
+    base: str,
+    run: str,
+    same_changes: str | None = None,
 ) -> None:
     if key is None or not is_settled(destination, result):
         return
-    kept = {
-        k: v
-        for k, v in result.items()
-        # Delivery receipts belong to the run that posted them.
-        if k not in {"review_delivery", "published_reviews", "reused_from"}
-    }
+    kept = {k: v for k, v in result.items() if k != "reused_from"}
     with get_client(sync_client=True) as client:
         client.create_artifact(
             ArtifactCreate(
@@ -202,6 +235,7 @@ def keep_settled(
                 data={
                     "issue_number": number,
                     "revision": key,
+                    "same_changes_revision": same_changes,
                     "destination": destination,
                     "result": kept,
                     "batch_id": run,
@@ -233,14 +267,6 @@ def current_run() -> str:
     return os.environ.get("PREFECT__FLOW_RUN_ID") or "item-plan"
 
 
-def holder() -> UUID:
-    """Who holds a concurrency lease: this run when the sandbox says, else a new id."""
-    try:
-        return UUID(current_run())
-    except ValueError:
-        return uuid4()
-
-
 def prepare(item: dict, settings: dict) -> dict:
     """Snapshot the issue, route it, and either finish it or ask the agents.
 
@@ -253,9 +279,7 @@ def prepare(item: dict, settings: dict) -> dict:
         verification_probes=item.get("probes") or {},
     )
     branch = item.get("branch") or "main"
-    claims = work_claims(
-        Variable.get(CONFIG_VARIABLE, default={}), f"item-{number}-{item['key']}"
-    )
+    claims = work_claims(load_settings(), f"item-{number}-{item['key']}")
     if (held_by := claims.claim(number)) is not None:
         route = {
             "route": "claimed",
@@ -263,6 +287,24 @@ def prepare(item: dict, settings: dict) -> dict:
             "held_by": held_by,
         }
         return finished(number, "decisions", policy_outcome(number, route), None)
+    try:
+        return routed(number, requested, branch, item, settings, claims)
+    except Exception:
+        # A claim left behind turns the intake retries into "another agent holds
+        # a live claim" records until it expires.
+        claims.release(number, "operational")
+        raise
+
+
+def routed(
+    number: int,
+    requested: Item,
+    branch: str,
+    item: dict,
+    settings: dict,
+    claims: WorkClaims,
+) -> dict:
+    """Prepare's work once this run holds the issue's claim."""
     github = _github()
     evidence = gather.collect(github.request, number, branch)
     route = route_intake(evidence)
@@ -272,6 +314,14 @@ def prepare(item: dict, settings: dict) -> dict:
         return finished(number, destination, policy_outcome(number, route), evidence)
     key = revision(evidence, route, requested, settings)
     previous = find_settled(number, key)
+    if previous is None and (
+        heads := reviewed_heads(github, evidence, reviewer(settings))
+    ):
+        previous = find_settled(
+            number,
+            same_changes_revision(evidence, route, requested, settings, heads),
+            "same_changes_revision",
+        )
     if previous is not None:
         claims.release(number, previous["destination"])
         result = {
@@ -307,6 +357,9 @@ def prepare(item: dict, settings: dict) -> dict:
             "branch": branch,
             "item": record,
             "revision": key,
+            "same_changes_revision": same_changes_revision(
+                evidence, route, requested, settings
+            ),
             "settings": settings,
             "fence": claims.fences.get(number),
             "worker": claims.worker,
@@ -407,7 +460,9 @@ def verify(assessment: dict, state: dict) -> dict:
     return {"checked": {"assessment": checked, "verification": results}}
 
 
-def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str, dict]:
+def verified_review(
+    item: dict, results: list[dict], current: dict, login: str | None = None
+) -> tuple[str, dict]:
     evidence = item["evidence"]
     status = "verification_recorded" if results else "history_review_recorded"
     next_step = (
@@ -437,7 +492,8 @@ def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str
         )
     # A run judges one snapshot. A move of main alone keeps the result (the
     # snapshot's baseline is recorded with it); any other change is stale.
-    if change_kind(evidence, current) not in {"unchanged", "baseline_changed"}:
+    stale = change_kind(evidence, current, login) == "stale"
+    if stale:
         status, next_step = "stale", "The issue or a contribution changed during triage"
     review = {
         "issue_number": evidence["issue"]["number"],
@@ -452,7 +508,8 @@ def verified_review(item: dict, results: list[dict], current: dict) -> tuple[str
         review["status"] = "environment_failure"
         review["reason"] = "Contribution verification could not execute successfully"
         return "operational", review
-    return "existing_review", review
+    # Intake runs a stale item again, so asking the reviewer about it buys nothing.
+    return "operational" if stale else "existing_review", review
 
 
 def check_regression(reproduction: dict) -> dict:
@@ -486,7 +543,7 @@ def settle(
     destination = "operational"
     result: dict = {
         "issue_number": number,
-        "reason": "Assessment did not produce a usable decision",
+        "reason": "A step before this one failed, so there was no outcome to settle",
     }
     try:
         if checked is not None:
@@ -503,6 +560,7 @@ def settle(
                     {**item, "assessment": checked["assessment"]},
                     checked["verification"],
                     current,
+                    reviewer(state.get("settings") or {}),
                 )
                 outcome = result["status"]
         elif assessment is not None:
@@ -587,84 +645,12 @@ def settle(
     }
 
 
-def publish(settings: dict, result: dict, evidence: dict, branch: str) -> dict:
-    """Post the verified review on each open contribution, unless the issue moved."""
-    app = ReviewApp.model_validate(settings["reviewer_app"])
-    login = app.slug + "[bot]"
-    verified = result.get("verification", [])
-    if len({v["pr_number"] for v in verified}) != len(verified):
-        raise ValueError("Review publication needs distinct verified contributions")
-    originals = {pr["number"]: pr for pr in evidence["prs"]}
-    number = result["issue_number"]
-    posted: list[dict] = []
-    skipped: list[dict] = []
-
-    def guard() -> None:
-        # The review names the baseline it was verified against, so main moving on
-        # its own doesn't stop it; any change to the issue or a contribution does.
-        fresh = gather.collect(_github().request, number, branch)
-        kind = change_kind(
-            before_delivery(evidence, posted, login),
-            before_delivery(fresh, posted, login),
-        )
-        if kind not in {"unchanged", "baseline_changed"}:
-            raise EvidenceChanged("Issue or contribution changed after review")
-
-    with review_client(app, secret_sync(app.private_key_block)) as github:
-        for check in verified:
-            pr = originals[check["pr_number"]]
-            if pr["state"] != "open" or pr.get("merged") or held(pr):
-                skipped.append(
-                    {
-                        "pr_number": pr["number"],
-                        "reason": "Closed, merged, draft or held contribution",
-                    }
-                )
-                continue
-            if check["status"] != "verification_recorded":
-                skipped.append(
-                    {
-                        "pr_number": pr["number"],
-                        "reason": "Contribution verification is incomplete",
-                    }
-                )
-                continue
-            if (
-                check["head_sha"] != pr["head_sha"]
-                or check["baseline_sha"] != evidence["base_sha"]
-            ):
-                raise EvidenceChanged("Contribution verification is stale", posted)
-            body = review_body(
-                pr["number"], check["head_sha"], check["baseline_sha"], result
-            )
-            # post_review reads the PR's reviews, then posts and folds older ones;
-            # a run for another issue this PR closes must not interleave.
-            deadline = datetime.now(UTC) + timedelta(minutes=10)
-            try:
-                lease = [f"fastmcp-pr-{pr['number']}-review"]
-                with claim_work(lease, holder(), deadline):
-                    receipt = post_review(
-                        github,
-                        pr["number"],
-                        check["head_sha"],
-                        check["baseline_sha"],
-                        login,
-                        body,
-                        guard,
-                    )
-            except EvidenceChanged as error:
-                raise EvidenceChanged(str(error), posted) from error
-            (skipped if receipt["status"] in KEPT else posted).append(receipt)
-    return {"posted": posted, "skipped": skipped}
-
-
 def deliver(pending: dict, review: dict | None = None) -> dict:
-    """Apply the reviewer's disposition, post the review, keep the settled outcome.
+    """Apply the reviewer's disposition and keep the settled outcome.
 
     The only step that writes. Without a review, an outcome that needed one is
     operational, so it is tried again rather than acted on.
     """
-    settings = pending.get("settings") or {}
     number = pending["issue_number"]
     destination, result = pending["destination"], pending["result"]
     item = pending["item"]
@@ -682,36 +668,16 @@ def deliver(pending: dict, review: dict | None = None) -> dict:
         destination, result = apply_disposition(
             destination, result, checked, run, item["route"]
         )
-        if (
-            settings.get("publish_reviews")
-            and settings.get("reviewer_app")
-            and destination == "existing_review"
-        ):
-            try:
-                delivery = publish(settings, result, evidence, pending["branch"])
-            except EvidenceChanged as error:
-                delivery = {
-                    "status": "superseded",
-                    "reason": str(error)[:1000],
-                    "posted": getattr(error, "posted", []),
-                }
-            except (ValueError, RuntimeError, TimeoutError, OSError) as error:
-                delivery = {
-                    "status": "failed",
-                    "reason": str(error)[:1000],
-                    "posted": [],
-                }
-                # Nothing reached the contributor: retry it, don't call it triaged.
-                destination = "operational"
-            result = {
-                **result,
-                "review_delivery": delivery,
-                "published_reviews": delivery.get("posted", []),
-            }
     keep_settled(
-        number, pending["revision"], destination, result, evidence["base_sha"], run
+        number,
+        pending["revision"],
+        destination,
+        result,
+        evidence["base_sha"],
+        run,
+        pending.get("same_changes_revision"),
     )
-    claims = work_claims(Variable.get(CONFIG_VARIABLE, default={}), pending["worker"])
+    claims = work_claims(load_settings(), pending["worker"])
     if pending.get("fence"):
         claims.fences[number] = pending["fence"]
     claims.release(number, destination)

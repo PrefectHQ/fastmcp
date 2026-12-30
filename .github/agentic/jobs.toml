@@ -1,0 +1,126 @@
+# Every job triage runs: what starts it, what it may change, and who acts next.
+#
+# This is the one list of them. The health check watches these jobs, the triage floor
+# shows how they are doing, and `python -m flows.jobs` writes docs/jobs.md from it. Tests
+# hold it to the schedules in prefect.yaml, code-plans/ and the workflow files.
+#
+# flow        the job's flow on Prefect Cloud, or
+# workflow    its GitHub Actions file
+# starts      what starts it, in words
+# cron        its schedules, when it has any ("<cron> <time zone>")
+# late_after  minutes without a finished run before the health check reports it
+# red_is_an_answer  the events on which a failed run is the job's verdict, not a fault
+# does        what it does
+# changes     what it may change on GitHub, and the setting that turns that off
+# next        who acts on the result
+
+[intake]
+flow = "fastmcp-triage-intake"
+starts = "An issue is opened, reopened or edited, or a ready pull request that names an issue changes. A maintainer's own pull request doesn't start it."
+does = "Decides which issues need a look, starts an item run for each, and labels from what comes back."
+changes = "Labels, and closes issues from people maintainers have denounced (`github_writes`: `labels`, `ignore`)."
+next = "The item runs. A failed run is started again by the health check."
+
+[item]
+flow = "fastmcp-triage-item"
+starts = "Intake, once per issue."
+does = "Reads one issue and its pull requests, reproduces the bug or runs the pull request's tests with and without the change, and has a second agent try to refute the outcome."
+changes = "Nothing."
+next = "An issue that needs a person keeps `needs:triage`, and the hourly pass settles it."
+
+[pr-review]
+flow = "fastmcp-pr-review"
+starts = "A new commit on a ready pull request, or the health check when one's latest commit has had no review for an hour."
+does = "Tries to find what is wrong with a pull request."
+changes = "Posts a comment-only review (`pr_review`)."
+next = "The pull request's author fixes or answers the findings."
+
+[backlog]
+flow = "fastmcp-stack-backlog"
+starts = "Hourly, at :40."
+cron = ["40 * * * * UTC"]
+late_after = 180
+does = "Decides what should happen to each item nothing else is moving, and has a second agent argue against each decision. A library fix it would merge has to fail its own tests on main and pass them on the pull request. An item closes unless it earns its place. The further over its goals the backlog is, the more it takes on and the stronger the case for keeping an item has to be. It looks again at anything it closed once someone replies."
+changes = "When the second agent agrees, closes and reopens issues and pull requests, assigns authors, and asks authors and reporters for what is missing (`github_writes`: `backlog`)."
+next = "The digest asks the maintainer about the merges it recommends."
+
+[digest]
+flow = "fastmcp-stack-digest"
+starts = "Every day at 8am Chicago time, and on weekdays at 11:30am and 2:30pm for anything that can't wait."
+cron = [
+  "0 8 * * * America/Chicago",
+  "30 11,14 * * 1-5 America/Chicago",
+]
+late_after = 1560
+does = "Writes the maintainer's Slack message: any mistake triage made, and every question that waits on an answer."
+changes = "Nothing."
+next = "The maintainer."
+
+[waiting]
+flow = "fastmcp-waiting"
+starts = "Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time."
+cron = ["10 * * * * UTC"]
+late_after = 180
+does = "Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer. On the lead maintainer's own pull requests it also finds teammates' comments, and problems reported by people the project vouches for."
+changes = "Nothing on GitHub (`waiting` turns it on)."
+next = "The maintainer, who gets a Slack mention naming the person and the question."
+
+[health]
+flow = "fastmcp-triage-health"
+starts = "Hourly, at :20."
+cron = ["20 * * * * UTC"]
+late_after = 120
+does = "Starts intake again for an issue whose state changed after the hand-off, whose run failed or whose event was missed, and starts missed pull request reviews. Then checks that every job here ran and that nothing is stuck."
+changes = "Nothing itself."
+next = "Intake and the pull request reviewer. Problems go to Slack in Chicago office hours, and again each day they are still there."
+
+[memory-sync]
+flow = "triage-memory-sync"
+starts = "Every 30 minutes."
+cron = ["*/30 * * * * UTC"]
+late_after = 60
+does = "Indexes changed issues, pull requests and comments so agents can search them, and updates the contributor graph from new merges."
+changes = "Nothing on GitHub."
+next = "Nobody."
+
+[issue-link-gate]
+workflow = "require-issue-link.yml"
+starts = "A pull request opens or changes, an issue is assigned, and hourly for every open pull request."
+cron = ["17 * * * * UTC"]
+late_after = 120
+red_is_an_answer = ["pull_request_target"]
+does = "Closes an outside pull request until its author is assigned to an issue it fixes, and reopens it once they are."
+changes = "Labels, comments on, closes and reopens pull requests (`ENFORCE_ISSUE_LINK` in the workflow)."
+next = "The backlog pass or a maintainer assigns the author."
+
+[contributor-ci]
+workflow = "approve-contributor-ci.yml"
+starts = "Every 30 minutes."
+cron = ["*/30 * * * * UTC"]
+does = "Lets CI run on a new contributor's pull request, unless it changes something under `.github/`."
+changes = "Approves held workflow runs."
+next = "A maintainer approves the ones that touch `.github/`. The health check names them after 6 hours."
+
+[labels]
+workflow = "label.yml"
+starts = "An issue is opened or edited, or a pull request opens or changes."
+does = "Adds the type and the languages, and asks for any part the format requires."
+changes = "Labels, and comments once when a part is missing."
+next = "The author adds what is missing. Release notes are grouped by these labels."
+
+[unanswered-issues]
+workflow = "close-unanswered-issues.yml"
+starts = "Daily at 9:00 UTC, and on each comment."
+cron = ["0 9 * * * UTC"]
+does = "Closes an issue 7 days after its reporter was asked for a reproduction and didn't answer. A reply reopens it. It also asks a contributor who has done nothing about an issue for 2 days, and unassigns them 3 days later without an answer, so triage or someone else can take it."
+changes = "Comments on, closes and reopens issues, and removes assignees."
+next = "The reporter, if they disagree. An issue that lost its assignee goes back to the backlog pass."
+
+[floor-feed]
+workflow = "triage-floor-feed.yml"
+starts = "An issue or pull request changes, and twice an hour."
+cron = ["17,47 * * * * UTC"]
+late_after = 60
+does = "Publishes the public records the triage floor is drawn from."
+changes = "Nothing on GitHub."
+next = "Nobody."

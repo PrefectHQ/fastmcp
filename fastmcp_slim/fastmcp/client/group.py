@@ -158,10 +158,21 @@ class ClientGroup:
             await self._unwind_partial_entry(stack)
             raise
 
-        errors = [result for result in results if isinstance(result, BaseException)]
-        if errors:
+        failures = [
+            (name, result)
+            for name, result in zip(self._clients, results, strict=True)
+            if isinstance(result, BaseException)
+        ]
+        if failures:
             await self._unwind_partial_entry(stack)
-            raise errors[0]
+            # Raise the first error as it is, so callers can still catch its
+            # type and read its status or code. The note names every server.
+            _, error = failures[0]
+            details = "\n".join(
+                f"  {name!r}: {type(exc).__name__}: {exc}" for name, exc in failures
+            )
+            error.add_note(f"ClientGroup could not connect:\n{details}")
+            raise error
         return stack
 
     @staticmethod

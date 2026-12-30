@@ -1,6 +1,6 @@
 """Work claims and triage memory search, the backend of the triage MCP server.
 
-This module imports neither Prefect nor the rest of `flows`, because `memory_server.py` runs it
+This module imports neither Prefect nor the rest of `flows` but settings.py, because `memory_server.py` runs it
 without them.
 """
 
@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from flows.settings import MemoryConfig, Settings
 
 # Who is working on what: claims on fastmcp work, as public atproto records.
 #
@@ -76,8 +77,7 @@ PHASES = (
 )
 # What happened to the work. Every claim ends in exactly one of these.
 OUTCOMES = ("pr", "handed_back", "abandoned")
-# Why work was handed back, named after the triage outcomes in
-# cloud-consolidation/outcome-labels.md so the two read the same.
+# Why work was handed back.
 REASONS = (
     "review_linked_pr",
     "get_more_evidence",
@@ -139,11 +139,6 @@ def rkey_of(target: str) -> str:
     if not re.match(TARGET_PATTERN, target):
         raise ValueError(f"Not a work target: {target!r}")
     return f"{REPO_KEY}:" + target.replace(":", "-")
-
-
-def target_of(rkey: str) -> str:
-    kind, _, rest = rkey.removeprefix(f"{REPO_KEY}:").partition("-")
-    return f"{kind}:{rest}"
 
 
 _TID_CHARS = "234567abcdefghijklmnopqrstuvwxyz"
@@ -672,26 +667,6 @@ def _public_entry(value: dict) -> dict:
     return {key: value[key] for key in keys if key in value}
 
 
-def needs_retriage(entries: Iterable[dict]) -> list[int]:
-    """Issues whose latest attempt failed or came back from someone other than
-    triage: expired, abandoned, or handed back by an interactive agent."""
-    latest: dict[str, dict] = {}
-    for entry in entries:
-        if entry.get("kind") in {"released", "expired", "claimed"}:
-            latest[entry["target"]] = entry
-    found = []
-    for target, entry in latest.items():
-        if not target.startswith("issue:"):
-            continue
-        failed = entry["kind"] == "expired" or entry.get("outcome") == "abandoned"
-        handed = (
-            entry.get("outcome") == "handed_back" and entry.get("agent") != "triage"
-        )
-        if failed or handed:
-            found.append(int(target.split(":", 1)[1]))
-    return sorted(found)
-
-
 # ---------- the triage workflow's side: the same tools, over MCP ----------
 
 # triage bins -> how a triage pass releases its claim
@@ -711,7 +686,9 @@ class WorkClaims:
 
     `call(tool, arguments) -> dict` is the MCP call; None turns claims off. If
     the server can't be reached the run carries on without claims (Prefect's
-    issue leases still keep triage runs apart) and stops trying.
+    issue leases still keep triage runs apart) and stops trying. Only a claim
+    someone else holds makes a run step aside: a server that can't take claims,
+    for any reason, never costs an issue its triage.
     """
 
     def __init__(self, call: Callable[[str, dict], dict] | None, worker: str) -> None:
@@ -730,7 +707,7 @@ class WorkClaims:
             return None
 
     def claim(self, number: int) -> dict | None:
-        """None when we hold the issue (or claims are off), else who holds it."""
+        """Who else holds the issue, or None when the run should go ahead."""
         result = self._try(
             "claim_work",
             {"target": f"issue:{number}", "worker": self.worker, "agent": "triage"},
@@ -740,7 +717,12 @@ class WorkClaims:
         if result.get("claimed"):
             self.fences[number] = result["fence"]
             return None
-        return result.get("held_by") or {"reason": result.get("reason", "")}
+        held_by = result.get("held_by")
+        if held_by is None:
+            logger.warning(
+                "Issue %s could not be claimed: %s", number, result.get("reason")
+            )
+        return held_by
 
     def progress(self, number: int, phase: str) -> None:
         if number in self.fences:
@@ -787,21 +769,18 @@ def mcp_caller(url: str, authorization: str) -> Callable[[str, dict], dict]:
 MODELS = Path(__file__).resolve().parents[1] / "workflows" / "stack-models.json"
 
 
-def work_claims(config: object, owner: object) -> WorkClaims:
+def work_claims(config: Settings, owner: object) -> WorkClaims:
     """Claims for a triage run, on when `fastmcp_triage_config.work.mode` is on.
 
     The run reaches the triage MCP server at `fastmcp_triage_config.memory_server.url`
     with the same key the assess agent's memory tools use (stack-models.json
     `memory_server`).
     """
-    if not isinstance(config, dict):
-        return WorkClaims(None, str(owner))
-    settings = config.get("work")
-    if not isinstance(settings, dict) or settings.get("mode") != "on":
+    url = config.memory_server.url
+    if config.work.mode != "on" or not url:
         return WorkClaims(None, str(owner))
     server = json.loads(MODELS.read_text()).get("memory_server") or {}
     try:
-        url = config["memory_server"]["url"]
         authorization = load_block_value(server["header_block_id"])
     except (
         KeyError,
@@ -869,26 +848,6 @@ LOOKBACK = 64
 MAX_COMMENT = 4000
 WRITE_BATCH = 256  # turbopuffer embeds at most 256 documents per write
 OVERFETCH = 40
-
-
-class MemoryConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-    mode: Literal["off", "on"] = "off"
-    namespace: str = "fastmcp-triage-memory-v1"
-    region: str = "aws-us-east-1"
-    embed_model: str = "openai/text-embedding-3-small"
-    # Reorders the fused candidates; None keeps plain RRF. On past duplicates it
-    # took top-five recall from 70% to 80% and the #1 hit from 34% to 53%.
-    rerank_model: str | None = "voyage/rerank-3-lite"
-    top_k: int = Field(default=5, ge=1, le=10)
-
-
-def memory_config(raw: object) -> MemoryConfig:
-    value = raw.get("memory") if isinstance(raw, dict) else None
-    try:
-        return MemoryConfig.model_validate(value or {})
-    except ValidationError:
-        return MemoryConfig()
 
 
 def is_bot(user: dict | None) -> bool:

@@ -30,6 +30,7 @@ import anyio.lowlevel
 import httpx2
 import mcp_types
 from exceptiongroup import catch
+from exceptiongroup import suppress as suppress_leaves
 from mcp import ClientSession, MCPError
 from mcp.client._input_required import (
     DEFAULT_INPUT_REQUIRED_MAX_ROUNDS,
@@ -1340,7 +1341,16 @@ class Client(
             # event loop.
             try:
                 with anyio.move_on_after(self._disconnect_timeout):
-                    with suppress(asyncio.CancelledError):
+                    # A transport reader that loses its connection while the session
+                    # is closing can try to hand the error to a stream the session
+                    # already closed (the SDK's SSE reader does). We asked for this
+                    # stop, so that race is not a failure of the call that ran. The
+                    # error can arrive inside an exception group, so match its leaves.
+                    with suppress_leaves(
+                        asyncio.CancelledError,
+                        anyio.BrokenResourceError,
+                        anyio.ClosedResourceError,
+                    ):
                         await session_task
             finally:
                 if not session_task.done():

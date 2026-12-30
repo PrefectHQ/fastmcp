@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { once } from 'node:events'
+import { createServer, type AddressInfo } from 'node:net'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execa, type ResultPromise } from 'execa'
 import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -27,6 +29,7 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 
 // Path to the built simple-server fixture
 const SIMPLE_SERVER = resolve(import.meta.dirname, 'fixtures/simple-server.mjs')
+const COMMONJS_PROJECT_SERVER = resolve(import.meta.dirname, 'fixtures/commonjs-project/server.ts')
 const ERROR_SERVER = resolve(import.meta.dirname, 'fixtures/error-server.mjs')
 const EMPTY_SERVER = resolve(import.meta.dirname, 'fixtures/empty-server.mjs')
 const HTTP_SERVER = resolve(import.meta.dirname, 'fixtures/http-server.mjs')
@@ -39,18 +42,30 @@ const ENTRYPOINT_FACTORY_SERVER = resolve(import.meta.dirname, 'fixtures/entrypo
 const ENTRYPOINT_ALREADY_RUNNING_SERVER = resolve(import.meta.dirname, 'fixtures/entrypoint-already-running-server.ts')
 const ENTRYPOINT_INVALID_EXPORT = resolve(import.meta.dirname, 'fixtures/entrypoint-invalid-export.ts')
 const ENTRYPOINT_AUTODETECT_SKIP = resolve(import.meta.dirname, 'fixtures/entrypoint-autodetect-skip-fixture.ts')
+const KILLED_SERVER = resolve(import.meta.dirname, 'fixtures/killed-server.ts')
+const SLOW_SHUTDOWN_SERVER = resolve(import.meta.dirname, 'fixtures/slow-shutdown-server.ts')
 const MANIFEST_SERVER = resolve(import.meta.dirname, 'fixtures/manifest-server.ts')
 
-// Claude Desktop's config directory is OS-specific (mirrors the branching in
-// src/cli/utils/config-paths.ts). Resolve it relative to HOME on the current
-// platform rather than hardcoding the macOS location, so these tests pass on
-// Linux and Windows CI as well as macOS.
+// Claude Desktop's and Goose's config directories are OS-specific (mirrors the
+// branching in src/cli/utils/config-paths.ts). Resolve them relative to the home
+// directory on the current platform, so these tests pass on macOS, Linux and
+// Windows.
 const CLAUDE_DESKTOP_DIR =
   process.platform === 'darwin'
     ? ['Library', 'Application Support', 'Claude']
     : process.platform === 'win32'
       ? ['AppData', 'Roaming', 'Claude']
       : ['.config', 'Claude']
+
+const GOOSE_DIR =
+  process.platform === 'win32'
+    ? ['AppData', 'Roaming', 'Block', 'goose', 'config']
+    : ['.config', 'goose']
+
+/** Environment that makes `dir` the CLI's home directory. Windows reads USERPROFILE and APPDATA, not HOME. */
+function homeEnv(dir: string): NodeJS.ProcessEnv {
+  return { ...process.env, HOME: dir, USERPROFILE: dir, APPDATA: join(dir, 'AppData', 'Roaming') }
+}
 
 /** Spawn an HTTP fixture and resolve with the actual bound port once it prints "listening on". */
 function waitForPort(subprocess: ResultPromise): Promise<number> {
@@ -441,6 +456,51 @@ describe.sequential('CLI — list', () => {
 // call
 // ---------------------------------------------------------------------------
 
+describe.sequential('CLI — call prompt arguments', () => {
+  function call(target: string, ...args: string[]) {
+    return withTempDir(async (dir) => {
+      const file = join(dir, 'app.mjs')
+      const server = new URL('../dist/server.js', import.meta.url).href
+      await writeFile(file, `
+        import { FastMCP } from '${server}'
+        export const app = new FastMCP({ name: 'tickets' })
+        const echo = ({ id }) => typeof id + ':' + id
+        app.prompt({ name: 'ticket', arguments: [{ name: 'id', required: true }] }, echo)
+        app.prompt({ name: 'echo' }, () => 'prompt')
+        app.tool({ name: 'echo', inputSchema: { type: 'object', properties: { id: {} } } }, echo)
+      `)
+      return runCli(['call', target, ...args, '--file', file, '--export', 'app', '--json'])
+    })
+  }
+
+  it.each([
+    [['id=42'], '42'],
+    [['id=42', '--legacy'], '42'],
+    [['id=42', '--pin', '2026-07-28'], '42'],
+    [['id=false'], 'false'],
+    [['id=9007199254740993'], '9007199254740993'],
+    [['id=a=b'], 'a=b'],
+    [['id="42"'], '42'],
+    [['id=ignored', '--input-json', '{"id":"42"}'], '42'],
+  ] as const)('passes %j to the prompt as text', async (args, expected) => {
+    const { exitCode, stdout, stderr } = await call('ticket', ...args)
+    expect(exitCode, stderr).toBe(0)
+    expect(JSON.parse(stdout).messages[0].content.text).toBe(`string:${expected}`)
+  })
+
+  it('rejects a non-string prompt argument in --input-json', async () => {
+    const { exitCode, stderr } = await call('ticket', '--input-json', '{"id":42}')
+    expect(exitCode).toBe(3)
+    expect(stderr).toMatch(/expected string/i)
+  })
+
+  it('keeps numeric input for a tool that shares a name with a prompt', async () => {
+    const { exitCode, stdout, stderr } = await call('echo', 'id=42')
+    expect(exitCode, stderr).toBe(0)
+    expect(JSON.parse(stdout).content[0].text).toBe('number:42')
+  })
+})
+
 describe.sequential('CLI — call', () => {
   it('invokes the named tool and prints a text result', async () => {
     const { exitCode, stdout } = await runCli([
@@ -618,7 +678,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/my-tool/)
@@ -634,7 +694,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/claude-tool/)
@@ -650,7 +710,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/cursor-tool/)
@@ -667,7 +727,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/desktop-tool/)
@@ -683,7 +743,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/gemini-tool/)
@@ -692,14 +752,14 @@ describe.sequential('CLI — discover', () => {
 
   it('finds MCP servers in a Goose config file', async () => {
     await withTempDir(async (dir) => {
-      await mkdir(join(dir, '.config', 'goose'), { recursive: true })
+      await mkdir(join(dir, ...GOOSE_DIR), { recursive: true })
       await writeFile(
-        join(dir, '.config', 'goose', 'config.yaml'),
+        join(dir, ...GOOSE_DIR, 'config.yaml'),
         yaml.stringify({ extensions: { 'goose-tool': { cmd: 'node goose.js', enabled: true, type: 'stdio' } } }),
       )
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/goose-tool/)
@@ -718,7 +778,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stderr } = await runCli(['discover', '--source', 'claude-code'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/claude-only/)
@@ -734,7 +794,7 @@ describe.sequential('CLI — discover', () => {
       )
       const { exitCode, stdout } = await runCli(['discover', '--json'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       const data = JSON.parse(stdout)
@@ -747,7 +807,7 @@ describe.sequential('CLI — discover', () => {
     await withTempDir(async (dir) => {
       const { exitCode, stderr } = await runCli(['discover'], {
         cwd: dir,
-        env: { ...process.env, HOME: dir },
+        env: homeEnv(dir),
       })
       expect(exitCode).toBe(0)
       expect(stderr).toMatch(/No MCP servers/i)
@@ -854,7 +914,7 @@ describe.sequential('CLI — install claude-code', () => {
     await withTempDir(async (dir) => {
       const { exitCode } = await runCli(
         ['install', 'claude-code', 'my-server', 'node server.js'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8'))
@@ -870,7 +930,7 @@ describe.sequential('CLI — install claude-code', () => {
       )
       const { exitCode } = await runCli(
         ['install', 'claude-code', 'my-server', 'node new.js', '--force'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(await readFile(join(dir, '.claude.json'), 'utf8'))
@@ -889,7 +949,7 @@ describe.sequential('CLI — install claude-desktop', () => {
       await mkdir(join(dir, ...CLAUDE_DESKTOP_DIR), { recursive: true })
       const { exitCode } = await runCli(
         ['install', 'claude-desktop', 'my-server', 'node server.js'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(
@@ -912,7 +972,7 @@ describe.sequential('CLI — install claude-desktop', () => {
       )
       const { exitCode } = await runCli(
         ['install', 'claude-desktop', 'my-server', 'node new.js', '--force'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(
@@ -932,7 +992,7 @@ describe.sequential('CLI — install cursor', () => {
     await withTempDir(async (dir) => {
       const { exitCode } = await runCli(
         ['install', 'cursor', 'my-server', 'node server.js'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(await readFile(join(dir, '.cursor', 'mcp.json'), 'utf8'))
@@ -950,7 +1010,7 @@ describe.sequential('CLI — install gemini', () => {
     await withTempDir(async (dir) => {
       const { exitCode } = await runCli(
         ['install', 'gemini', 'my-server', 'node server.js'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
       const config = JSON.parse(await readFile(join(dir, '.gemini', 'settings.json'), 'utf8'))
@@ -968,10 +1028,10 @@ describe.sequential('CLI — install goose', () => {
     await withTempDir(async (dir) => {
       const { exitCode } = await runCli(
         ['install', 'goose', 'my-server', 'node server.js'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
-      const raw = await readFile(join(dir, '.config', 'goose', 'config.yaml'), 'utf8')
+      const raw = await readFile(join(dir, ...GOOSE_DIR, 'config.yaml'), 'utf8')
       const config = yaml.parse(raw)
       expect(config.extensions['my-server'].cmd).toBe('node server.js')
       expect(config.extensions['my-server'].enabled).toBe(true)
@@ -983,10 +1043,10 @@ describe.sequential('CLI — install goose', () => {
     await withTempDir(async (dir) => {
       const { exitCode } = await runCli(
         ['install', 'goose', 'my-server', 'node server.js', '--args', '--debug --verbose'],
-        { env: { ...process.env, HOME: dir } },
+        { env: homeEnv(dir) },
       )
       expect(exitCode).toBe(0)
-      const raw = await readFile(join(dir, '.config', 'goose', 'config.yaml'), 'utf8')
+      const raw = await readFile(join(dir, ...GOOSE_DIR, 'config.yaml'), 'utf8')
       const config = yaml.parse(raw)
       expect(config.extensions['my-server'].args).toEqual(['--debug', '--verbose'])
     })
@@ -1191,6 +1251,103 @@ describe.sequential('CLI — run', () => {
   })
 })
 
+// Windows has no SIGTERM: kill() ends the process at once, so neither the CLI nor
+// the server can clean up. Stopping a server on Windows isn't covered by these.
+const itWithSigterm = it.skipIf(process.platform === 'win32')
+
+describe.sequential('CLI — run stops its server', () => {
+  itWithSigterm.each([
+    ['TypeScript', ENTRYPOINT_NAMED_SERVER],
+    ['JavaScript', HTTP_SERVER],
+  ])('SIGTERM ends a %s server and frees its port', async (_, file) => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', file, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000 },
+    )
+    const port = await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    expect((await subprocess).exitCode).toBe(0)
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
+  itWithSigterm('waits for the server to finish its own cleanup', async () => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', SLOW_SHUTDOWN_SERVER, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000 },
+    )
+    await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    const { exitCode, stderr } = await subprocess
+    expect(exitCode).toBe(0)
+    expect(stderr).toContain('cleanup finished')
+  })
+
+  itWithSigterm('passes a second signal on to a server that is stuck in cleanup', async () => {
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', SLOW_SHUTDOWN_SERVER, '--transport', 'http', '--port', '0'],
+      { reject: false, timeout: 9_000, env: { CLEANUP_MS: '60000' } },
+    )
+    const port = await waitForPort(subprocess)
+
+    subprocess.kill('SIGTERM')
+    await new Promise((resolve) => setTimeout(resolve, 1_200))
+    subprocess.kill('SIGTERM')
+    expect((await subprocess).exitCode).toBe(0)
+    await expect(fetch(`http://127.0.0.1:${port}/mcp`)).rejects.toThrow()
+  })
+
+  it('exits with a failure when the server is killed by a signal', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER])
+    // Windows reports a killed process as exit code 1, with no signal.
+    expect(exitCode).toBe(process.platform === 'win32' ? 1 : 137)
+  })
+
+  itWithSigterm('exits cleanly when a stop reaches the server before the CLI', async () => {
+    const { exitCode } = await runCli(['run', KILLED_SERVER], { env: { DIE_BY: 'SIGTERM' } })
+    expect(exitCode).toBe(0)
+  })
+
+  it('--reload restarts a TypeScript server on the same port', async () => {
+    // Inside the package so the copy resolves its imports like the fixtures do.
+    const dir = await mkdtemp(join(import.meta.dirname, 'fixtures/reload-'))
+    const file = join(dir, 'server.ts')
+    const source = (name: string): string =>
+      `import { FastMCP } from '../../../src/server/index.js'\n` +
+      `export const server = new FastMCP({ name: '${name}', version: '1.0.0' })\n`
+    await writeFile(file, source('before-edit'))
+
+    // Port 0 would hide a port that is still held, so reserve a real one.
+    const probe = createServer().listen(0, '127.0.0.1')
+    await once(probe, 'listening')
+    const { port } = probe.address() as AddressInfo
+    probe.close()
+
+    const subprocess = execa(
+      'node',
+      [process.env['FASTMCP_BIN']!, 'run', file, '--transport', 'http', '--port', String(port), '--reload'],
+      { reject: false, timeout: 14_000 },
+    )
+    let stderr = ''
+    subprocess.stderr!.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    try {
+      await waitForPort(subprocess)
+      await writeFile(file, source('after-edit'))
+      await vi.waitFor(() => {
+        expect(stderr).toMatch(/starting after-edit[\s\S]*listening on/)
+      }, { timeout: 7_000 })
+    } finally {
+      subprocess.kill('SIGTERM')
+      await subprocess
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+})
+
 // ---------------------------------------------------------------------------
 // entrypoint exports — file:export / --export resolve a FastMCP export
 // rather than requiring the file to call .run()/.connect() itself
@@ -1201,6 +1358,15 @@ describe.sequential('CLI — entrypoint exports', () => {
     const { exitCode, stderr } = await runCli(['inspect', '--file', ENTRYPOINT_NAMED_SERVER])
     expect(exitCode).toBe(0)
     expect(stderr).toMatch(/echo/)
+  })
+
+  it('call loads a server from a project without "type": "module"', async () => {
+    const { exitCode, stdout, stderr } = await runCli([
+      'call', 'add', '--file', COMMONJS_PROJECT_SERVER, 'a=2', 'b=3',
+    ])
+    expect(stderr).not.toMatch(/ERR_PACKAGE_PATH_NOT_EXPORTED/)
+    expect(exitCode).toBe(0)
+    expect(stdout.trim()).toBe('5')
   })
 
   it('inspect resolves an explicit export via file:export colon syntax', async () => {

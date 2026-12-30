@@ -14,7 +14,10 @@ In a few minutes you'll have an MCP server with a tool, a resource, and a prompt
 
 ```bash
 npm install zod
+npm pkg set type=module
 ```
+
+The second command marks your project as ES modules. The server below ends in a top-level `await`, which Node doesn't allow in a CommonJS project, and CommonJS is what `npm init` sets up.
 
 ## Create a server
 

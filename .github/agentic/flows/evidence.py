@@ -273,9 +273,7 @@ class Collector:
         }
 
 
-def collect(
-    read: Read, issue: int, base: str = "main", publication: bool = False
-) -> dict:
+def collect(read: Read, issue: int, base: str = "main") -> dict:
     """Everything triage reads about `issue`: the issue, its discussion and its PRs.
 
     Linked PRs come with their full discussion, reviews and checks; PRs that only
@@ -363,9 +361,7 @@ def collect(
             if query == by_number and not names_issue.search(pr.get("body") or ""):
                 continue
             matches.setdefault(pr["number"], pr)
-        if not publication and any(
-            closes(issue).search(pr.get("body") or "") for pr in items
-        ):
+        if any(closes(issue).search(pr.get("body") or "") for pr in items):
             break
 
     linked = {

@@ -99,27 +99,33 @@ describe('Apps — FastMCPApp', () => {
       }
     })
 
-    it('tool references survive namespace transforms applied during composition or mounting', async () => {
+    it('buttons call the private backend tool through each mount path', async () => {
       const app = new FastMCPApp({ name: 'my-app' })
-      app.backendTool({ name: 'refresh', description: 'Refresh data' }, () => ({ rows: [] }))
+      app.backendTool({ name: 'refresh', description: 'Refresh data' }, () => ({ rows: [1] }))
       app.entrypoint({ name: 'show', description: 'Show' }, () =>
         Column({}, [Button({ label: 'Refresh', action: app.toolRef('refresh') })]),
       )
 
-      const parent = new FastMCP({ name: 'parent' })
-      parent.mount(app.server, 'dash')
+      const region = new FastMCP({ name: 'region' }).mount(app.server, 'sales')
+      const us = new FastMCP({ name: 'us' }).mount(region, 'us')
+      const gateway = new FastMCP({ name: 'gateway' }).mount(region)
+      const eu = new FastMCP({ name: 'eu' }).mount(gateway, 'eu')
 
-      const { client, close } = await createUiTestClient(parent)
-      try {
-        // Entry-point is now 'dash_show'; backend tool is now 'dash_refresh'
-        const result = await client.callTool({ name: 'dash_show', arguments: {} })
-        expect(result.isError).toBeFalsy()
-        // toolRef resolved to the prefixed name thanks to context injection
-        expect(result.structuredContent).toMatchObject({
-          children: [{ props: { action: 'dash_refresh' } }],
-        })
-      } finally {
-        await close()
+      for (const [server, prefix] of [[region, 'sales'], [us, 'us_sales'], [eu, 'eu_sales']] as const) {
+        const { client, close } = await createUiTestClient(server)
+        try {
+          const { tools } = await client.listTools()
+          expect(tools.map((tool) => tool.name)).toEqual([`${prefix}_show`])
+
+          const result = await client.callTool({ name: `${prefix}_show`, arguments: {} })
+          const { children } = result.structuredContent as { children: { props: { action: string } }[] }
+          const action = children[0].props.action
+          expect(action).toBe(`${prefix}_refresh`)
+          const refreshed = await client.callTool({ name: action, arguments: {} })
+          expect(refreshed.structuredContent).toEqual({ rows: [1] })
+        } finally {
+          await close()
+        }
       }
     })
   })

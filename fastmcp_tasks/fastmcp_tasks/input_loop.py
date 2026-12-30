@@ -34,6 +34,7 @@ import mcp_types
 from docket import ExponentialRetry, Retry
 from docket.dependencies import get_single_dependency_of_type
 from mcp.shared.exceptions import MCPError
+from uncalled_for import get_call_argument_parameters
 
 from fastmcp.exceptions import FastMCPError
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
@@ -138,9 +139,14 @@ def reentrant_task_fn(
     error becomes a completed `is_error` result after any retries, matching the
     synchronous `tools/call` error shape.
     """
+    # Docket passes every submitted argument to the callable. One that only a
+    # dependency's CallArgument declares has already reached that dependency,
+    # and fn doesn't accept it.
+    dependency_owned = {param.name for param in get_call_argument_parameters(fn)}
 
     @functools.wraps(fn)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        kwargs = {k: v for k, v in kwargs.items() if k not in dependency_owned}
         try:
             pending = fn(*args, **kwargs)
             # A tool body may be an async generator: calling it returns the

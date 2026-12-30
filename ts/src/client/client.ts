@@ -1,7 +1,7 @@
 import { ProtocolError, UnauthorizedError, Client as SdkClient, LOG_LEVEL_META_KEY } from "@modelcontextprotocol/client";
 import type {
   ClientCapabilities,
-  RequestOptions as SdkRequestOptions,
+  CacheableRequestOptions as SdkCacheableRequestOptions,
   McpSubscription,
   VersionNegotiationOptions,
   ProtocolEra,
@@ -17,7 +17,7 @@ import { buildClientCapabilities } from './capabilities.js'
 import type { AsyncHeaderAuth } from './auth.js'
 import type { ClientHandlers, ListChangedHandler, ProgressHandler, ResourceUpdateHandler } from './handlers.js'
 import { defaultLogHandler, defaultProgressHandler } from './handlers.js'
-import type { CallToolOptions, IClient, RequestOptions } from './interfaces.js'
+import type { CacheableRequestOptions, CallToolOptions, IClient, RequestOptions } from './interfaces.js'
 import { DEFAULT_CLIENT_INFO } from './options.js'
 import type { ClientDefaultOptions, ClientOptions, RootInput, RootsValue } from './options.js'
 import type {
@@ -36,6 +36,7 @@ import type {
   Tool,
 } from './results.js'
 import { normalizeCallToolResult } from './results.js'
+import { assertFiniteArguments } from './nonfinite.js'
 import { preflightSkill, readManifestSkill, skillFilePath } from './skill-files'
 import type { Skill as SkillSnapshot } from '../skills/skill'
 import { SKILLS_EXTENSION_ID, SkillsClient } from '@modelcontextprotocol/client/ext/skills'
@@ -46,6 +47,7 @@ import type {
   EventSubscription,
   SubscribeOptions,
 } from '@modelcontextprotocol/client/ext/events'
+import { TaskCaller, takeTasksOptIn } from './tasks.js'
 import type { ClientTransportInput, McpConfig } from './transports.js'
 import { resolveTransport } from './transports.js'
 import type { MultiServerOptions } from './multi-server.js'
@@ -79,6 +81,7 @@ type OptionalHandlerKeys =
 export class Client implements IClient {
   private _sdkClient: SdkClient | null = null
   private _events: EventsClientExtension | undefined
+  private _tasks: TaskCaller | undefined
   private _refCount = 0
   private _connectPromise: Promise<void> | null = null
   private readonly _resourceSubscriptions = new Map<string, ResourceUpdateHandler>()
@@ -109,6 +112,7 @@ export class Client implements IClient {
   private readonly _roots: (() => Promise<Root[]>) | undefined
   private readonly _capabilities: ClientCapabilities
   private readonly _eventsOptIn: boolean
+  private readonly _tasksOptIn: boolean
   private readonly _autoInitialize: boolean
   private readonly _versionNegotiation: VersionNegotiationOptions
   private readonly _prior: PriorDiscovery | undefined
@@ -138,11 +142,12 @@ export class Client implements IClient {
       onPromptsListChanged: options?.handlers?.onPromptsListChanged,
     }
     this._roots = options?.roots ? normalizeRootsOption(options.roots) : undefined
-    const capabilities = buildClientCapabilities(options?.capabilities, {
+    const { tasks, capabilities } = takeTasksOptIn(buildClientCapabilities(options?.capabilities, {
       sampling: this._handlers.sampling !== undefined,
       elicitation: this._handlers.elicitation !== undefined,
       rootsListChanged: this._roots === undefined ? undefined : true,
-    })
+    }))
+    this._tasksOptIn = tasks
     // The SDK refuses an installed extension's id in capabilities.extensions:
     // the EventsClientExtension advertises itself.
     const { [EVENTS_EXTENSION_ID]: eventsOptIn, ...extensions } = capabilities.extensions ?? {}
@@ -166,19 +171,15 @@ export class Client implements IClient {
   async connect(): Promise<void> {
     this._refCount++
 
-    // If another concurrent connect() is in progress, wait for it.
-    if (this._connectPromise) {
-      await this._connectPromise
-      return
+    if (!this._connectPromise) {
+      if (this._sdkClient) return
+
+      this._connectPromise = this._doConnect().finally(() => {
+        this._connectPromise = null
+      })
     }
 
-    // Already connected — just bump the ref count.
-    if (this._sdkClient) return
-
-    this._connectPromise = this._doConnect().finally(() => {
-      this._connectPromise = null
-    })
-
+    // Each caller owns one reference, even when sharing a connection attempt.
     try {
       await this._connectPromise
     } catch (err) {
@@ -189,11 +190,18 @@ export class Client implements IClient {
 
   private async _doConnect(): Promise<void> {
     const events = this._eventsOptIn ? new EventsClientExtension() : undefined
+    const tasks = this._tasksOptIn
+      ? new TaskCaller({
+          handlers: { ...this._handlers, roots: this._roots },
+          inputRequired: this._inputRequired,
+          send: (request) => this._reauthRetry(request),
+        })
+      : undefined
     const sdkClient = new SdkClient(
       this._clientInfo,
       {
         capabilities: this._capabilities,
-        ...(events ? { extensions: [events] } : {}),
+        extensions: [events, tasks?.extension].filter((extension) => extension !== undefined),
         listChanged: this._buildListChangedConfig(),
         versionNegotiation: this._versionNegotiation,
         ...(this._inputRequired ? { inputRequired: this._inputRequired } : {}),
@@ -252,8 +260,15 @@ export class Client implements IClient {
       }
     }
 
+    // close() released the last reference while this connection was opening.
+    if (this._refCount === 0) {
+      await sdkClient.close()
+      throw new Error('Client was closed while connecting')
+    }
+
     this._sdkClient = sdkClient
     this._events = events
+    this._tasks = tasks
   }
 
   private _extractServerUrl(): string | undefined {
@@ -290,8 +305,11 @@ export class Client implements IClient {
     }
 
     const sdk = this._sdkClient
+    const tasks = this._tasks
     this._sdkClient = null
     this._events = undefined
+    this._tasks = undefined
+    await tasks?.close()
     if (sdk) await sdk.close()
   }
 
@@ -392,7 +410,7 @@ export class Client implements IClient {
   // Tools (IToolsClient)
   // -------------------------------------------------------------------------
 
-  async listTools(options?: RequestOptions): Promise<Tool[]> {
+  async listTools(options?: CacheableRequestOptions): Promise<Tool[]> {
     const result = await this._reauthRetry(() =>
       this._sdk().listTools(
         this._metaParams(),
@@ -425,14 +443,17 @@ export class Client implements IClient {
     args?: Record<string, unknown>,
     options?: CallToolOptions,
   ): Promise<CallToolResult<TData>> {
+    assertFiniteArguments(name, args)
     const sdkOptions = this._toSdkOptions(
       options,
       options?.onProgress,
       this._defaultOptions.tool?.timeout,
     )
-    const result = await this._reauthRetry(() =>
-      this._sdk().callTool({ name, arguments: args ?? {}, ...this._metaParams() }, sdkOptions),
-    )
+    const params = { name, arguments: args ?? {}, ...this._metaParams() }
+    const sdk = this._sdk()
+    const result = this._tasks
+      ? await this._tasks.callTool(params, sdkOptions)
+      : await this._reauthRetry(() => sdk.callTool(params, sdkOptions))
     return normalizeCallToolResult<TData>(result)
   }
 
@@ -440,7 +461,7 @@ export class Client implements IClient {
   // Resources (IResourcesClient)
   // -------------------------------------------------------------------------
 
-  async listResources(options?: RequestOptions): Promise<Resource[]> {
+  async listResources(options?: CacheableRequestOptions): Promise<Resource[]> {
     const result = await this._reauthRetry(() =>
       this._sdk().listResources(
         this._metaParams(),
@@ -450,7 +471,7 @@ export class Client implements IClient {
     return result.resources as Resource[]
   }
 
-  async listResourceTemplates(options?: RequestOptions): Promise<ResourceTemplate[]> {
+  async listResourceTemplates(options?: CacheableRequestOptions): Promise<ResourceTemplate[]> {
     const result = await this._reauthRetry(() =>
       this._sdk().listResourceTemplates(
         this._metaParams(),
@@ -462,7 +483,7 @@ export class Client implements IClient {
 
   async readResource(
     uri: string,
-    options?: RequestOptions,
+    options?: CacheableRequestOptions,
   ): Promise<Array<TextResourceContents | BlobResourceContents>> {
     const result = await this._reauthRetry(() =>
       this._sdk().readResource(
@@ -584,7 +605,7 @@ export class Client implements IClient {
   // Prompts (IPromptsClient)
   // -------------------------------------------------------------------------
 
-  async listPrompts(options?: RequestOptions): Promise<Prompt[]> {
+  async listPrompts(options?: CacheableRequestOptions): Promise<Prompt[]> {
     const result = await this._reauthRetry(() =>
       this._sdk().listPrompts(
         this._metaParams(),
@@ -959,17 +980,18 @@ export class Client implements IClient {
   }
 
   private _toSdkOptions(
-    options?: RequestOptions,
+    options?: CacheableRequestOptions,
     overrideProgress?: ProgressHandler,
     scopedTimeoutSeconds?: number,
-  ): SdkRequestOptions {
+  ): SdkCacheableRequestOptions {
     const timeoutSeconds =
       options?.timeout ?? scopedTimeoutSeconds ?? this._defaultOptions.timeout
     const progressHandler = overrideProgress ?? this._handlers.progress
 
-    const sdkOptions: SdkRequestOptions = {}
+    const sdkOptions: SdkCacheableRequestOptions = {}
     if (timeoutSeconds != null) sdkOptions.timeout = timeoutSeconds * 1000
     if (options?.signal) sdkOptions.signal = options.signal
+    if (options?.cacheMode) sdkOptions.cacheMode = options.cacheMode
     if (progressHandler) {
       sdkOptions.onprogress = ({ progress, total, message }) => {
         void progressHandler(progress, total, message)

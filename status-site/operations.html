@@ -7,24 +7,23 @@
       name="description"
       content="FastMCP maintenance: current checks, contributor queue, and automation activity."
     />
-    <title>FastMCP / maintenance</title>
+    <title>FastMCP / automation health</title>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="site.css" />
     <link rel="stylesheet" href="operations.css" />
+    <script src="site.js"></script>
     <script src="operations.js" defer></script>
   </head>
   <body>
+    <nav class="site-bar" data-page="status" aria-label="Pages"></nav>
     <main>
       <header>
-        <h1>
-          <a href="https://github.com/PrefectHQ/fastmcp">fastmcp</a
-          ><span> / maintenance</span>
-        </h1>
-        <nav aria-label="Page controls"><a href="./">backlog charts</a>
-          <button id="refresh">refresh</button
-          ><button id="theme" aria-label="Switch color theme">◐</button>
-        </nav>
+        <h1>automation health</h1>
+        <button id="refresh">refresh</button>
       </header>
       <div class="status-line">
-        <span id="health">◌ reading snapshot</span
+        <span id="health">reading snapshot</span
         ><span id="freshness" role="status"></span>
       </div>
       <p id="notice" class="notice" hidden></p>
@@ -85,20 +84,21 @@
       </section>
       <section aria-labelledby="queue-title">
         <div class="section-heading">
-          <h2 id="queue-title">awaiting assignment</h2>
+          <h2 id="queue-title">closed by the issue-link gate</h2>
           <a id="queue-link" href="https://github.com/PrefectHQ/fastmcp/pulls"
-            >all requests</a
+            >all PRs</a
           >
         </div>
         <p class="caption">
-          Oldest open requests first. Time waiting is not a judgment of the
-          contribution.
+          PRs from the last 7 days that are still closed, newest first. A PR
+          reopens once its author links an issue and is assigned to it. Being
+          here is not a judgment of the contribution.
         </p>
         <div id="queue"></div>
       </section>
       <section aria-labelledby="automation-title">
         <div class="section-heading">
-          <h2 id="automation-title">automation health</h2>
+          <h2 id="automation-title">each automation</h2>
           <label
             ><input type="checkbox" id="attention-only" /> issues only</label
           >

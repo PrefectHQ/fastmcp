@@ -122,7 +122,7 @@ combined = ContextManagerLifespan(legacy_lifespan) | new_lifespan
 
 ## With FastAPI
 
-When mounting FastMCP into FastAPI, use `combine_lifespans` to run both your app's lifespan and the MCP server's lifespan:
+`app.mcp()` runs the MCP server's lifespan with your app's. When you mount a server yourself, use `combine_lifespans` to run both:
 
 ```python
 from contextlib import asynccontextmanager
@@ -138,10 +138,10 @@ async def app_lifespan(app):
     print("FastAPI shutting down...")
 
 mcp = FastMCP("Tools")
-mcp_app = mcp.http_app()
+mcp_app = mcp.http_app(path="/mcp")
 
 app = FastAPI(lifespan=combine_lifespans(app_lifespan, mcp_app.lifespan))
-app.mount("/mcp", mcp_app)
+app.mount("/", mcp_app)
 ```
 
-See the [FastAPI integration guide](/integrations/fastapi#combining-lifespans) for full details.
+See the [FastAPI integration guide](/integrations/fastapi#combining-lifespans) for details.

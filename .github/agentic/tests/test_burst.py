@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from urllib.parse import unquote
 
-from flows.github import BurstConfig, burst, burst_config, burst_line
+from flows.github import BurstConfig, burst, burst_line
 
 NOW = datetime(2026, 11, 21, 21, 30, tzinfo=UTC)
 
@@ -37,14 +37,6 @@ def test_search_is_scoped_to_the_repository_author_and_window():
         f"search/issues?q=repo:PrefectHQ/fastmcp {kind} author:someone created:>=2026-11-20T21:30:00Z&per_page=100"
         for kind in ("is:issue", "is:pr")
     ]
-
-
-def test_config_falls_back_to_defaults():
-    assert burst_config({}) == BurstConfig()
-    assert burst_config({"burst": {"max_items": "lots"}}) == BurstConfig()
-    assert burst_config({"burst": {"max_items": 3}}).max_items == 3
-    assert burst_config(None) == BurstConfig()
-    assert burst_config({"burst": {"max_items": 100}}) == BurstConfig()
 
 
 def test_line_names_the_author_and_count():

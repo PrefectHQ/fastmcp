@@ -255,11 +255,7 @@
         },
         "required": []
       },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true,
-        "x-fastmcp-wrap-result": true
-      },
+      "outputSchema": null,
       "tags": []
     },
     {
@@ -426,11 +422,7 @@
           "note_text"
         ]
       },
-      "outputSchema": {
-        "type": "object",
-        "additionalProperties": true,
-        "x-fastmcp-wrap-result": true
-      },
+      "outputSchema": null,
       "tags": []
     },
     {

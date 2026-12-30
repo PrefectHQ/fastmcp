@@ -9,7 +9,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterInfo, ParameterMapping } from './types'
-import { isPlainObject, truthy, warn } from './internal'
+import { isJsonMediaType, isPlainObject, truthy, warn } from './internal'
 import { combineSchemasAndMapParams } from './schemas'
 import type { ResolvedLogger } from '../logger'
 
@@ -29,6 +29,14 @@ export interface DirectedRequest {
 function queryScalarToStr(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return String(value)
+}
+
+/** JSON in ASCII only, because `fetch` rejects header values with other characters. */
+function jsonHeaderValue(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\u007f-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
 }
 
 /** Delimiter per OpenAPI style when explode=false. */
@@ -207,8 +215,7 @@ function unflattenArguments(
       continue
     }
     const mapping = parameterMap[argName]
-    const sendsNull = mapping.location === 'body' && mapping.sendsNull
-    if (value === null && !sendsNull) continue
+    if (value === null && !mapping.sendsNull) continue
     if (
       mapping.location !== 'body' &&
       isPlainObject(value) &&
@@ -276,6 +283,10 @@ function serializeQueryParams(
   for (const [key, value] of Object.entries(queryParams)) {
     const paramInfo = paramLookup.get(key)
     if (paramInfo !== undefined) {
+      if (isJsonMediaType(paramInfo.contentType)) {
+        assign(key, JSON.stringify(value))
+        continue
+      }
       const style = paramInfo.style ?? 'form'
       // OpenAPI defaults explode to true for the form style only; space- and
       // pipe-delimited arrays default to false, joining with their delimiter
@@ -459,8 +470,13 @@ export function buildRequest(
   }
 
   const headers: Record<string, string> = {}
+  const jsonHeaders = new Set(
+    route.parameters
+      .filter((p) => p.location === 'header' && isJsonMediaType(p.contentType))
+      .map((p) => p.name),
+  )
   for (const [key, value] of Object.entries(headerParams)) {
-    headers[key] = queryScalarToStr(value)
+    headers[key] = jsonHeaders.has(key) ? jsonHeaderValue(value) : queryScalarToStr(value)
   }
   const cookiePairs = Object.entries(cookieParams).map(
     ([key, value]) => `${key}=${cookieValue(value)}`,

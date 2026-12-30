@@ -39,14 +39,13 @@ def automations(tmp_path):
     executable.chmod(0o755)
     runtime = tmp_path / "runtime.json"
     runtime.write_text("{}")
-    controller, intake, notify = (str(uuid4()) for _ in range(3))
+    intake, notify = (str(uuid4()) for _ in range(2))
     subprocess.run(
         [
             "bash",
             str(ROOT / "scripts/agentic_stack.sh"),
             "events",
             str(runtime),
-            controller,
             intake,
             notify,
         ],
@@ -66,7 +65,6 @@ def automations(tmp_path):
             "bash",
             str(ROOT / "scripts/agentic_stack.sh"),
             "alerts",
-            str(runtime),
             notify,
         ],
         env={
@@ -99,7 +97,7 @@ def automations(tmp_path):
     for name, config in configs.items():
         if name != "fastmcp-triage-github":
             AutomationCore.model_validate(config)
-    return configs, controller, intake
+    return configs, intake
 
 
 def github_event(
@@ -163,7 +161,7 @@ def github_event(
     ],
 )
 def test_github_events_filter_before_launch(automations, kwargs, accepted):
-    configs, _, _ = automations
+    configs, _ = automations
     event = github_event(configs, **kwargs)
     kind = kwargs.get("kind", "pr")
     trigger = AutomationCore.model_validate(
@@ -173,7 +171,7 @@ def test_github_events_filter_before_launch(automations, kwargs, accepted):
 
 
 def test_launches_coalesce_per_github_item_and_fetch_after_the_window(automations):
-    configs, _, _ = automations
+    configs, _ = automations
     for kind in ("issue", "pr"):
         config = configs["fastmcp-triage-on-github-" + kind]
         trigger = AutomationCore.model_validate(config).trigger
@@ -184,13 +182,12 @@ def test_launches_coalesce_per_github_item_and_fetch_after_the_window(automation
 
 @pytest.mark.parametrize("state", ["Failed", "Crashed", "TimedOut"])
 def test_failure_alert_is_once_at_intake_not_each_child(automations, state):
-    configs, controller, intake = automations
+    configs, intake = automations
     trigger = AutomationCore.model_validate(
         configs["fastmcp-triage-failure-alert"]
     ).trigger
     for deployment, expected in [
         (intake, True),
-        (controller, False),
         (str(uuid4()), False),
     ]:
         event = Event.model_validate(
@@ -213,7 +210,7 @@ def test_failure_alert_is_once_at_intake_not_each_child(automations, state):
 def test_failure_alert_skips_degraded_runs(automations):
     # An issue triage gave up on reaches Slack through the weekday health check,
     # by name and in office hours, not as a page at 3am.
-    configs, _, _ = automations
+    configs, _ = automations
     trigger = AutomationCore.model_validate(
         configs["fastmcp-triage-failure-alert"]
     ).trigger
@@ -221,7 +218,7 @@ def test_failure_alert_skips_degraded_runs(automations):
 
 
 def test_failure_alert_shows_the_cause_and_one_run_link(automations):
-    configs, _, _ = automations
+    configs, _ = automations
     register_user_template_filters(
         {"ui_url": lambda run: "https://app.prefect.cloud/runs/" + run["id"]}
     )
@@ -235,7 +232,7 @@ def test_failure_alert_shows_the_cause_and_one_run_link(automations):
 
 @pytest.mark.parametrize("kind", ["issue", "pr"])
 def test_launch_passes_the_event_sender_to_intake(automations, kind):
-    configs, _, _ = automations
+    configs, _ = automations
     event = github_event(configs, kind=kind)
     parameters = hydrate(
         configs["fastmcp-triage-on-github-" + kind]["actions"][0]["parameters"],
@@ -252,7 +249,7 @@ def test_launch_passes_the_event_sender_to_intake(automations, kind):
 
 
 def test_outcome_notification_posts_the_emitted_text_verbatim(automations):
-    configs, _, _ = automations
+    configs, _ = automations
     assert "fastmcp-triage-run-started" not in configs
     config = configs["fastmcp-triage-outcome"]
     trigger = AutomationCore.model_validate(config).trigger
@@ -295,7 +292,7 @@ def test_outcome_notification_posts_the_emitted_text_verbatim(automations):
     ],
 )
 def test_pr_review_runs_on_each_new_ready_head(automations, kwargs, accepted):
-    configs, _, intake = automations
+    configs, intake = automations
     config = configs["fastmcp-pr-review-on-github-pr"]
     trigger = AutomationCore.model_validate(config).trigger
     event = github_event(configs, **kwargs)

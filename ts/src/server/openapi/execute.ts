@@ -12,6 +12,7 @@ import { ToolResult } from '../tool'
 import { ResourceResult } from '../resource'
 import type { HTTPRoute, JsonSchema } from './types'
 import { buildRequest, missingPathArguments } from './director'
+import { declaresPlainText, isPlainText } from './schemas'
 import { isPlainObject, truthy } from './internal'
 import type { ResolvedLogger } from '../logger'
 
@@ -194,24 +195,53 @@ export async function runToolRequest(
     return new ToolResult({ content: [{ type: 'text', text }] })
   }
 
-  let structured: unknown
-  if (outputSchema !== null && outputSchema !== undefined) {
-    structured = truthy(outputSchema['x-fastmcp-wrap-result']) ? { result } : result
-  } else if (!isPlainObject(result)) {
-    structured = { result }
-  } else {
-    structured = result
-  }
-  // structuredContent must be a plain object on the wire; wrap anything that
-  // slipped through (e.g. a backend returning an array against an object schema).
-  if (!isPlainObject(structured)) {
-    structured = { result: structured }
+  const textRoute = !outputSchema && declaresPlainText(Object.values(route.responses)[0])
+  const isObject = isPlainObject(result)
+  const isScalar = !isObject && !Array.isArray(result)
+  if (textRoute && isScalar && isPlainText(response.headers.get('content-type'))) {
+    return new ToolResult({ content: [{ type: 'text', text }] })
   }
 
+  const structured =
+    textRoute || !isObject || truthy(outputSchema?.['x-fastmcp-wrap-result']) ? { result } : result
   return new ToolResult({
     content: [{ type: 'text', text: JSON.stringify(structured) }],
-    structuredContent: structured as Record<string, unknown>,
+    structuredContent: structured,
+    ...(textRoute ? { _meta: { fastmcp: { wrap_result: true } } } : {}),
   })
+}
+
+const TEXT_MEDIA_TYPES = new Set([
+  'application/xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/javascript',
+  'application/x-ndjson',
+])
+
+/** Whether a media type names text content. SVG stays binary, like other images. */
+function isTextMediaType(mediaType: string): boolean {
+  if (mediaType.startsWith('image/')) return false
+  return (
+    mediaType.startsWith('text/') ||
+    TEXT_MEDIA_TYPES.has(mediaType) ||
+    mediaType.endsWith('+xml') ||
+    mediaType.endsWith('+yaml')
+  )
+}
+
+/**
+ * Decode a text body with its declared charset (UTF-8 by default). Returns
+ * undefined when the bytes do not decode, so the caller keeps them as a blob.
+ */
+function decodeTextBody(bytes: Buffer, contentType: string): string | undefined {
+  if (bytes.length === 0) return ''
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)"?/.exec(contentType)?.[1] ?? 'utf-8'
+  try {
+    return new TextDecoder(charset, { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
 }
 
 /** Execute a resource read: send the HTTP request and convert the response. */
@@ -230,12 +260,19 @@ export async function readResourceRequest(
   // RFC 6839: a `+json` suffix marks a JSON media type, so a vendor type like
   // application/vnd.api+json is structured JSON, not an opaque binary blob.
   if (mediaType === 'application/json' || mediaType.endsWith('+json')) {
-    const result: unknown = JSON.parse(await response.text())
-    return new ResourceResult([{ uri, mimeType: mediaType, text: JSON.stringify(result) }])
+    const body = await response.text()
+    // FastAPI can send a JSON content type on an empty 204 response.
+    const text = response.status === 204 && body === '' ? '' : JSON.stringify(JSON.parse(body))
+    return new ResourceResult([{ uri, mimeType: mediaType, text }])
   }
   if (contentType.includes('text/') || contentType.includes('application/xml')) {
     return new ResourceResult([{ uri, mimeType, text: await response.text() }])
   }
   const bytes = Buffer.from(await response.arrayBuffer())
+  // Other text types (YAML, +xml, NDJSON) are text only when they decode cleanly.
+  const text = isTextMediaType(mediaType) ? decodeTextBody(bytes, contentType) : undefined
+  if (text !== undefined) {
+    return new ResourceResult([{ uri, mimeType, text }])
+  }
   return new ResourceResult([{ uri, mimeType, blob: bytes.toString('base64') }])
 }

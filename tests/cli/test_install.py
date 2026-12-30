@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fastmcp.cli.install import install_app
+from fastmcp.cli.install import claude_code, install_app
 from fastmcp.cli.install.claude_desktop import install_claude_desktop
 from fastmcp.cli.install.mcp_json import install_mcp_json
 from fastmcp.cli.install.shared import process_common_args, validate_server_name
@@ -821,3 +821,34 @@ class TestServerNameValidation:
     def test_rejects_shell_metacharacters(self, name: str):
         with pytest.raises(SystemExit):
             validate_server_name(name)
+
+
+class TestClaudeCodeServerName:
+    """Claude Code only accepts letters, numbers, hyphens and underscores."""
+
+    @pytest.mark.parametrize(
+        "name,installed",
+        [
+            ("Dice Roller", "Dice-Roller"),
+            ("server.v2", "server-v2"),
+            ("my_server-1", "my_server-1"),
+        ],
+    )
+    def test_name_is_accepted_by_claude_code(
+        self,
+        name: str,
+        installed: str,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ):
+        commands: list[list[str]] = []
+        monkeypatch.setattr(claude_code, "find_claude_command", lambda: "claude")
+        monkeypatch.setattr(claude_code, "run_cli_command", commands.append)
+
+        assert claude_code.install_claude_code(
+            file=tmp_path / "server.py", server_object=None, name=name
+        )
+
+        assert commands[0][:4] == ["claude", "mcp", "add", installed]
+        assert f"installed '{installed}' in Claude Code" in capsys.readouterr().out

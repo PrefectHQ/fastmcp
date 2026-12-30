@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 # FASTMCP_AGENTIC_DIR lets a newer driver operate on an older checkout (rollback).
 cd "${FASTMCP_AGENTIC_DIR:-$(dirname "$0")/..}"
 : "${PREFECT_API_URL:?Set the Prefect Cloud workspace API URL}"
@@ -17,26 +18,31 @@ upsert() {
   else api POST "/$kind/" --data "@$body" | jq -er .id; fi
 }
 
-DEPLOYMENTS=(cloud-triage-intake cloud-triage-memory-sync cloud-triage-follow-through cloud-triage-health contributor-reassess cloud-pr-review fastmcp-stats)
-# Deployments that no longer exist (replaced by code-node plans, or folded into
-# intake); deploy removes them. The batch controller and verification deployment
-# became the item plan (code-plans/item.json).
-RETIRED=(fastmcp-triage-digest/cloud-triage-digest fastmcp-triage-audit/cloud-triage-audit fastmcp-triage-verify/cloud-triage-verify fastmcp-triage-finalize/cloud-triage-finalize contributor-vouch/contributor-vouch fastmcp-stack-batch/cloud-stack-batch fastmcp-verify-contribution/cloud-contribution-verification fastmcp-triage-sweep/cloud-triage-sweep)
-# Runs that must finish before a deploy. Memory sync and health check are short and
-# always have a scheduled run queued, so they are registered but never waited on.
-# Plan files of roles whose flows were deleted. An older commit still has them, so a
-# rollback skips them instead of refusing for want of a pinned flow.
-# Code-plan flows whose plan was folded into another (the audit into the digest).
-RETIRED_FLOWS=(fastmcp-stack-audit)
-RETIRED_PLANS=(workflows/fastmcp-stack-assess.plan.json workflows/fastmcp-stack-reproduce.plan.json workflows/fastmcp-triage.plan.json)
+# The one agent plan published by itself. The others are nodes of code-plans/.
+REVIEW_PLAN=workflows/fastmcp-stack-pr_review.plan.json
+# Runs that must finish before a deploy. Scheduled jobs always have a run queued, so
+# they are registered but never waited on.
 DRAIN=(cloud-triage-intake)
+DRAIN_WAIT=${DRAIN_WAIT:-2700} DRAIN_POLL=${DRAIN_POLL:-15}
 TRIGGERS=(fastmcp-triage-on-github-issue fastmcp-triage-on-github-pr)
 json_list() { printf '%s\n' "$@" | jq -R . | jq -sc .; }
 
 # Committed plans hold placeholders for the commit, this workspace's API URL and
 # the memory server URL (fastmcp_triage_config.memory_server.url), so no workspace
-# detail is committed. `fill FILTER FILE SHA` prints {plan} with them filled in.
+# detail is committed, and for the packages each code node installs, which come from
+# uv.lock. `fill FILTER FILE SHA` prints {plan} with them filled in.
 MEMORY_SERVER_URL=${MEMORY_SERVER_URL:-}
+LOCKED='{}'
+locked() { uv run --locked python "$SCRIPTS/locked.py" "$@"; }
+load_locked() {
+  local flows memory
+  # A plan from before the placeholders existed (a rollback) names its own packages.
+  [[ $LOCKED == '{}' ]] && grep -q __LOCKED_REQUIREMENTS "$1" || return 0
+  flows=$(locked requirements)
+  memory=$(locked requirements memory-server)
+  LOCKED=$(jq -nc --argjson flows "$flows" --argjson memory "$memory" \
+    '{"__LOCKED_REQUIREMENTS__": $flows, "__LOCKED_REQUIREMENTS_memory-server__": $memory}')
+}
 load_memory_url() {
   [[ -n $MEMORY_SERVER_URL ]] || MEMORY_SERVER_URL=$(
     api GET /variables/name/fastmcp_triage_config | jq -er '.value.memory_server.url'
@@ -44,25 +50,36 @@ load_memory_url() {
 }
 fill() {
   load_memory_url
-  jq --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
-    "{plan: ($1 | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
+  load_locked "$2"
+  jq --argjson locked "$LOCKED" --arg sha "$3" --arg api "$PREFECT_API_URL" --arg memory "$MEMORY_SERVER_URL" \
+    "def packages: reduce (\$locked | to_entries[]) as \$pin (.; gsub(\$pin.key; \$pin.value | tojson));
+     {plan: ($1 | walk(if type == \"string\" then packages else . end) | tojson | gsub(\"__FASTMCP_SOURCE_SHA__\"; \$sha) | gsub(\"__PREFECT_API_URL__\"; \$api) | gsub(\"__MEMORY_SERVER_URL__\"; \$memory) | fromjson)}" \
     "$2"
 }
 UNPINNED=__FASTMCP_SOURCE_SHA__
 
+# Check that Cloud would accept a committed plan. FILTER picks the plan in FILE.
+validate_plan() {
+  local filter=$1 file=$2 body
+  body=$(mktemp)
+  fill "$filter" "$file" "$UNPINNED" > "$body"
+  api POST /execution-plans/validate --data "@$body" | jq -e '.valid == true' >/dev/null || {
+    echo "$file is not a valid plan" >&2; exit 1;
+  }
+  rm -f "$body"
+}
+
+# Check every plan before anything is registered, so a missing or invalid one stops a
+# deploy before it changes anything.
 validate() {
-  local scratch role file
-  scratch=$(mktemp -d)
-  for file in workflows/*.plan.json; do
-    role=$(basename "$file" .plan.json)
-    fill . "$file" "$UNPINNED" > "$scratch/$role.json"
-    api POST /execution-plans/validate --data "@$scratch/$role.json" | jq -e '.valid == true'
-  done
-  rm -rf "$scratch"
+  local file code_plans=(code-plans/*.json)
+  [[ -f ${code_plans[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
+  for file in workflows/*.plan.json; do validate_plan . "$file"; done
+  for file in "${code_plans[@]}"; do validate_plan .plan "$file"; done
 }
 
 register() {
-  local revision published name args=()
+  local revision published name scratch args=()
   [[ -z $(git status --porcelain) ]] || {
     echo 'Commit local changes before registration' >&2; exit 1;
   }
@@ -71,38 +88,32 @@ register() {
   [[ $published == "$revision" ]] || {
     echo 'Source commit must be available in PrefectHQ/fastmcp' >&2; exit 1;
   }
-  for name in "${DEPLOYMENTS[@]}"; do args+=(--name "$name"); done
+  scratch=$(mktemp -d)
+  locked prefect-file "$scratch/prefect.json"
+  while read -r name; do args+=(--name "$name"); done < <(jq -r '.deployments[].name' "$scratch/prefect.json")
   FASTMCP_AGENTIC_REF=$revision uv run --locked prefect --no-prompt deploy \
-    --prefect-file prefect.yaml "${args[@]}"
+    --prefect-file "$scratch/prefect.json" "${args[@]}"
+  rm -rf "$scratch"
 }
 
-# Check every scheduled code-node plan (code-plans/*.json) before anything is
-# registered, so a missing or invalid plan stops a deploy before it changes anything.
-validate_code_plans() {
-  local work file files=(code-plans/*.json)
-  [[ -f ${files[0]} ]] || { echo 'No code-node plans in code-plans/' >&2; exit 1; }
-  work=$(mktemp -d)
-  for file in "${files[@]}"; do
-    fill .plan "$file" "$UNPINNED" > "$work/validate.json"
-    api POST /execution-plans/validate --data "@$work/validate.json" | jq -e '.valid == true' >/dev/null || {
-      echo "$file is not a valid plan" >&2; exit 1;
-    }
-  done
+# Publish the plan in FILE to the flow NAME, its code nodes loading `revision`, and
+# activate it. Sets `flow` and `version`.
+publish_plan() {
+  local file=$1 name=$2 revision=$3 work=$4
+  jq -n --arg name "$name" '{name: $name}' > "$work/flow.json"
+  flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
+  fill .plan "$file" "$revision" > "$work/plan.json"
+  version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+  api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
 }
 
-# Publish each scheduled code-node plan with its code nodes loading `revision`,
-# activate it, and make its schedules match. Schedules start whichever version is
-# active when they fire, so there is nothing to repin.
+# Publish each plan in code-plans/, and make its schedules match (the item plan has none: intake starts it). A run
+# uses whichever version is active when it starts, so there is nothing to repin.
 publish_code_plans() {
   local revision=$1 work file flow version schedule name existing
-  validate_code_plans
   work=$(mktemp -d)
   for file in code-plans/*.json; do
-    jq '{name: .flow}' "$file" > "$work/flow.json"
-    flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    fill .plan "$file" "$revision" > "$work/plan.json"
-    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
-    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+    publish_plan "$file" "$(jq -r .flow "$file")" "$revision" "$work"
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
     while read -r schedule; do
       name=$(jq -r .name <<<"$schedule")
@@ -119,59 +130,97 @@ publish_code_plans() {
       | while read -r stale; do api DELETE "/flows/$flow/execution-plan/schedules/$stale" >/dev/null; done
     echo "published $file to $(jq -r .flow "$file") as $version"
   done
-  for name in "${RETIRED[@]}"; do
-    if api GET "/deployments/name/$name" > "$work/retired.json" 2>/dev/null; then
-      api DELETE "/deployments/$(jq -er .id "$work/retired.json")" >/dev/null
-      echo "removed deployment $name"
-    fi
-  done
-  for name in "${RETIRED_FLOWS[@]}"; do
-    # An older checkout (a rollback) may still publish this flow's plan.
-    if jq -se --arg name "$name" 'any(.[]; .flow == $name)' code-plans/*.json >/dev/null; then
-      continue
-    fi
-    if api GET "/flows/name/$name" > "$work/retired.json" 2>/dev/null; then
-      api DELETE "/flows/$(jq -er .id "$work/retired.json")" >/dev/null
-      echo "removed flow $name"
-    fi
-  done
   rm -rf "$work"
 }
 
-# The flow each committed agent plan is published to, keyed by plan role: the
-# stack roles from the issue automation, the PR reviewer from the triage config.
-plan_pins() {
-  jq -e --slurpfile config "$2" '
-    [.[] | select(.name == "fastmcp-triage-on-github-issue")][0].actions[0].parameters.runtime
-    | .plans + {pr_review: $config[0].value.pr_review.plan}
-    | with_entries(select(.value.flow_id))' "$1"
+# Publish and activate the PR reviewer's plan, and pin the new version in the triage
+# config: a review refuses to run any version but the active one.
+publish_review_plan() {
+  local work=$1 config=$1/config.json flow version
+  flow=$(jq -er '.value.pr_review.plan.flow_id' "$config")
+  fill . "$REVIEW_PLAN" "$UNPINNED" > "$work/plan.json"
+  version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+  api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+  # The variable is written whole, so read it again: someone may have changed another
+  # setting while the deploy waited.
+  api GET /variables/name/fastmcp_triage_config > "$config"
+  jq --arg version "$version" '{value: (.value | .pr_review.plan.version_id = $version)}' \
+    "$config" > "$work/config-patch.json"
+  api PATCH /variables/name/fastmcp_triage_config --data "@$work/config-patch.json" >/dev/null
+  echo "published $REVIEW_PLAN to $flow as $version"
 }
 
-# The role a committed plan file is published as: a stack role.
-plan_role() {
-  local role=${1#workflows/}
-  role=${role%.plan.json}
-  case $role in
-    fastmcp-stack-*) echo "${role#fastmcp-stack-}" ;;
-    *) echo "No role for $1" >&2; return 1 ;;
-  esac
+# The name and code of each deployment in the prefect.yaml on stdin.
+declared() {
+  uv run --locked python -c 'import json, sys, yaml
+print(json.dumps([{k: d[k] for k in ("name", "entrypoint")} for d in yaml.safe_load(sys.stdin)["deployments"]]))'
 }
 
-# Publish and activate each changed plan on its flow; print the new pins. The
-# plans were validated before registration.
-publish_plans() {
-  local changed=$1 pins=$2 work=$3 file role flow version result='{}'
+# Pause the jobs the live commit declares and this checkout doesn't, so deleting a job's
+# file is all it takes to stop it. Both sides come from the repo, so nothing a deploy
+# didn't set up is ever touched. Pausing keeps the run history, and a deploy of a
+# checkout that declares the job again starts it again.
+pause_cut_jobs() {
+  local work=$1 current=$2 file flow id name schedule
+  git ls-tree --name-only "$current" code-plans/ > "$work/live-plans.txt"
   while read -r file; do
-    role=$(plan_role "$file")
-    flow=$(jq -er --arg role "$role" '.[$role].flow_id' "$pins")
-    fill . "$file" "$UNPINNED" > "$work/plan.json"
-    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
-    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
-    result=$(jq -c --arg role "$role" --arg flow "$flow" --arg version "$version" \
-      '.[$role] = {flow_id: $flow, version_id: $version}' <<<"$result")
-    echo "published $file to $flow as $version" >&2
-  done < "$changed"
-  echo "$result"
+    git show "$current:./$file" > "$work/live-plan.json"
+    flow=$(jq -er .flow "$work/live-plan.json")
+    if jq -se --arg flow "$flow" 'any(.[]; .flow == $flow)' code-plans/*.json >/dev/null; then
+      continue
+    fi
+    jq -n --arg flow "$flow" '{flows: {name: {any_: [$flow]}}}' > "$work/filter-cut.json"
+    api POST /flows/filter --data "@$work/filter-cut.json" > "$work/cut.json"
+    id=$(jq -r '.[0].id // ""' "$work/cut.json")
+    [[ -n $id ]] || continue
+    api GET "/flows/$id/execution-plan/schedules" > "$work/existing.json"
+    # As the live commit's file wrote each schedule, only inactive.
+    jq -c --slurpfile live "$work/existing.json" '.schedules[] | . as $schedule
+      | $live[0].schedules[] | select(.name == $schedule.name)
+      | {id, body: ($schedule + {active: false})}' "$work/live-plan.json" > "$work/pause.jsonl"
+    while read -r schedule; do
+      jq .body <<<"$schedule" > "$work/schedule.json"
+      api PATCH "/flows/$id/execution-plan/schedules/$(jq -r .id <<<"$schedule")" --data "@$work/schedule.json" >/dev/null
+    done < "$work/pause.jsonl"
+    echo "paused $flow: this commit has no plan for it"
+  done < "$work/live-plans.txt"
+
+  git show "$current:./prefect.yaml" | declared > "$work/live-deployments.json"
+  declared < prefect.yaml > "$work/kept-deployments.json"
+  jq --slurpfile kept "$work/kept-deployments.json" 'map(select(.name | IN($kept[0][].name) | not))' \
+    "$work/live-deployments.json" > "$work/cut-deployments.json"
+  jq -e 'length > 0' "$work/cut-deployments.json" >/dev/null || return 0
+  jq '{deployments: {name: {any_: map(.name)}}}' "$work/cut-deployments.json" > "$work/filter-cut.json"
+  api POST /deployments/filter --data "@$work/filter-cut.json" > "$work/cut.json"
+  # Another project may use the same name; the code it runs has to match too.
+  jq -r --slurpfile cut "$work/cut-deployments.json" '.[]
+    | select([.name, .entrypoint] | IN($cut[0][] | [.name, .entrypoint])) | [.id, .name] | @tsv' \
+    "$work/cut.json" > "$work/pause.tsv"
+  echo '{"paused": true}' > "$work/paused.json"
+  while IFS=$'\t' read -r id name; do
+    api PATCH "/deployments/$id" --data "@$work/paused.json" >/dev/null
+    echo "paused deployment $name: this commit doesn't declare it"
+    # Pausing stops its schedules. An automation can still start it, and a deploy
+    # doesn't own those.
+    jq -r --arg id "$id" --arg name "$name" '.[] | select(.enabled and any(.actions[]; .deployment_id? == $id))
+      | "::warning::the automation \(.name) still starts \($name); disable it"' "$work/automations.json"
+  done < "$work/pause.tsv"
+}
+
+# Take the settings this checkout no longer reads out of the live config, so removing a
+# setting's last reader is all it takes to retire it. A rollback keeps them: the commits
+# after it still read them.
+drop_unused_settings() {
+  local work=$1 config=$1/settings.json current=$2 revision=$3
+  git merge-base --is-ancestor "$current" "$revision" || return 0
+  grep -qs '^def used' flows/settings.py || return 0
+  api GET /variables/name/fastmcp_triage_config > "$config"
+  jq .value "$config" | uv run --locked python -m flows.settings used > "$work/used.json"
+  jq -e --slurpfile used "$work/used.json" '.value != $used[0]' "$config" >/dev/null || return 0
+  jq '{value: .}' "$work/used.json" > "$work/settings-patch.json"
+  api PATCH /variables/name/fastmcp_triage_config --data "@$work/settings-patch.json" >/dev/null
+  jq -r --slurpfile used "$work/used.json" '.value | paths | select(. as $path
+    | ($used[0] | getpath($path[:-1]) | has($path[-1]) | not)?) | "removed unused setting \(join("."))"' "$config"
 }
 
 # Distinct source_sha values pinned by the two triage automations, as a JSON list.
@@ -191,7 +240,33 @@ case "${1:-}" in
   register)
     register
     ;;
+  # What this checkout's backlog pass would decide about the items in NUMBERS (a JSON
+  # list), written to OUT. It runs on a flow of its own that nothing schedules, and a
+  # preview run records and posts nothing.
+  preview)
+    numbers=${2:?JSON list of item numbers required} out=${3:?output file required}
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    publish_plan code-plans/backlog.json fastmcp-stack-backlog-preview "$(git rev-parse HEAD)" "$scratch"
+    jq -n --argjson numbers "$numbers" \
+      '{name: "preview", parameters: {numbers: $numbers, preview: true}}' > "$scratch/run.json"
+    run=$(api POST "/flows/$flow/execution-plan/runs" --data "@$scratch/run.json" | jq -er .id)
+    echo "preview run $run"
+    # A finished run can still be writing its output.
+    until api GET "/flow_runs/$run/execution-plan" > "$scratch/seen.json" &&
+      jq -e '(.status | IN("failed", "cancelled", "blocked")) or
+        (.status == "completed" and all(.outputs[]?; .status == "available"))' "$scratch/seen.json" >/dev/null; do
+      sleep "$DRAIN_POLL"
+    done
+    [[ $(jq -r .status "$scratch/seen.json") == completed ]] || {
+      echo "The preview run ended $(jq -r .status "$scratch/seen.json")" >&2; exit 1;
+    }
+    api GET "/flow_runs/$run/execution-plan/outputs/result" > "$scratch/result.json"
+    jq -e --arg run "$run" '.delivery | select(.mode == "preview") | {run: $run, items}' \
+      "$scratch/result.json" > "$out"
+    ;;
   code-plans)
+    validate
     publish_code_plans "$(git rev-parse HEAD)"
     ;;
   deploy)
@@ -212,57 +287,54 @@ case "${1:-}" in
     git cat-file -e "$current^{commit}" 2>/dev/null || {
       echo "Live source $current is not in this checkout; fetch full history" >&2; exit 1;
     }
-    # Compare built plans, not their sources: a change to a runtime-only part of the
-    # plan modules (an output validator) leaves every plan the same.
-    git diff --relative --name-only --diff-filter=d "$current" "$revision" -- 'workflows/*.plan.json' \
-      | { grep -vxF -f <(printf '%s\n' "${RETIRED_PLANS[@]}") || true; } > "$scratch/changed-plans"
-    if [[ -s $scratch/changed-plans ]]; then
+    # Compare the built plan, not its source, so a change that leaves the plan the same
+    # publishes nothing.
+    review_changed=
+    if ! git diff --relative --quiet "$current" "$revision" -- "$REVIEW_PLAN"; then
+      review_changed=yes
       api GET /variables/name/fastmcp_triage_config > "$scratch/config.json"
-      plan_pins "$scratch/automations.json" "$scratch/config.json" > "$scratch/pins.json"
-      # Every changed plan needs a pinned flow before anything is registered.
-      while read -r file; do
-        role=$(plan_role "$file")
-        jq -e --arg role "$role" '.[$role].flow_id' "$scratch/pins.json" >/dev/null || {
-          echo "No pinned flow for $file" >&2; exit 1;
-        }
-        fill . "$file" "$UNPINNED" > "$scratch/plan.json"
-        api POST /execution-plans/validate --data "@$scratch/plan.json" | jq -e '.valid == true' >/dev/null || {
-          echo "$file is not a valid plan" >&2; exit 1;
-        }
-      done < "$scratch/changed-plans"
+      jq -e '.value.pr_review.plan.flow_id' "$scratch/config.json" >/dev/null || {
+        echo 'fastmcp_triage_config names no flow for the PR reviewer (pr_review.plan)' >&2; exit 1;
+      }
     fi
     validate
-    validate_code_plans
     jq -n --argjson names "$(json_list "${DRAIN[@]}")" \
       '{deployments:{name:{any_:$names}},flow_runs:{state:{type:{any_:["SCHEDULED","PENDING","RUNNING","PAUSED","CANCELLING"]}}},limit:10}' \
       > "$scratch/active.json"
-    api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json"
-    jq -e 'length == 0' "$scratch/runs.json" >/dev/null || {
-      echo 'Triage runs are in flight; deploy once they finish:' >&2
-      jq -r '.[] | "  \(.name) \(.state_type)"' "$scratch/runs.json" >&2
-      exit 1
-    }
+    # New runs keep starting, so take the first moment none is in flight.
+    SECONDS=0
+    until api POST /flow_runs/filter --data "@$scratch/active.json" > "$scratch/runs.json" &&
+      jq -e 'length == 0' "$scratch/runs.json" >/dev/null; do
+      jq -r '.[] | "Waiting for \(.name) \(.state_type)"' "$scratch/runs.json" >&2
+      if ((SECONDS >= DRAIN_WAIT)); then
+        echo "Triage runs were still in flight after ${DRAIN_WAIT}s; nothing was deployed" >&2
+        exit 1
+      fi
+      sleep "$DRAIN_POLL"
+    done
+    # An automation may have been edited during the wait.
+    api POST /automations/filter --data "@$scratch/filter.json" > "$scratch/automations.json"
     register
     publish_code_plans "$revision"
-    # A PR review refuses to run an agent plan that isn't its flow's active version,
-    # so repin changed plans right after activating them. Intake uses the commit it
-    # was deployed from, so an event that arrives before the repin still runs.
-    if [[ -s $scratch/changed-plans ]]; then
-      publish_plans "$scratch/changed-plans" "$scratch/pins.json" "$scratch" > "$scratch/new-pins.json"
-      if jq -e '.pr_review' "$scratch/new-pins.json" >/dev/null; then
-        jq --slurpfile pins "$scratch/new-pins.json" \
-          '{value: (.value | .pr_review.plan = $pins[0].pr_review)}' "$scratch/config.json" > "$scratch/config-patch.json"
-        api PATCH /variables/name/fastmcp_triage_config --data "@$scratch/config-patch.json" >/dev/null
-      fi
-    else
-      echo '{}' > "$scratch/new-pins.json"
+    if [[ -n $review_changed ]]; then
+      publish_review_plan "$scratch"
     fi
+    # Before the repin, so a deploy that stops here is retried whole.
+    pause_cut_jobs "$scratch" "$current"
+    drop_unused_settings "$scratch" "$current" "$revision"
+    # Intake used to take a controller id and pinned agent plans. A rollback to a commit
+    # that still does needs both again; it checks that they are there and reads neither.
+    needs_pins=$(grep -q controller_id flows/triage.py 2>/dev/null && echo true || echo false)
     for name in "${TRIGGERS[@]}"; do
-      jq --arg name "$name" --arg sha "$revision" --slurpfile pins "$scratch/new-pins.json" '
+      jq --arg name "$name" --arg sha "$revision" --argjson needs_pins "$needs_pins" '
         .[] | select(.name == $name)
-        | .actions[0].parameters.runtime.source_sha = $sha
-        | .actions[0].parameters.runtime |= (del(.triage_verify_id, .triage_finalize_id, .triage_plan, .verification_id) | .plans |= del(.assess, .reproduce))
-        | .actions[0].parameters.runtime.plans += ($pins[0] | del(.triage, .pr_review))
+        | .actions[0] |= (
+            .deployment_id as $id
+            | .parameters.runtime.source_sha = $sha
+            | if $needs_pins
+              then .parameters.controller_id = $id
+                | .parameters.runtime.plans = {triage_review: {flow_id: $id, version_id: $id}}
+              else del(.parameters.controller_id, .parameters.runtime.plans, .parameters.runtime.publish_reviews) end)
         | with_entries(select(.key | IN("name","description","enabled","tags","trigger","actions","actions_on_trigger","actions_on_resolve")))' \
         "$scratch/automations.json" > "$scratch/$name.json"
       id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id' "$scratch/automations.json")
@@ -277,49 +349,21 @@ case "${1:-}" in
   intake)
     config=${2:?intake configuration JSON file required}
     runtime=${3:?pinned runtime JSON file required}
-    controller=${4:?managed controller deployment UUID required}
-    deployment=${5:?managed intake deployment UUID required}
-    operation=${6:?stable operation id required; reuse after an uncertain response}
-    [[ $controller =~ ^[0-9a-f-]{36}$ && $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
+    deployment=${4:?managed intake deployment UUID required}
+    operation=${5:?stable operation id required; reuse after an uncertain response}
+    [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
     [[ $operation =~ ^[a-z0-9-]{1,64}$ ]] || exit 2
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
-    jq -n --slurpfile config "$config" --slurpfile runtime "$runtime" \
-      --arg controller "$controller" --arg operation "$operation" \
-      '{name:$operation,idempotency_key:("fastmcp-intake-"+$operation),parameters:{config:$config[0],runtime:$runtime[0],controller_id:$controller}}' > "$scratch/request.json"
+    jq -n --slurpfile config "$config" --slurpfile runtime "$runtime" --arg operation "$operation" \
+      '{name:$operation,idempotency_key:("fastmcp-intake-"+$operation),parameters:{config:$config[0],runtime:$runtime[0]}}' > "$scratch/request.json"
     api POST "/deployments/$deployment/create_flow_run" --data "@$scratch/request.json"
-    ;;
-  run)
-    batch=${2:?batch JSON file required}
-    runtime=${3:?pinned runtime JSON file required}
-    deployment=${4:?managed stack controller deployment UUID required}
-    [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
-    scratch=$(mktemp -d)
-    trap 'rm -rf "$scratch"' EXIT
-    jq -e '.id | test("^[a-z0-9-]{1,40}$")' "$batch" >/dev/null
-    jq -n --slurpfile batch "$batch" --slurpfile runtime "$runtime" \
-      '{name:("stack-"+$batch[0].id),idempotency_key:("fastmcp-stack-"+$batch[0].id),parameters:{batch:$batch[0],runtime:$runtime[0]}}' \
-      > "$scratch/request.json"
-    api POST "/deployments/$deployment/create_flow_run" --data "@$scratch/request.json"
-    ;;
-  results)
-    run=${2:?controller run UUID required}
-    [[ $run =~ ^[0-9a-f-]{36}$ ]] || exit 2
-    scratch=$(mktemp -d)
-    trap 'rm -rf "$scratch"' EXIT
-    api GET "/flow_runs/$run" > "$scratch/run.json"
-    jq '{id,state_type,state_name,parameters:{batch:.parameters.batch}}' "$scratch/run.json"
-    key=$(jq -er '.parameters.batch.id + "-review-bins"' "$scratch/run.json")
-    jq -n --arg run "$run" --arg key "$key" \
-      '{artifacts:{key:{any_:[$key]}},flow_runs:{id:{any_:[$run]}},limit:2}' > "$scratch/filter.json"
-    api POST /artifacts/filter --data "@$scratch/filter.json" | jq -e 'if length==1 then .[0].data else error("Final review bins not available; inspect the run and retained stage artifacts") end'
     ;;
   events)
     runtime=${2:?pinned runtime JSON file required}
-    controller=${3:?managed controller deployment UUID required}
-    deployment=${4:?managed intake deployment UUID required}
-    notify=${5:-}
-    [[ $controller =~ ^[0-9a-f-]{36}$ && $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
+    deployment=${3:?managed intake deployment UUID required}
+    notify=${4:-}
+    [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
     [[ -z $notify || $notify =~ ^[0-9a-f-]{36}$ ]] || exit 2
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
@@ -328,10 +372,10 @@ case "${1:-}" in
     webhook=$(upsert webhooks "$scratch/webhook.json")
     echo "webhook $webhook"
     for kind in issue pr; do
-      jq -n --slurpfile runtime "$runtime" --arg controller "$controller" --arg deployment "$deployment" --arg kind "$kind" '
+      jq -n --slurpfile runtime "$runtime" --arg deployment "$deployment" --arg kind "$kind" '
         ($kind == "issue") as $issue |
         {name:("fastmcp-triage-on-github-" + $kind),
-         description:(if $issue then "Consider changed FastMCP issues for bounded triage" else "Refresh issues referenced by ready FastMCP PRs; this does not review the PR itself" end),
+         description:(if $issue then "Triage a new or changed issue" else "Triage the issue behind a new or changed contributor PR" end),
          enabled:true,
          trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
            expect:(if $issue then ["fastmcp.github.issues.opened","fastmcp.github.issues.reopened","fastmcp.github.issues.edited"]
@@ -340,7 +384,7 @@ case "${1:-}" in
              + if $issue then {} else {"github.draft":"false","github.issue-reference":"true","github.relevant-change":"true"} end),
            match_related:{},after:[],for_each:["prefect.resource.id"]},
          actions:[{type:"run-deployment",source:"selected",deployment_id:$deployment,job_variables:null,schedule_after:60,
-           parameters:{controller_id:$controller,runtime:$runtime[0],
+           parameters:{runtime:$runtime[0],
              config:({queue:"events",max_items:3,
                sender:{"__prefect_kind":"jinja",template:"{{ event.resource[\"github.sender.login\"] }}"}}
                + {(if $issue then "issues" else "pull_requests" end):
@@ -358,26 +402,17 @@ case "${1:-}" in
            subject:"",body:"{{ event.payload.text }}"}],
          actions_on_trigger:[],actions_on_resolve:[]}' > "$scratch/automation-notify.json"
       echo "automation notify $(upsert automations "$scratch/automation-notify.json")"
-      # The outcome notice replaced this run-start notice.
-      jq -n '{limit:200}' > "$scratch/retired.filter"
-      api POST /automations/filter --data "@$scratch/retired.filter" \
-        | jq -r '.[] | select(.name == "fastmcp-triage-run-started") | .id' \
-        | while read -r retired; do
-            api DELETE "/automations/$retired" >/dev/null
-            echo "removed fastmcp-triage-run-started $retired"
-          done
     fi
     ;;
   pr-review-events)
-    # Starts cloud-pr-review on each new head of a ready PR opened by a person.
-    # The flow itself skips contributor PRs, which the issue lane reviews.
+    # Starts cloud-pr-review on each new commit of a ready PR.
     deployment=${2:?managed cloud-pr-review deployment UUID required}
     [[ $deployment =~ ^[0-9a-f-]{36}$ ]] || exit 2
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
     jq -n --arg deployment "$deployment" '
       {name:"fastmcp-pr-review-on-github-pr",
-       description:"Adversarially review each new head of a ready maintainer PR",
+       description:"Review each new commit of a ready PR into main",
        enabled:true,
        trigger:{type:"event",posture:"Reactive",threshold:1,within:60,
          expect:["fastmcp.github.pull_request.opened","fastmcp.github.pull_request.reopened","fastmcp.github.pull_request.synchronize","fastmcp.github.pull_request.ready_for_review"],
@@ -389,8 +424,7 @@ case "${1:-}" in
     echo "automation pr-review $(upsert automations "$scratch/automation-pr-review.json")"
     ;;
   alerts)
-    runtime=${2:?pinned runtime JSON file required}
-    notify=${3:?notification block document UUID required}
+    notify=${2:?notification block document UUID required}
     [[ $notify =~ ^[0-9a-f-]{36}$ ]] || exit 2
     scratch=$(mktemp -d)
     trap 'rm -rf "$scratch"' EXIT
@@ -402,7 +436,7 @@ case "${1:-}" in
     jq -n --slurpfile deployments "$scratch/deployments.json" --rawfile body workflows/events/failure-notification.txt.j2 --arg notify "$notify" '
       ([$deployments[0][].id | "prefect.deployment." + .]) as $scope |
       {name:"fastmcp-triage-failure-alert",
-       description:"Notify once per failed intake run; degraded runs (an issue triage gave up on) reach Slack through the weekday health check instead",
+       description:"Notify once per failed intake run; degraded runs (an issue triage gave up on) reach Slack through the hourly health check instead",
        enabled:true,
        trigger:{type:"event",posture:"Reactive",threshold:1,within:0,
          expect:["prefect.flow-run.Failed","prefect.flow-run.Crashed","prefect.flow-run.TimedOut"],
@@ -415,7 +449,18 @@ case "${1:-}" in
     echo "automation alert $(upsert automations "$scratch/automation-alert.json")"
     ;;
   *)
-    echo 'Usage: agentic_stack.sh validate | register | code-plans | deploy | intake CONFIG RUNTIME CONTROLLER DEPLOYMENT OPERATION | run BATCH RUNTIME DEPLOYMENT | results RUN | events RUNTIME CONTROLLER DEPLOYMENT [NOTIFY_BLOCK] | alerts RUNTIME NOTIFY_BLOCK' >&2
+    cat >&2 <<'USAGE'
+Usage: agentic_stack.sh COMMAND
+
+  deploy              publish this checkout: deployments, plans, automations
+  register            only register the deployments in prefect.yaml
+  code-plans          only publish code-plans/
+  validate            check every plan without publishing
+  intake CONFIG RUNTIME DEPLOYMENT OPERATION          start one intake run
+  events RUNTIME DEPLOYMENT [NOTIFY_BLOCK]            GitHub event automations
+  pr-review-events DEPLOYMENT                         PR reviewer automation
+  alerts NOTIFY_BLOCK                                 failed-intake alert
+USAGE
     exit 2
     ;;
 esac

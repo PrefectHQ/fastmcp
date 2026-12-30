@@ -31,6 +31,12 @@ async function withTool(
   return { client, close }
 }
 
+async function expectInvalid(call: Promise<unknown>, message: RegExp | string) {
+  const result = (await call) as { isError?: boolean; content: { text: string }[] }
+  expect(result.isError).toBe(true)
+  expect(result.content[0].text).toMatch(message)
+}
+
 // ---------------------------------------------------------------------------
 // Zod v4
 // ---------------------------------------------------------------------------
@@ -111,7 +117,7 @@ describe('Zod v4', () => {
     const spy = vi.fn()
     const { client, close } = await withTool(schema, spy)
     try {
-      await expect(client.callTool({ name: 'x', arguments: { age: -1 } })).rejects.toThrow()
+      await expectInvalid(client.callTool({ name: 'x', arguments: { age: -1 } }), /^Validation failed: age: /)
       expect(spy).not.toHaveBeenCalled()
     } finally {
       await close()
@@ -182,7 +188,7 @@ describe('ArkType', () => {
     const spy = vi.fn()
     const { client, close } = await withTool(schema, spy)
     try {
-      await expect(client.callTool({ name: 'x', arguments: { value: 'not-a-number' } })).rejects.toThrow()
+      await expectInvalid(client.callTool({ name: 'x', arguments: { value: 'not-a-number' } }), /^Validation failed: value: must be /)
       expect(spy).not.toHaveBeenCalled()
     } finally {
       await close()
@@ -222,7 +228,7 @@ describe('Valibot', () => {
       const spy = vi.fn()
       const { client, close } = await withTool(schema, spy)
       try {
-        await expect(client.callTool({ name: 'x', arguments: { age: 'oops' } })).rejects.toThrow()
+        await expectInvalid(client.callTool({ name: 'x', arguments: { age: 'oops' } }), /^Validation failed: age: /)
         expect(spy).not.toHaveBeenCalled()
       } finally {
         await close()
@@ -358,8 +364,8 @@ describe('duck-typed .toJsonSchema() (Strategy 1 generic)', () => {
       await client.callTool({ name: 'x', arguments: { label: 'hello' } })
       expect(spy).toHaveBeenCalledOnce()
 
-      // Invalid call — produces a protocol-level InvalidParams error, not isError:true
-      await expect(client.callTool({ name: 'x', arguments: { label: 123 } })).rejects.toThrow()
+      // Invalid call — an isError result, and the handler doesn't run
+      await expectInvalid(client.callTool({ name: 'x', arguments: { label: 123 } }), 'Validation failed: label must be a string')
       expect(spy).toHaveBeenCalledOnce() // not called again
     } finally {
       await close()

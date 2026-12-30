@@ -147,15 +147,24 @@ function buildResult(completion: OpenAI.Chat.ChatCompletion): AnySamplingResult 
 // Adapter
 // ---------------------------------------------------------------------------
 
+/**
+ * The part of an `openai` client this adapter uses. Naming the SDK's own type here
+ * would put its import in the published types, and type checking would then
+ * fail for everyone who doesn't have that optional package installed.
+ */
+interface OpenAIClient {
+  chat: { completions: { stream(body: never): unknown } }
+}
+
 export class OpenAISamplingAdapter implements SamplingAdapter {
   private readonly _client: OpenAI
   private readonly _options: SamplingAdapterOptions & { defaultModel?: string }
 
   constructor(
-    client: OpenAI,
+    client: OpenAIClient,
     options?: SamplingAdapterOptions & { defaultModel?: string },
   ) {
-    this._client = client
+    this._client = client as OpenAI
     this._options = options ?? {}
   }
 

@@ -4,7 +4,6 @@ import base64
 import dataclasses
 import inspect
 import json
-import math
 from collections.abc import Callable, Iterator
 from functools import lru_cache
 from typing import (
@@ -40,6 +39,7 @@ from fastmcp.utilities.authorization import AuthCheck
 from fastmcp.utilities.components import FastMCPComponent
 from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import find_nonfinite
 from fastmcp.utilities.prefab import (
     is_prefab_app,
     is_prefab_component,
@@ -163,17 +163,11 @@ def _reject_nonfinite(value: Any, path: str = "$") -> None:
     serialization contract legitimately converted — custom serializers or
     explicit per-model `ser_json_inf_nan` policies — never appear here.
     """
-    if isinstance(value, float) and not math.isfinite(value):
+    if found := find_nonfinite(value, path):
         raise ToolError(
-            f"Tool result contains a non-finite float ({value!r}) at {path}; "
-            "JSON cannot represent NaN or Infinity"
+            f"Tool result contains a non-finite float ({found.value!r}) at "
+            f"{found.path}; JSON cannot represent NaN or Infinity"
         )
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _reject_nonfinite(item, f"{path}.{key}")
-    elif isinstance(value, list | tuple):
-        for index, item in enumerate(value):
-            _reject_nonfinite(item, f"{path}[{index}]")
 
 
 def _serialize_to_jsonable(data: Any, annotation: Any = Any) -> Any:

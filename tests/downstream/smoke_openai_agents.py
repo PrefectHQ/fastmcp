@@ -14,7 +14,6 @@ from importlib.metadata import version
 from typing import Any
 
 from _harness import (
-    PROXY_GAPS,
     TEMPLATE_READS,
     TOOLS,
     Report,
@@ -85,10 +84,7 @@ class ScriptedModel(Model):
         raise NotImplementedError
 
 
-async def exercise(
-    report: Report, make_server: Any, gaps: dict[str, str] | None = None
-) -> None:
-    gaps = gaps or {}
+async def exercise(report: Report, make_server: Any) -> None:
     async with make_server() as server:
         assert isinstance(server, MCPServer)
 
@@ -182,7 +178,7 @@ async def exercise(
             template_literals_and_list_queries,
         ):
             name = check.__name__.replace("_", " ")
-            await report.check(name, check, known_gap=gaps.get(name))
+            await report.check(name, check)
 
     async def call_after_timeout() -> None:
         async with make_server(client_session_timeout_seconds=1) as short:
@@ -195,11 +191,7 @@ async def exercise(
             result = await short.call_tool("add", {"a": 1, "b": 1})
             assert result.structured_content == {"result": 2}, result
 
-    await report.check(
-        "call after timeout",
-        call_after_timeout,
-        known_gap=gaps.get("call after timeout"),
-    )
+    await report.check("call after timeout", call_after_timeout)
 
 
 async def main() -> None:
@@ -242,7 +234,6 @@ async def main() -> None:
                 lambda server_class=server_class, server=server, **kw: server_class(
                     {"url": server.url, "headers": server.headers}, **kw
                 ),
-                gaps=PROXY_GAPS if transport == "proxy" else None,
             )
 
     report.finish()

@@ -1,11 +1,14 @@
 name: SDK conformance
 on:
-  # Rerun whenever an implementation or the scenarios change; the daily run
-  # catches anything else.
+  # Runs whenever an implementation or a case changes, on a pull request to stop
+  # new failures and on main to publish the table. The daily run catches
+  # anything else.
   push:
     branches: [main]
     paths:
       - "fastmcp_slim/fastmcp/**"
+      - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
       - "ts/src/**"
       - "conformance/**"
       - ".github/workflows/conformance.yml"
@@ -17,9 +20,16 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - "fastmcp_slim/fastmcp/**"
+      - "fastmcp_tasks/**"
+      - "fastmcp_events/**"
+      - "ts/src/**"
       - "conformance/**"
       - ".github/workflows/conformance.yml"
       - "status-site/conformance.js"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "package-lock.json"
 permissions: {}
 # A newer push supersedes an older run; publishing still queues.
 concurrency:
@@ -36,27 +46,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install dependencies
         run: |
-          uv sync --frozen
-          npm ci
-      - name: Run every client against every server
-        # Known differences between the SDKs are the point of the table, so a
-        # failed scenario doesn't fail the run. A run that produces no results
-        # does.
-        run: |
-          uv run --frozen python conformance/driver.py --out "$RUNNER_TEMP/conformance" || true
-          jq -e '.schema == "fastmcp-conformance/1"' "$RUNNER_TEMP/conformance/conformance.json"
-          jq -e '[.pairs[] | select(.passed == 0)] | length == 0' "$RUNNER_TEMP/conformance/conformance.json" \
-            || { echo "::error::A client and server pair passed no scenario, so an agent likely failed to start."; cat "$RUNNER_TEMP"/conformance/logs/*.log; exit 1; }
-          cat "$RUNNER_TEMP/conformance/RESULTS.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          uv sync --frozen --quiet &
+          npm ci --ignore-scripts --no-audit --no-fund
+          wait $!
+      - name: Check every implementation
+        # Fails on a failure that isn't in known.toml, and on one that is but
+        # passes now.
+        run: uv run --frozen python conformance/driver.py --verbose --out "$RUNNER_TEMP/conformance"
+      - name: Show the servers' logs
+        if: failure()
+        run: tail -n 50 "$RUNNER_TEMP"/conformance/logs/*.log
+      # The table is published even when a check fails, to show what broke.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: conformance
           path: ${{ runner.temp }}/conformance/conformance.json
@@ -64,7 +74,7 @@ jobs:
   # Holds the only write token and runs no repository code.
   publish:
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

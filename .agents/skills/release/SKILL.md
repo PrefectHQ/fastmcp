@@ -22,9 +22,25 @@ page and `/docs` proxy. Two hand-maintained docs files mirror every release and 
 tagged commit, so the docs PR always lands first. PyPI releases are immutable; a bad
 one gets a follow-up patch, never a re-tag.
 
+## Security fixes
+
+A fix for an unpublished advisory stays in the advisory's private fork until the
+release that ships it is being cut. Land it on the release branch only as part of
+that release, then publish the release and the advisory the same day. A security
+fix merged to a public branch with no release behind it tells everyone where the
+hole is while users still have no version to upgrade to. If the private fork is
+broken and the fix has to go up as a public PR, open it only once the maintainer
+has agreed to the release that ships it, and cut that release right after it merges.
+This applies to `@prefecthq/fastmcp-ts` the same way, with npm in place of PyPI.
+
 ## Approvals
 
-Whenever a release needs the maintainer to act (sign off on the title and notes,
+Nothing is published until the maintainer says to ship this version. That word covers
+the rest of the release: publish the draft, approve the `pypi` deployment, merge the
+docs PRs and publish the advisories, then report what is live. Ask again only if what
+ships changes after they said it. Triage agents never get this skill.
+
+Whenever a release still needs the maintainer to act (sign off on the title and notes,
 publish a draft, approve the `pypi` deployment, merge a docs PR), send them the
 direct link to that exact item: the specific release, pull request, or Actions run,
 never a listing page such as the releases or Actions tab. Send it the moment the
@@ -53,11 +69,6 @@ item is waiting, along with one line on what approving it does.
    are included even when the PR has no linked issue. It excludes known
    agent identities and bots; a GitHub `User` identity alone does not prove someone
    is human. Maintainer permission checks are reused across PRs.
-
-   Supplemental attribution is for community contributors. Keep the PR author's
-   credit and any credit already present, but do not add other maintainers or
-   investigate their first-time status. Routine maintainer backports need no fresh
-   attribution audit and no request for guidance. Preserve existing community credit.
 
    Apply the suggested entries to `/tmp/generated-notes.md`, for example
    `Fix issue #123 by @jlowin and @reporter in <PR URL>`. Check the flagged exceptions:
@@ -95,8 +106,9 @@ item is waiting, along with one line on what approving it does.
    happened. Put its counts in the release proposal: reports still waiting for a
    first read (review them with [review-security-report](../review-security-report/SKILL.md)
    before the next release, not this one), and drafts whose patched version this
-   release reaches. Those drafts get published after step 7, on the maintainer's
-   word. Never put advisory ids or details in public text before publication.
+   release reaches. The maintainer's go on the release covers publishing those
+   drafts in step 7. Never put advisory ids or details in public text before
+   publication.
 
 2. **Classify and smoke before proposing anything.** For every user-facing entry in the preview, take the compatibility line from its review verdict (or write one per [review-pr](../review-pr/SKILL.md) step 4) and sort the release into: fixes only, tightening, loosening, new defaults, new capabilities, dependency floor changes. Run `uv run .agents/skills/release/scripts/compat_diff.py v<prev> origin/<branch>` for what changed about the installed surface: third-party requirements each install target no longer pulls in, newly pulls in, or re-pins, and names dropped from public `__all__`s. Labels and verdicts miss these: a dependency FastMCP stops installing breaks users who imported it without declaring it, even when no FastMCP API changed. Every line gets a sentence in the handwritten notes with what to do, or a stated reason it reaches no user. For each tightening, loosening, or new default, `search` the triage memory for past reports and reverts in that area, so the notes can name the setups that broke last time. Recommend patch or minor against the versioning policy in [releases](../../../docs/development/releases.mdx) and prior releases; the maintainer decides. Every tightening, loosening, and new default gets a sentence in the handwritten notes with its opt-out or workaround.
 
@@ -142,7 +154,7 @@ item is waiting, along with one line on what approving it does.
 
    (`@latest` on purpose: the hosted Mintlify build is always current.) Commit,
    push, open the PR titled `docs: add v<new> changelog entries` with base
-   `main` and a one-line body, and merge it. Branch policy needs `--admin` on a maintainer-driven release.
+   `main` and a one-line body, and merge it once the triage reviewer has reviewed its latest commit. Branch policy needs `--admin` on a maintainer-driven release.
    The docs PR itself appears in the GitHub notes but not in the mirror; that is
    expected.
 
@@ -162,9 +174,8 @@ item is waiting, along with one line on what approving it does.
    preview when new changes enter the release. The docs-only changelog PR can appear
    in the GitHub notes without appearing in its own mirror, as described above.
 
-   The maintainer publishes the draft from the releases page (or
-   `gh release edit v<new> --draft=false`). Agents prepare the draft; they do not
-   publish it.
+   Publish it with `gh release edit v<new> --draft=false` once the maintainer has said
+   to ship. Until then, leave it a draft.
 
    `v<prev>` is the last stable tag on that branch, passed as `previous_tag_name` in
    the notes preview. The compare link at the bottom of the draft must
@@ -173,11 +184,18 @@ item is waiting, along with one line on what approving it does.
 
 7. **Watch the fan-out.** The slim run is keyed to the tag; the others are
    `workflow_run` events on the default branch, so select them by workflow name.
-   The slim run appears within a minute of the tag and waits for the maintainer to
-   approve the `pypi` deployment. As soon as it appears, send the maintainer the
-   run's own page, `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`,
-   where the **Review deployments** button is, and nothing else for them to
-   find. The `fastmcp` run is queued the
+   The slim run appears within a minute of the tag and waits for the `pypi` deployment
+   to be approved. Approve it with the maintainer's `gh` login, taking the environment
+   id from the GET:
+
+   ```bash
+   gh api repos/PrefectHQ/fastmcp/actions/runs/<run id>/pending_deployments
+   gh api -X POST repos/PrefectHQ/fastmcp/actions/runs/<run id>/pending_deployments \
+     -F 'environment_ids[]=<id>' -f state=approved -f comment="v<new>"
+   ```
+
+   If that login can't approve it, send the maintainer the run's own page,
+   `https://github.com/PrefectHQ/fastmcp/actions/runs/<run id>`. The `fastmcp` run is queued the
    moment slim succeeds, so watch slim to completion first and the newest `fastmcp`
    run is the right one.
 
@@ -189,9 +207,15 @@ item is waiting, along with one line on what approving it does.
    Confirm each package with `curl -fsS https://pypi.org/pypi/<pkg>/<new>/json | jq .info.version`;
    the unversioned endpoint lags a few minutes.
 
-   If step 1 found drafts this release patches, ask the maintainer whether to
-   publish them now that the fixed packages are on PyPI, with the direct link to
-   each advisory.
+   If step 1 found drafts this release patches, publish them as soon as every
+   fixed package is on the registry; don't wait for another go. A fix that is
+   public in the repository and installable is a disclosed vulnerability, so a
+   delay here leaves users exposed without the advisory that tells them to
+   upgrade. Before publishing, check that each advisory names only the packages of
+   one language (PyPI or npm, never both), that its patched version is the one
+   just released, and that the CVE is requested. Then report the advisory links.
+   The same applies to `@prefecthq/fastmcp-ts`: publish its npm advisories once
+   the version is on npm.
 
 8. **Publish docs** (eligible stable releases from the default-branch lineage only;
    maintenance releases leave gofastmcp.com/docs on the current major). After a

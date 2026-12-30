@@ -7,6 +7,7 @@ taxonomy (middleware, Sentry filters) can treat it as a client error, while a
 and must not be reclassified as a bad call.
 """
 
+import functools
 from typing import Annotated, Any
 
 import pytest
@@ -113,6 +114,25 @@ class TestTaskArgumentValidation:
         tool = Tool.from_function(tool_fn)
         with pytest.raises(ValidationError):
             coerce_task_arguments(tool, {"n": 20})
+
+    @pytest.mark.parametrize("partial", [False, True])
+    async def test_coerce_task_arguments_error_matches_direct_call(self, partial: bool):
+        """A rejected task submission reads the same as a rejected direct call."""
+        from fastmcp_tasks.components import coerce_task_arguments
+
+        async def lookup(n: int) -> int:
+            return n
+
+        # A partial has no `__name__`.
+        tool = Tool.from_function(
+            functools.partial(lookup) if partial else lookup, name="lookup"
+        )
+        with pytest.raises(ValidationError) as direct_error:
+            await tool.run({"n": "not-an-int"})
+        with pytest.raises(ValidationError) as task_error:
+            coerce_task_arguments(tool, {"n": "not-an-int"})
+
+        assert str(task_error.value) == str(direct_error.value)
 
 
 class TestValidCallsStillWork:

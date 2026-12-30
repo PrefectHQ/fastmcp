@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { SkillsClient, SKILLS_EXTENSION_ID } from '@modelcontextprotocol/client/ext/skills'
 import { ProtocolError } from '@modelcontextprotocol/client'
 import { Client } from "@modelcontextprotocol/client";
@@ -7,7 +8,7 @@ import { FastMCP } from './FastMCP'
 import { ToolResult } from './tool'
 import { ResourceResult } from './resource'
 import { PromptResult } from './prompt'
-import type { PromptMessage } from './prompt'
+import type { PromptConfig, PromptMessage } from './prompt'
 import type { Logger, ResolvedLogger, FrameworkLogLevel } from './logger'
 
 type StdioTransport = {
@@ -102,9 +103,12 @@ export async function buildProxyFromClient(
   }
 
   // Track which component identifiers were registered by this proxy so we can diff on resync.
-  const proxiedTools = new Set<string>()
+  const proxiedTools = new Map<string, unknown>()
   const proxiedResources = new Set<string>()
-  const proxiedPrompts = new Set<string>()
+  const proxiedPrompts = new Map<string, {
+    config: PromptConfig
+    handler: (args?: Record<string, string>) => Promise<PromptResult>
+  }>()
 
   // Per-type timestamp of last successful sync (0 forces an immediate resync on first list request).
   const lastSync = { tools: 0, resources: 0, prompts: 0 }
@@ -116,7 +120,7 @@ export async function buildProxyFromClient(
 
     const incoming = new Set(tools.map((t) => t.name))
 
-    for (const name of proxiedTools) {
+    for (const name of proxiedTools.keys()) {
       if (!incoming.has(name)) {
         proxy._removeTool(name)
         proxiedTools.delete(name)
@@ -124,18 +128,17 @@ export async function buildProxyFromClient(
     }
 
     for (const tool of tools) {
-      if (proxiedTools.has(tool.name)) {
-        // Update metadata if it changed
-        proxy._removeTool(tool.name)
-        proxiedTools.delete(tool.name)
+      const config = {
+        name: tool.name,
+        ...(tool.title !== undefined ? { title: tool.title } : {}),
+        description: tool.description ?? tool.name,
+        inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
       }
+      // Every registration sends list_changed to clients, so skip tools that did not change.
+      if (isDeepStrictEqual(proxiedTools.get(tool.name), config)) continue
+      // Registering a known name replaces it in place.
       proxy.tool(
-        {
-          name: tool.name,
-          ...(tool.title !== undefined ? { title: tool.title } : {}),
-          description: tool.description ?? tool.name,
-          inputSchema: (tool.inputSchema as Record<string, unknown>) ?? {},
-        },
+        config,
         async (args: unknown) => {
           const result = await client.callTool(
             { name: tool.name, arguments: args as Record<string, unknown> }
@@ -145,7 +148,7 @@ export async function buildProxyFromClient(
           return new ToolResult(result as unknown as CallToolResult)
         },
       )
-      proxiedTools.add(tool.name)
+      proxiedTools.set(tool.name, config)
     }
 
     lastSync.tools = Date.now()
@@ -237,34 +240,46 @@ export async function buildProxyFromClient(
     lastSync.resources = Date.now()
   }
 
+  let promptRequest = 0
+  let lastAppliedPromptRequest = 0
+
   async function resyncPrompts(): Promise<void> {
+    const request = ++promptRequest
     // client.listPrompts() with no cursor auto-aggregates every page for us.
     const { prompts } = await client.listPrompts()
+    if (request < lastAppliedPromptRequest) return
+    lastAppliedPromptRequest = request
 
     const incoming = new Set(prompts.map((p) => p.name))
 
-    for (const name of proxiedPrompts) {
+    for (const name of proxiedPrompts.keys()) {
       if (!incoming.has(name)) {
         proxy._removePrompt(name)
         proxiedPrompts.delete(name)
       }
     }
 
-    for (const prompt of prompts) {
-      if (!proxiedPrompts.has(prompt.name)) {
-        proxy.prompt(
-          {
-            name: prompt.name,
-            description: prompt.description,
-            ...(prompt.arguments?.length ? { arguments: prompt.arguments } : {}),
-          },
-          async (args?: Record<string, string>) => {
-            const result = await client.getPrompt({ name: prompt.name, arguments: args })
-            return new PromptResult(result.messages as PromptMessage[], result.description)
-          },
-        )
-        proxiedPrompts.add(prompt.name)
+    for (const { name, description, arguments: promptArgs } of prompts) {
+      const config = {
+        name,
+        description,
+        ...(promptArgs?.length ? { arguments: promptArgs } : {}),
       }
+      const previous = proxiedPrompts.get(name)
+      if (isDeepStrictEqual(previous?.config, config)) continue
+      if (previous && !proxy._hasPromptHandler(name, previous.handler)) continue
+
+      const handler = previous?.handler ?? (async (args?: Record<string, string>) => {
+        const result = await client.getPrompt({ name, arguments: args })
+        return new PromptResult(result.messages as PromptMessage[], result.description)
+      })
+      try {
+        proxy.prompt(config, handler)
+      } catch (error) {
+        logger.warn('Error registering proxied prompt', { component: 'proxy', name, error })
+        if (!proxy._hasPromptHandler(name, handler)) continue
+      }
+      proxiedPrompts.set(name, { config, handler })
     }
 
     lastSync.prompts = Date.now()

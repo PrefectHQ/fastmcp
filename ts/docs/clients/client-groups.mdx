@@ -1,0 +1,88 @@
+---
+title: "Client groups"
+description: "Combine clients you configured yourself and route each tool call to the server that owns it"
+icon: "object-group"
+---
+
+A `ClientGroup` combines several [clients](/clients/client) that you built yourself. Each client keeps its own connection, [handlers](/clients/handlers), [auth](/clients/auth), and [protocol era](/concepts/protocol-eras). The group lists all their tools under one set of names and sends each call to the client that owns the tool.
+
+Use a group when servers need different settings, such as a sampling handler for one server only, or the legacy era for one and `auto` for the rest. When every server can share the same handlers and era, a [multi-server client](/clients/multi-server) builds the connections for you from a config and also covers resources and prompts.
+
+## Creating a group
+
+Pass `ClientGroup.connect()` an object whose keys are server names and whose values are clients. The clients don't need to be connected yet: the group connects all of them, and `close()` disconnects them. With `await using`, the group closes itself when the block ends.
+
+```typescript
+import { Client, ClientGroup } from '@prefecthq/fastmcp-ts/client'
+
+await using group = await ClientGroup.connect({
+  jira: new Client('https://jira-mcp.example.com/mcp', {
+    versionNegotiation: { mode: 'legacy' },
+  }),
+  github: new Client('https://github-mcp.example.com/mcp', {
+    handlers: { elicitation: async () => ({ action: 'decline' }) },
+  }),
+})
+
+const tools = await group.listTools()   // jira_*, github_*
+await group.callTool('github_list_repos', { org: 'PrefectHQ' })
+```
+
+To connect later, build the group with `new ClientGroup({...})` and call `connect()` and `close()` yourself.
+
+## Namespacing
+
+Every tool is listed as the server's name, an underscore, and the tool's own name, so `list_repos` on `github` becomes `github_list_repos`. Two tools can still end up with the same final name: `docs_search` on a server named `team` and `search` on a server named `team_docs` both become `team_docs_search`. `listTools()` throws an error that names the duplicate, and renaming one of the servers in the group fixes it.
+
+## Routing
+
+The group remembers which client listed each tool and routes calls from that record. The first `callTool()` lists the tools for you if you haven't called `listTools()`. After that, an unknown name fails without another request. Call `listTools()` again when a server adds or removes tools. It asks every server, even when a server's [cache hint](/concepts/caching#cache-hints) says the earlier list is still fresh. Pass `cacheMode: 'use'` to accept the cached lists instead.
+
+`resolveTool()` returns the record itself: the server's name, the `Client`, and the name the server uses for the tool. An adapter that turns MCP tools into an agent framework's tools can use it to bind each one to the client that owns it.
+
+```typescript
+import { Client, ClientGroup } from '@prefecthq/fastmcp-ts/client'
+
+await using group = await ClientGroup.connect({
+  github: new Client('https://github-mcp.example.com/mcp'),
+})
+
+const { client, upstreamName } = await group.resolveTool('github_list_repos')
+await client.callTool(upstreamName, { org: 'PrefectHQ' })
+```
+
+## Connection ownership
+
+Connecting a group is all or nothing. If any client fails to connect, the group disconnects the others and throws an `AggregateError`. Its message names each server that failed, and its `errors` array holds the original errors.
+
+The group shares each client's [ref count](/clients/client#lifecycle), so a client that you connected yourself stays open after the group closes. You can also connect the clients yourself and never call `connect()` on the group. Listing tools needs every client connected, but calling a tool the group already knows needs only that tool's client.
+
+```typescript
+import { Client, ClientGroup } from '@prefecthq/fastmcp-ts/client'
+
+const github = await Client.connect('https://github-mcp.example.com/mcp')
+const group = new ClientGroup({ github })
+
+await group.connect()
+await group.close()
+github.isConnected()   // true: your own connect() still holds it
+
+await github.close()
+```
+
+## Skills
+
+`listSkills()` collects [skills](/clients/client#skills) from every client that opted into the extension and whose server supports it. The result is keyed by server name, because two servers can publish the same skill URI. For the same reason, `getSkill()` and `readSkill()` take the server name first.
+
+```typescript
+import { Client, ClientGroup, SKILLS_EXTENSION_ID } from '@prefecthq/fastmcp-ts/client'
+
+const capabilities = { extensions: { [SKILLS_EXTENSION_ID]: {} } }
+await using group = await ClientGroup.connect({
+  docs: new Client('https://docs.example.com/mcp', { capabilities }),
+  ops: new Client('https://ops.example.com/mcp', { capabilities }),
+})
+
+const skills = await group.listSkills()   // { docs: [...], ops: [...] }
+const deploy = await group.readSkill('ops', 'skill://deploy/SKILL.md')
+```

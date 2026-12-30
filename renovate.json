@@ -8,7 +8,33 @@
   ],
   "prConcurrentLimit": 5,
   "prHourlyLimit": 5,
+  "lockFileMaintenance": {
+    "enabled": true
+  },
   "packageRules": [
+    {
+      "description": "Refresh every locked version weekly for the triage automation only. It has no users to break and its tests run on the PR.",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "matchFileNames": [
+        "!.github/agentic/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Match exclude-newer in .github/agentic/pyproject.toml, so Renovate never proposes a version uv refuses to lock.",
+      "matchFileNames": [
+        ".github/agentic/**"
+      ],
+      "matchDatasources": [
+        "pypi"
+      ],
+      "matchPackageNames": [
+        "!fastmcp"
+      ],
+      "minimumReleaseAge": "7 days"
+    },
     {
       "description": "The MCP SDK packages for TypeScript release together under one version. Update them in one PR so they never mix versions.",
       "matchPackageNames": [

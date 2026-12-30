@@ -1,5 +1,27 @@
 # @prefecthq/fastmcp-ts
 
+## 1.21.0
+
+### Minor Changes
+
+- d37548b: Tool arguments that fail the `input` schema now return an `isError` result that names each bad field, so the model can see what to fix and retry. Before, the call failed with a JSON-RPC `-32602` error that didn't say which field was wrong. Code that catches that `ProtocolError` from `client.callTool()` now gets a `ToolCallError`, the same as for any other failed tool call.
+  
+  Three more places see the change:
+  
+  - `client.callToolRaw()` returns a result with `isError: true` instead of throwing, so check `isError`.
+  - Server middleware that catches the error in `onCallTool` gets a plain `Error` without a `code`. For a mounted server's tool, the parent's `next()` returns the `isError` result.
+  - OpenTelemetry marks the span as an error with `error.type` set to `tool_error` and records the validation message, which can quote the argument's value with some schema libraries, such as Valibot.
+
+### Patch Changes
+
+- d3e23f7: A 401 for a rejected bearer token now says `error="invalid_token"` in `WWW-Authenticate` with every token verifier, not only with `remoteAuth`. Clients can tell a bad token from a missing one.
+- b109c2a: `OpenAISamplingAdapter` now keeps all assistant text blocks when sending conversation history and preserves text alongside tool calls in both requests and responses.
+- 2a011ba: `@prefecthq/fastmcp-ts/server` and `/client` now load in projects without `"type": "module"`, so `fastmcp run server.ts` no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED` there.
+- 996bba0: `fastmcp run server.ts` now stops the server when the CLI gets SIGTERM or SIGINT, and waits for it to finish shutting down. Before, the server could keep running and hold its port. `--reload` also waits for the old server to exit before starting the new one. There is no time limit on that wait: a server that ignores SIGTERM keeps the CLI running until something kills it. If a `.js` or `.mjs` server crashes by signal, such as when it runs out of memory, the CLI now exits with 128 plus the signal number instead of 0, as it already did for TypeScript servers.
+- fb68992: Type checking no longer needs `@anthropic-ai/sdk`, `openai` and `@google/genai` installed. The client types imported all three, so `tsc` failed without them unless `skipLibCheck` was on.
+  
+  Passing an `openai` 4 client to `OpenAISamplingAdapter` is now a type error. It never worked: the adapter calls `chat.completions.stream()`, which `openai` added in version 5.
+
 ## 1.20.1
 
 ### Patch Changes
