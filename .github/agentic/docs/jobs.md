@@ -55,7 +55,7 @@ Writes the maintainer's Slack message: any mistake triage made, and every questi
 
 ### waiting
 
-Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer.
+Finds conversations where someone outside the project had the last word, and has an agent say whether a real person is waiting on a maintainer's answer. On the lead maintainer's own pull requests it also finds teammates' comments, and problems reported by people the project vouches for.
 
 - **runs as:** `fastmcp-waiting`
 - **starts:** Hourly, at :10. It looks only on weekdays from 9am to 5pm Chicago time.
