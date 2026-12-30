@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from types import TracebackType
 from typing import Any, cast
 
 import pytest
@@ -188,26 +189,83 @@ async def test_foreground_retry_request_leaves_the_declared_policy_unchanged():
     assert policy.delay == timedelta(0)
 
 
-async def test_custom_retry_enter_hook_runs_in_the_foreground():
+async def test_custom_retry_hooks_run_in_the_foreground():
+    calls: list[str] = []
+
     class StampedRetry(Retry):
         stamp = "missing"
 
         async def __aenter__(self):
+            calls.append("enter")
             stamped = copy.copy(self)
             stamped.stamp = "entered"
             return stamped
+
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_value: BaseException | None,
+            traceback: TracebackType | None,
+        ) -> None:
+            calls.append("exit")
 
     server = FastMCP("custom-retry")
     server.add_extension(TasksExtension())
 
     @server.tool(task=True)
     async def deliver(retry: StampedRetry = StampedRetry(attempts=2)) -> str:
+        calls.append("tool")
         return retry.stamp
 
     async with running_task_server(server):
         result = await call_tool_without_optin(server, "deliver", {})
+        assert calls == ["enter", "tool", "exit"]
 
     assert result.structured_content == {"result": "entered"}
+
+
+async def test_custom_retry_setup_error_stops_the_foreground_call():
+    calls: list[str] = []
+
+    class BrokenRetry(Retry):
+        async def __aenter__(self):
+            raise ValueError("no policy")
+
+    server = FastMCP("custom-retry")
+    server.add_extension(TasksExtension())
+
+    @server.tool(task=True)
+    async def deliver(retry: Retry = BrokenRetry(attempts=2)) -> str:
+        calls.append("tool")
+        return "ran"
+
+    async with running_task_server(server):
+        with pytest.raises(ToolError, match="Failed to resolve dependency 'retry'"):
+            await call_tool_without_optin(server, "deliver", {})
+
+    assert calls == []
+
+
+async def test_call_argument_sees_the_foreground_retry_policy():
+    def describe(policy: Retry) -> tuple[int, str]:
+        return id(policy), f"attempt {policy.attempt} of {policy.attempts}"
+
+    server = FastMCP("retry")
+    server.add_extension(TasksExtension())
+
+    @server.tool(task=True)
+    async def deliver(
+        retry: Retry = Retry(attempts=3),
+        seen: tuple[int, str] = Depends(describe, policy=CallArgument("retry")),
+    ) -> str:
+        policy_id, description = seen
+        assert policy_id == id(retry)
+        return description
+
+    async with running_task_server(server):
+        result = await call_tool_without_optin(server, "deliver", {})
+
+    assert result.structured_content == {"result": "attempt 1 of 3"}
 
 
 async def test_custom_retry_can_decline_without_exposing_tool_error():
