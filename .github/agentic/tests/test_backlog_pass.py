@@ -391,6 +391,37 @@ def test_an_early_maintainer_comment_counts_after_it_leaves_the_evidence():
 
 
 @pytest.mark.parametrize(
+    "steps, by",
+    [
+        ([], None),
+        ([("closed", "triage[bot]"), ("reopened", "chris")], "chris"),
+        ([("closed", "triage[bot]"), ("reopened", "actions[bot]")], None),
+        ([("closed", "reporter"), ("reopened", "reporter")], None),
+        (
+            [
+                ("closed", "triage[bot]"),
+                ("reopened", "chris"),
+                ("closed", "triage[bot]"),
+            ],
+            None,
+        ),
+    ],
+)
+def test_the_judge_sees_when_a_maintainer_undid_a_close(steps, by):
+    target = issue(10, user={"login": "reporter"})
+    events = [
+        {
+            "event": event,
+            "actor": {"login": who, "type": "Bot" if "[bot]" in who else "User"},
+        }
+        for event, who in steps
+    ]
+    rows = {f"{ROOT}/issues/10/events": events}
+    evidence = bundle(reader({}), lambda path: rows.get(path, []), target, None, [])
+    assert evidence["maintainer_reopened"] == by
+
+
+@pytest.mark.parametrize(
     "item, gathered, held",
     [
         ({}, {}, None),

@@ -934,6 +934,8 @@ question or a request. A bug that normal use reaches never closes because its fi
 choice: KEEP it, and say in change which way you would fix it and what the choice is.
 What a maintainer already said outranks all of this. When maintainer_commented is true, find
 what they said and follow it, and don't close on judgment when you can't see it.
+maintainer_reopened names a maintainer who opened the item again after it was closed. They
+overruled that close, so don't repeat it: only something new since then closes the item.
 
 case explains a MERGE to someone who hasn't read the item, may not know that
 part of FastMCP, and hears it once, often read aloud. Two agents have already read
@@ -1019,7 +1021,7 @@ not_planned or low_value close of something an ordinary user did hit through the
 assignment that skips an earlier or better pull request or rewards generated filler (that
 nobody ran the fix yet is no reason against an ASSIGN: it reopens the pull request, and CI
 and review test it there; nor is the author's account, which cannot_assign covers), a merge with an unaddressed finding or red CI, a decision that ignores something a
-maintainer said, an ASK for something the report, the code or triage's own runs already
+maintainer said, a close that repeats one a maintainer undid (maintainer_reopened), an ASK for something the report, the code or triage's own runs already
 give, a KEEP of something that hasn't earned its place. Closing is the default in the guide,
 so a doubt about a CLOSE is no reason to refuse it, and a doubt about any other verdict is. For every verdict with a needed_by, open what it links first: it has to
 show normal use of FastMCP breaking, in an example someone ran or in what a person says they

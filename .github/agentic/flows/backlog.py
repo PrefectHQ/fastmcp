@@ -396,6 +396,18 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     }
 
 
+def reopened_by(events: list[dict], author: str | None) -> str | None:
+    """The person who undid this item's last close, or None. GitHub lets nobody but its
+    author and the people who can write here reopen an item, so it is a maintainer."""
+    for event in reversed(events):
+        if event.get("event") == "closed":
+            return None
+        actor = event.get("actor")
+        if event.get("event") == "reopened" and actor and not is_bot(actor):
+            return actor["login"] if actor["login"] != author else None
+    return None
+
+
 def bundle(
     read: Read,
     pages: Pages,
@@ -423,6 +435,10 @@ def bundle(
         )[:20],
         "maintainer_commented": any(
             comment.get("author_association") in MAINTAINERS for comment in comments
+        ),
+        "maintainer_reopened": reopened_by(
+            pages(f"{ROOT}/issues/{number}/events"),
+            (item.get("user") or {}).get("login"),
         ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
