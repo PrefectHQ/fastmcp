@@ -63,14 +63,12 @@ async def _sse_session(server: ASGIServer) -> AsyncGenerator[str, None]:
             headers={"accept": "text/event-stream"},
         ) as response:
             assert response.status_code == 200
-            message_path: str | None = None
             async for line in response.aiter_lines():
                 if line.startswith("data: "):
                     message_path = line.removeprefix("data: ")
-                    break
-            assert message_path is not None
-
-            yield str(httpx2.URL(server.url).join(message_path))
+                    yield str(httpx2.URL(server.url).join(message_path))
+                    return
+            pytest.fail("SSE stream ended before sending endpoint event")
 
 
 async def _post_status(

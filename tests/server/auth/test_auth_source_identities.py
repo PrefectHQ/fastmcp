@@ -357,25 +357,26 @@ async def test_configured_sources_keep_sse_message_ownership_separate(
                 headers={"accept": "text/event-stream", "authorization": "Bearer one"},
             ) as response:
                 assert response.status_code == 200
-                message_path = None
                 async for line in response.aiter_lines():
                     if line.startswith("data: "):
-                        message_path = line.removeprefix("data: ")
+                        message_url = str(
+                            httpx2.URL(running.url).join(line.removeprefix("data: "))
+                        )
+                        other = await http.post(
+                            message_url,
+                            headers={"authorization": "Bearer two"},
+                            json=INITIALIZE_REQUEST,
+                        )
+                        assert other.status_code == 404
+                        same = await http.post(
+                            message_url,
+                            headers={"authorization": "Bearer one"},
+                            json=INITIALIZE_REQUEST,
+                        )
+                        assert same.status_code == 202
                         break
-                assert message_path is not None
-                message_url = str(httpx2.URL(running.url).join(message_path))
-                other = await http.post(
-                    message_url,
-                    headers={"authorization": "Bearer two"},
-                    json=INITIALIZE_REQUEST,
-                )
-                assert other.status_code == 404
-                same = await http.post(
-                    message_url,
-                    headers={"authorization": "Bearer one"},
-                    json=INITIALIZE_REQUEST,
-                )
-                assert same.status_code == 202
+                else:
+                    pytest.fail("SSE stream ended before sending endpoint event")
 
 
 async def test_configured_sources_keep_saved_request_state_separate(
