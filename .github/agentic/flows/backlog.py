@@ -32,10 +32,12 @@ from flows.github import (
 )
 from flows.plans import (
     SHAPES_CODE,
+    Case,
     Challenges,
     Disposition,
     Dispositions,
     Verdict,
+    Wording,
     covered_head,
 )
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
@@ -782,6 +784,17 @@ if set(ACTIONS) != set(get_args(Verdict)):
 SAYS = frozenset({"CLOSE", "ASSIGN", "ASK"})
 
 
+def reworded(disposition: Disposition, wording: Wording | None) -> Disposition:
+    """The decision with the public text its challenger wrote again."""
+    texts = {k: v for k, v in (wording.model_dump() if wording else {}).items() if v}
+    case = disposition.case
+    if case:
+        changed = {k: v for k, v in texts.items() if k in Case.model_fields}
+        case = case.model_copy(update=changed)
+    own = {k: v for k, v in texts.items() if getattr(disposition, k, None)}
+    return disposition.model_copy(update={**own, "case": case})
+
+
 def plan_writes(
     context: dict,
     dispositions: Dispositions,
@@ -807,11 +820,13 @@ def plan_writes(
     for disposition in sorted(
         dispositions.items, key=lambda d: d.close_reason == "not_now"
     ):
+        number = disposition.number
+        challenge = upheld.get(number)
+        if challenge and challenge.upheld:
+            disposition = reworded(disposition, challenge.wording)
         disposition = disposition.model_copy(
             update={"public_note": short_links(disposition.public_note)}
         )
-        number = disposition.number
-        challenge = upheld.get(number)
         gathered = evidence.get(number) or {}
         entry = {
             "disposition": disposition,

@@ -351,11 +351,25 @@ class Dispositions(BaseModel):
     why: str = Field(min_length=1, max_length=1000)
 
 
+class Wording(BaseModel):
+    """Public text of a decision written again. An empty field stays as it was."""
+
+    model_config = ConfigDict(extra="forbid")
+    public_note: str = Field(default="", max_length=400)
+    change: str = Field(default="", max_length=1500)
+    ask: str = Field(default="", max_length=160)
+    today: str = Field(default="", max_length=280)
+    after: str = Field(default="", max_length=280)
+    because: str = Field(default="", max_length=280)
+
+
 class Challenge(BaseModel):
     model_config = ConfigDict(extra="forbid")
     number: int = Field(gt=0)
+    # Whether the decision is right. How it is written is `wording`'s business.
     upheld: bool
     why: str = Field(min_length=1, max_length=1000)
+    wording: Wording | None = None
 
 
 class Challenges(BaseModel):
@@ -1023,15 +1037,20 @@ or rests only on who reported it or how many did, is wrong. Then ask
 whether context.pressure justifies the close: the less it is over the goal, the less doubt
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
-when you tried and couldn't break it, and say in why what you checked. A public note
-that is wrong, rude, or names other products is a reason not to uphold, and so is one with
-a sentence its reader can neither act on nor argue with, such as where our own work
-stands, or an earlier decision it doesn't link. So is a
-change or case that judges a person or hints at a security problem: both are public. So is a
-case whose today or after isn't what really happens, or that someone who uses FastMCP but
-never read its code or the item couldn't follow: file names, function internals, item
-numbers, jargon nobody explains. A case whose attacked names no concrete argument or check
-against merging, and its result, is one too. Refuse only the decision at fault.
+when you tried and couldn't break it, and say in why what you checked. A public note, a
+change or a case that hints at a security problem is a reason not to uphold, and so is a
+note whose reason is wrong, a case whose today or after isn't what really happens, and one
+whose attacked names no concrete argument or check against merging, and its result. Refuse
+only the decision at fault.
+How a decision is written is never a reason to refuse it. When you uphold one whose public
+text reads badly, write that text again in wording: only the fields that need it, with the
+same facts and nothing new, short enough for their limits. Do that for a note that is rude,
+names other products, or has a sentence its reader can neither act on nor argue with, such as
+where our own work stands, or an earlier decision it doesn't link; for a change or case that
+judges a person; and for a case that someone who uses FastMCP but never read its code or the
+item couldn't follow: file names, function internals, item numbers, jargon nobody explains.
+That we reopened a pull request and have changed our mind is what its author needs to hear,
+so leave that in. Leave wording empty when the text is fine, and always when you refuse.
 For a MERGE, apply review_pr and attack its case first: look for the supported setup it changes that
 after leaves out, and for a reason nobody needs it. Don't refuse one for lack of
 tests on the latest main: that comes after. Return one entry per decision in the dispositions input.""",
