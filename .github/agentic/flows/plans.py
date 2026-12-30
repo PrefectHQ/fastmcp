@@ -284,6 +284,8 @@ class Disposition(BaseModel):
     case: Case | None = None
     # KEEP: the shape of the fix, or what it waits for.
     change: str = Field(default="", max_length=1500)
+    # KEEP: whether something else has to happen before anyone can work on it.
+    waits: bool | None = None
 
     @model_validator(mode="after")
     def complete(self) -> Disposition:
@@ -303,6 +305,8 @@ class Disposition(BaseModel):
             raise ValueError("An ASK needs its question")
         if self.verdict == "KEEP" and not self.change.strip():
             raise ValueError("A KEEP needs the fix or what it waits for")
+        if self.verdict == "KEEP" and self.waits is None:
+            raise ValueError("A KEEP needs to say whether it waits for something")
         return self
 
 
@@ -796,7 +800,10 @@ work for someone else to pick up:
   exactly what is left to do. It closes in three days without an answer. One triage already
   asked, and that got no answer, keeps this verdict.
 - KEEP: it stays open. change says why in one of two ways, so nobody has to wonder whose
-  move it is: what to build, when anyone may take it, or exactly what it waits for. It fits
+  move it is: what to build, when anyone may take it, or exactly what it waits for. waits
+  says which: false when someone could start on it today and have it merged, true when
+  something else has to happen first, such as a release that can take it or a maintainer
+  taking up what they put off. It fits
   an issue that earns its place while no pull request for it is usable (what to build), a
   breaking change that needs a release that can take it, a pull request whose CI or review is
   still running, one whose author pushed or said when they will in the last two days, or an

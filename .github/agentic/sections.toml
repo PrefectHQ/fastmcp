@@ -85,7 +85,7 @@ jobs = ["unanswered-issues"]
 [[section]]
 id = "holding"
 name = "parked"
-what = "It moves when something else does: its pull request lands, a dependency ships or a hold is lifted."
+what = "It moves when something else does: its pull request lands, a release can take it or a hold is lifted."
 acts = "follows"
 groups = ["on-hold", "waiting", "has-pr", "bot-issues"]
 jobs = []

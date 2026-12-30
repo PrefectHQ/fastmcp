@@ -258,14 +258,17 @@ def test_what_triage_did_about_a_pr_says_who_acts_next(name: str, group: str):
 
 def test_an_upheld_verdict_places_an_item():
     at = "2026-12-06T00:00:00Z"
-    items = [row(1), row(2), row(3), row(4, pr=True), row(5), row(6), row(7)]
+    items = [row(n, pr=n == 4) for n in range(1, 10)]
     verdicts = {
-        1: judged("KEEP", done=True, at=at),
-        2: judged("KEEP", at=at),
+        1: judged("KEEP", waits=False, done=True, at=at),
+        2: judged("KEEP", waits=False, at=at),
         3: judged("ASK", upheld=False, at=at),
         5: judged("ASK", done=True, at=at),
         6: judged("ASK", at=at),
         7: judged("ASSIGN", at=at),
+        8: judged("KEEP", waits=True, done=True, at=at),
+        # A record from before a KEEP had to say which.
+        9: judged("KEEP", done=True, at=at),
     }
     groups = queue.classify(items, set(verdicts), {}, set(), verdicts, {4})
     assert groups == {
@@ -276,6 +279,8 @@ def test_an_upheld_verdict_places_an_item():
         5: ("asked", at),
         6: ("ask", at),
         7: ("gate-assign", at),
+        8: ("waiting", at),
+        9: ("other", None),
     }
 
 
@@ -334,6 +339,7 @@ def test_items_say_what_they_need():
         2: {
             "verdict": "KEEP",
             "done": True,
+            "waits": False,
             "change": f"Correct the docs, as {link} says.",
         },
         3: {"verdict": "CLOSE", "why": "A burner.", "public_note": "Repeats #9."},

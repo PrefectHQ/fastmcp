@@ -186,7 +186,7 @@ GROUPS = {
         "nothing until the hold is lifted",
     ),
     "waiting": (
-        "PRs triage is keeping open for something else to land",
+        "issues and PRs triage is keeping open for something else to happen first",
         "nothing until what they wait for arrives",
     ),
     "has-pr": (
@@ -222,7 +222,6 @@ VERDICT_GROUPS = {
     "ASK": (None, "pr-findings"),
 }
 ISSUE_VERDICT_GROUPS = {
-    "KEEP": (None, "reproduced"),
     "ASSIGN": ("gate-assign", None),
     "ASK": ("ask", "asked"),
 }
@@ -273,6 +272,13 @@ def verdict_group(
     acting, acted = groups.get(verdict.get("verdict") or "", (None, None))
     group = acted if verdict.get("done") else acting
     return (group, verdict.get("at")) if group else None
+
+
+def issue_verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
+    """`verdict_group` for an issue. One that is kept is open to anyone or waits for
+    something, and a record that doesn't say which is judged again."""
+    kept = {True: "waiting", False: "reproduced"}.get((verdict or {}).get("waits"))
+    return verdict_group(verdict, ISSUE_VERDICT_GROUPS | {"KEEP": (None, kept)})
 
 
 def pr_group(
@@ -665,9 +671,7 @@ def classify(
             out[n] = ("has-pr", None)
         elif set(row.get("asg", ())) - maintainers:
             out[n] = ("assigned", None)
-        elif found := verdict_group(
-            current(row, verdicts.get(n)), ISSUE_VERDICT_GROUPS
-        ):
+        elif found := issue_verdict_group(current(row, verdicts.get(n))):
             out[n] = found
         elif row["as"] in MAINTAINERS and n not in seen:
             out[n] = ("own-issues", None)

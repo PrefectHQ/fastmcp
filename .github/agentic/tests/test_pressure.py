@@ -145,11 +145,18 @@ def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
         "why": "waiting on a release",
         "needed_by": "#5",
         "change": "Wait for the release.",
+        "waits": True,
         "upheld": True,
         "done": True,
         "item_updated_at": OLD,
         "at": "2026-12-29T00:00:00+00:00",
     }
+    assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
+    # Nobody was told about a KEEP, so one that lacks what a KEEP needs now is judged
+    # again. What an author was told stands.
+    del record["waits"]
+    assert due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
+    record["verdict"] = "ASSIGN"
     assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
 
 
@@ -337,6 +344,7 @@ def test_what_came_back_is_judged_first_and_remembered():
                 "close_reason": None,
                 "needed_by": "#5",
                 "change": "Keep the title.",
+                "waits": False,
             },
             True,
             "reopen",
