@@ -9,6 +9,7 @@ or file path.
 
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,6 +88,63 @@ def _normalize_server_entry(entry: dict[str, Any]) -> dict[str, Any]:
     return entry
 
 
+_ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def _expand_env_vars(value: str) -> str:
+    """Expand ``${VAR}`` and ``${VAR:-default}`` placeholders in *value*.
+
+    - ``${VAR}`` becomes the variable's value. When the variable is not
+      set, the placeholder is left unchanged — the same fail-soft
+      behavior as ``MCPServerConfig._interpolate_env_vars``.
+    - ``${VAR:-default}`` becomes the variable's value when it is set
+      and non-empty, and *default* otherwise.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        var_name, default = match.group(1), match.group(2)
+        env_value = os.environ.get(var_name)
+        if default is not None:
+            return env_value if env_value else default
+        return env_value if env_value is not None else match.group(0)
+
+    return _ENV_VAR_PATTERN.sub(replace, value)
+
+
+def _expand_claude_code_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Expand environment variables in a Claude Code server entry.
+
+    Claude Code expands ``${VAR}`` / ``${VAR:-default}`` in ``command``,
+    ``args``, ``env``, ``headers``, and ``url`` before launching or
+    connecting to a server, so discovered entries are expanded the same
+    way instead of passing the literal placeholders through.
+    """
+    expanded = dict(entry)
+
+    for field in ("command", "url"):
+        field_value = expanded.get(field)
+        if isinstance(field_value, str):
+            expanded[field] = _expand_env_vars(field_value)
+
+    args = expanded.get("args")
+    if isinstance(args, list):
+        expanded["args"] = [
+            _expand_env_vars(arg) if isinstance(arg, str) else arg for arg in args
+        ]
+
+    for field in ("env", "headers"):
+        mapping = expanded.get(field)
+        if isinstance(mapping, dict):
+            expanded[field] = {
+                key: _expand_env_vars(mapping_value)
+                if isinstance(mapping_value, str)
+                else mapping_value
+                for key, mapping_value in mapping.items()
+            }
+
+    return expanded
+
+
 def _parse_mcp_servers(
     servers_dict: dict[str, Any],
     *,
@@ -103,6 +161,8 @@ def _parse_mcp_servers(
             continue
 
         normalized = _normalize_server_entry(entry)
+        if source == "claude-code":
+            normalized = _expand_claude_code_entry(normalized)
         if source == "gemini" and "url" in normalized and "transport" not in normalized:
             normalized = {
                 **normalized,

@@ -427,6 +427,173 @@ class TestScanClaudeCode:
 
 
 # ---------------------------------------------------------------------------
+# Claude Code environment variable expansion
+# ---------------------------------------------------------------------------
+
+
+class TestClaudeCodeEnvExpansion:
+    """Claude Code expands ${VAR} / ${VAR:-default} in .mcp.json entries;
+
+    discovery must expand them the same way instead of passing the
+    literal placeholders through to servers.
+    """
+
+    def _scan_global(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        servers: dict[str, Any],
+    ) -> list[DiscoveredServer]:
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        _write_config(
+            tmp_path / ".claude.json",
+            _claude_code_config(global_servers=servers),
+        )
+        return _scan_claude_code(tmp_path)
+
+    def test_plain_var_expanded_in_command_args_and_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FASTMCP_TEST_BIN_DIR", "/opt/test/bin")
+        monkeypatch.setenv("FASTMCP_TEST_TOKEN", "sekrit")
+        servers = self._scan_global(
+            tmp_path,
+            monkeypatch,
+            {
+                "tool": {
+                    "command": "${FASTMCP_TEST_BIN_DIR}/tool-server",
+                    "args": ["--home", "${FASTMCP_TEST_BIN_DIR}"],
+                    "env": {"TOKEN": "${FASTMCP_TEST_TOKEN}"},
+                }
+            },
+        )
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.command == "/opt/test/bin/tool-server"
+        assert config.args == ["--home", "/opt/test/bin"]
+        assert config.env == {"TOKEN": "sekrit"}
+
+    def test_default_used_when_var_unset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.delenv("FASTMCP_TEST_UNSET_PORT", raising=False)
+        servers = self._scan_global(
+            tmp_path,
+            monkeypatch,
+            {
+                "tool": {
+                    "command": "tool-server",
+                    "args": ["--port", "${FASTMCP_TEST_UNSET_PORT:-8080}"],
+                }
+            },
+        )
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.args == ["--port", "8080"]
+
+    def test_set_var_wins_over_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FASTMCP_TEST_SET_PORT", "9090")
+        servers = self._scan_global(
+            tmp_path,
+            monkeypatch,
+            {
+                "tool": {
+                    "command": "tool-server",
+                    "args": ["--port", "${FASTMCP_TEST_SET_PORT:-8080}"],
+                }
+            },
+        )
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.args == ["--port", "9090"]
+
+    def test_undefined_var_without_default_left_literal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.delenv("FASTMCP_TEST_MISSING", raising=False)
+        servers = self._scan_global(
+            tmp_path,
+            monkeypatch,
+            {
+                "tool": {
+                    "command": "tool-server",
+                    "args": ["${FASTMCP_TEST_MISSING}"],
+                }
+            },
+        )
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.args == ["${FASTMCP_TEST_MISSING}"]
+
+    def test_url_and_headers_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FASTMCP_TEST_HOST", "example.test")
+        monkeypatch.setenv("FASTMCP_TEST_API_KEY", "key-123")
+        servers = self._scan_global(
+            tmp_path,
+            monkeypatch,
+            {
+                "api": {
+                    "type": "http",
+                    "url": "https://${FASTMCP_TEST_HOST}/mcp",
+                    "headers": {"Authorization": "Bearer ${FASTMCP_TEST_API_KEY}"},
+                }
+            },
+        )
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, RemoteMCPServer)
+        assert config.url == "https://example.test/mcp"
+        assert config.headers == {"Authorization": "Bearer key-123"}
+
+    def test_project_mcp_json_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FASTMCP_TEST_BIN_DIR", "/opt/test/bin")
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: tmp_path)
+        project_dir = tmp_path / "project"
+        _write_config(
+            project_dir / ".mcp.json",
+            {
+                "mcpServers": {
+                    "tool": {"command": "${FASTMCP_TEST_BIN_DIR}/tool-server"}
+                }
+            },
+        )
+        servers = _scan_claude_code(project_dir)
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.command == "/opt/test/bin/tool-server"
+
+    def test_other_sources_not_expanded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("FASTMCP_TEST_BIN_DIR", "/opt/test/bin")
+        path = tmp_path / "config.json"
+        _write_config(
+            path,
+            {
+                "mcpServers": {
+                    "tool": {"command": "${FASTMCP_TEST_BIN_DIR}/tool-server"}
+                }
+            },
+        )
+        servers = _parse_mcp_config(path, "cursor")
+        assert len(servers) == 1
+        config = servers[0].config
+        assert isinstance(config, StdioMCPServer)
+        assert config.command == "${FASTMCP_TEST_BIN_DIR}/tool-server"
+
+
+# ---------------------------------------------------------------------------
 # Scanner: Cursor workspace
 # ---------------------------------------------------------------------------
 
