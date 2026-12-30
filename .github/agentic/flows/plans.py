@@ -824,8 +824,10 @@ work for someone else to pick up:
   assignee, and say why it beats any other for the same issue. Pull requests from outside
   the maintainer team start closed, so this is how a good one gets in. When it needs changes first, public_note
   tells the author exactly what to change. Code has checked the author and the pull request:
-  when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned,
-  so KEEP or CLOSE the issue on its own merits. The reason is private.
+  when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned
+  and nothing will reopen it. Leave it out of the decision: KEEP or CLOSE the issue as if
+  nobody had offered a fix, and never write that the issue waits for it. The reason is
+  private.
 - ASK: put one question to the only person who can answer it. public_note is that question,
   written to them. An unanswered one closes the item.
   On an issue: its reporter has something nobody else can supply, such as a runnable
@@ -842,7 +844,9 @@ work for someone else to pick up:
   move it is: what to build, when anyone may take it, or exactly what it waits for. waits
   says which: false when someone could start on it today and have it merged, true when
   something else has to happen first, such as a release that can take it or a maintainer
-  taking up what they put off. It fits
+  taking up what they put off. Wait only for something that can still happen: a closed pull
+  request, or a review nobody has been asked for, never arrives, so an issue with nothing
+  else in its way is open to anyone. It fits
   an issue that earns its place while no pull request for it is usable (what to build), a
   breaking change that needs a release that can take it, a pull request whose CI or review is
   still running, one whose author pushed or said when they will in the last two days, or an
