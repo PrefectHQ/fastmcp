@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from pydantic import AnyHttpUrl
 
 from fastmcp import FastMCP
 from fastmcp.server.auth import RemoteAuthProvider
@@ -161,3 +162,81 @@ async def test_token_missing_provider_scope_is_rejected(name: str):
             )
     assert denied.status_code == 403
     assert allowed.status_code == 200
+
+
+async def post_ping(auth: RemoteAuthProvider, token: str | None) -> httpx2.Response:
+    app = FastMCP("test", auth=auth).http_app()
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with app.router.lifespan_context(app):
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url=BASE_URL
+        ) as client:
+            return await client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                headers=headers,
+            )
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+@pytest.mark.parametrize("token,status", [(None, 401), ("read-token", 403)])
+async def test_challenge_names_provider_required_scopes(
+    name: str, token: str | None, status: int
+):
+    provider = PROVIDERS[name](
+        required_scopes=["admin"], token_verifier=custom_verifier()
+    )
+    response = await post_ping(provider, token)
+
+    assert response.status_code == status
+    assert 'scope="admin"' in response.headers["www-authenticate"]
+
+
+def remote_auth(verifier: StaticTokenVerifier, **kwargs) -> RemoteAuthProvider:
+    return RemoteAuthProvider(
+        token_verifier=verifier,
+        authorization_servers=[AnyHttpUrl("https://auth.example.com")],
+        base_url=BASE_URL,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    "verifier_scopes,provider_scopes,expected",
+    [
+        (["read"], None, ["read"]),
+        (["read"], [], ["read"]),
+        (["read"], ["read"], ["read"]),
+        ([], ["admin"], ["admin"]),
+        (["read"], ["admin"], ["read", "admin"]),
+        (["read"], ["read", "admin"], ["read", "admin"]),
+    ],
+)
+def test_challenge_covers_every_enforced_scope(
+    verifier_scopes: list[str],
+    provider_scopes: list[str] | None,
+    expected: list[str],
+):
+    verifier = StaticTokenVerifier(tokens={}, required_scopes=verifier_scopes)
+    provider = remote_auth(verifier, required_scopes=provider_scopes)
+
+    assert provider.challenge_scopes == expected
+
+
+def test_provider_scopes_go_through_the_verifier_translation():
+    class PrefixingVerifier(StaticTokenVerifier):
+        def get_challenge_scopes(
+            self, required_scopes: list[str] | None = None
+        ) -> list[str]:
+            if required_scopes is None:
+                return ["verifier-default"]
+            return [f"api://app/{scope}" for scope in required_scopes]
+
+    def challenge(**kwargs) -> list[str]:
+        verifier = PrefixingVerifier(tokens={}, required_scopes=["read"])
+        return remote_auth(verifier, **kwargs).challenge_scopes
+
+    assert challenge() == ["verifier-default"]
+    assert challenge(required_scopes=["read"]) == ["verifier-default"]
+    assert challenge(required_scopes=["admin"]) == ["api://app/read", "api://app/admin"]
+    assert challenge(required_scopes=["admin"], challenge_scopes=["x"]) == ["x"]
