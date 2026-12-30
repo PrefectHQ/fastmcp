@@ -31,6 +31,7 @@ from flows.github import (
     referenced_issues,
 )
 from flows.plans import (
+    SHAPES_CODE,
     Challenges,
     Disposition,
     Dispositions,
@@ -53,9 +54,10 @@ from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
 #   next step and leads from triage memory;
-# - the `backlog` agent picks one verdict: MERGE, CLOSE, ASSIGN, ASK or KEEP;
-# - the `backlog_challenge` agent applies the adversarial-review skill and tries to
-#   refute each verdict;
+# - the `backlog` agent picks one verdict: MERGE, CLOSE, ASSIGN, ASK or KEEP. It checks
+#   out main, and a verdict that says what to build quotes the code it rests on;
+# - the `backlog_challenge` agent applies the adversarial-review skill, reads the same
+#   code and tries to refute each verdict;
 # - `prove` (code, `proof.py`) runs the tests of each library fix they would merge on main
 #   and on the pull request. A MERGE that isn't proven, or whose pull request isn't ready,
 #   is held;
@@ -480,16 +482,21 @@ def source_sha() -> str:
     return found.group(1) if found else "main"
 
 
+def file_text(read: Read, path: str, ref: str) -> str:
+    """A file of the repository at a commit, empty when it isn't there."""
+    found = read(f"{ROOT}/contents/{path}?ref={ref}")
+    content = found.get("content") if isinstance(found, dict) else None
+    return base64.b64decode(content or "").decode("utf-8", "replace")
+
+
 def policy(read: Read, ref: str) -> dict:
     """The repository's rules, whole: the pass closes and assigns on them, so it stops
     rather than judge with part of them missing."""
     texts = {}
     for name, path in POLICY_FILES.items():
-        found = read(f"{ROOT}/contents/{path}?ref={ref}")
-        content = found.get("content") if isinstance(found, dict) else None
-        if not content:
+        texts[name] = file_text(read, path, ref)
+        if not texts[name]:
             raise RuntimeError(f"Couldn't read {path} at {ref}")
-        texts[name] = base64.b64decode(content).decode()
     return texts
 
 
@@ -654,6 +661,33 @@ def close_refusal(
     if canonical.get("state_reason") == "completed" and not is_pr(canonical):
         return None
     return "the canonical item was closed without landing"
+
+
+def unread(
+    read: Read, disposition: Disposition, gathered: dict, main_sha: str
+) -> str | None:
+    """Why a recommendation doesn't rest on the repository's code, or None. Each line it
+    quotes has to be there, on main or on the pull request."""
+    asks_for_change = disposition.verdict == "ASK" and gathered["kind"] == "pr"
+    if disposition.verdict not in SHAPES_CODE and not asks_for_change:
+        return None
+    if not disposition.code:
+        return "it says what to change without naming any code"
+    # An ASSIGN is on the issue, and what it quotes can be in the fix it reopens.
+    fix = (gathered.get("fix_pulls") or {}).get(str(disposition.pr))
+    heads = [
+        main_sha,
+        *((pull or {}).get("head_sha") for pull in (gathered.get("pull"), fix)),
+    ]
+    for place in disposition.code:
+        line = " ".join(place.line.split())
+        if ".." in place.path or not any(
+            line in " ".join(file_text(read, place.path, ref).split())
+            for ref in heads
+            if ref
+        ):
+            return f"the line it quotes isn't in {place.path}"
+    return None
 
 
 WITHIN_GOAL = "no more is open than the goal allows"
@@ -824,6 +858,8 @@ def plan_writes(
                 entry["held"] = "the item changed since the evidence was gathered"
             elif number in held:
                 entry["held"] = "someone else claimed it"
+            elif why := unread(read, disposition, gathered, context["main_sha"]):
+                entry["held"] = why
             else:
                 step = Step(
                     read, disposition, item, gathered, now, assign_refusal, assigned

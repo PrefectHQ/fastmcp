@@ -90,6 +90,7 @@ def judged(
             for target in targets
         ],
         **({"pressure": goals} if goals else {}),
+        "main_sha": "d" * 40,
     }
     proposed = {
         "verdict": "CLOSE",
@@ -146,6 +147,7 @@ def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
         "needed_by": "#5",
         "change": "Wait for the release.",
         "waits": True,
+        "code": [{"path": "a.py", "line": "def title():", "shows": "It is kept here."}],
         "upheld": True,
         "done": True,
         "item_updated_at": OLD,
@@ -182,6 +184,7 @@ def test_other_closes_use_up_the_room_first():
             for target in (not_now, worthless)
         ],
         "pressure": pressure(101, 0),
+        "main_sha": "d" * 40,
     }
     items = [
         {
@@ -345,6 +348,13 @@ def test_what_came_back_is_judged_first_and_remembered():
                 "needed_by": "#5",
                 "change": "Keep the title.",
                 "waits": False,
+                "code": [
+                    {
+                        "path": "a.py",
+                        "line": "def title():",
+                        "shows": "It is kept here.",
+                    }
+                ],
             },
             True,
             "reopen",

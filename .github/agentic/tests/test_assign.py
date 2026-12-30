@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from flows.backlog import apply, decision
 from flows.github import BurstConfig, addressed, gated_pulls, handoff_revision
-from flows.plans import Disposition
+from flows.plans import CodeRead, Disposition
 from flows.triage import failed_gate_runs, live_refusal
 
 NOW = datetime(2026, 12, 12, 20, tzinfo=UTC)
@@ -159,6 +159,7 @@ def assign(request, state: dict, rerun=None) -> tuple[bool, dict]:
         pr=7275,
         assignee="yosefther",
         public_note="Assigned @yosefther.",
+        code=[CodeRead(path="a.py", line="def deploy():", shows="Where it starts.")],
     )
     entry = {"act": "assign", "held": None, "disposition": verdict}
     done = apply(entry, request, reader(state), "issue", rerun)
