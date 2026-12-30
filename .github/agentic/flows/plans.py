@@ -789,8 +789,8 @@ work for someone else to pick up:
   tells the author exactly what to change. Code has checked the author and the pull request:
   when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned,
   so KEEP or CLOSE the issue on its own merits. The reason is private.
-- ASK: put one question to the only person who can answer it, with a deadline. public_note
-  is that question, written to them. An unanswered one closes the item.
+- ASK: put one question to the only person who can answer it. public_note is that question,
+  written to them. An unanswered one closes the item.
   On an issue: its reporter has something nobody else can supply, such as a runnable
   reproduction, a version or the exact error. Use it only after trying what the report does
   say, or reading triage's own failed attempt. Unless you are asking what normal use it breaks,
@@ -873,9 +873,13 @@ rule is the one sentence of the contributing guide or the release policy in cont
 that settles the verdict, copied word for word. Code looks it up there, so don't shorten
 or reword it. When no sentence supports the verdict you had in mind, it is the wrong one.
 
-public_note is posted when a CLOSE, an ASSIGN or an ASK is carried out: at most two short,
-plain, factual sentences, linking the canonical item when there is one. Code adds a line
-to a close saying that a reply brings it back. Never name other
+public_note is a comment to one person, posted when a CLOSE, an ASSIGN or an ASK is carried
+out: whoever opened the item, or the assignee of an ASSIGN. They know what was said on the
+item and nothing about how you reached the verdict. Give them only what they have to do or
+answer, or for a close the reason, in at most two short, plain, factual sentences they
+could act on or argue with. Link the canonical item, and any earlier decision you rely on.
+What we recorded, checked, couldn't check or still have to do ourselves goes in why. Code
+adds the deadline to a question, and to a close that a reply brings it back. Never name other
 products or companies, never speak for the maintainer's opinions, no markup. Leave it
 empty for other verdicts. change, and case except for attacked, are public too: the triage floor shows
 them, so write about the code and the choice, never about a person, their account or how
@@ -911,7 +915,9 @@ whether context.pressure justifies the close: the less it is over the goal, the 
 you may leave. Closing an item whose state is already closed leaves it closed although
 someone replied, so uphold it only when the reply asks for nothing. Check the evidence, not the reasoning's tone. Uphold a decision only
 when you tried and couldn't break it, and say in why what you checked. A public note
-that is wrong, rude, or names other products is a reason not to uphold, and so is a
+that is wrong, rude, or names other products is a reason not to uphold, and so is one with
+a sentence its reader can neither act on nor argue with, such as where our own work
+stands, or an earlier decision it doesn't link. So is a
 change or case that judges a person or hints at a security problem: both are public. So is a
 case whose today or after isn't what really happens, or that someone who uses FastMCP but
 never read its code or the item couldn't follow: file names, function internals, item
