@@ -248,6 +248,8 @@ Verdict = Literal["MERGE", "CLOSE", "ASSIGN", "ASK", "KEEP"]
 SHAPES_CODE = frozenset({"ASSIGN", "KEEP"})
 # Verdicts an item has to earn: someone needs it.
 WORTH_DOING = frozenset({"MERGE", "ASSIGN", "KEEP"})
+# Verdicts that spend one of the open pull requests the project means to carry.
+TAKES_A_PLACE = frozenset({"MERGE", "ASSIGN"})
 
 
 class CodeRead(BaseModel):
@@ -275,6 +277,8 @@ class Disposition(BaseModel):
     # For a verdict that keeps the item: what shows it is needed, linked.
     # Private: it can name a person.
     needed_by: str = Field(default="", max_length=400)
+    # MERGE and ASSIGN: why it deserves an open pull request now. Private too.
+    place: str = Field(default="", max_length=600)
     # CLOSE only: what kind of close, and the item that makes it true.
     close_reason: (
         Literal[
@@ -317,6 +321,8 @@ class Disposition(BaseModel):
             raise ValueError("A MERGE needs its case")
         if self.verdict in WORTH_DOING and not self.needed_by.strip():
             raise ValueError(f"A {self.verdict} needs what shows it is needed")
+        if self.verdict in TAKES_A_PLACE and not self.place.strip():
+            raise ValueError(f"A {self.verdict} needs why it deserves a place now")
         if self.verdict == "ASK" and not self.public_note.strip():
             raise ValueError("An ASK needs its question")
         if self.verdict == "KEEP" and not self.change.strip():
@@ -784,6 +790,18 @@ needed_by carries the answer for MERGE, ASSIGN and KEEP: link the exact issue, p
 or comment, and say what normal use it shows breaking or who asked for it, or which
 exemption applies. It is private. Leave it empty for other verdicts.
 
+place carries the second answer a MERGE and an ASSIGN need: why this deserves one of the few
+pull requests the project means to carry, now. Both put one in front of the same few people,
+so context.pressure.pr sets the bar for both, even when the item is an issue and issues are
+at their goal. Say what someone on a released version can't do today without it, how ordinary
+that is, and who it reaches besides whoever wrote it. That it is correct, small, tested,
+reviewed or already assigned is no answer. When all you can show is a narrow case, a
+workaround nobody minds, or that nothing speaks against it, it doesn't clear the bar while
+too many are open. It is private.
+A pull request triage opened earlier gets no credit for that. Judge it as if it were still
+closed, and CLOSE it as not_now when it wouldn't be opened today. Its public_note then says
+that we opened it and have changed our mind, and why. An issue it fixes stays open.
+
 Closing is the default, and the guide's "How much stays open" says what earns an item its
 place: someone needs it, something besides its own text backs it up, and there is reason to
 trust whoever is behind it. context.items[].accounts shows what is known about them:
@@ -823,7 +841,10 @@ work for someone else to pick up:
   having: assigning its author reopens it. Name the pull request in pr and its author in
   assignee, and say why it beats any other for the same issue. Pull requests from outside
   the maintainer team start closed, so this is how a good one gets in. When it needs changes first, public_note
-  tells the author exactly what to change. Code has checked the author and the pull request:
+  tells the author exactly what to change. It opens one more pull request, so it has to
+  clear the bar in place, below. A sound fix that doesn't clear it stays closed for now:
+  KEEP its issue, name the pull request in change, and say it waits until fewer are open or
+  someone needs it. CLOSE the issue too when it hasn't earned its own place. Code has checked the author and the pull request:
   when that pull request's cannot_assign in fix_pulls gives a reason, it can't be assigned
   and nothing will reopen it. Leave it out of the decision: KEEP or CLOSE the issue as if
   nobody had offered a fix, and never write that the issue waits for it. The reason is
@@ -954,7 +975,9 @@ were doing, or a person asking for the change. A theory from the code, an exampl
 input nobody would send, or agents agreeing don't count, and that alone is a reason not to
 uphold. That nobody has hit it yet isn't one. When it claims an exemption instead (security, lost or wrong
 data, or a maintainer who reported or asked for it), check only
-that the exemption is true. A not_shown close doesn't say the bug isn't real: look for the
+that the exemption is true. For a MERGE and an ASSIGN, attack place next:
+with this many pull requests open, would the project miss it if it stayed closed? If you
+can't name who would, don't uphold it. A not_shown close doesn't say the bug isn't real: look for the
 example of normal use the first reviewer missed, or for security or lost or wrong data, and
 don't uphold the close when you find one. A not_now close doesn't claim the item is wrong, so don't defend the item
 by showing it is real. Look for the need the first reviewer missed: supported use of a

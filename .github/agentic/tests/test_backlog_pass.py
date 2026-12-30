@@ -35,6 +35,7 @@ from flows.plans import (
     AGENTIC_DIR,
     OUTPUTS,
     SHAPES_CODE,
+    TAKES_A_PLACE,
     WORTH_DOING,
     Challenges,
     Disposition,
@@ -90,6 +91,9 @@ def disposition(number: int = 10, **overrides) -> dict:
     needed = overrides.get("verdict") in WORTH_DOING
     return {
         "needed_by": "#5: hit it running a weather server." if needed else "",
+        "place": "Every titled tool."
+        if overrides.get("verdict") in TAKES_A_PLACE
+        else "",
         "change": "Keep the title." if overrides.get("verdict") == "KEEP" else "",
         "waits": False if overrides.get("verdict") == "KEEP" else None,
         "code": CODE if overrides.get("verdict") in SHAPES_CODE else [],
@@ -433,6 +437,28 @@ def test_nothing_is_worth_work_until_it_shows_the_need(verdict):
     batch(proposal)
     with pytest.raises(ValidationError, match="needs what shows it is needed"):
         batch({**proposal, "needed_by": " "})
+
+
+@pytest.mark.parametrize("verdict", sorted(TAKES_A_PLACE))
+def test_an_open_pull_request_says_why_it_deserves_the_place(verdict):
+    proposal = decided(10, verdict)
+    batch(proposal)
+    with pytest.raises(ValidationError, match="deserves a place now"):
+        batch({**proposal, "place": " "})
+
+
+def test_a_merge_still_waiting_on_a_person_is_judged_by_the_new_bar():
+    record = {
+        **decided(10, "MERGE"),
+        "at": NOW.isoformat(),
+        "item_updated_at": issue(10)["updated_at"],
+        "upheld": True,
+        "done": None,
+        "held": None,
+    }
+    assert not due(issue(10), record, BacklogConfig(), NOW)
+    del record["place"]
+    assert due(issue(10), record, BacklogConfig(), NOW)
 
 
 def test_low_value_close_tells_github_it_is_not_planned():
