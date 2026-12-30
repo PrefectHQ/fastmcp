@@ -27,6 +27,7 @@ Example::
     mcp.add_transform(RegexSearchTransform())
 """
 
+import itertools
 import json
 from abc import abstractmethod
 from collections.abc import Awaitable, Callable, Sequence
@@ -37,8 +38,54 @@ from fastmcp.exceptions import NotFoundError
 from fastmcp.server.context import Context
 from fastmcp.server.transforms import GetToolNext
 from fastmcp.server.transforms.catalog import CatalogTransform
+from fastmcp.server.transforms.visibility import _FASTMCP_KEY, _INTERNAL_KEY
 from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.tools.tool_transform import TransformedTool
 from fastmcp.utilities.versions import VersionSpec
+
+_SYNTHETIC_TOOL_MARKER_KEY = "search_synthetic_tool"
+_probe_counter = itertools.count()
+
+
+def _mark_synthetic_tool(tool: Tool, probe_id: int) -> Tool:
+    """Stamp a probe marker into internal metadata without mutating `tool`."""
+    if tool.meta is None:
+        new_meta: dict[str, Any] = {
+            _FASTMCP_KEY: {
+                _INTERNAL_KEY: {_SYNTHETIC_TOOL_MARKER_KEY: (probe_id, tool.name)}
+            }
+        }
+    else:
+        old_fastmcp = tool.meta.get(_FASTMCP_KEY, {})
+        old_internal = old_fastmcp.get(_INTERNAL_KEY, {})
+        new_internal = {
+            **old_internal,
+            _SYNTHETIC_TOOL_MARKER_KEY: (probe_id, tool.name),
+        }
+        new_fastmcp = {**old_fastmcp, _INTERNAL_KEY: new_internal}
+        new_meta = {**tool.meta, _FASTMCP_KEY: new_fastmcp}
+    return tool.model_copy(update={"meta": new_meta})
+
+
+def _matched_synthetic_tool(tool: Tool | None, probe_id: int) -> str | None:
+    """Return the marked synthetic tool name if `tool` resolved from `probe_id`."""
+    current: Tool | None = tool
+    while current is not None:
+        if current.meta is not None:
+            fastmcp_meta = current.meta.get(_FASTMCP_KEY)
+            if isinstance(fastmcp_meta, dict):
+                internal = fastmcp_meta.get(_INTERNAL_KEY)
+                if isinstance(internal, dict):
+                    marker = internal.get(_SYNTHETIC_TOOL_MARKER_KEY)
+                    if (
+                        isinstance(marker, tuple)
+                        and len(marker) == 2
+                        and marker[0] == probe_id
+                        and isinstance(marker[1], str)
+                    ):
+                        return marker[1]
+        current = current.parent_tool if isinstance(current, TransformedTool) else None
+    return None
 
 
 def _extract_searchable_text(tool: Tool) -> str:
@@ -360,11 +407,11 @@ class BaseSearchTransform(CatalogTransform):
         self._search_result_serializer: SearchResultSerializer = (
             search_result_serializer or serialize_tools_for_output_json
         )
-        # Collects the synthetic tools `get_tool` serves while
-        # `_shadowing_synthetic_tool` resolves a name, so the guard follows
-        # the server's own lookup path through any outer transforms.
-        self._synthetic_tool_hits: ContextVar[list[str] | None] = ContextVar(
-            f"_search_synthetic_tool_hits_{self._instance_id}", default=None
+        # Marks synthetic tools served while `_shadowing_synthetic_tool`
+        # resolves a name, so the guard checks the final resolved tool rather
+        # than any intermediate candidate.
+        self._synthetic_tool_probe: ContextVar[int | None] = ContextVar(
+            f"_search_synthetic_tool_probe_{self._instance_id}", default=None
         )
 
     # ------------------------------------------------------------------
@@ -389,9 +436,9 @@ class BaseSearchTransform(CatalogTransform):
         """Intercept synthetic tool names; delegate everything else."""
         synthetic_tool = self._get_synthetic_tool(name)
         if synthetic_tool is not None:
-            hits = self._synthetic_tool_hits.get()
-            if hits is not None:
-                hits.append(synthetic_tool.name)
+            probe_id = self._synthetic_tool_probe.get()
+            if probe_id is not None:
+                return _mark_synthetic_tool(synthetic_tool, probe_id)
             return synthetic_tool
         return await call_next(name, version=version)
 
@@ -401,17 +448,17 @@ class BaseSearchTransform(CatalogTransform):
         Catalog names are server-level: transforms added after this search
         transform (a `Namespace` or `ToolTransform`, say) may have already
         renamed them. Resolving the name through the server walks those
-        transforms back down to this transform's layer, so `name` is blocked
-        only when this transform would actually serve one of its own synthetic
-        tools for it.
+        transforms back down to this transform's layer, and checking the final
+        resolved tool ensures sibling providers winning resolution (e.g. via a
+        higher version) are not falsely rejected.
         """
-        hits: list[str] = []
-        token = self._synthetic_tool_hits.set(hits)
+        probe_id = next(_probe_counter)
+        token = self._synthetic_tool_probe.set(probe_id)
         try:
-            await ctx.fastmcp.get_tool(name)
+            resolved = await ctx.fastmcp.get_tool(name)
         finally:
-            self._synthetic_tool_hits.reset(token)
-        return hits[0] if hits else None
+            self._synthetic_tool_probe.reset(token)
+        return _matched_synthetic_tool(resolved, probe_id)
 
     # ------------------------------------------------------------------
     # Synthetic tools

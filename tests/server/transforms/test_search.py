@@ -14,6 +14,7 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.context import Context
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.providers import LocalProvider
 from fastmcp.server.transforms import Namespace, ToolTransform, Visibility
 from fastmcp.server.transforms.search.bm25 import (
     BM25SearchTransform,
@@ -697,6 +698,83 @@ class TestCallToolGuard:
                 await client.call_tool(
                     "call_tool",
                     {"name": "find_tools", "arguments": {"pattern": "add"}},
+                )
+
+    @pytest.mark.parametrize(
+        "transform_cls",
+        [RegexSearchTransform, BM25SearchTransform],
+    )
+    async def test_call_tool_proxy_reaches_higher_version_sibling_backend_under_namespace(
+        self, transform_cls
+    ):
+        """A losing synthetic hit must not block a higher-version sibling backend."""
+        search_provider = LocalProvider()
+
+        @search_provider.tool
+        def add(a: int, b: int) -> int:
+            return a + b
+
+        search_provider.add_transform(transform_cls())
+
+        sibling_provider = LocalProvider()
+
+        @sibling_provider.tool(name="api_search_tools", version="2.0")
+        def sibling_search(query: str) -> str:
+            return f"sibling:{query}"
+
+        mcp = FastMCP("parent")
+        mcp.add_provider(search_provider, namespace="api")
+        mcp.add_provider(sibling_provider)
+
+        async with Client(mcp) as client:
+            direct = await client.call_tool("api_search_tools", {"query": "docs"})
+            assert any(
+                "sibling:docs" in c.text
+                for c in direct.content
+                if isinstance(c, TextContent)
+            )
+            proxied = await client.call_tool(
+                "api_call_tool",
+                {"name": "api_search_tools", "arguments": {"query": "docs"}},
+            )
+            assert any(
+                "sibling:docs" in c.text
+                for c in proxied.content
+                if isinstance(c, TextContent)
+            )
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_call_tool", "arguments": {}},
+                )
+
+    async def test_call_tool_proxy_rejects_synthetic_when_search_provider_wins_tie_over_sibling(
+        self,
+    ):
+        """When the search provider wins an unversioned tie, the guard still rejects it."""
+        search_provider = LocalProvider()
+
+        @search_provider.tool
+        def add(a: int, b: int) -> int:
+            return a + b
+
+        search_provider.add_transform(RegexSearchTransform())
+
+        sibling_provider = LocalProvider()
+
+        @sibling_provider.tool(name="api_search_tools")
+        def sibling_search(pattern: str) -> str:
+            return f"sibling:{pattern}"
+
+        mcp = FastMCP("parent")
+        mcp.add_provider(search_provider, namespace="api")
+        mcp.add_provider(sibling_provider)
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError, match="is a synthetic search tool"):
+                await client.call_tool(
+                    "api_call_tool",
+                    {"name": "api_search_tools", "arguments": {"pattern": "add"}},
                 )
 
 
