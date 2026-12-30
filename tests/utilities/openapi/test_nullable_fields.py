@@ -240,6 +240,51 @@ class TestHandleNullableFields:
         result = convert_openapi_schema_to_json_schema(input_schema, "3.0.0")
         assert result == expected
 
+    def test_ref_with_nullable(self):
+        """Test nullable handling with $ref constructs."""
+        input_schema = {"$ref": "#/$defs/Address", "nullable": True}
+        expected = {"anyOf": [{"$ref": "#/$defs/Address"}, {"type": "null"}]}
+        result = convert_openapi_schema_to_json_schema(input_schema, "3.0.0")
+        assert result == expected
+
+    def test_ref_with_nullable_preserves_metadata(self):
+        """Test nullable $ref preserves sibling metadata on the outer schema."""
+        input_schema = {
+            "$ref": "#/components/schemas/Address",
+            "nullable": True,
+            "description": "Optional address",
+        }
+        expected = {
+            "anyOf": [{"$ref": "#/components/schemas/Address"}, {"type": "null"}],
+            "description": "Optional address",
+        }
+        result = convert_openapi_schema_to_json_schema(input_schema, "3.0.0")
+        assert result == expected
+
+    def test_ref_with_nullable_false(self):
+        """Test $ref with nullable: false removes nullable without wrapping."""
+        input_schema = {"$ref": "#/$defs/Address", "nullable": False}
+        expected = {"$ref": "#/$defs/Address"}
+        result = convert_openapi_schema_to_json_schema(input_schema, "3.0.0")
+        assert result == expected
+
+    def test_property_level_ref_with_nullable(self):
+        """Test nullable $ref inside an object schema's properties."""
+        input_schema = {
+            "type": "object",
+            "properties": {
+                "address": {"$ref": "#/$defs/Address", "nullable": True},
+            },
+        }
+        expected = {
+            "type": "object",
+            "properties": {
+                "address": {"anyOf": [{"$ref": "#/$defs/Address"}, {"type": "null"}]},
+            },
+        }
+        result = convert_openapi_schema_to_json_schema(input_schema, "3.0.0")
+        assert result == expected
+
     def test_property_level_oneof_with_nullable(self):
         """Test nullable handling with oneOf in properties."""
         input_schema = {

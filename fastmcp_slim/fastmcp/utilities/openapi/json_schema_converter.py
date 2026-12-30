@@ -252,6 +252,9 @@ def _convert_nullable_field(schema: dict[str, Any]) -> dict[str, Any]:
     elif "allOf" in result:
         # Wrap allOf in anyOf with null option
         result["anyOf"] = [{"allOf": result.pop("allOf")}, {"type": "null"}]
+    elif "$ref" in result:
+        # Wrap $ref in anyOf with null option
+        result["anyOf"] = [{"$ref": result.pop("$ref")}, {"type": "null"}]
 
     # Handle enum fields - add null to enum values if present
     if "enum" in result and None not in result["enum"]:
