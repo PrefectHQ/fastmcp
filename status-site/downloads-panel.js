@@ -1,5 +1,5 @@
 // fastmcp's downloads panel: one data set (downloads per day, by version
-// line, plus fastmcp-ts from npm), four views of it as tabs.
+// line, plus fastmcp-ts from npm), and each view of it as a tab.
 (() => {
   const { el, compact, full, day, getJSON, stackChart, legend, panelShell, tile } = ReleaseSite.kit;
 
@@ -14,7 +14,10 @@
     { id: "week", label: "weekly" },
     { id: "total", label: "running total" },
     { id: "share", label: "share" },
+    { id: "version", label: "by version" },
   ];
+  // the by-version view names this many versions; the rest are one gray series
+  const VERSION_COLORS = [1, 2, 3, 4, 5].map((n) => `var(--dl-v${n})`);
   const RANGES = [["30d", 30], ["90d", 90], ["1y", 365], ["all", Infinity]];
 
   ReleaseSite.register("downloads", (host, ctx, opts) => {
@@ -52,6 +55,8 @@
       "2.x and older": d.lines["2.x and older"] || 0,
       ts: ts.get(d.day) || 0,
     }));
+    const versions = dl.versions || {}; // absent until the data's next daily refresh
+    const views = VIEWS.filter((v) => v.id !== "version" || Object.keys(versions).length);
     const sum = (d) => SERIES.reduce((a, s) => a + d[s.key], 0);
     const tsTag = "@prefecthq/fastmcp-ts@";
     const releases = dl.releases.map((r) => ({
@@ -60,6 +65,7 @@
       name: r.version.startsWith(tsTag) ? `ts ${r.version.slice(tsTag.length)}` : r.version,
     }));
     let { view, range, prereleases } = picked;
+    if (!views.some((v) => v.id === view)) view = VIEWS[0].id;
     const releasesIn = (rows) =>
       releases.filter((r) => (prereleases || !r.prerelease) && r.day >= rows[0].day && r.day <= rows[rows.length - 1].day);
 
@@ -78,21 +84,27 @@
     const w7 = span(last - 6, last), p7 = span(last - 13, last - 7);
     const share4 = days.slice(-7).reduce((a, d) => a + d["4.x"], 0) / w7;
     const chg = (w7 - p7) / p7;
+    const [topVersion, topCount] = Object.entries(versions)
+      .map(([v, counts]) => [v, counts.slice(-7).reduce((a, n) => a + n, 0)])
+      .reduce((a, b) => (b[1] > a[1] ? b : a), ["", 0]);
+    const topShare = `${Math.round((topCount / w7) * 100)}%`;
     const trend = el("small", { class: chg >= 0 ? "up" : "down" }, `${chg >= 0 ? "↑" : "↓"}${Math.abs(chg * 100).toFixed(0)}%`);
     const figures = {
       day: [`${compact(w7 / 7)}/day`, trend.cloneNode(true), `about ${full(Math.round(w7 / 7))} a day over the last 7 days, vs the 7 before`],
       week: [compact(w7), trend.cloneNode(true), `${full(w7)} in the last 7 days, vs the 7 before`],
       total: [compact(life), null, `${full(life)}: fastmcp from PyPI plus @prefecthq/fastmcp-ts from npm, since the first release`],
       share: [`${Math.round(share4 * 100)}% 4.x`, null, "share of the last 7 days on the 4.x line"],
+      version: [`${topShare} ${topVersion}`, null, `${topVersion} was ${topShare} of the last 7 days, more than any other version. One automated pipeline pinned to a version can do that.`],
     };
 
     const tabs = el("div", { class: "tabs stat-tabs", role: "tablist", "aria-label": "Downloads view" });
-    for (const v of VIEWS) {
+    for (const v of views) {
       const [fig, note, title] = figures[v.id];
       tabs.append(el("button", { role: "tab", "data-view": v.id, title, onclick: () => { view = v.id; paint(); } },
         el("span", { class: "tab-label" }, v.label),
         el("strong", {}, fig, ...(note ? [" ", note] : []))));
     }
+    const versionColor = new Map();
     const chart = el("div", { class: "chart-container", role: "tabpanel" });
     const legendSlot = el("div");
     const readout = el("div", { class: "readout", "aria-live": "polite" });
@@ -124,7 +136,7 @@
           el("a", { href: r.url }, r.name),
           el("p", {}, r.title || ""),
           el("span", { class: "state" }, `${day(r.day, { month: "short", day: "numeric", year: "numeric" })}${r.prerelease ? " · prerelease" : ""}`))));
-      ({ day: perDay, week: perWeek, total: running, share: shareView })[view](rows);
+      ({ day: perDay, week: perWeek, total: running, share: shareView, version: byVersion })[view](rows);
     }
 
     const legendFor = (totals) =>
@@ -239,6 +251,46 @@
         },
       });
       legendSlot.replaceChildren(legend(SERIES.map((s) => ({ label: s.label, color: s.color, value: fmt(end[s.key]) }))));
+    }
+
+    // the versions with the busiest single week in range, so one that takes
+    // off shows up even when the range is long
+    function byVersion(rows) {
+      const from = days.length - rows.length;
+      const named = Object.entries(versions)
+        .map(([label, all]) => {
+          const values = all.slice(from);
+          let week = 0, best = 0;
+          values.forEach((n, i) => (best = Math.max(best, (week += n - (values[i - 7] || 0)))));
+          return { label, values, best, total: values.reduce((a, n) => a + n, 0) };
+        })
+        .filter((s) => s.total)
+        .sort((a, b) => b.best - a.best)
+        .slice(0, VERSION_COLORS.length)
+        .sort((a, b) => b.total - a.total);
+      // a version keeps its color when the range changes
+      for (const v of versionColor.keys()) if (!named.some((s) => s.label === v)) versionColor.delete(v);
+      for (const s of named) {
+        if (!versionColor.has(s.label)) versionColor.set(s.label, VERSION_COLORS.find((c) => ![...versionColor.values()].includes(c)));
+        s.color = versionColor.get(s.label);
+      }
+      const rest = rows.map((d, i) => sum(d) - named.reduce((a, s) => a + s.values[i], 0));
+      const total = rows.reduce((a, d) => a + sum(d), 0);
+      const series = [{ label: "everything else", color: "var(--dl-older)", values: rest, total: rest.reduce((a, n) => a + n, 0) }, ...named];
+      const pct = (n, of) => `${Math.round((100 * n) / (of || 1))}%`;
+      const listed = [...named, series[0]];
+      const idle = `${rangeText(rows)} · ${listed.map((s) => `${s.label} ${pct(s.total, total)}`).join(" · ")}`;
+      stackChart(chart, {
+        label: "Downloads per day by version",
+        x: rows.map((d) => d.day),
+        series,
+        onHover: (i) => {
+          if (i == null) return (readout.textContent = idle);
+          const d = rows[i];
+          readout.textContent = `${day(d.day, { weekday: "short", month: "short", day: "numeric", year: "numeric" })} · ${full(sum(d))} · ${listed.map((s) => `${s.label} ${compact(s.values[i])}`).join(" · ")}`;
+        },
+      });
+      legendSlot.replaceChildren(legend(listed.map((s) => ({ label: s.label, color: s.color, value: compact(s.total) }))));
     }
 
     paint();
