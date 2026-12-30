@@ -1294,9 +1294,9 @@ class FastMCP(
         # answers first. Then, if an explicit version was requested, respect
         # that. Otherwise fall back to the highest version that is both
         # enabled and authorized, consistent with list_tools.
-        # An explicit request has nothing to fall back to unless the lookup
+        # An exact-version request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and tool is None:
+        if version is not None and version.eq is not None and tool is None:
             return None
         candidates = [t for t in await super().list_tools() if t.name == name]
         # During a hashed lookup, only versions of the identity being looked
@@ -1308,7 +1308,9 @@ class FastMCP(
         if tool is not None and (twin := await _shown_twin(tool, candidates)):
             return twin
         if version is not None:
-            return None
+            if version.eq is not None:
+                return None
+            candidates = [t for t in candidates if version.matches(t.version)]
         return await _highest_available_version(
             candidates, lambda spec: self.get_tool(name, spec)
         )
@@ -1451,15 +1453,17 @@ class FastMCP(
             ):
                 return resources[0], True
 
-        # An explicit request has nothing to fall back to unless the lookup
+        # An exact-version request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and hidden is None:
+        if version is not None and version.eq is not None and hidden is None:
             return None, True
         candidates = [r for r in await super().list_resources() if str(r.uri) == uri]
         if hidden is not None and (twin := await _shown_twin(hidden, candidates)):
             return twin, True
         if version is not None:
-            return None, True
+            if version.eq is not None:
+                return None, True
+            candidates = [r for r in candidates if version.matches(r.version)]
 
         resource = await _highest_available_version(
             candidates, lambda spec: self.get_resource(uri, spec)
@@ -1628,9 +1632,9 @@ class FastMCP(
 
         # The highest version is disabled or unauthorized (provider lookups
         # return None for an unauthorized template).
-        # An explicit request has nothing to fall back to unless the lookup
+        # An exact-version request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and template is None:
+        if version is not None and version.eq is not None and template is None:
             return None
         candidates = [
             t
@@ -1640,7 +1644,9 @@ class FastMCP(
         if template is not None and (twin := await _shown_twin(template, candidates)):
             return twin
         if version is not None:
-            return None
+            if version.eq is not None:
+                return None
+            candidates = [t for t in candidates if version.matches(t.version)]
 
         return await _highest_available_version(
             candidates, lambda spec: self.get_resource_template(uri, spec)
@@ -1757,15 +1763,17 @@ class FastMCP(
 
         # The highest version is disabled or unauthorized (provider lookups
         # return None for an unauthorized prompt).
-        # An explicit request has nothing to fall back to unless the lookup
+        # An exact-version request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and prompt is None:
+        if version is not None and version.eq is not None and prompt is None:
             return None
         candidates = [p for p in await super().list_prompts() if p.name == name]
         if prompt is not None and (twin := await _shown_twin(prompt, candidates)):
             return twin
         if version is not None:
-            return None
+            if version.eq is not None:
+                return None
+            candidates = [p for p in candidates if version.matches(p.version)]
 
         return await _highest_available_version(
             candidates, lambda spec: self.get_prompt(name, spec)

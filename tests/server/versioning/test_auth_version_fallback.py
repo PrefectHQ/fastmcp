@@ -210,3 +210,168 @@ class TestPromptAuthVersionFallback:
 
         prompt = await mcp.get_prompt("greet", VersionSpec(eq="2.0"))
         assert prompt is None
+
+
+class TestRangeVersionSpecFallback:
+    """Range VersionSpec lookups fall back to lower matching versions."""
+
+    async def test_get_tool_range_falls_back_when_highest_disabled(self):
+        mcp = FastMCP()
+
+        @mcp.tool(version="1.0")
+        def calc() -> int:
+            return 1
+
+        @mcp.tool(version="2.0")
+        def calc() -> int:
+            return 2
+
+        mcp.disable(version=VersionSpec(eq="2.0"))
+
+        tool = await mcp.get_tool("calc", version=VersionSpec(gte="1.0", lt="3.0"))
+        assert tool is not None
+        assert tool.version == "1.0"
+
+        # Exact version request still does not fall back
+        assert await mcp.get_tool("calc", version=VersionSpec(eq="2.0")) is None
+
+        # Range with no enabled matching versions returns None
+        assert (
+            await mcp.get_tool("calc", version=VersionSpec(gte="2.0", lt="3.0")) is None
+        )
+
+    async def test_get_tool_range_falls_back_when_highest_unauthorized(self):
+        mcp = _server_with_protected_v2()
+
+        tool = await mcp.get_tool("calc", version=VersionSpec(gte="1.0", lt="3.0"))
+        assert tool is not None
+        assert tool.version == "1.0"
+
+        assert (
+            await mcp.get_tool("calc", version=VersionSpec(gte="2.0", lt="3.0")) is None
+        )
+
+    async def test_get_resource_range_falls_back_when_highest_disabled(self):
+        mcp = FastMCP()
+
+        @mcp.resource("data://info", version="1.0")
+        def info() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2.0")
+        def info() -> str:
+            return "v2"
+
+        mcp.disable(version=VersionSpec(eq="2.0"))
+
+        resource = await mcp.get_resource(
+            "data://info", version=VersionSpec(gte="1.0", lt="3.0")
+        )
+        assert resource is not None
+        assert resource.version == "1.0"
+
+        assert (
+            await mcp.get_resource(
+                "data://info", version=VersionSpec(gte="2.0", lt="3.0")
+            )
+            is None
+        )
+
+    async def test_get_resource_range_falls_back_when_highest_unauthorized(self):
+        mcp = FastMCP()
+
+        @mcp.resource("data://info", version="1.0")
+        def info() -> str:
+            return "v1"
+
+        @mcp.resource("data://info", version="2.0", auth=require_scopes("admin"))
+        def info() -> str:
+            return "v2"
+
+        resource = await mcp.get_resource(
+            "data://info", version=VersionSpec(gte="1.0", lt="3.0")
+        )
+        assert resource is not None
+        assert resource.version == "1.0"
+
+    async def test_get_resource_template_range_falls_back_when_highest_disabled(self):
+        mcp = FastMCP()
+
+        @mcp.resource("data://items/{id}", version="1.0")
+        def item(id: str) -> str:
+            return f"v1-{id}"
+
+        @mcp.resource("data://items/{id}", version="2.0")
+        def item(id: str) -> str:
+            return f"v2-{id}"
+
+        mcp.disable(version=VersionSpec(eq="2.0"))
+
+        template = await mcp.get_resource_template(
+            "data://items/{id}", version=VersionSpec(gte="1.0", lt="3.0")
+        )
+        assert template is not None
+        assert template.version == "1.0"
+
+        assert (
+            await mcp.get_resource_template(
+                "data://items/{id}", version=VersionSpec(gte="2.0", lt="3.0")
+            )
+            is None
+        )
+
+    async def test_get_resource_template_range_falls_back_when_highest_unauthorized(
+        self,
+    ):
+        mcp = FastMCP()
+
+        @mcp.resource("data://items/{id}", version="1.0")
+        def item(id: str) -> str:
+            return f"v1-{id}"
+
+        @mcp.resource("data://items/{id}", version="2.0", auth=require_scopes("admin"))
+        def item(id: str) -> str:
+            return f"v2-{id}"
+
+        template = await mcp.get_resource_template(
+            "data://items/{id}", version=VersionSpec(gte="1.0", lt="3.0")
+        )
+        assert template is not None
+        assert template.version == "1.0"
+
+    async def test_get_prompt_range_falls_back_when_highest_disabled(self):
+        mcp = FastMCP()
+
+        @mcp.prompt(version="1.0")
+        def greet() -> str:
+            return "hello v1"
+
+        @mcp.prompt(version="2.0")
+        def greet() -> str:
+            return "hello v2"
+
+        mcp.disable(version=VersionSpec(eq="2.0"))
+
+        prompt = await mcp.get_prompt("greet", version=VersionSpec(gte="1.0", lt="3.0"))
+        assert prompt is not None
+        assert prompt.version == "1.0"
+
+        assert (
+            await mcp.get_prompt("greet", version=VersionSpec(gte="2.0", lt="3.0"))
+            is None
+        )
+
+    async def test_get_prompt_range_falls_back_when_highest_unauthorized(self):
+        mcp = FastMCP()
+
+        @mcp.prompt(version="1.0")
+        def greet() -> str:
+            return "hello v1"
+
+        @mcp.prompt(version="2.0", auth=require_scopes("admin"))
+        def greet() -> str:
+            return "hello v2"
+
+        prompt = await mcp.get_prompt("greet", version=VersionSpec(gte="1.0", lt="3.0"))
+        assert prompt is not None
+        assert prompt.version == "1.0"
