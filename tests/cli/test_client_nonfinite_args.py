@@ -1,50 +1,57 @@
-"""NaN/Infinity CLI arguments must be rejected at parse time: the JSON-RPC
-layer serializes them to null, so the server silently receives None instead
-of the typed value. Mirrors the tool-result guard in tools/base.py. See #6674.
-"""
+"""`fastmcp call` refuses NaN and Infinity instead of sending null. See #6674."""
+
+from typing import Any
 
 import pytest
 
-from fastmcp.cli.client import parse_tool_arguments
-
-NUMBER_SCHEMA = {
-    "type": "object",
-    "properties": {"x": {"type": "number"}},
-}
+from fastmcp import Client, FastMCP
+from fastmcp.cli import client as client_module
+from fastmcp.cli.client import call_command, parse_tool_arguments
 
 
-def test_nan_key_value_arg_is_rejected(capsys):
-    with pytest.raises(SystemExit):
-        parse_tool_arguments(("x=nan",), None, NUMBER_SCHEMA)
-    assert "cannot represent nan" in capsys.readouterr().out
+@pytest.fixture
+def received(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Point the CLI at an in-memory server and return the calls it receives."""
+    calls: list[dict[str, Any]] = []
+    server = FastMCP("sensors")
+
+    @server.tool
+    def record(x: float = 0.0, items: list[float] | None = None) -> None:
+        calls.append({"x": x, "items": items})
+
+    monkeypatch.setattr(
+        client_module, "resolve_server_spec", lambda *args, **kwargs: server
+    )
+    monkeypatch.setattr(
+        client_module, "_build_client", lambda *args, **kwargs: Client(server)
+    )
+    return calls
 
 
-def test_inf_key_value_arg_is_rejected(capsys):
-    with pytest.raises(SystemExit):
-        parse_tool_arguments(("x=inf",), None, NUMBER_SCHEMA)
-    assert "cannot represent inf" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("arguments", "input_json", "message"),
+    [
+        (("x=nan",), None, "'x' of tool 'record' is nan"),
+        (("x=inf",), None, "'x' of tool 'record' is inf"),
+        (("items=[1, NaN]",), None, "'items[1]' of tool 'record' is nan"),
+        ((), '{"x": NaN}', "'x' of tool 'record' is nan"),
+        ((), '{"x": 1e400}', "'x' of tool 'record' is inf"),
+    ],
+)
+async def test_nonfinite_argument_is_rejected(
+    received: list[dict[str, Any]],
+    capsys: pytest.CaptureFixture[str],
+    arguments: tuple[str, ...],
+    input_json: str | None,
+    message: str,
+):
+    with pytest.raises(SystemExit) as exc:
+        await call_command("server.py", "record", *arguments, input_json=input_json)
 
-
-def test_nan_in_input_json_is_rejected(capsys):
-    with pytest.raises(SystemExit):
-        parse_tool_arguments((), '{"x": NaN}', NUMBER_SCHEMA)
-    assert "cannot represent nan" in capsys.readouterr().out
-
-
-def test_overflow_to_infinity_in_input_json_is_rejected(capsys):
-    with pytest.raises(SystemExit):
-        parse_tool_arguments((), '{"x": 1e400}', NUMBER_SCHEMA)
-    assert "cannot represent inf" in capsys.readouterr().out
-
-
-def test_nan_inside_array_is_rejected(capsys):
-    schema = {
-        "type": "object",
-        "properties": {"items": {"type": "array", "items": {"type": "number"}}},
-    }
-    with pytest.raises(SystemExit):
-        parse_tool_arguments(("items=[1, NaN]",), None, schema)
-    assert "cannot represent nan" in capsys.readouterr().out
+    assert exc.value.code == 1
+    output = " ".join(capsys.readouterr().out.split())
+    assert message in output
+    assert received == []
 
 
 def test_finite_values_pass_through() -> None:

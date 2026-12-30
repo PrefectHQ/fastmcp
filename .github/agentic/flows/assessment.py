@@ -24,7 +24,6 @@ from flows.github import (
     AREA_LABELS,
     LANGUAGE_LABELS,
     TRIAGE_LABEL,
-    before_delivery,
     revision_evidence,
 )
 from flows.plans import (
@@ -167,13 +166,14 @@ def claim_work(
         yield
 
 
-def change_kind(original: dict, current: dict) -> str:
-    if review_revision(original) == review_revision(current):
-        return "unchanged"
-    pinned = {**current, "base_sha": original["base_sha"]}
-    if review_revision(original) == review_revision(pinned):
-        return "baseline_changed"
-    return "stale"
+def change_kind(original: dict, current: dict, reviewer: str | None = None) -> str:
+    """Whether a run's evidence still holds, by the rule that decides if a settled
+    outcome is reused (`evidence_revision`). With two rules, a label triage's own bot
+    added would throw a run away, and the next run would find nothing new."""
+    if evidence_revision(original, reviewer) != evidence_revision(current, reviewer):
+        return "stale"
+    same = original["base_sha"] == current["base_sha"]
+    return "unchanged" if same else "baseline_changed"
 
 
 def revalidate(
@@ -181,6 +181,7 @@ def revalidate(
     originals: dict[int, dict],
     branches: dict[int, str],
     read: Callable[[int, str], dict],
+    reviewer: str | None = None,
 ) -> dict:
     refreshed = deepcopy(result)
     for number, branch in branches.items():
@@ -201,16 +202,7 @@ def revalidate(
             if original is not None:
                 if not isinstance(current, dict):
                     raise ValueError("Invalid fresh evidence")
-                receipts = [
-                    receipt
-                    for _, item in outcomes
-                    for receipt in item.get("published_reviews", [])
-                ]
-                for reviewer in {r["reviewer_login"] for r in receipts}:
-                    own = [r for r in receipts if r["reviewer_login"] == reviewer]
-                    original = before_delivery(original, own, reviewer)
-                    current = before_delivery(current, own, reviewer)
-                status = change_kind(original, current)
+                status = change_kind(original, current, reviewer)
                 # Main moving on its own doesn't change what was judged: the outcome
                 # records the baseline it was verified against, so it stands.
                 if status in {"unchanged", "baseline_changed"}:
@@ -320,10 +312,10 @@ def verification_specs(
 
 # Reuse triage's last outcome for an issue whose evidence hasn't changed.
 #
-# Every trigger that starts intake (an issue or PR event, the hourly follow-through
+# Every trigger that starts intake (an issue or PR event, the hourly health check
 # pass, a repair re-run, a retry) used to end in fresh model calls: assessment,
 # reproduction and the reviewer. Each trigger has its own idea of "changed": the
-# follow-through hand-off revision, the assessment fingerprint (which includes the
+# hand-off revision, the assessment fingerprint (which includes the
 # release baseline and memory results, so it moves on every merge to main), and
 # none at all for the reviewer. In the week to 2026-12-14, 328 reviewer runs covered
 # 104 issues, and most repeats saw the same issue and the same contributions as the
@@ -347,13 +339,11 @@ def verification_specs(
 #
 # An outcome is settled only when it is something a person can act on: not
 # operational, not stale, not missing its review, not
-# flagged by the reviewer as a record that needs repair, and with its review
-# delivered when delivery was due.
+# flagged by the reviewer as a record that needs repair.
 
 # Labels automation writes (triage, and the `lang:` labelers), which never move a verdict.
 OWN_LABELS = {TRIAGE_LABEL, *AREA_LABELS, *LANGUAGE_LABELS}
 UNSETTLED_STATUSES = {"baseline_changed", "stale", "environment_failure"}
-FAILED_DELIVERIES = {"failed", "superseded"}
 
 
 def settled_key(number: int) -> str:
@@ -406,8 +396,3 @@ def evidence_revision(evidence: dict, reviewer: str | None) -> str:
             if not (event.get("event") == "reviewed" and event.get("id") in own)
         ]
     return review_revision(value)
-
-
-# Delivery outcomes where nothing new was posted because a review of this exact
-# head and baseline already stands.
-KEPT = {"unchanged_feedback", "kept_existing_review"}

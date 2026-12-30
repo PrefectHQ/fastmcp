@@ -9,20 +9,20 @@ This skill ends in a recommendation for the maintainer:
 
 - **Assign**: the issue is valid, an external PR suits it, and a sound PR exists. Assign the author, which clears the gate, then review the code.
 - **Decline**: close the open contribution, or leave a closed one closed, and explain why on the issue once authorized.
-- **Maintainer decision needed**: only when investigation leaves a concrete choice that materially changes supported behavior or ongoing support scope. State the affected scenario, competing outcomes, why protocol/docs/history/prior decisions do not settle it, and a recommendation. Ordinary reviewer uncertainty or implementation preferences do not qualify. The unresolved choice alone is not a reason to decline or formally request changes.
+- **Maintainer decision needed**: only for what the guide says [goes to a maintainer](../../../docs/development/contributing.mdx#triage-and-merge-decisions). State the affected scenario, competing outcomes, why protocol/docs/history/prior decisions do not settle it, and a recommendation. The unresolved choice alone is not a reason to decline or formally request changes.
 
 Assignment commits us to reviewing the PR, not to merging it. A gate closure is administrative, so a closed PR gets the same bar as an open one.
 
 ## How the gate works
 
-[require-issue-link.yml](../../../.github/workflows/require-issue-link.yml) checks every external PR:
+[require-issue-link.yml](../../../.github/workflows/require-issue-link.yml) checks every external PR, drafts included, when it changes and once an hour:
 
 - It needs `Fixes/Closes/Resolves #N`. PRs without a valid link are closed.
 - A linked PR is closed too until its author is assigned to that issue. Issues labeled `prs welcome` waive assignment but still need the link.
 - Assigning the author (`gh issue edit N --add-assignee <login>`) re-runs the check and reopens a gate-closed PR. If that run fails, the gate misbehaved: investigate the run rather than re-assigning.
-- Maintainer PRs are exempt, and so are PRs labeled `trusted-contributor` and authors the contributor graph vouches for. One clean merge earns 90 days of that.
+- Maintainer PRs are exempt, and so are authors the contributor graph vouches for: a maintainer said so, or their PRs have merged here steadily over weeks.
 - Triage assigns the author itself when its review finds a gate-closed PR sound, so check for its assignment before making one. Reopening a PR by hand or removing `missing-issue-link` applies a sticky `bypass-issue-check`, so prefer assignment.
-- the backlog pass, `auto-close-duplicates`, and `auto-close-needs-mre` have usually commented already. Read them as leads.
+- Triage has usually commented already, and `close-unanswered-issues` may have asked for something or closed it. Read them as leads.
 
 ## Procedure
 
@@ -37,11 +37,11 @@ Assignment commits us to reviewing the PR, not to merging it. A gate closure is 
    gh pr view <pr> --repo PrefectHQ/fastmcp --comments
    ```
 
-2. **Decide whether the issue describes a bug.** Reproduce the MRE with the testing skill for the issue's library (its `lang:` label: [python-tests](../python-tests/SKILL.md) or [ts-tests](../ts-tests/SKILL.md)), then ask whether the behavior violates a contract FastMCP intends to hold. Behavior that only appears by mutating construction-time state or relying on internals is a property of the code, not a defect. The code shows what FastMCP does, not what it promises, so investigate the promised contract before escalating. Ask the maintainer only when a specific supported scenario requires a material policy choice that the protocol, docs, history, and prior decisions do not settle. Check `main`, duplicates, and prior maintainer decisions in related issues and closed PRs. If the issue is not a bug, assess its contribution category rather than treating surprising behavior alone as a defect.
+2. **Decide whether the issue describes a bug.** Reproduce the MRE with the testing skill for the issue's library (its `lang:` label: [python-tests](../python-tests/SKILL.md) or [ts-tests](../ts-tests/SKILL.md)), then ask whether the behavior violates a contract FastMCP intends to hold. Behavior that only appears by mutating construction-time state or relying on internals is a property of the code, not a defect. The code shows what FastMCP does, not what it promises, so investigate the promised contract before escalating. Check `main`, duplicates, and prior maintainer decisions in related issues and closed PRs. If the issue is not a bug, assess its contribution category rather than treating surprising behavior alone as a defect.
 
 3. **Decide whether we want the change.** A real bug with a sound PR can still be one we decline. Apply [review-pr](../review-pr/SKILL.md)'s want check, covering who hits the bug, what merging commits us to, and whether docs or closing is the better answer, before recommending assignment, since assignment commits us to review.
 
-4. **Check the category against [the contribution policy](../../../docs/development/contributing.mdx#choose-a-contribution).** Simple bug fixes, docs, and auth providers are assignable. Enhancements need a maintainer-approved design in the issue first; bring the precise decision and a recommendation to the maintainer, record the accepted approach, then assign. Maintainers own design opinions: do not require the contributor to obtain or settle the maintainer's preference. Once a direction is accepted, maintainers should make small corrections that align a nearly ready fix with established behavior under [review-pr](../review-pr/SKILL.md), rather than formally requesting changes for those finishing touches. Leave substantive rework to the contributor. Third-party integrations and sweeping changes without discussion are declined.
+4. **Check the category against [the contribution policy](../../../docs/development/contributing.mdx#choose-a-contribution).** Simple bug fixes, docs, and auth providers are assignable. Enhancements need a maintainer-approved design in the issue first; bring the precise decision and a recommendation to the maintainer, record the accepted approach, then assign. Maintainers own design opinions: do not require the contributor to obtain or settle the maintainer's preference. Once a direction is accepted, maintainers should make small corrections that align a nearly ready fix with established behavior under [review-pr](../review-pr/SKILL.md), rather than formally requesting changes for those finishing touches. The guide's [triage and merge decisions](../../../docs/development/contributing.mdx#triage-and-merge-decisions) say who does substantive rework. Third-party integrations and sweeping changes without discussion are declined.
 
 5. **Investigate the PR in context.** Read the full diff, then open each touched file. Trace the values and functions it changes to where they are produced and consumed. From the MRE, state in one line what was broken, where, and whether this change fixes it there. Compare with how adjacent code handles the same case, and check that the tests fail without the fix. Treat style issues as review comments; a wrong layer, a broken adjacent path, or an unfixed MRE changes the verdict. Apply [review-pr](../review-pr/SKILL.md)'s behavior classification, protocol check, and competing-proposal comparison before recommending a proposal. Keep scope and design acceptance separate from implementation quality and pending validation.
 

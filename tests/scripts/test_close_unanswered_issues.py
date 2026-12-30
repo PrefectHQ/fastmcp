@@ -41,12 +41,12 @@ def labeled(name: str, at: str) -> dict:
 class FakeGitHub:
     """One issue on GitHub. `writes` records every change made to it."""
 
-    def __init__(self, issue: dict, timeline=(), reactions=(), edits=(), broken=None):
+    def __init__(self, issue: dict, timeline=(), edits=(), broken=None):
         self.issue = issue
         self.timeline: list[dict] = list(timeline)
-        self.reactions = list(reactions)
         self.edits = list(edits)
         self.broken = broken
+        self.permission = "read"
         self.writes: list[tuple] = []
         client = httpx.Client(
             base_url="https://api.github.com", transport=httpx.MockTransport(self)
@@ -65,7 +65,14 @@ class FakeGitHub:
             return httpx.Response(200, json={"data": {"repository": {"issue": edits}}})
         if request.method != "GET":
             self.writes.append((request.method, path, body))
+            if path == "issues/1" and body:
+                self.issue = {**self.issue, **body}
             return httpx.Response(200, json={"id": 77})
+        if path == "issues" and self.issue["state"] != "open":
+            return httpx.Response(200, json=[])
+        if path == "issues" and "assignee" in request.url.params:
+            assigned = self.issue.get("assignees")
+            return httpx.Response(200, json=[self.issue] if assigned else [])
         if path == "issues":
             names = {label["name"] for label in self.issue["labels"]}
             wanted = request.url.params["labels"] in names
@@ -79,7 +86,7 @@ class FakeGitHub:
             json={
                 "issues/1": self.issue,
                 "issues/1/timeline": self.timeline,
-                "issues/comments/5/reactions": self.reactions,
+                "collaborators/kim/permission": {"permission": self.permission},
             }[path],
         )
 
@@ -96,69 +103,6 @@ def issue(*labels: str, **fields) -> dict:
         "labels": [{"name": name} for name in labels],
         **fields,
     }
-
-
-# The notice .github/agentic/flows/backlog.py posts, and Marvin's older wording.
-WARNINGS = [
-    "Possible duplicate issue: #5\n\nSame crash.",
-    "Found 2 possible duplicate issues:\n\n1. #5",
-]
-
-
-def duplicate(*after: dict, body: str = WARNINGS[0], age: float = 4, **fields):
-    return FakeGitHub(
-        issue("potential-duplicate"),
-        [said(BOT, body, days_ago(age), id=5), *after],
-        **fields,
-    )
-
-
-CLEARED = [("DELETE", "issues/1/labels/potential-duplicate", None)]
-
-
-@pytest.mark.parametrize("body", WARNINGS)
-def test_an_unanswered_duplicate_is_closed_as_one(body: str):
-    github = duplicate(body=body)
-    assert github.run()
-    assert github.writes == [
-        ("POST", "issues/1/labels", {"labels": ["duplicate"]}),
-        ("POST", "issues/1/comments", {"body": closer.DUPLICATE_NOTICE}),
-        ("PATCH", "issues/1", {"state": "closed", "state_reason": "not_planned"}),
-        *CLEARED,
-    ]
-
-
-def test_a_duplicate_waits_three_days():
-    github = duplicate(age=2.9)
-    assert github.run()
-    assert github.writes == []
-
-
-@pytest.mark.parametrize(
-    "github",
-    [
-        duplicate(said(OTHER, "Not the same", days_ago(3.5))),
-        duplicate(said(None, "Deleted account", days_ago(3.5))),
-        duplicate(reactions=[{"content": "-1"}]),
-        duplicate(reactions=[{"content": "confused"}]),
-        duplicate(said(ACTIONS, closer.DUPLICATE_NOTICE, days_ago(1))),
-        FakeGitHub(
-            issue("potential-duplicate"), [said(OTHER, WARNINGS[0], days_ago(4))]
-        ),
-    ],
-    ids=["comment", "ghost", "thumbs-down", "confused", "closed-once", "no-notice"],
-)
-def test_a_contested_duplicate_only_loses_the_label(github: FakeGitHub):
-    assert github.run()
-    assert github.writes == CLEARED
-
-
-def test_other_bots_and_reactions_do_not_contest_a_duplicate():
-    github = duplicate(
-        said(BOT, "Coverage report", days_ago(1)), reactions=[{"content": "+1"}]
-    )
-    assert github.run()
-    assert ("PATCH", "issues/1") in [write[:2] for write in github.writes]
 
 
 def needs_mre(*events: dict, age: float = 8, association: str = "NONE", **fields):
@@ -233,9 +177,6 @@ def test_an_mre_issue_stays_open(github: FakeGitHub):
 @pytest.mark.parametrize(
     "github",
     [
-        duplicate(broken=("GET", "issues/1/timeline")),
-        duplicate(broken=("endless", "issues/1/timeline")),
-        duplicate(broken=("GET", "issues/comments/5/reactions")),
         needs_mre(broken=("GET", "issues/1/timeline")),
         needs_mre(broken=("endless", "issues/1/timeline")),
         needs_mre(broken="graphql"),
@@ -283,8 +224,9 @@ def reply(github: FakeGitHub, user=REPORTER, association="NONE", at=None, **fiel
 
 REOPEN = ("PATCH", "issues/1", {"state": "open"})
 REOPENED = {
-    "duplicate": [REOPEN],
     "needs MRE": [REOPEN, ("DELETE", "issues/1/labels/needs MRE", None)],
+    # Closed before 2026-12-29, and told that a reply reopens it.
+    "duplicate": [REOPEN],
 }
 
 
@@ -342,4 +284,79 @@ def test_an_issue_that_changed_after_the_reply_is_left_alone(label: str, change:
     snapshot = dict(github.issue)
     github.issue.update(change)
     reply(github, **snapshot)
+    assert github.writes == []
+
+
+KIM = {"id": 4, "type": "User", "login": "kim"}
+
+
+def assignment(*after: dict, age: float = 20, permission: str = "read") -> FakeGitHub:
+    given = did("assigned", OTHER, days_ago(age), assignee=KIM)
+    github = FakeGitHub(issue(assignees=[KIM]), [given, *after])
+    github.permission = permission
+    return github
+
+
+def pull(user: dict, state: str, updated: float) -> dict:
+    source = {
+        "user": user,
+        "state": state,
+        "updated_at": days_ago(updated),
+        "pull_request": {},
+    }
+    return did("cross-referenced", user, days_ago(18), source={"issue": source})
+
+
+CHECK = closer.CHECK_NOTICE.format(login="kim", number=1)
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        assignment(age=3),
+        assignment(),
+        # Other people's work on it isn't theirs.
+        assignment(said(OTHER, "Any news?", days_ago(2)), pull(OTHER, "open", 1)),
+        assignment(said(KIM, "On it", days_ago(15)), pull(KIM, "closed", 16)),
+        # They answered the last time, then went quiet again.
+        assignment(said(ACTIONS, CHECK, days_ago(12)), said(KIM, "Yes", days_ago(10))),
+        # Only our own question starts the clock.
+        assignment(said(OTHER, CHECK, days_ago(9))),
+    ],
+)
+def test_a_quiet_assignee_is_asked_first(github: FakeGitHub):
+    assert github.run()
+    assert github.writes == [("POST", "issues/1/comments", {"body": CHECK})]
+
+
+def test_an_assignment_is_let_go_when_nobody_answers():
+    github = assignment(said(ACTIONS, CHECK, days_ago(4)))
+    assert github.run()
+    notice = closer.UNASSIGN_NOTICE.format(login="kim", number=1)
+    assert github.writes == [
+        ("DELETE", "issues/1/assignees", {"assignees": ["kim"]}),
+        ("POST", "issues/1/comments", {"body": notice}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "github",
+    [
+        assignment(age=1),
+        assignment(said(ACTIONS, CHECK, days_ago(2))),
+        # They answered, and may have said when they'll get to it.
+        assignment(
+            said(ACTIONS, CHECK, days_ago(6)), said(KIM, "Next week", days_ago(5))
+        ),
+        assignment(said(KIM, "Still on it", days_ago(1))),
+        assignment(pull(KIM, "open", 17)),
+        assignment(pull(KIM, "closed", 1)),
+        assignment(permission="write"),
+        # GitHub's record of the assignment is missing, so nothing says how old it is.
+        FakeGitHub(issue(assignees=[KIM])),
+        FakeGitHub(issue(assignees=[{**BOT, "login": "a[bot]"}])),
+    ],
+)
+def test_an_assignment_someone_works_on_is_kept(github: FakeGitHub):
+    assert github.run()
     assert github.writes == []

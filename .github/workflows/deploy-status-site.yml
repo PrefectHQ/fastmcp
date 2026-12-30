@@ -1,7 +1,8 @@
-# Deploys the public status page (https://sites.wisp.place/prefect.io/fastmcp/)
-# when it changes on main. The page reads its data from the `status` branch in
-# the browser, so new data never needs a deploy. maintenance-status.yml publishes
-# the same files to the older GitHub Pages copy.
+# Deploys the public site (https://sites.wisp.place/prefect.io/fastmcp/): the status
+# page, the triage floor and triage's rules. Runs when one of them changes on main, then
+# opens the live floor and compares it with GitHub. The pages read their data as it is
+# published, so new data never needs a deploy. The comparison also runs hourly, so a
+# stale floor is a failed run.
 name: Deploy status site
 
 on:
@@ -9,18 +10,22 @@ on:
     branches: [main]
     paths:
       - "status-site/**"
+      - "triage-floor/**"
+      - "!**/README.md"
       - ".github/workflows/deploy-status-site.yml"
+  schedule:
+    - cron: "7 * * * *"
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: deploy-status-site
+  group: deploy-status-site-${{ github.event_name == 'schedule' && 'check' || 'deploy' }}
   cancel-in-progress: false
 
 jobs:
   deploy:
-    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main'
+    if: github.repository == 'PrefectHQ/fastmcp' && github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -29,20 +34,66 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          sparse-checkout: status-site
+          sparse-checkout: |
+            status-site
+            triage-floor
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
       - name: Install wispctl
-        run: npm install --prefix "$RUNNER_TEMP/wispctl" --ignore-scripts --no-save wispctl@2.2.1
+        run: |
+          npm install --prefix "$RUNNER_TEMP/wispctl" --ignore-scripts --no-save wispctl@2.2.1
+          echo "$RUNNER_TEMP/wispctl/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Deploy
         env:
           # the same prefect.io account that publishes the release records
-          ATPROTO_HANDLE: ${{ vars.RELEASE_RECORDS_ATPROTO_HANDLE || 'prefect.io' }}
           WISPCTL_APP_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
+        run: bash status-site/deploy.sh
+      - name: Check the live build stamp
+        run: |
+          sha=$(git rev-parse --short HEAD)
+          # wisp has taken more than a minute to switch to a new deploy
+          for _ in {1..30}; do
+            curl -fsS "https://sites.wisp.place/prefect.io/fastmcp/floor/?ci=$sha" | grep -q "class=\"build\">$sha<" && { echo "serving $sha"; exit 0; }
+            sleep 10
+          done
+          echo "site is not serving $sha after 5 minutes" >&2
+          exit 1
+      - name: Forward the floor's two old addresses
+        env:
+          FLOOR_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
+          SITE_PASSWORD: ${{ secrets.RELEASE_RECORDS_ATPROTO_PASSWORD }}
           WISPCTL_NO_KEYCHAIN: "1"
         run: |
-          mkdir "$RUNNER_TEMP/site"
-          cp status-site/*.html status-site/*.css status-site/*.js "$RUNNER_TEMP/site"
-          "$RUNNER_TEMP/wispctl/node_modules/.bin/wispctl" deploy "$ATPROTO_HANDLE" \
-            --path "$RUNNER_TEMP/site" --site fastmcp --yes --quiet
+          old="$RUNNER_TEMP/old-floor"
+          mkdir -p "$old/map" "$old/history"
+          for page in . map history; do cp status-site/moved/index.html "$old/$page/"; done
+          WISPCTL_APP_PASSWORD="$FLOOR_PASSWORD" wispctl deploy fastmcp-triage.prefect.io --path "$old" --site triage-floor --yes --quiet
+          WISPCTL_APP_PASSWORD="$SITE_PASSWORD" wispctl deploy prefect.io --path "$old" --site triage-floor --yes --quiet
+
+  check:
+    needs: deploy
+    # a scheduled run skips the deploy and still checks the page
+    if: ${{ !cancelled() && github.repository == 'PrefectHQ/fastmcp' && (needs.deploy.result == 'success' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-24.04 # playwright 1.60 has no browsers for 26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: triage-floor
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install playwright
+        run: |
+          npm install --prefix triage-floor --no-save playwright@1.60.0
+          triage-floor/node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Compare the floor with GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # one retry, so a network blip isn't an alarm
+        run: node triage-floor/check-live.mjs || { sleep 90; node triage-floor/check-live.mjs; }

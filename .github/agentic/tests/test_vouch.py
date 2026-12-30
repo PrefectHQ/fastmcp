@@ -136,8 +136,8 @@ def test_nothing_new_writes_nothing():
     record = decide(Graph([]), ALICE, [10, 11, 12], [], False, NOW)
     graph = Graph(store_with((VOUCH, record)).records())
     assert decide(graph, ALICE, [10, 11, 12], [], False, NOW) is None
-    assert needs_assessment(graph, merged_authors(steady(ALICE))) == []
-    assert needs_assessment(graph, merged_authors([merged(99, ALICE)])) == [ALICE]
+    assert needs_assessment(graph, merged_authors(steady(ALICE)), NOW) == []
+    assert needs_assessment(graph, merged_authors([merged(99, ALICE)]), NOW) == [ALICE]
 
 
 def test_bots_are_never_assessed():
@@ -160,25 +160,37 @@ def test_a_vouch_that_goes_bad_becomes_skeptical_for_a_while():
     assert record["expiresAt"] == stamp(NOW + timedelta(days=CONFIG.skeptical_days))
 
 
-def test_a_newcomer_whose_pr_a_maintainer_merged_is_vouched_for_a_while():
-    record = decide(
-        Graph([]), ALICE, [40], ["short"], False, NOW, CONFIG, NOW - timedelta(days=1)
-    )
-    assert record["kind"] == "vouch"
-    assert record["reason"] == "new here; a maintainer merged #40"
-    ends = NOW - timedelta(days=1) + timedelta(days=CONFIG.merge_vouch_days)
-    assert record["expiresAt"] == stamp(ends)
-    graph = Graph(store_with((VOUCH, record)).records())
-    assert graph.standing("alice", now=NOW)["standing"] == "vouched"
-    assert graph.standing("alice", now=ends)["standing"] == "unknown"
-
-
-def test_an_old_merge_is_only_a_hold():
-    record = decide(
-        Graph([]), ALICE, [40], ["short"], False, NOW, CONFIG, NOW - timedelta(days=400)
-    )
+def test_one_merge_is_not_a_vouch():
+    record = decide(Graph([]), ALICE, [40], ["short"], False, NOW)
     assert record["kind"] == "hold"
-    assert record["reason"] == "held: short"
+
+
+def test_an_old_vouch_with_an_end_date_is_looked_at_again():
+    """Triage used to vouch for 90 days after one merge."""
+    store = store_with(
+        (
+            VOUCH,
+            vouch_record(
+                BOB,
+                "vouch",
+                "triage",
+                NOW,
+                merged=[40],
+                expires=NOW + timedelta(days=80),
+            ),
+        )
+    )
+    mine = {"total_count": 1, "items": [merged(40, BOB)]}
+    none = {"total_count": 0, "items": []}
+
+    def read(path: str):
+        return mine if "is:pr" in path or "is%3Apr" in path else none
+
+    result = sync_graph(store, [], read, CONFIG, NOW + timedelta(hours=1))
+    assert (result["assessed"], result["holds"]) == (1, 1)
+    graph = Graph(store.records())
+    assert graph.standing("bob", now=NOW + timedelta(hours=1))["standing"] == "unknown"
+    assert needs_assessment(graph, {}, NOW) == []
 
 
 def test_a_maintainer_skeptical_outweighs_triage_and_runs_out():
@@ -347,29 +359,23 @@ def test_backfill_assesses_from_the_listing_then_looks_up_affiliations():
     result = sync_graph(store, items, read, CONFIG, NOW, complete=True)
     assert result == {
         "assessed": 2,
-        "vouches": 2,
+        "vouches": 1,
         "skeptical": 0,
-        "holds": 0,
+        "holds": 1,
         "affiliations_refreshed": 1,
     }
     graph = Graph(store.records())
     assert graph.standing("alice", {"PrefectHQ": "maintainer"})["tier"] == "maintainer"
-    # Bob is new here, but a maintainer merged his PR yesterday.
-    bob = graph.standing("bob", now=NOW)
-    assert bob["standing"] == "vouched"
-    assert bob["until"] is not None
-    again = sync_graph(store, items, read, CONFIG, NOW, complete=True)
-    assert again["assessed"] == 0
+    # One merge isn't a record yet.
+    assert graph.standing("bob", now=NOW)["standing"] == "unknown"
 
 
-def test_reassess_writes_only_edges_that_change():
+def test_a_backfill_writes_only_edges_that_change():
     store = MemoryStore()
     items = steady(ALICE) + [merged(40, BOB)]
     sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
     before = len(store.records())
-    again = sync_graph(
-        store, items, lambda path: {}, CONFIG, NOW, complete=True, reassess=True
-    )
+    again = sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
     assert again["assessed"] == 2
     assert again["vouches"] == 0
     assert len(store.records()) == before
@@ -516,17 +522,3 @@ def test_skeptical_authors_get_the_heavy_review():
     assert below_minimum("standard", "heavy")
     assert not below_minimum("heavy", "heavy")
     assert not below_minimum("light", None)
-
-
-@pytest.mark.parametrize("days", [7, 180])
-def test_reassess_moves_a_merge_vouch_when_its_length_changes(days):
-    store = MemoryStore()
-    items = [merged(40, BOB)]
-    sync_graph(store, items, lambda path: {}, CONFIG, NOW, complete=True)
-    changed = CONFIG.model_copy(update={"merge_vouch_days": days})
-    again = sync_graph(
-        store, items, lambda path: {}, changed, NOW, complete=True, reassess=True
-    )
-    assert again["vouches"] == 1
-    ends = datetime(2026, 11, 22, tzinfo=UTC) + timedelta(days=days)
-    assert Graph(store.records()).triage_edge(2)["expiresAt"] == stamp(ends)

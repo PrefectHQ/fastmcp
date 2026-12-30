@@ -81,6 +81,7 @@ from fastmcp.tools.base import (
 from fastmcp.utilities.components import FastMCPComponent, get_fastmcp_metadata
 from fastmcp.utilities.json_schema import is_object_schema
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import tool_arguments_to_jsonable
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp.utilities.versions import (
     VersionSpec,
@@ -559,6 +560,11 @@ class ProxyTool(Tool):
                     if header_map:
                         client.session._x_mcp_header_maps[backend_name] = header_map
 
+                    # `call_tool_mcp` does this on the legacy path.
+                    backend_arguments = tool_arguments_to_jsonable(
+                        backend_name, arguments
+                    )
+
                     async def call(
                         input_responses: mcp_types.InputResponses | None,
                         request_state: str | None,
@@ -566,7 +572,7 @@ class ProxyTool(Tool):
                         return await client._await_with_session_monitoring(
                             client.session.call_tool(
                                 name=backend_name,
-                                arguments=arguments,
+                                arguments=backend_arguments,
                                 meta=request_meta,
                                 # Forward upstream progress the same way the
                                 # legacy `call_tool_mcp` path does — without this

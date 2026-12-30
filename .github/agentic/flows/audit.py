@@ -15,11 +15,11 @@ from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
 
-from flows.github import DUPLICATE_LABEL, MRE_LABEL, GitHub
+from flows.github import MRE_LABEL, GitHub
 from flows.runtime import secret_sync
 from flows.triage import DECISION_TYPE
 
-# A weekday look for mistakes triage made on GitHub. Reports only.
+# A daily look for mistakes triage made on GitHub. Reports only.
 #
 # Triage holds whatever it isn't sure of, but a wrong write still costs a reporter
 # their issue. Each morning the digest collects what automation did on GitHub lately
@@ -31,7 +31,7 @@ from flows.triage import DECISION_TYPE
 
 REPOSITORY = "PrefectHQ/fastmcp"
 # Labels that close an item on a timer unless someone steps in.
-CLOCK_LABELS = (MRE_LABEL, DUPLICATE_LABEL)
+CLOCK_LABELS = (MRE_LABEL,)
 REPORT_KEY = "fastmcp-triage-audit"
 MAX_ITEMS = 30
 MAX_EVENT_PAGES = 10
@@ -234,22 +234,13 @@ def outcome(request: Request, record: dict, now: datetime) -> dict:
 
 def close_outcome(request: Request, record: dict, now: datetime) -> dict:
     """reopened: a person undid the close, which overrules it. closed: it stands.
-    not_closed: the write didn't take, so there is nothing to follow. A duplicate
-    handed to the duplicate lifecycle is flagged while it waits, vetoed once a
-    person stopped it."""
+    not_closed: the write didn't take, so there is nothing to follow."""
     if not record.get("closed"):
         return {"outcome": "not_closed"}
     item = request(f"repos/{REPOSITORY}/issues/{record['issue_number']}")
     if not isinstance(item, dict):
         return {"outcome": "unreadable"}
     days = (now - parse_time(record["at"])).days
-    if record.get("via") and item.get("state") != "closed":
-        # A flagged duplicate waits out its cooldown; a person removing the label
-        # (or commenting, which makes the lifecycle remove it) vetoes it.
-        flagged = record["via"] in {
-            label.get("name") for label in item.get("labels") or []
-        }
-        return {"outcome": "flagged" if flagged else "vetoed", "days": days}
     return {
         "outcome": "closed" if item.get("state") == "closed" else "reopened",
         "days": days,

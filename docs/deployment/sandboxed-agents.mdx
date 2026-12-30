@@ -204,7 +204,9 @@ Narrow tools also let you express different policies per tool instead of creatin
 
 If the sandbox needs access to other MCP servers or internal systems, put FastMCP in front of them instead of forwarding secrets into the sandbox.
 
-This is where proxying becomes useful. Your public-facing FastMCP server can authenticate the sandbox, then forward allowed capabilities to upstream systems with stronger credentials.
+This is where proxying becomes useful. Your public-facing FastMCP server can authenticate the sandbox, then forward allowed capabilities to upstream systems with credentials the sandbox never sees.
+
+Those credentials can usually do more than any one sandbox should, and the upstream system can't tell which sandbox is asking. Check what the sandbox is allowed to do on every call. If it acts for a user, [exchange the user's token](/servers/auth/oauth-proxy#calling-downstream-services) for one meant for the upstream system, so that system applies the user's own permissions.
 
 Typical examples:
 

@@ -80,8 +80,8 @@ async def _invoke_serializer(
     return result
 
 
-def _union_type(branches: list[Any]) -> str:
-    branch_types = list(dict.fromkeys(_schema_type(b) for b in branches))
+def _union_type(branches: list[Any], defs: dict[str, Any] | None = None) -> str:
+    branch_types = list(dict.fromkeys(_schema_type(b, defs) for b in branches))
     if "null" not in branch_types:
         return " | ".join(branch_types) if branch_types else "any"
     non_null = [b for b in branch_types if b != "null"]
@@ -90,7 +90,7 @@ def _union_type(branches: list[Any]) -> str:
     return f"{' | '.join(non_null)}?"
 
 
-def _schema_type(schema: Any) -> str:
+def _schema_type(schema: Any, defs: dict[str, Any] | None = None) -> str:
     # Intentionally heuristic: the goal is a concise readable label, not a
     # complete type system. Malformed schemas (e.g. {"type": ""}) → "any".
     if not isinstance(schema, dict):
@@ -98,16 +98,20 @@ def _schema_type(schema: Any) -> str:
     t = schema.get("type")
     if isinstance(t, str) and t:
         if t == "array":
-            return f"{_schema_type(schema.get('items'))}[]"
+            return f"{_schema_type(schema.get('items'), defs)}[]"
         if t == "null":
             return "null"
         return t
     if "$ref" in schema:
+        resolved = _resolve_enum_ref(schema, defs)
+        if resolved is not schema:
+            # Drop defs when recursing so a self-referential enum schema cannot loop.
+            return _schema_type(resolved)
         return "object"
     if "anyOf" in schema:
-        return _union_type(schema["anyOf"])
+        return _union_type(schema["anyOf"], defs)
     if "oneOf" in schema:
-        return _union_type(schema["oneOf"])
+        return _union_type(schema["oneOf"], defs)
     if "allOf" in schema:
         # allOf = intersection / Pydantic composed model → always an object
         return "object"
@@ -124,6 +128,25 @@ def _resolve_ref(schema: Any, defs: dict[str, Any]) -> Any:
         prefix = "#/$defs/"
         if ref.startswith(prefix):
             return defs.get(ref[len(prefix) :], schema)
+    return schema
+
+
+def _resolve_enum_ref(schema: Any, defs: dict[str, Any] | None) -> Any:
+    """Follow local `$ref` chains only when they end at an enum or const definition."""
+    if not defs or not isinstance(schema, dict) or "$ref" not in schema:
+        return schema
+    if _enum_values(schema) is not None:
+        return schema
+    node = schema
+    seen = {id(node)}
+    while isinstance(node, dict) and "$ref" in node:
+        nxt = _resolve_ref(node, defs)
+        if nxt is node or id(nxt) in seen:
+            return schema
+        seen.add(id(nxt))
+        node = nxt
+        if _enum_values(node) is not None:
+            return node
     return schema
 
 
@@ -197,19 +220,19 @@ def _schema_section(schema: dict[str, Any] | None, title: str) -> list[str]:
     props = schema.get("properties")
     raw_required = schema.get("required")
     req = set(raw_required) if isinstance(raw_required, list) else set()
+    raw_defs = schema.get("$defs")
+    defs = raw_defs if isinstance(raw_defs, dict) else {}
     if props is None:
         # Not a properties-based schema — treat as a single unnamed value.
-        lines.append(f"- `value` ({_schema_type(schema)})")
+        lines.append(f"- `value` ({_schema_type(schema, defs)})")
         return lines
     if not props:
         # Object schema with no properties — zero-argument tool.
         lines.append("*(no parameters)*")
         return lines
 
-    raw_defs = schema.get("$defs")
-    defs = raw_defs if isinstance(raw_defs, dict) else {}
     for name, field in props.items():
-        rendered = _render_param(name, field, required=name in req)
+        rendered = _render_param(name, field, required=name in req, defs=defs)
         lines.append(f"- {rendered}{_nested_fields(field, defs)}")
     return lines
 
@@ -223,7 +246,9 @@ def _enum_values(schema: Any) -> list[Any] | None:
     return enum if isinstance(enum, list) else None
 
 
-def _union_enum_values(variants: Any) -> list[Any] | None:
+def _union_enum_values(
+    variants: Any, defs: dict[str, Any] | None = None
+) -> list[Any] | None:
     """Enum values of a union, only when every non-null branch is enumerated.
 
     A union such as `Literal["a"] | int` has no closed set of valid values, so
@@ -235,7 +260,7 @@ def _union_enum_values(variants: Any) -> list[Any] | None:
     for variant in variants:
         if isinstance(variant, dict) and variant.get("type") == "null":
             continue
-        branch = _enum_values(variant)
+        branch = _enum_values(_resolve_enum_ref(variant, defs))
         if branch is None:
             return None
         values.extend(v for v in branch if v not in values)
@@ -248,7 +273,13 @@ def _dump(value: Any) -> str:
     return json.dumps(value, default=str)
 
 
-def _render_param(name: str, field: Any, *, required: bool) -> str:
+def _render_param(
+    name: str,
+    field: Any,
+    *,
+    required: bool,
+    defs: dict[str, Any] | None = None,
+) -> str:
     """One compact line per parameter: type, enum values, default.
 
     Enums and defaults are what let a caller construct a valid value without a
@@ -257,11 +288,11 @@ def _render_param(name: str, field: Any, *, required: bool) -> str:
     costs ~300%. Descriptions stay in the `full` detail level, which emits the
     raw JSON schema that already carries them.
     """
-    qualifiers = [_schema_type(field)]
+    qualifiers = [_schema_type(field, defs)]
     if isinstance(field, dict):
-        enum = _enum_values(field)
+        enum = _enum_values(_resolve_enum_ref(field, defs))
         if enum is None and "anyOf" in field:
-            enum = _union_enum_values(field["anyOf"])
+            enum = _union_enum_values(field["anyOf"], defs)
         if isinstance(enum, list) and 0 < len(enum) <= 8:
             qualifiers.append("one of " + "/".join(_dump(v) for v in enum))
         if field.get("default") is not None:

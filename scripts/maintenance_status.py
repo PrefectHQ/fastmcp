@@ -55,18 +55,11 @@ AUTOMATIONS = [
         "workflows": ["approve-contributor-ci.yml"],
     },
     {
-        "id": "pr-type-label",
-        "name": "PR labels and format",
-        "what": "gives each PR a bug/enhancement/documentation label for release notes (linked issue, template box, docs-only, title prefix, then one model call) and a language label, and flags one that doesn't follow the PR format",
-        "cadence": "on each new, edited or updated PR",
-        "workflows": ["label-pr-type.yml"],
-    },
-    {
-        "id": "issue-type-label",
-        "name": "issue labels and format",
-        "what": "labels an issue opened without a template bug, enhancement or documentation with one model call, adds the language label the form asks for, and flags one that doesn't follow the issue format",
-        "cadence": "on each new or edited issue",
-        "workflows": ["label-issue-type.yml"],
+        "id": "labels",
+        "name": "labels and format",
+        "what": "gives each issue and PR a bug/enhancement/documentation label (from the form, linked issue, template box, docs-only changes or title prefix, then one model call) and a language label, and flags one that doesn't follow the format",
+        "cadence": "on each new or edited issue or PR",
+        "workflows": ["label.yml"],
     },
     {
         "id": "auto-close",
@@ -74,13 +67,6 @@ AUTOMATIONS = [
         "what": "closes issues flagged as duplicates after 3 days without a reply, and issues still missing a reproducible example after 7 days without one from the author; a reply from the author reopens them",
         "cadence": "daily, and on replies to issues it closed",
         "workflows": ["close-unanswered-issues.yml"],
-    },
-    {
-        "id": "maintainer-commands",
-        "name": "maintainer commands",
-        "what": "hides resolved review threads on a PR; `/tidy` does it on demand",
-        "cadence": "on each PR review, and on a maintainer's `/tidy` comment",
-        "workflows": ["minimize-resolved-reviews.yml"],
     },
     {
         "id": "upgrade-checks",
@@ -568,10 +554,10 @@ def main() -> None:
     (out / "status.json").write_text(json.dumps(doc, indent=2) + "\n")
     (out / "STATUS.md").write_text(markdown(doc))
     (out / "badge.json").write_text(json.dumps(badge(doc)) + "\n")
-    site = Path(__file__).resolve().parent.parent / "status-site"
-    for path in site.iterdir():
-        if path.suffix in {".html", ".css", ".js"}:
-            shutil.copyfile(path, out / path.name)
+    # GitHub Pages serves the status branch, where the site used to be
+    moved = Path(__file__).resolve().parent.parent / "status-site/moved/index.html"
+    for name in ("index.html", "operations.html"):
+        shutil.copyfile(moved, out / name)
     print(markdown(doc))
 
 

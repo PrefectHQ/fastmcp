@@ -78,6 +78,7 @@ class TestOpenAPIPerformance:
         tools = await mcp_server.list_tools()
         assert len(tools) > 500
 
+    @pytest.mark.usefixtures("no_gc_pauses")
     def test_medium_schema_performance(self):
         """
         Test parsing performance with a smaller synthetic schema.

@@ -6,6 +6,30 @@ icon: "sparkles"
 tag: NEW
 ---
 
+<Update label="FastMCP 4.2.12" description="December 28, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v4.2.12: Depends Who's Asking"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v4.2.12"
+cta="Read the release notes"
+>
+This release ships a security fix for saved OAuth logins in the client, fixes FastAPI dependencies that a client could fill in, makes HTTP servers clean up when they are stopped, and fixes many OpenAPI, proxy, OAuth and CLI bugs. It also adds `AWSCognitoMCPProvider`, and `JWTVerifier(algorithms=[...])` for accepting several signing algorithms. If a FastMCP tool, resource or prompt gets a parameter only from FastAPI's `Depends(function)`, it now fails to register, so check for that before you upgrade.
+
+Thanks to our 65 contributors, including 41 first-time contributors.
+</Card>
+</Update>
+
+<Update label="FastMCP 3.4.18" description="December 28, 2026" tags={["Releases"]}>
+<Card
+title="FastMCP v3.4.18: Return to Issuer"
+href="https://github.com/PrefectHQ/fastmcp/releases/tag/v3.4.18"
+cta="Read the release notes"
+>
+This release ships a security fix for saved OAuth logins in the client. The client now saves each refresh token together with the token endpoint that issued it, and only sends it back there.
+
+Thanks to our 2 contributors, including 1 first-time contributor.
+</Card>
+</Update>
+
 <Update label="FastMCP 4.2.11" description="December 22, 2026" tags={["Releases"]}>
 <Card
 title="FastMCP v4.2.11: Mistaken Identity"

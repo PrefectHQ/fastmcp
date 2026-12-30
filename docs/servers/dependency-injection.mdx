@@ -386,6 +386,43 @@ async def fetch_data(query: str, config: Config) -> str:
 
 As with a default, the parameter stays out of the tool's schema. Use one form per parameter: combining an annotated dependency with a `Depends()` default raises `TypeError`.
 
+### Sharing Functions with FastAPI
+
+FastMCP and FastAPI each have their own `Depends()`, and neither runs the other's. To use one function as both a tool and a FastAPI endpoint, put both in the parameter's `Annotated` type:
+
+```python
+from typing import Annotated
+
+from fastapi import Depends as FastAPIDepends
+from fastapi import FastAPI
+from fastmcp import FastMCP
+from fastmcp.dependencies import Depends
+
+app = FastAPI()
+mcp = FastMCP("Inventory")
+
+
+def get_inventory() -> dict[str, int]:
+    return {"plumbus": 5}
+
+
+Inventory = Annotated[
+    dict[str, int],
+    FastAPIDepends(get_inventory),
+    Depends(get_inventory),
+]
+
+
+@mcp.tool
+@app.get("/items/{item}/stock")
+def get_stock(item: str, inventory: Inventory) -> int:
+    return inventory.get(item, 0)
+```
+
+If a parameter has only FastAPI's `Depends(get_inventory)`, registering the function raises `TypeError`. FastMCP doesn't run that dependency, so the client would supply the value instead, even for a parameter that holds the current user. If `get_inventory` had dependencies of its own, it would need both markers on each. A dependency also raises `TypeError` if one of its parameters defaults to FastAPI's `Depends()`.
+
+`Annotated[Filters, Depends()]` groups request parameters. In a tool, `Filters` is an argument that the client supplies, unless one of its own fields uses `Depends(function)`. Then it raises `TypeError` too.
+
 ### Caching
 
 Dependencies are cached per-request. If multiple parameters use the same dependency, or if nested dependencies share a common dependency, it's resolved once and the same instance is reused.

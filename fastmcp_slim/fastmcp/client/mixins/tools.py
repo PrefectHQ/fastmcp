@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
 from mcp.client.caching import CacheMode
+from mcp.shared.exceptions import MCPError
 from opentelemetry.trace import Status, StatusCode
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.json_schema_type import json_schema_to_type_adapter
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import tool_arguments_to_jsonable
 from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 from fastmcp.utilities.versions import parse_version_key
 
@@ -189,6 +191,7 @@ class ClientToolsMixin:
 
         Raises:
             RuntimeError: If called while the client is not connected.
+            ValueError: If an argument contains NaN or Infinity.
             MCPError: If the tool call requests results in a TimeoutError | JSONRPCError
         """
         with client_span(
@@ -199,6 +202,7 @@ class ClientToolsMixin:
             tool_name=name,
         ) as span:
             logger.debug(f"[{self.name}] called call_tool: {name}")
+            arguments = tool_arguments_to_jsonable(name, arguments)
 
             # Inject trace context into meta for propagation to server.
             # SDK v2: request `_meta` is `RequestParamsMeta` (a TypedDict), not
@@ -357,6 +361,7 @@ class ClientToolsMixin:
             ToolError: If the tool call results in an error.
             MCPError: If the tool call request results in a TimeoutError | JSONRPCError
             RuntimeError: If called while the client is not connected.
+            ValueError: If an argument contains NaN or Infinity.
         """
         # Merge version into request-level meta (not arguments)
         request_meta = dict(meta) if meta else {}
@@ -463,7 +468,17 @@ async def _parse_call_tool_result(
             # schema check for *wrap detection*, but we still need the
             # schema for proper type coercion (e.g. list → set, str → datetime).
             if name not in tool_output_schemas:
-                await list_tools_fn()
+                try:
+                    await list_tools_fn()
+                except MCPError as e:
+                    logger.warning(
+                        "[%s] Returning structured content for tool %r without "
+                        "schema validation, because listing the server's tools "
+                        "failed: %s",
+                        client_name or "client",
+                        name,
+                        e,
+                    )
 
             # The cached schema describes the listed version only. A call
             # pinned to another version has no advertised schema, so coercing
