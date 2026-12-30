@@ -88,12 +88,20 @@ def _normalize_server_entry(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_mcp_servers(
-    servers_dict: dict[str, Any],
+    servers_dict: object,
     *,
     source: str,
     config_path: Path,
 ) -> list[DiscoveredServer]:
     """Parse an ``mcpServers``-style dict into discovered servers."""
+    if not isinstance(servers_dict, dict):
+        if servers_dict is not None:
+            logger.warning(
+                "Invalid mcpServers in %s: expected object, got %s",
+                config_path,
+                type(servers_dict).__name__,
+            )
+        return []
     if not servers_dict:
         return []
 

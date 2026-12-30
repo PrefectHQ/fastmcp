@@ -140,6 +140,46 @@ class TestParseMcpConfig:
         servers = _parse_mcp_config(path, "test")
         assert servers == []
 
+    @pytest.mark.parametrize(
+        "invalid_mcp_servers",
+        [
+            [{"command": "python"}],
+            "invalid",
+            123,
+        ],
+    )
+    def test_non_object_mcp_servers_skipped_with_warning(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        invalid_mcp_servers: Any,
+    ):
+        path = tmp_path / "config.json"
+        _write_config(path, {"mcpServers": invalid_mcp_servers})
+        servers = _parse_mcp_config(path, "test")
+        assert servers == []
+        assert "mcpServers" in caplog.text
+
+    def test_discover_servers_skips_non_object_mcp_servers(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        home = tmp_path / "home"
+        project = home / "project"
+        _write_config(
+            home / ".cursor" / "mcp.json",
+            {"mcpServers": [{"command": "python"}]},
+        )
+        _write_config(project / "mcp.json", _REMOTE_CONFIG)
+        monkeypatch.setattr("fastmcp.cli.discovery.Path.home", lambda: home)
+
+        servers = discover_servers(start_dir=project)
+
+        assert [(s.source, s.name) for s in servers] == [("project", "api")]
+        assert "mcpServers" in caplog.text
+
     def test_invalid_server_does_not_hide_valid_servers(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ):
