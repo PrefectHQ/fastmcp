@@ -14,9 +14,13 @@ import asyncio
 import datetime
 import enum
 import functools
+import uuid
+from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any
 
 import pytest
+from fastmcp_tasks.input_store import load_task_args, save_task_args
 from fastmcp_tasks.models import CreateTaskResult
 from pydantic import BaseModel, Field
 
@@ -330,3 +334,61 @@ async def test_forbidden_tool_runs_sync_even_with_opt_in():
         result = await _opted_in_call(mcp, "sync_only_tool", {"message": "test"})
         assert not isinstance(result, CreateTaskResult)
         assert result.structured_content == {"result": "Sync: test"}
+
+
+async def test_save_task_args_round_trip_non_json_native_types():
+    """save_task_args serializes UUID, datetime, Path, Decimal, and BaseModel."""
+    mcp = _tool_server()
+    uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    ts = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
+    path = Path("/tmp/example.txt")
+    amount = Decimal("12.34")
+    item = _Item(value="payload")
+
+    arguments = {
+        "uid": uid,
+        "ts": ts,
+        "path": path,
+        "amount": amount,
+        "item": item,
+    }
+
+    async with running_task_server(mcp):
+        docket = mcp._docket
+        assert docket is not None
+        await save_task_args(docket, None, "task-non-json", arguments, 60)
+        loaded = await load_task_args(docket, None, "task-non-json")
+
+    assert loaded["uid"] == str(uid)
+    assert datetime.datetime.fromisoformat(loaded["ts"]) == ts
+    assert loaded["path"] == str(path)
+    assert Decimal(loaded["amount"]) == amount
+    assert loaded["item"] == {"value": "payload"}
+
+
+async def test_task_tool_with_uuid_and_datetime_arguments():
+    """In-process task submission succeeds with UUID and datetime arguments."""
+    mcp = FastMCP("non-json-task-server")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def process_item(
+        item_id: uuid.UUID, created_at: datetime.datetime
+    ) -> dict[str, str]:
+        return {
+            "item_id": str(item_id),
+            "created_at": created_at.isoformat(),
+        }
+
+    uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+    ts = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC)
+
+    async with running_task_server(mcp):
+        final = await run_task(mcp, "process_item", {"item_id": uid, "created_at": ts})
+
+    assert final.status == "completed"
+    assert final.result is not None
+    assert final.result["structuredContent"] == {
+        "item_id": str(uid),
+        "created_at": ts.isoformat(),
+    }

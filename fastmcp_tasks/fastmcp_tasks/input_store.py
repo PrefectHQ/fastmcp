@@ -33,6 +33,7 @@ import secrets
 from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
+import pydantic_core
 
 from fastmcp_tasks.keys import task_redis_prefix
 
@@ -148,7 +149,7 @@ async def save_task_args(
     async with docket.redis() as redis:
         await redis.set(
             _args_key(docket, task_scope, task_id),
-            json.dumps(arguments),
+            pydantic_core.to_json(arguments).decode("utf-8"),
             ex=ttl_seconds,
         )
 
