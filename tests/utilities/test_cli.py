@@ -191,9 +191,29 @@ class TestEnvironmentNeedsUV:
         assert env._must_run_with_uv() is False
 
     def test_needs_uv_with_empty_lists(self):
-        """Test that needs_uv returns False with empty lists."""
-        env = UVEnvironment(dependencies=None, editable=None)
+        """Test that _must_run_with_uv returns False and build_command is unchanged with empty lists."""
+        env = UVEnvironment(dependencies=[], editable=[])
         assert env._must_run_with_uv() is False
+        assert env.build_command(["fastmcp", "run", "server.py"]) == [
+            "fastmcp",
+            "run",
+            "server.py",
+        ]
+
+    def test_needs_uv_with_empty_dependencies_only(self):
+        """Test that _must_run_with_uv returns False with empty dependencies list."""
+        env = UVEnvironment(dependencies=[])
+        assert env._must_run_with_uv() is False
+
+    def test_needs_uv_with_empty_editable_only(self):
+        """Test that _must_run_with_uv returns False with empty editable list."""
+        env = UVEnvironment(editable=[])
+        assert env._must_run_with_uv() is False
+
+    def test_needs_uv_with_non_empty_dependencies_and_editable(self):
+        """Test that _must_run_with_uv returns True with non-empty dependencies or editable."""
+        assert UVEnvironment(dependencies=["requests"])._must_run_with_uv() is True
+        assert UVEnvironment(editable=[Path(".")])._must_run_with_uv() is True
 
 
 class TestLoadAndMergeConfig:
