@@ -181,6 +181,9 @@ def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:
         text = path.read_text(encoding="utf-8-sig")
     except OSError:
         return shared_results
+    except UnicodeDecodeError as exc:
+        logger.warning("Invalid UTF-8 in %s: %s", path, exc)
+        return shared_results
 
     try:
         data: dict[str, Any] = json.loads(text)
@@ -335,6 +338,9 @@ def _scan_goose() -> list[DiscoveredServer]:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
+        return []
+    except UnicodeDecodeError as exc:
+        logger.warning("Invalid UTF-8 in %s: %s", path, exc)
         return []
 
     try:
