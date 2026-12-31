@@ -191,8 +191,8 @@ export class OpenAISamplingAdapter implements SamplingAdapter {
         model: chosenModel ?? DEFAULT_MODEL,
         messages: toOpenAIMessages(params.messages, params.systemPrompt),
         max_completion_tokens: params.maxTokens ?? 1024,
-        // The default model accepts `temperature` and tools here only with reasoning
-        // off, and never accepts `stop`.
+        // The default model takes `temperature` only with reasoning off, rejects tools
+        // when a reasoning level is set, and never takes `stop`.
         ...(usesDefaultModel ? { reasoning_effort: 'none' as const } : {}),
         ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
         ...(!usesDefaultModel && params.stopSequences?.length ? { stop: params.stopSequences } : {}),

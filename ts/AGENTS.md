@@ -482,7 +482,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - Image content → `{ type: 'image_url', image_url: { url: 'data:<mimeType>;base64,<data>' } }`
 - `tool_use` in messages → `tool_calls` array on the assistant message
 - `finish_reason: 'tool_calls'` → `stopReason: 'toolUse'` with `ToolUseContent[]`
-- Default model: `gpt-5.5`, used only when neither the client nor the server picks one. On that path the adapter sends `reasoning_effort: none`, which `temperature` and tools need, and drops `stop`, which the model rejects. A chosen model gets the request unchanged
+- Default model: `gpt-5.5`, used only when neither the client nor the server picks one. On that path the adapter sends `reasoning_effort: none`, which `temperature` needs and tools accept, and drops `stop`, which the model rejects. A chosen model gets the request unchanged
 
 **`GoogleSamplingAdapter`** — uses `client.models.generateContentStream({ model, contents, config })`. Key translations:
 - All Gemini-specific options go inside `config`: `maxOutputTokens`, `temperature`, `stopSequences`, `systemInstruction`, `tools`, `toolConfig`
