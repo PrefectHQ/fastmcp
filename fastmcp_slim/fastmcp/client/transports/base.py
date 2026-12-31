@@ -25,6 +25,8 @@ from fastmcp.utilities.versions import parse_version_key
 
 logger = get_logger(__name__)
 
+AUTO_PAGINATION_MAX_PAGES = 250
+
 # TypeVar for preserving specific ClientTransport subclass types
 ClientTransportT = TypeVar("ClientTransportT", bound="ClientTransport")
 
@@ -84,7 +86,8 @@ class VersionAwareClientSession(ClientSession):
     The session records the version each listed tool advertises in
     ``_meta.fastmcp.version``. A pinned call to that version validates as
     usual; a pinned call to any other version skips the check, since its schema
-    is not obtainable over the wire. Every unpinned call validates as before.
+    is not obtainable over the wire. On a cache miss the session follows
+    the listing until it finds the requested tool or reaches the page limit.
 
     A result is also returned unchecked when the server fails to list its tools.
     """
@@ -109,6 +112,28 @@ class VersionAwareClientSession(ClientSession):
             )
         return result
 
+    async def _load_tool_schema(self, name: str, *, retry_first_page: bool) -> None:
+        """Let the SDK cache schemas up to and including the requested tool's page."""
+        try:
+            page = await self.list_tools()
+        except MCPError:
+            # Structured results used to get a second chance during hydration.
+            # Recover here so the SDK can validate the result before coercion.
+            if not retry_first_page:
+                raise
+            page = await self.list_tools()
+
+        seen: set[str] = set()
+        for _ in range(AUTO_PAGINATION_MAX_PAGES - 1):
+            cursor = page.next_cursor
+            # A listed tool without an output schema is cached as None.
+            if name in self._tool_output_schemas or cursor is None or cursor in seen:
+                return
+            seen.add(cursor)
+            page = await self.list_tools(
+                params=mcp_types.PaginatedRequestParams(cursor=cursor)
+            )
+
     async def validate_tool_result(
         self, name: str, result: mcp_types.CallToolResult
     ) -> None:
@@ -117,10 +142,20 @@ class VersionAwareClientSession(ClientSession):
         # result. A result that doesn't match its schema still raises, as a
         # RuntimeError.
         try:
+            # The SDK only fetches page one on a cache miss. Look up the
+            # tool before both the version check and schema validation.
+            if name not in self._tool_output_schemas:
+                await self._load_tool_schema(
+                    name, retry_first_page=result.structured_content is not None
+                )
+                if name not in self._tool_output_schemas:
+                    logger.warning(
+                        "Could not find tool %r to validate its result", name
+                    )
+                    return
+
             pin = pinned_call.get()
             if pin is not None and pin.session is self:
-                if name not in self._tool_output_schemas:
-                    await self.list_tools()
                 if parse_version_key(
                     self._tool_listed_versions.get(name)
                 ) != parse_version_key(pin.version):

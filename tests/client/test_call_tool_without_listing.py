@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from datetime import date
 from typing import Any
 
 import mcp_types
@@ -118,3 +119,74 @@ async def test_result_that_breaks_its_schema_still_raises():
     async with Client(_server(listing_fails=False)) as client:
         with pytest.raises(RuntimeError, match="Invalid structured content"):
             await client.call_tool("broken")
+
+
+@pytest.mark.parametrize("version", [None, "1.0"])
+async def test_first_call_validates_a_later_page_before_hydration(
+    version: str | None,
+) -> None:
+    server = FastMCP(list_page_size=1)
+
+    @server.tool
+    def first() -> int:
+        return 1
+
+    @server.tool(
+        version="1.0",
+        output_schema={
+            "type": "object",
+            "properties": {"quantity": {"type": "integer"}},
+        },
+    )
+    def stock() -> ToolResult:
+        return ToolResult(structured_content={"quantity": "007"})
+
+    async with Client(server) as client:
+        with pytest.raises(RuntimeError, match="Invalid structured content"):
+            await client.call_tool("stock", version=version)
+
+
+@pytest.mark.parametrize(
+    ("name", "fail_first", "pages"),
+    [("second", False, 2), ("second", True, 3), ("unlisted", False, 3)],
+)
+async def test_schema_lookup_stops_at_the_match_or_end(
+    name: str, fail_first: bool, pages: int
+) -> None:
+    class CountPages(Middleware):
+        pages = 0
+
+        async def on_list_tools(
+            self,
+            context: MiddlewareContext[ListToolsRequest],
+            call_next: CallNext[ListToolsRequest, Sequence[Tool]],
+        ) -> Sequence[Tool]:
+            self.pages += 1
+            if fail_first and self.pages == 1:
+                raise MCPError(code=INTERNAL_ERROR, message="listing unavailable")
+            tools = await call_next(context)
+            return [tool for tool in tools if tool.name != "unlisted"]
+
+    counter = CountPages()
+    server = FastMCP(list_page_size=1, middleware=[counter])
+
+    calls = 0
+
+    def arrival() -> date:
+        nonlocal calls
+        calls += 1
+        return date(2026, 12, 24)
+
+    for tool_name in ("first", "second", "third", "unlisted"):
+        server.tool(name=tool_name)(arrival)
+
+    async with Client(server) as client:
+        result = await client.call_tool(name)
+        assert calls == 1
+        assert counter.pages == pages
+        if name == "unlisted":
+            assert result.data == "2026-12-24"
+        else:
+            assert result.data == date(2026, 12, 24)
+            assert (await client.call_tool(name)).data == result.data
+            assert counter.pages == pages

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 from fastmcp.client._version_pin import PinnedCall, pinned_call
 from fastmcp.client.progress import ProgressHandler
 from fastmcp.client.telemetry import client_span
+from fastmcp.client.transports.base import (
+    AUTO_PAGINATION_MAX_PAGES,
+    VersionAwareClientSession,
+)
 from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.json_schema_type import json_schema_to_type_adapter
@@ -26,8 +30,6 @@ from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 from fastmcp.utilities.versions import parse_version_key
 
 logger = get_logger(__name__)
-
-AUTO_PAGINATION_MAX_PAGES = 250
 
 
 class ClientToolsMixin:
@@ -301,9 +303,13 @@ class ClientToolsMixin:
             name=name,
             result=result,
             tool_output_schemas=self.session._tool_output_schemas,
-            # Fetch every page: a tool beyond the first page is otherwise never
-            # found, and its result is left unhydrated.
-            list_tools_fn=self.list_tools,
+            # The default session already searched the catalog during
+            # validation. Only custom sessions may need a lookup here.
+            list_tools_fn=(
+                None
+                if type(self.session) is VersionAwareClientSession
+                else self.list_tools
+            ),
             client_name=self.name,
             raise_on_error=raise_on_error,
             pinned_version=pinned_version,
@@ -403,7 +409,7 @@ async def _parse_call_tool_result(
     name: str,
     result: mcp_types.CallToolResult,
     tool_output_schemas: dict[str, dict[str, Any] | None],
-    list_tools_fn: Any,  # Callable[[], Awaitable[None]]
+    list_tools_fn: Callable[[], Awaitable[object]] | None,
     client_name: str | None = None,
     raise_on_error: bool = False,
     pinned_version: str | None = None,
@@ -415,7 +421,7 @@ async def _parse_call_tool_result(
         name: Tool name (for schema lookup)
         result: Raw MCP protocol result
         tool_output_schemas: Dictionary mapping tool names to their output schemas
-        list_tools_fn: Async function to refresh tool schemas if needed
+        list_tools_fn: Optional schema lookup for sessions that do not paginate during validation.
         client_name: Optional client name for logging
         raise_on_error: Whether to raise ToolError on errors
         pinned_version: The tool version the call requested, if any.
@@ -451,7 +457,7 @@ async def _parse_call_tool_result(
             # When meta tells us the result is wrapped we can skip the
             # schema check for *wrap detection*, but we still need the
             # schema for proper type coercion (e.g. list → set, str → datetime).
-            if name not in tool_output_schemas:
+            if name not in tool_output_schemas and list_tools_fn is not None:
                 try:
                     await list_tools_fn()
                 except MCPError as e:
