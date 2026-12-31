@@ -108,7 +108,11 @@ from fastmcp.server.providers.addressing import (
 )
 from fastmcp.server.providers.aggregate import AggregateProvider
 from fastmcp.server.providers.base import hashed_lookup_target
-from fastmcp.server.telemetry import server_span
+from fastmcp.server.telemetry import (
+    is_request_span,
+    record_tool_error_result,
+    server_span,
+)
 from fastmcp.server.transforms import (
     ToolTransform,
     Transform,
@@ -1884,7 +1888,18 @@ class FastMCP(
                 span.set_attributes(tool.get_span_attributes())
                 try:
                     result = await tool._run(arguments or {})
-                    return tool._apply_result_transforms(result)
+                    result = tool._apply_result_transforms(result)
+                    # A failure can come back as a result without raising, for
+                    # example one a proxy forwards from its backend. The request
+                    # span is left to the wire handler, which sees what
+                    # middleware finally returns.
+                    if (
+                        isinstance(result, ToolResult)
+                        and result.is_error
+                        and not is_request_span(span)
+                    ):
+                        record_tool_error_result(span)
+                    return result
                 except ValidationError as e:
                     cause = e.__cause__
                     if isinstance(cause, PydanticValidationError):
