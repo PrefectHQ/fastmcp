@@ -219,6 +219,15 @@ F = TypeVar("F", bound=Callable[..., Any])
 ComponentT = TypeVar("ComponentT", bound=FastMCPComponent)
 
 
+def _is_exact(version: VersionSpec | None) -> bool:
+    """Return True when a request names one exact version.
+
+    A range (or no spec) can fall back to another version in range; an exact
+    version cannot, because each fallback lookup would repeat the same spec.
+    """
+    return version is not None and version.eq is not None
+
+
 async def _highest_available_version(
     candidates: Sequence[FastMCPComponent],
     lookup: Callable[[VersionSpec], Awaitable[ComponentT | None]],
@@ -1291,14 +1300,15 @@ class FastMCP(
 
         # The highest version is disabled or unauthorized (provider lookups
         # return None for an unauthorized tool). A mounted twin that is shown
-        # answers first. Then, if an explicit version was requested, respect
-        # that. Otherwise fall back to the highest version that is both
-        # enabled and authorized, consistent with list_tools.
-        # An explicit request has nothing to fall back to unless the lookup
-        # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and tool is None:
+        # answers first. Then fall back to the highest version that is both
+        # enabled and authorized, consistent with list_tools, among the
+        # versions the request allows. An exact version has nothing to fall
+        # back to, so it is not listed when the lookup found nothing.
+        if _is_exact(version) and tool is None:
             return None
         candidates = [t for t in await super().list_tools() if t.name == name]
+        if version is not None:
+            candidates = [t for t in candidates if version.matches(t.version)]
         # During a hashed lookup, only versions of the identity being looked
         # up qualify; another tool listed under the same name does not.
         found = hashed_lookup_target(self)
@@ -1307,7 +1317,7 @@ class FastMCP(
             candidates = [t for t in candidates if tool_identity(t) == identity]
         if tool is not None and (twin := await _shown_twin(tool, candidates)):
             return twin
-        if version is not None:
+        if _is_exact(version):
             return None
         return await _highest_available_version(
             candidates, lambda spec: self.get_tool(name, spec)
@@ -1451,14 +1461,16 @@ class FastMCP(
             ):
                 return resources[0], True
 
-        # An explicit request has nothing to fall back to unless the lookup
+        # An exact version has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and hidden is None:
+        if _is_exact(version) and hidden is None:
             return None, True
         candidates = [r for r in await super().list_resources() if str(r.uri) == uri]
+        if version is not None:
+            candidates = [r for r in candidates if version.matches(r.version)]
         if hidden is not None and (twin := await _shown_twin(hidden, candidates)):
             return twin, True
-        if version is not None:
+        if _is_exact(version):
             return None, True
 
         resource = await _highest_available_version(
@@ -1630,16 +1642,18 @@ class FastMCP(
         # return None for an unauthorized template).
         # An explicit request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and template is None:
+        if _is_exact(version) and template is None:
             return None
         candidates = [
             t
             for t in await super().list_resource_templates()
             if t.matches(uri) is not None
         ]
+        if version is not None:
+            candidates = [t for t in candidates if version.matches(t.version)]
         if template is not None and (twin := await _shown_twin(template, candidates)):
             return twin
-        if version is not None:
+        if _is_exact(version):
             return None
 
         return await _highest_available_version(
@@ -1759,12 +1773,14 @@ class FastMCP(
         # return None for an unauthorized prompt).
         # An explicit request has nothing to fall back to unless the lookup
         # found a hidden component that may have a shown twin; skip listing.
-        if version is not None and prompt is None:
+        if _is_exact(version) and prompt is None:
             return None
         candidates = [p for p in await super().list_prompts() if p.name == name]
+        if version is not None:
+            candidates = [p for p in candidates if version.matches(p.version)]
         if prompt is not None and (twin := await _shown_twin(prompt, candidates)):
             return twin
-        if version is not None:
+        if _is_exact(version):
             return None
 
         return await _highest_available_version(
