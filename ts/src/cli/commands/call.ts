@@ -8,6 +8,61 @@ import { log } from '../ui/output.js'
 import { theme } from '../ui/theme.js'
 import { cliError, formatError, EXIT } from '../utils/error.js'
 import { closestMatch } from '../utils/fuzzy.js'
+import { matchTemplate } from '../../server/resource.js'
+
+export interface CallTargetCatalog<
+  TTool extends { name: string } = { name: string },
+  TResource extends { uri: string } = { uri: string },
+  TTemplate extends { uriTemplate: string } = { uriTemplate: string },
+  TPrompt extends { name: string } = { name: string },
+> {
+  tools: TTool[]
+  resources: TResource[]
+  resourceTemplates: TTemplate[]
+  prompts: TPrompt[]
+}
+
+export type ResolvedCallTarget<
+  TTool extends { name: string } = { name: string },
+  TResource extends { uri: string } = { uri: string },
+  TTemplate extends { uriTemplate: string } = { uriTemplate: string },
+  TPrompt extends { name: string } = { name: string },
+> =
+  | { kind: 'tool'; tool: TTool }
+  | { kind: 'resource'; resource: TResource }
+  | { kind: 'resourceTemplate'; template: TTemplate }
+  | { kind: 'prompt'; prompt: TPrompt }
+  | null
+
+/**
+ * Resolves a CLI `call` target against advertised tools, static resources,
+ * RFC 6570 resource templates, and prompts.
+ */
+export function resolveCallTarget<
+  TTool extends { name: string },
+  TResource extends { uri: string },
+  TTemplate extends { uriTemplate: string },
+  TPrompt extends { name: string },
+>(
+  target: string,
+  catalog: CallTargetCatalog<TTool, TResource, TTemplate, TPrompt>,
+): ResolvedCallTarget<TTool, TResource, TTemplate, TPrompt> {
+  const matchedTool = catalog.tools.find((t) => t.name === target)
+  if (matchedTool) return { kind: 'tool', tool: matchedTool }
+
+  const matchedResource = catalog.resources.find((r) => r.uri === target)
+  if (matchedResource) return { kind: 'resource', resource: matchedResource }
+
+  const matchedTemplate = catalog.resourceTemplates.find(
+    (rt) => matchTemplate(rt.uriTemplate, target) !== null,
+  )
+  if (matchedTemplate) return { kind: 'resourceTemplate', template: matchedTemplate }
+
+  const matchedPrompt = catalog.prompts.find((p) => p.name === target)
+  if (matchedPrompt) return { kind: 'prompt', prompt: matchedPrompt }
+
+  return null
+}
 
 function parseKvArgs(rawArgs: string[], forPrompt: boolean): Record<string, unknown> {
   const result: Record<string, unknown> = {}
@@ -111,22 +166,27 @@ export default defineCommand({
       cliError(formatError(err), { code: EXIT.CONNECTION })
     }
 
-    const [tools, resources, prompts] = await Promise.all([
+    const [tools, resources, resourceTemplates, prompts] = await Promise.all([
       client.listTools().catch(() => [] as Awaited<ReturnType<typeof client.listTools>>),
       client.listResources().catch(() => [] as Awaited<ReturnType<typeof client.listResources>>),
+      client.listResourceTemplates().catch(() => [] as Awaited<ReturnType<typeof client.listResourceTemplates>>),
       client.listPrompts().catch(() => [] as Awaited<ReturnType<typeof client.listPrompts>>),
     ])
 
     const target = args.target
 
-    const matchedTool = tools.find((t) => t.name === target)
-    const matchedResource = resources.find((r) => r.uri === target)
-    const matchedPrompt = prompts.find((p) => p.name === target)
+    const resolved = resolveCallTarget(target, {
+      tools,
+      resources,
+      resourceTemplates,
+      prompts,
+    })
 
-    if (!matchedTool && !matchedResource && !matchedPrompt) {
+    if (!resolved) {
       const allNames = [
         ...tools.map((t) => t.name),
         ...resources.map((r) => r.uri),
+        ...resourceTemplates.map((rt) => rt.uriTemplate),
         ...prompts.map((p) => p.name),
       ]
       const suggestion = closestMatch(target, allNames)
@@ -141,16 +201,16 @@ export default defineCommand({
     // bare word to exclude from key=value parsing.
     const flagValues = new Set([target, args.url, args.command, args.file, args.export, args.auth, args['input-json'], args.pin].filter(Boolean) as string[])
     const kvRaw = (rawArgs as string[]).filter((a) => !a.startsWith('-') && !flagValues.has(a))
-    const forPrompt = !matchedTool && !matchedResource && Boolean(matchedPrompt)
+    const forPrompt = resolved.kind === 'prompt'
     let input: Record<string, unknown> = args['input-json']
       ? (JSON.parse(args['input-json']) as Record<string, unknown>)
       : parseKvArgs(kvRaw, forPrompt)
-    if (matchedTool?.inputSchema) {
-      input = coerceToSchema(input, matchedTool.inputSchema as JsonSchema, Boolean(args['input-json']))
+    if (resolved.kind === 'tool' && resolved.tool.inputSchema) {
+      input = coerceToSchema(input, resolved.tool.inputSchema as JsonSchema, Boolean(args['input-json']))
     }
 
     try {
-      if (matchedTool) {
+      if (resolved.kind === 'tool') {
         const result = await withSpinner(`Calling ${target}…`, () =>
           client.callTool(target, input),
         )
@@ -164,7 +224,7 @@ export default defineCommand({
             }
           }
         })
-      } else if (matchedResource) {
+      } else if (resolved.kind === 'resource' || resolved.kind === 'resourceTemplate') {
         const result = await withSpinner(`Reading resource ${target}…`, () =>
           client.readResource(target),
         )
@@ -178,7 +238,7 @@ export default defineCommand({
             }
           }
         })
-      } else if (matchedPrompt) {
+      } else if (resolved.kind === 'prompt') {
         const result = await withSpinner(`Getting prompt ${target}…`, () =>
           client.getPrompt(target, input as Record<string, string>),
         )
