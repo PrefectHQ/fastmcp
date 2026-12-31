@@ -12,6 +12,7 @@ from pydantic import ConfigDict
 from fastmcp import Client, ClientGroup, Context, FastMCP
 from fastmcp.client.transports import FastMCPTransport
 from fastmcp.mcp_config import MCPConfig, StdioMCPServer
+from fastmcp.server.middleware import Middleware
 
 
 class LegacyFastMCPTransport(FastMCPTransport):
@@ -641,3 +642,84 @@ async def test_from_config_applies_entry_timeout(
                 await group.call_tool("backend_slow")
         else:
             assert (await group.call_tool("backend_slow")).data == "completed"
+
+
+class RejectListing(Middleware):
+    def __init__(self, message: str) -> None:
+        self.message = message
+
+    async def on_list_tools(self, context, call_next):
+        raise MCPError(code=-32000, message=self.message)
+
+
+class HangListing(Middleware):
+    async def on_list_tools(self, context, call_next):
+        await anyio.sleep_forever()
+
+
+def make_hanging_server(name: str) -> FastMCP:
+    server = make_server(name)
+    server.add_middleware(HangListing())
+    return server
+
+
+def make_rejecting_server(name: str, message: str) -> FastMCP:
+    server = make_server(name)
+    server.add_middleware(RejectListing(message))
+    return server
+
+
+async def test_failed_listing_raises_the_server_error():
+    group = ClientGroup(
+        {
+            "healthy": Client(make_server("healthy")),
+            "broken": Client(make_rejecting_server("broken", "Rate limit exceeded")),
+        }
+    )
+
+    async with group:
+        with pytest.raises(MCPError, match="Rate limit exceeded") as raised:
+            await group.list_tools()
+
+    assert raised.value.__notes__ == ["ClientGroup could not list tools from 'broken'"]
+
+
+async def test_failed_listing_does_not_wait_for_a_hung_server():
+    group = ClientGroup(
+        {
+            "broken": Client(make_rejecting_server("broken", "Rate limit exceeded")),
+            "hung": Client(make_hanging_server("hung")),
+        }
+    )
+
+    async with group:
+        with anyio.fail_after(5):
+            with pytest.raises(MCPError, match="Rate limit exceeded"):
+                await group.list_tools()
+
+
+async def test_repeated_listing_error_is_noted_once():
+    broken = Client(make_server("broken"))
+    group = ClientGroup({"broken": broken})
+    error = MCPError(code=-32000, message="session died")
+
+    async with group:
+        with patch.object(broken, "list_tools", side_effect=error):
+            for _ in range(3):
+                with pytest.raises(MCPError):
+                    await group.list_tools()
+
+    assert error.__notes__ == ["ClientGroup could not list tools from 'broken'"]
+
+
+async def test_first_tool_call_raises_the_listing_error():
+    group = ClientGroup(
+        {
+            "healthy": Client(make_server("healthy")),
+            "broken": Client(make_rejecting_server("broken", "Rate limit exceeded")),
+        }
+    )
+
+    async with group:
+        with pytest.raises(MCPError, match="Rate limit exceeded"):
+            await group.call_tool("healthy_echo", {"value": "hi"})
