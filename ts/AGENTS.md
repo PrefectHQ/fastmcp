@@ -474,7 +474,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - `inputSchema` → `input_schema` (field rename required by Anthropic SDK)
 - `toolChoice: 'required'` → `{ type: 'any' }`
 - `end_turn` / `tool_use` / `max_tokens` / `stop_sequence` → `endTurn` / `toolUse` / `maxTokens` / `stopSequence`
-- Default model: `claude-opus-4-5`
+- Default model: `claude-opus-5-6`, used only when neither the client nor the server picks one. It rejects `temperature` and `tool_choice: any`, so on that path the adapter drops the temperature, asks for a tool call in the system prompt, and sends `effort: low`. A chosen model gets the request unchanged
 
 **`OpenAISamplingAdapter`** — uses `client.chat.completions.stream()` + `stream.on('content', cb)` + `stream.finalChatCompletion()`. Key translations:
 - **Critical:** `maxTokens` → `max_completion_tokens` (NOT `max_tokens`) — the older field is silently ignored by recent OpenAI models
@@ -482,7 +482,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - Image content → `{ type: 'image_url', image_url: { url: 'data:<mimeType>;base64,<data>' } }`
 - `tool_use` in messages → `tool_calls` array on the assistant message
 - `finish_reason: 'tool_calls'` → `stopReason: 'toolUse'` with `ToolUseContent[]`
-- Default model: `gpt-4o`
+- Default model: `gpt-5.5`, used only when neither the client nor the server picks one. On that path the adapter sends `reasoning_effort: none`, which `temperature` and tools need, and drops `stop`, which the model rejects. A chosen model gets the request unchanged
 
 **`GoogleSamplingAdapter`** — uses `client.models.generateContentStream({ model, contents, config })`. Key translations:
 - All Gemini-specific options go inside `config`: `maxOutputTokens`, `temperature`, `stopSequences`, `systemInstruction`, `tools`, `toolConfig`

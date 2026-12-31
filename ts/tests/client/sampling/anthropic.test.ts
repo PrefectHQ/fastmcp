@@ -141,9 +141,9 @@ describe('AnthropicSamplingAdapter', () => {
       }))
     })
 
-    it('maps toolChoice "required" → Anthropic { type: "any" }', async () => {
+    it('maps toolChoice "required" → Anthropic { type: "any" } for a chosen model', async () => {
       const mock = makeMockClient(makeAnthropicMessage())
-      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic, { defaultModel: 'claude-haiku-4-5' })
       const tools = [{ name: 't', inputSchema: { type: 'object' as const, properties: {} } }]
 
       await adapter.asHandler()(makeParams({ tools, toolChoice: { mode: 'required' } }))
@@ -151,6 +151,54 @@ describe('AnthropicSamplingAdapter', () => {
       expect(mock.messages.stream).toHaveBeenCalledWith(
         expect.objectContaining({ tool_choice: { type: 'any' } }),
       )
+    })
+  })
+
+  describe('default model', () => {
+    const tools = [{ name: 't', inputSchema: { type: 'object' as const, properties: {} } }]
+    const request = makeParams({
+      systemPrompt: 'be terse',
+      temperature: 0.2,
+      tools,
+      toolChoice: { mode: 'required' },
+    })
+
+    it('leaves out what the default model rejects and asks for the tool call instead', async () => {
+      const mock = makeMockClient(makeAnthropicMessage())
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic)
+
+      await adapter.asHandler()(request)
+
+      expect(mock.messages.stream.mock.calls[0][0]).toEqual({
+        model: 'claude-opus-5-6',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        max_tokens: 256,
+        system: 'be terse\n\nYou must call at least one of the provided tools.',
+        output_config: { effort: 'low' },
+        tools: [{ name: 't', description: '', input_schema: tools[0].inputSchema }],
+        tool_choice: { type: 'auto' },
+      })
+    })
+
+    it.each([
+      ['defaultModel', { defaultModel: 'claude-sonnet-4-6' }, {}],
+      ['modelSelector', { modelSelector: 'claude-sonnet-4-6' }, {}],
+      ['a server hint', {}, { modelPreferences: { hints: [{ name: 'claude-sonnet-4-6' }] } }],
+    ])('sends the request unchanged when %s picks the model', async (_, options, overrides) => {
+      const mock = makeMockClient(makeAnthropicMessage())
+      const adapter = new AnthropicSamplingAdapter(mock as unknown as Anthropic, options)
+
+      await adapter.asHandler()({ ...request, ...overrides })
+
+      expect(mock.messages.stream.mock.calls[0][0]).toEqual({
+        model: 'claude-sonnet-4-6',
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+        max_tokens: 256,
+        system: 'be terse',
+        temperature: 0.2,
+        tools: [{ name: 't', description: '', input_schema: tools[0].inputSchema }],
+        tool_choice: { type: 'any' },
+      })
     })
   })
 

@@ -107,7 +107,7 @@ from fastmcp.client.sampling.handlers.openai import OpenAISamplingHandler
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=OpenAISamplingHandler(default_model="gpt-4o"),
+    sampling_handler=OpenAISamplingHandler(default_model="gpt-5.5"),
 )
 ```
 
@@ -145,7 +145,7 @@ from fastmcp.client.sampling.handlers.anthropic import AnthropicSamplingHandler
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=AnthropicSamplingHandler(default_model="claude-sonnet-4-5"),
+    sampling_handler=AnthropicSamplingHandler(default_model="claude-sonnet-5-6"),
 )
 ```
 
@@ -167,7 +167,7 @@ from fastmcp.client.sampling.handlers.google_genai import GoogleGenaiSamplingHan
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=GoogleGenaiSamplingHandler(default_model="gemini-2.0-flash"),
+    sampling_handler=GoogleGenaiSamplingHandler(default_model="gemini-3.8-flash"),
 )
 ```
 
@@ -192,7 +192,7 @@ from mcp_types import SamplingCapability, SamplingToolsCapability
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=OpenAISamplingHandler(default_model="gpt-4o"),
+    sampling_handler=OpenAISamplingHandler(default_model="gpt-5.5"),
     sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability()),
 )
 ```
