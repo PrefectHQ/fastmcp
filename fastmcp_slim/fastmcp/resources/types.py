@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Self
 
 import httpx2
-import pydantic.json
+import pydantic
 from anyio import Path as AsyncPath
 from pydantic import Field
 from typing_extensions import override
