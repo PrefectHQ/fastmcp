@@ -23,6 +23,7 @@ from mcp_types import (
 from pydantic import BaseModel, Field
 
 from fastmcp import Client, Context, FastMCP
+from fastmcp.resources import ResourceResult
 from fastmcp.client.elicitation import ElicitRequestParams, ElicitResult
 from fastmcp.client.logging import LogMessage
 from fastmcp.client.sampling import RequestContext, SamplingMessage, SamplingParams
@@ -890,3 +891,26 @@ class TestProxyServerInitiatedForwardingNonTool:
 
         assert roots_handler_called
         assert result.messages[0].content.text == "file://from/client"
+
+async def test_proxy_preserves_resource_cache_hints():
+    """Proxy resource and template reads forward ttl_ms and cache_scope."""
+    backend = FastMCP("backend")
+
+    @backend.resource("data://static")
+    def static_resource() -> ResourceResult:
+        return ResourceResult("hello", ttl_ms=60000, cache_scope="public")
+
+    @backend.resource("data://items/{id}")
+    def templated_resource(id: str) -> ResourceResult:
+        return ResourceResult(f"item-{id}", ttl_ms=30000, cache_scope="public")
+
+    proxy = create_proxy(backend)
+
+    async with Client(proxy, mode="auto") as client:
+        static_read = await client.session.read_resource("data://static")
+        templated_read = await client.session.read_resource("data://items/42")
+
+    assert static_read.ttl_ms == 60000
+    assert static_read.cache_scope == "public"
+    assert templated_read.ttl_ms == 30000
+    assert templated_read.cache_scope == "public"
