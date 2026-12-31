@@ -201,3 +201,35 @@ class TestToolDecorator:
 
             result = await client.call_tool("greet", {"name": "World"})
             assert result.data == "Hello, World!"
+
+@pytest.mark.parametrize("factory", [Tool.from_function, FunctionTool.from_function])
+def test_from_function_override_preserves_other_decorator_metadata(factory):
+    """Overriding one parameter must not drop other @tool metadata (e.g. auth)."""
+
+    def require_auth(ctx) -> bool:
+        return True
+
+    @tool(
+        name="custom-greet",
+        version="v1",
+        title="Greeting Tool",
+        description="Greets people",
+        tags={"greeting", "demo"},
+        meta={"custom": "value"},
+        timeout=5.0,
+        auth=require_auth,
+    )
+    def greet(name: str) -> str:
+        """Fallback description."""
+        return f"Hello, {name}!"
+
+    created_tool = factory(greet, name="renamed-greet")
+
+    assert created_tool.name == "renamed-greet"
+    assert created_tool.version == "v1"
+    assert created_tool.title == "Greeting Tool"
+    assert created_tool.description == "Greets people"
+    assert created_tool.tags == {"greeting", "demo"}
+    assert created_tool.timeout == 5.0
+    assert created_tool.auth is require_auth
+    assert created_tool.meta == {"custom": "value"}

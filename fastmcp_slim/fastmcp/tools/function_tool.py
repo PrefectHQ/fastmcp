@@ -347,28 +347,57 @@ class FunctionTool(Tool):
                 "Use metadata alone or individual parameters alone."
             )
 
-        if metadata is None and not individual_params_provided:
-            fmeta = get_fastmcp_meta(fn)
-            if isinstance(fmeta, ToolMeta):
-                metadata = fmeta
-
-        # Build metadata from kwargs if not provided
         if metadata is None:
-            metadata = ToolMeta(
-                name=name,
-                version=version,
-                title=title,
-                description=description,
-                icons=icons,
-                tags=tags,
-                output_schema=output_schema,
-                annotations=annotations,
-                meta=meta,
-                task=task,
-                timeout=timeout,
-                auth=auth,
-                run_in_thread=True if run_in_thread is None else run_in_thread,
-            )
+            fmeta = get_fastmcp_meta(fn)
+            base = fmeta if isinstance(fmeta, ToolMeta) else None
+            if not individual_params_provided and base is not None:
+                metadata = base
+            else:
+                metadata = ToolMeta(
+                    name=name if name is not None else (base.name if base else None),
+                    version=(
+                        version
+                        if version is not None
+                        else (base.version if base else None)
+                    ),
+                    title=(
+                        title if title is not None else (base.title if base else None)
+                    ),
+                    description=(
+                        description
+                        if description is not None
+                        else (base.description if base else None)
+                    ),
+                    icons=(
+                        icons if icons is not None else (base.icons if base else None)
+                    ),
+                    tags=tags if tags is not None else (base.tags if base else None),
+                    output_schema=(
+                        output_schema
+                        if output_schema is not NotSet
+                        else (base.output_schema if base else NotSet)
+                    ),
+                    annotations=(
+                        annotations
+                        if annotations is not None
+                        else (base.annotations if base else None)
+                    ),
+                    meta=meta if meta is not None else (base.meta if base else None),
+                    app=base.app if base else None,
+                    task=task if task is not None else (base.task if base else None),
+                    timeout=(
+                        timeout
+                        if timeout is not None
+                        else (base.timeout if base else None)
+                    ),
+                    auth=auth if auth is not None else (base.auth if base else None),
+                    enabled=base.enabled if base else True,
+                    run_in_thread=(
+                        run_in_thread
+                        if run_in_thread is not None
+                        else (base.run_in_thread if base else True)
+                    ),
+                )
 
         parsed_fn = ParsedFunction.from_function(fn)
         func_name = metadata.name or parsed_fn.name
