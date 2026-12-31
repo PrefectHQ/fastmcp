@@ -13,6 +13,7 @@ import pytest
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
+from fastmcp.server.auth import AuthContext, require_scopes
 from fastmcp.tools import tool
 from fastmcp.tools.base import Tool
 from fastmcp.tools.function_tool import DecoratedTool, FunctionTool, ToolMeta
@@ -140,6 +141,72 @@ class TestToolDecorator:
         assert created_tool.description == "Greets people"
         assert created_tool.tags == {"greeting", "demo"}
         assert created_tool.meta == {"custom": "value"}
+
+    @pytest.mark.parametrize(
+        "factory", [Tool.from_function, FunctionTool.from_function]
+    )
+    def test_from_function_override_keeps_other_decorator_metadata(self, factory):
+        """https://github.com/PrefectHQ/fastmcp/issues/8166"""
+
+        def deny(ctx: AuthContext) -> bool:
+            return False
+
+        @tool(
+            auth=deny,
+            tags={"admin"},
+            version="v1",
+            title="Delete Records",
+            description="Deletes records",
+            meta={"custom": "value"},
+            run_in_thread=False,
+        )
+        def delete_records() -> str:
+            return "deleted"
+
+        created_tool = cast(
+            FunctionTool, factory(delete_records, name="delete_records_v2")
+        )
+
+        assert created_tool.name == "delete_records_v2"
+        assert created_tool.auth is deny
+        assert created_tool.tags == {"admin"}
+        assert created_tool.version == "v1"
+        assert created_tool.title == "Delete Records"
+        assert created_tool.description == "Deletes records"
+        assert created_tool.meta == {"custom": "value"}
+        assert created_tool.run_in_thread is False
+
+    def test_from_function_passed_values_replace_decorator_values(self):
+        def deny(ctx: AuthContext) -> bool:
+            return False
+
+        @tool(auth=deny, tags={"admin"}, description="Deletes records")
+        def delete_records() -> int:
+            return 1
+
+        created_tool = FunctionTool.from_function(
+            delete_records,
+            tags={"public"},
+            description="Removes records",
+            output_schema=None,
+        )
+
+        assert created_tool.tags == {"public"}
+        assert created_tool.description == "Removes records"
+        assert created_tool.output_schema is None
+        assert created_tool.auth is deny
+
+    async def test_renamed_tool_stays_hidden_without_required_scope(self):
+        @tool(auth=require_scopes("admin"))
+        def delete_records() -> str:
+            return "deleted"
+
+        mcp = FastMCP("Test")
+        mcp.add_tool(
+            FunctionTool.from_function(delete_records, name="delete_records_v2")
+        )
+
+        assert await mcp.list_tools() == []
 
     async def test_tool_function_still_callable(self):
         """Decorated function should still be directly callable."""
