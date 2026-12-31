@@ -1,5 +1,5 @@
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
@@ -271,6 +271,20 @@ class TestInstallGoose:
             if "copy this link" in str(call).lower() or "goose://" in str(call)
         ]
         assert len(fallback_calls) > 0
+
+    @patch("fastmcp.cli.install.goose.open_deeplink", return_value=False)
+    def test_failure_prints_link_on_one_line(
+        self, mock_open: Mock, capsys: pytest.CaptureFixture[str]
+    ):
+        """The link to copy must not be wrapped at the console width."""
+        install_goose(
+            file=Path("/path/to/server.py"),
+            server_object=None,
+            name="test-server",
+        )
+
+        deeplink = mock_open.call_args.args[0]
+        assert deeplink in capsys.readouterr().out.splitlines()
 
 
 class TestGooseCommand:
