@@ -316,6 +316,27 @@ describe('buildRequest', () => {
     expect((request.body as URLSearchParams).toString()).toBe('a=x&b=true')
   })
 
+  it.each([
+    ['an object as JSON', { env: 'prod' }, ['{"env":"prod"}']],
+    ['a scalar array as repeated fields', ['a,b', true, 2, null], ['a,b', 'true', '2', '']],
+    ['an array of objects as JSON', [{ id: 1 }, { id: 2 }], ['[{"id":1},{"id":2}]']],
+    ['a nested array as JSON', [['a'], ['b']], ['[["a"],["b"]]']],
+    ['an empty array as no field', [], []],
+  ])('sends %s in a urlencoded body', (_name, value, expected) => {
+    const route = makeRoute({
+      method: 'POST',
+      requestBody: {
+        required: true,
+        contentSchema: {
+          'application/x-www-form-urlencoded': { type: 'object', properties: { field: {} } },
+        },
+      },
+      parameterMap: { field: { location: 'body', openapiName: 'field', sendsNull: false } },
+    })
+    const request = buildRequest(route, { field: value }, BASE)
+    expect((request.body as URLSearchParams).getAll('field')).toEqual(expected)
+  })
+
   it('sends raw scalar bodies with the declared content type', () => {
     const route = makeRoute({
       method: 'POST',

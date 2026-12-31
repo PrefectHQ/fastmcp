@@ -31,6 +31,21 @@ function queryScalarToStr(value: unknown): string {
   return String(value)
 }
 
+/**
+ * Add one urlencoded body field. Objects, and arrays holding objects or arrays,
+ * are sent as JSON. Other arrays repeat the field name.
+ */
+function appendFormField(params: URLSearchParams, name: string, value: unknown): void {
+  const isStructured = (item: unknown) => isPlainObject(item) || Array.isArray(item)
+  if (isPlainObject(value) || (Array.isArray(value) && value.some(isStructured))) {
+    params.append(name, JSON.stringify(value))
+  } else if (Array.isArray(value)) {
+    for (const item of value) params.append(name, item === null ? '' : queryScalarToStr(item))
+  } else {
+    params.append(name, queryScalarToStr(value))
+  }
+}
+
 /** JSON in ASCII only, because `fetch` rejects header values with other characters. */
 function jsonHeaderValue(value: unknown): string {
   return JSON.stringify(value).replace(
@@ -511,7 +526,7 @@ export function buildRequest(
     } else if (declaredContentType === 'application/x-www-form-urlencoded' && isPlainObject(body)) {
       const params = new URLSearchParams()
       for (const [key, value] of Object.entries(body)) {
-        params.append(key, queryScalarToStr(value))
+        appendFormField(params, key, value)
       }
       requestBody = params
     } else if (isPlainObject(body) || Array.isArray(body)) {
