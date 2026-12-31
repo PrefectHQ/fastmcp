@@ -6,11 +6,14 @@ import base64
 import json
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 import httpx2
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError as JSONSchemaValidationError
+from jsonschema.validators import extend
 from mcp_types import (
     AudioContent,
     BlobResourceContents,
@@ -108,6 +111,54 @@ logger = get_logger(__name__)
 _DEFAULT_MIME_TYPE = "application/json"
 _ERROR_BODY_LIMIT = 1000
 _ERROR_BODY_TRUNCATION = "… (truncated)"
+
+
+def _validate_multiple_of(
+    validator: Any, divisor: Any, instance: Any, schema: dict[str, Any]
+) -> Iterator[JSONSchemaValidationError]:
+    """Validate ``multipleOf`` with exact decimal arithmetic.
+
+    JSON numbers such as 0.29 are decoded as binary floats. Checking their
+    remainder directly can reject a value that is an exact decimal multiple,
+    for example 0.29 with a divisor of 0.01. Converting each number's shortest
+    decimal representation to an integer ratio preserves the JSON-level value
+    without relying on the active Decimal precision.
+    """
+    if not validator.is_type(instance, "number"):
+        return
+
+    try:
+        value_numerator, value_denominator = Decimal(str(instance)).as_integer_ratio()
+        divisor_numerator, divisor_denominator = Decimal(
+            str(divisor)
+        ).as_integer_ratio()
+    except (InvalidOperation, OverflowError, ValueError, ZeroDivisionError):
+        # A zero or non-finite divisor is an invalid schema. Report a validation
+        # error instead of leaking arithmetic exceptions from request dispatch.
+        yield JSONSchemaValidationError(
+            f"{instance!r} is not a multiple of {divisor}",
+            validator="multipleOf",
+            validator_value=divisor,
+            instance=instance,
+            schema=schema,
+        )
+        return
+
+    if divisor_numerator == 0 or (value_numerator * divisor_denominator) % (
+        value_denominator * divisor_numerator
+    ):
+        yield JSONSchemaValidationError(
+            f"{instance!r} is not a multiple of {divisor}",
+            validator="multipleOf",
+            validator_value=divisor,
+            instance=instance,
+            schema=schema,
+        )
+
+
+_OpenAPISchemaValidator = extend(
+    Draft202012Validator, validators={"multipleOf": _validate_multiple_of}
+)
 
 
 def _bounded_error_body(body: str) -> str:
@@ -304,7 +355,7 @@ class OpenAPITool(Tool):
             # resolution root — the same pattern the director uses for its
             # null-representation check.
             properties = self.parameters.get("properties", {})
-            root_validator = Draft202012Validator(self.parameters)
+            root_validator = _OpenAPISchemaValidator(self.parameters)
             for name in sorted(arguments.keys() & parameter_map.keys()):
                 if parameter_map[name].get("location") != "body":
                     continue
@@ -316,7 +367,7 @@ class OpenAPITool(Tool):
                 # not against the tool schema root. Validate it as its own root
                 # document instead of reusing the root resolver.
                 validator = (
-                    Draft202012Validator(schema)
+                    _OpenAPISchemaValidator(schema)
                     if "$id" in schema
                     else root_validator.evolve(schema=schema)
                 )

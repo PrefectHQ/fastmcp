@@ -131,6 +131,60 @@ async def test_strict_validation_accepts_valid_nested_body() -> None:
     assert [json.loads(r.content) for r in requests] == [{"options": {"level": 3}}]
 
 
+async def test_strict_validation_checks_nested_properties_with_extra_body_fields() -> (
+    None
+):
+    schema = {**NESTED_SCHEMA, "additionalProperties": True}
+    requests = []
+    with pytest.raises(ToolError, match="does not match its schema"):
+        async with _upstream_client(requests) as http_client:
+            server = FastMCP.from_openapi(
+                openapi_spec=_spec(schema),
+                client=http_client,
+                strict_input_validation=True,
+            )
+            async with Client(server) as client:
+                await client.call_tool(
+                    "submit", {"options": {"level": "one"}, "extra": "kept"}
+                )
+    assert requests == []
+
+
+async def test_strict_validation_dispatches_extra_body_fields() -> None:
+    schema = {**NESTED_SCHEMA, "additionalProperties": True}
+    arguments = {"options": {"level": 3}, "extra": "kept"}
+    requests = await _call_tool(_spec(schema), arguments, strict=True)
+    assert [json.loads(r.content) for r in requests] == [arguments]
+
+
+@pytest.mark.parametrize("amount", [0.29, 0.58, 1.15])
+async def test_strict_validation_accepts_decimal_multiple_of(amount: float) -> None:
+    schema = {
+        "type": "object",
+        "properties": {"amount": {"type": "number", "multipleOf": 0.01}},
+    }
+    requests = await _call_tool(_spec(schema), {"amount": amount}, strict=True)
+    assert [json.loads(r.content) for r in requests] == [{"amount": amount}]
+
+
+async def test_strict_validation_rejects_value_not_decimal_multiple() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"amount": {"type": "number", "multipleOf": 0.01}},
+    }
+    requests = []
+    with pytest.raises(ToolError, match="does not match its schema"):
+        async with _upstream_client(requests) as http_client:
+            server = FastMCP.from_openapi(
+                openapi_spec=_spec(schema),
+                client=http_client,
+                strict_input_validation=True,
+            )
+            async with Client(server) as client:
+                await client.call_tool("submit", {"amount": 0.291})
+    assert requests == []
+
+
 async def test_lax_validation_still_dispatches_invalid_nested_values() -> None:
     requests = await _call_tool(
         _spec(NESTED_SCHEMA),
