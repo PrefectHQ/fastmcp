@@ -96,18 +96,24 @@ register() {
   rm -rf "$scratch"
 }
 
-# Publish each plan in code-plans/ with its code nodes loading `revision`, activate
-# it, and make its schedules match (the item plan has none: intake starts it). A run
+# Publish the plan in FILE to the flow NAME, its code nodes loading `revision`, and
+# activate it. Sets `flow` and `version`.
+publish_plan() {
+  local file=$1 name=$2 revision=$3 work=$4
+  jq -n --arg name "$name" '{name: $name}' > "$work/flow.json"
+  flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
+  fill .plan "$file" "$revision" > "$work/plan.json"
+  version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
+  api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+}
+
+# Publish each plan in code-plans/, and make its schedules match (the item plan has none: intake starts it). A run
 # uses whichever version is active when it starts, so there is nothing to repin.
 publish_code_plans() {
   local revision=$1 work file flow version schedule name existing
   work=$(mktemp -d)
   for file in code-plans/*.json; do
-    jq '{name: .flow}' "$file" > "$work/flow.json"
-    flow=$(api POST /flows/ --data "@$work/flow.json" | jq -er .id)
-    fill .plan "$file" "$revision" > "$work/plan.json"
-    version=$(api POST "/flows/$flow/execution-plan/versions" --data "@$work/plan.json" | jq -er .id)
-    api POST "/flows/$flow/execution-plan/versions/$version/activate" >/dev/null
+    publish_plan "$file" "$(jq -r .flow "$file")" "$revision" "$work"
     api GET "/flows/$flow/execution-plan/schedules" > "$work/existing.json"
     while read -r schedule; do
       name=$(jq -r .name <<<"$schedule")
@@ -233,6 +239,31 @@ case "${1:-}" in
     ;;
   register)
     register
+    ;;
+  # What this checkout's backlog pass would decide about the items in NUMBERS (a JSON
+  # list), written to OUT. It runs on a flow of its own that nothing schedules, and a
+  # preview run records and posts nothing.
+  preview)
+    numbers=${2:?JSON list of item numbers required} out=${3:?output file required}
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    publish_plan code-plans/backlog.json fastmcp-stack-backlog-preview "$(git rev-parse HEAD)" "$scratch"
+    jq -n --argjson numbers "$numbers" \
+      '{name: "preview", parameters: {numbers: $numbers, preview: true}}' > "$scratch/run.json"
+    run=$(api POST "/flows/$flow/execution-plan/runs" --data "@$scratch/run.json" | jq -er .id)
+    echo "preview run $run"
+    # A finished run can still be writing its output.
+    until api GET "/flow_runs/$run/execution-plan" > "$scratch/seen.json" &&
+      jq -e '(.status | IN("failed", "cancelled", "blocked")) or
+        (.status == "completed" and all(.outputs[]?; .status == "available"))' "$scratch/seen.json" >/dev/null; do
+      sleep "$DRAIN_POLL"
+    done
+    [[ $(jq -r .status "$scratch/seen.json") == completed ]] || {
+      echo "The preview run ended $(jq -r .status "$scratch/seen.json")" >&2; exit 1;
+    }
+    api GET "/flow_runs/$run/execution-plan/outputs/result" > "$scratch/result.json"
+    jq -e --arg run "$run" '.delivery | select(.mode == "preview") | {run: $run, items}' \
+      "$scratch/result.json" > "$out"
     ;;
   code-plans)
     validate

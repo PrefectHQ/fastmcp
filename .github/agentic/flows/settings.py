@@ -53,7 +53,7 @@ class GitHubWrites(Section):
     )
     backlog: WriteMode = Field(
         "dry_run",
-        description="The backlog pass's closes, assignments, guidance, questions to reporters and duplicates.",
+        description="The backlog pass's closes, assignments, questions to authors and reporters, and duplicates.",
     )
 
     @model_validator(mode="before")
@@ -109,6 +109,11 @@ class BacklogConfig(Section):
         True,
         description="While more is open than the goals allow, close what nothing "
         "shows is needed now.",
+    )
+    reopen_pull_requests: bool = Field(
+        False,
+        description="Reopen closed pull requests, by assigning their author or because "
+        "someone replied. Off until a maintainer turns it on; issues still reopen.",
     )
 
 
@@ -204,12 +209,6 @@ class VouchConfig(Section):
     )
     assess_per_run: int = Field(
         40, ge=0, le=500, description="People assessed in one sync."
-    )
-    merge_vouch_days: int = Field(
-        90,
-        ge=0,
-        le=730,
-        description="Days one clean merge vouches for its author. 0 turns that off.",
     )
     skeptical_days: int = Field(
         180, ge=1, le=730, description="Days triage stays careful after a red flag."

@@ -23,7 +23,7 @@ GUIDE = ("contributing.mdx", "releases.mdx")
 TRIAGE = "fastmcp-triage-reviewer[bot]"
 WRITES = {"closed", "reopened", "assigned", "unassigned"}
 # What triage carries out itself once the second agent agrees.
-CARRIED_OUT = {"CLOSE", "ASSIGN", "GUIDE", "ASK", "TAKEOVER"}
+CARRIED_OUT = {"CLOSE", "ASSIGN", "ASK", "KEEP"}
 # The pass runs hourly, so a change this recent isn't held against it.
 CATCH_UP = timedelta(hours=2)
 # The longest a run takes from its receipt to its last change on GitHub.

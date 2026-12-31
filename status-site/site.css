@@ -1,0 +1,93 @@
+/* What every page of the site shares: the colors, the font, and the bar at the
+   top. Each page's own stylesheet comes after this one. */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #f3f4f1;
+  --line: #e4e6e0;
+  --text: #2c322e;
+  --bright: #131614;
+  --muted: #5d665f;
+  --dim: #717a73;
+  --focus: #2465c2;
+  --good: #14795f;
+  --warn: #a86a1c;
+  --bad: #b13540;
+  font-family:
+    "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0d0c;
+  --surface: #1a1d1b;
+  --line: #262a27;
+  --text: #d9dedb;
+  --bright: #f2f5f3;
+  --muted: #8a938e;
+  --dim: #7f8983;
+  --focus: #58a6ff;
+  --good: #44aa99;
+  --warn: #e5a04b;
+  --bad: #e06c75;
+}
+.site-bar {
+  display: flex;
+  align-items: center;
+  gap: 0 22px;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 20px 0;
+  font-size: 14px;
+}
+.site-bar a,
+.site-bar button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.site-bar a:hover,
+.site-bar button:hover {
+  background: none;
+  color: var(--bright);
+}
+.site-bar .home {
+  margin-right: 6px;
+  color: var(--bright);
+  font-size: 20px;
+  font-weight: 700;
+}
+.site-bar [aria-current] span {
+  border-bottom: 2px solid var(--bright);
+  color: var(--bright);
+  font-weight: 500;
+}
+.site-bar button {
+  margin-left: auto;
+  font-size: 12px;
+}
+.site-bar :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .site-bar {
+    gap: 0 16px;
+    padding: 10px 18px 0;
+  }
+  .site-bar .home {
+    margin-right: 2px;
+    font-size: 17px;
+  }
+}

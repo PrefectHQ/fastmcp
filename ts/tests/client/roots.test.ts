@@ -111,11 +111,15 @@ describe('Client — Roots', () => {
 
   describe('URI normalisation', () => {
     it('bare absolute path is prefixed with file://', async () => {
+      const [path, uri] =
+        process.platform === 'win32'
+          ? ['C:\\Users\\user\\project', 'file:///C:/Users/user/project']
+          : ['/home/user/project', 'file:///home/user/project']
       const { mcp, getRoots } = makeRootsServer()
-      const client = await Client.connect(mcp, { roots: ['/home/user/project'] })
+      const client = await Client.connect(mcp, { roots: [path] })
       try {
         await client.callTool('getRoots', {})
-        expect(getRoots()[0]?.uri).toBe('file:///home/user/project')
+        expect(getRoots()[0]?.uri).toBe(uri)
       } finally {
         await client.close()
       }

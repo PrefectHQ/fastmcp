@@ -4,7 +4,7 @@
 // API's rate limit. URL= points it at another build.
 import { chromium } from "playwright";
 
-const PAGE = process.env.URL || "https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/";
+const PAGE = process.env.URL || "https://sites.wisp.place/prefect.io/fastmcp/floor/";
 const RECORDS = "https://pds.prefect.io/xrpc/com.atproto.repo.getRecord?repo=did:plc:p4mkz4tnb5fd5oulmwug2e4n&rkey=prefecthq.fastmcp&collection=io.prefect.triage.floor.";
 const MIN = 60e3;
 const GRACE = 15 * MIN; // a webhook delivery, and GitHub's own lag

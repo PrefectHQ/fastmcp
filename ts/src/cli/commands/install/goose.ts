@@ -3,7 +3,7 @@ import { getConfigPaths } from '../../utils/config-paths.js'
 import { installServer, parseArgList, parseEnvMap, type ServerEntry } from './shared.js'
 
 export default defineCommand({
-  meta: { name: 'goose', description: 'Install MCP server into Goose (~/.config/goose/config.yaml)' },
+  meta: { name: 'goose', description: 'Install MCP server into Goose' },
   args: {
     name: { type: 'positional', description: 'Server name', required: true },
     command: { type: 'positional', description: 'Command to run the server', required: true },

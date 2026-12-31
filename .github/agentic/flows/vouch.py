@@ -421,7 +421,6 @@ def decide(
     maintainer: bool,
     now: datetime,
     config: VouchConfig | None = None,
-    newest_merge: datetime | None = None,
 ) -> dict | None:
     """The triage edge to write for `user`, or None when it already says so.
 
@@ -429,9 +428,8 @@ def decide(
     - a red flag (burst, fast-follow): skeptical for `skeptical_days`, naming
       the flags;
     - a clean, steady record: a vouch;
-    - otherwise new here: a vouch for `merge_vouch_days` past the newest merge
-      a maintainer made, or a hold once that has run out. A hold counts as no
-      edge but lets the next run see that triage looked.
+    - otherwise a hold, which counts as no edge but lets the next run see that
+      triage looked.
     """
     config = config or VouchConfig()
     edge = graph.triage_edge(int(user["id"])) or {}
@@ -446,27 +444,12 @@ def decide(
     elif not reasons:
         kind = "vouch"
         reason = f"{len(numbers)} merged PR{'s' if len(numbers) != 1 else ''}"
-    elif (
-        numbers
-        and newest_merge is not None
-        and config.merge_vouch_days
-        and newest_merge + timedelta(days=config.merge_vouch_days) > now
-    ):
-        kind = "vouch"
-        reason = f"new here; a maintainer merged #{max(numbers)}"
-        expires = newest_merge + timedelta(days=config.merge_vouch_days)
     else:
         kind, reason = "hold", "held: " + ", ".join(reasons)
-    # A merge vouch's end date follows from the merge, so a changed
-    # `merge_vouch_days` rewrites it; skepticism's runs from when triage saw it.
-    same_end = kind != "vouch" or edge.get("expiresAt") == (
-        stamp(expires) if expires else None
-    )
     if (
         edge.get("kind") == kind
         and edge.get("reason") == reason
         and set(numbers) <= set(edge.get("merged", []))
-        and same_end
         and not lapsed(edge, now)
     ):
         return None
@@ -480,16 +463,6 @@ def decide(
         merged=set(numbers) | set(edge.get("merged", [])),
         expires=expires,
     )
-
-
-def newest_merge(items: Iterable[dict]) -> datetime | None:
-    """When the newest of these PRs was merged, or None if none was."""
-    stamps = [
-        _parse(i["pull_request"]["merged_at"])
-        for i in items
-        if (i.get("pull_request") or {}).get("merged_at")
-    ]
-    return max(stamps, default=None)
 
 
 def burst_record(user: dict, found: dict, now: datetime, config: VouchConfig) -> dict:
@@ -513,13 +486,22 @@ def burst_record(user: dict, found: dict, now: datetime, config: VouchConfig) ->
 
 
 def needs_assessment(
-    graph: Graph, authors: dict[int, tuple[dict, set[int]]]
+    graph: Graph, authors: dict[int, tuple[dict, set[int]]], now: datetime
 ) -> list[dict]:
-    """Merge authors triage hasn't looked at since their newest merge."""
-    due = []
+    """Merge authors triage hasn't looked at since their newest merge, and anyone it
+    vouched for with an end date: it only vouches for good now, so those are looked at
+    again."""
+    due = [
+        {"id": person_id, "login": person.login}
+        for person_id, person in sorted(graph.people.items())
+        if (edge := person.edges.get(TRIAGE, {})).get("kind") == "vouch"
+        and edge.get("expiresAt")
+        and not lapsed(edge, now)
+    ]
+    waiting = {user["id"] for user in due}
     for person_id, (user, numbers) in sorted(authors.items()):
         edge = graph.triage_edge(person_id) or {}
-        if not numbers <= set(edge.get("merged", [])):
+        if person_id not in waiting and not numbers <= set(edge.get("merged", [])):
             due.append(user)
     return due
 
@@ -783,7 +765,7 @@ def sync_graph(
     due = (
         [user for _, (user, _) in sorted(authors.items())]
         if complete
-        else needs_assessment(graph, authors)
+        else needs_assessment(graph, authors, now)
     )
     by_number = {int(i["number"]): i for i in items}
 
@@ -817,7 +799,6 @@ def sync_graph(
                 maintainer(user["login"]),
                 now,
                 config,
-                newest_merge(own),
             )
         except (RuntimeError, ValueError, KeyError, OSError, httpx.HTTPError):
             continue

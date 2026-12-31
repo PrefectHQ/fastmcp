@@ -10,7 +10,6 @@ from flows import followup
 from flows.followup import (
     GAVE_UP,
     POST_LIMIT,
-    REPAIR_PREFIX,
     REPEAT,
     SCHEDULED,
     WATCHED_WORKFLOWS,
@@ -24,7 +23,6 @@ from flows.followup import (
     report,
     scheduled_jobs,
     setting_problems,
-    stuck_handoffs,
     unapproved_ci,
     waiting_shas,
     workflow_starts,
@@ -85,7 +83,7 @@ def test_one_bad_run_among_many_is_a_flake():
     runs = [{"job": "pr-review", "state": "Completed", "message": ""}] * 9
     failed = {"job": "pr-review", "state": "Failed", "message": "refused"}
     assert bad_runs([*runs, failed]) == []
-    assert len(bad_runs([*runs, *[failed] * 9])) == 1
+    assert len(bad_runs([*[failed] * 9, *runs])) == 1
 
 
 def test_bad_runs_groups_by_job():
@@ -176,6 +174,21 @@ def test_workflow_starts_flags_one_that_mostly_fails():
     assert "2 of its 3" in problems[0]["what"]
 
 
+def test_a_good_run_since_clears_a_failure():
+    bad = {"job": "item", "state": "Failed", "message": "boom"}
+    good = {"job": "item", "state": "Completed", "message": ""}
+    assert bad_runs([bad, bad, good])
+    assert bad_runs([good, bad, bad]) == []
+    runs = healthy_workflows()
+    failed = {"event": "schedule", "conclusion": "failure"}
+    passed = {"event": "schedule", "conclusion": "success"}
+    blocked = {"event": "issues", "conclusion": "startup_failure"}
+    started = {"event": "issues", "conclusion": "success"}
+    runs["approve-contributor-ci.yml"] = [passed, failed, failed]
+    runs["label.yml"] = [started, blocked]
+    assert workflow_starts(runs, NOW) == []
+
+
 def test_the_gate_turning_a_pull_request_red_is_its_answer():
     runs = healthy_workflows()
     runs[GATE].append({"event": "pull_request_target", "conclusion": "failure"})
@@ -190,18 +203,6 @@ def test_workflow_starts_unreadable_is_a_problem():
     assert [p["key"] for p in workflow_starts(runs, NOW)] == [
         "actions-unreadable:triage-floor-feed.yml"
     ]
-
-
-def test_stuck_handoffs_missing_or_broken_record():
-    waiting = [issue(n, labels=("needs:triage",)) for n in (1, 2, 3, 4)]
-    steps = {
-        1: None,
-        2: {"line": f"{REPAIR_PREFIX}: repair it", "at": stamp(timedelta(days=3))},
-        3: {"line": "review PR #9", "at": stamp(timedelta(days=3))},
-        4: {"line": f"{REPAIR_PREFIX}: fresh", "at": stamp(timedelta(hours=2))},
-    }
-    found = stuck_handoffs(waiting, steps.get, NOW)
-    assert [p["key"] for p in found] == ["handoff-missing:1", "handoff-broken:2"]
 
 
 def test_unapproved_ci_measures_the_wait_not_the_pr_age():
@@ -435,14 +436,13 @@ def test_a_pr_held_by_its_text_is_named():
     assert "its title says “DNM”" in found[0]["what"]
 
 
-def test_items_out_of_tries_are_one_problem():
+def test_each_item_out_of_tries_is_a_problem():
     held = [
         {"number": 9, "held": GAVE_UP},
         {"number": 4, "held": "intake in flight"},
         {"number": 2, "held": GAVE_UP},
     ]
-    (problem,) = gave_up(held)
-    assert "2 item(s)" in problem["what"] and "#2, #9" in problem["what"]
+    assert [p["key"] for p in gave_up(held)] == ["gave-up:2", "gave-up:9"]
     assert gave_up(held[1:2]) == []
 
 

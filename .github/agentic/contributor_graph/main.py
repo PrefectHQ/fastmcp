@@ -61,6 +61,7 @@ from flows.vouch import (  # noqa: E402
     VOUCH,
     Graph,
     SpaceStore,
+    Store,
     VouchConfig,
     current_edges,
     lapsed,
@@ -107,7 +108,7 @@ def github_app() -> dict | None:
 class GraphCache:
     """The space's records, re-read at most once a minute and after each write."""
 
-    def __init__(self, store: SpaceStore) -> None:
+    def __init__(self, store: Store) -> None:
         self.store = store
         self.rows: list[tuple[str, dict]] = []
         self.read_at: float | None = None  # monotonic time; None until first read

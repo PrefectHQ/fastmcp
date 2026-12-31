@@ -123,7 +123,13 @@ export async function labelType(github, context, core) {
     // gained the library change belongs back in the notes.
     if (current.has(SKIP)) {
       if (toolingOnly) return;
-      await github.rest.issues.removeLabel({ ...target, name: SKIP });
+      try {
+        await github.rest.issues.removeLabel({ ...target, name: SKIP });
+      } catch (error) {
+        // A push and a title edit at the same moment run this twice, and the other
+        // run already took it off.
+        if (error.status !== 404) throw error;
+      }
     } else if (toolingOnly && !TYPES.some((type) => current.has(type))) {
       await github.rest.issues.addLabels({ ...target, labels: [SKIP] });
       return;
@@ -143,7 +149,7 @@ export async function label(github, context, core) {
   const person = (pull || issue).user.type === "User";
   const steps = [labelType];
   if (pull || person) steps.push(labelLanguages);
-  if (person) steps.push(checkFormat);
+  if (person && issue) steps.push(checkFormat);
   for (const step of steps) {
     try {
       await step(github, context, core);

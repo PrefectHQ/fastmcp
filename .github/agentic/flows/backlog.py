@@ -14,21 +14,32 @@ import subprocess
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
+from typing import get_args
+
+from pydantic import ValidationError
 
 from flows import pressure, settings
 from flows.github import (
-    DUPLICATE_LABEL,
-    GATE_LABEL,
     MRE_LABEL,
     followed,
     hold_reason,
     labels_of,
     referenced_issues,
 )
-from flows.plans import Challenges, Disposition, Dispositions, covered_head
+from flows.plans import (
+    SHAPES_CODE,
+    Case,
+    Challenges,
+    Disposition,
+    Dispositions,
+    Verdict,
+    Wording,
+    covered_head,
+)
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
 from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 
@@ -45,84 +56,66 @@ from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
 #   next step and leads from triage memory;
-# - the `backlog` agent picks one verdict: MERGE, TAKEOVER, GUIDE, CLOSE, ASSIGN, FIX,
-#   DECIDE, DEFER or WAIT;
-# - the `backlog_challenge` agent applies the adversarial-review skill and tries to
-#   refute each verdict;
+# - the `backlog` agent picks one verdict: MERGE, CLOSE, ASSIGN, ASK or KEEP. It checks
+#   out main, and a verdict that says what to build quotes the code it rests on;
+# - the `backlog_challenge` agent applies the adversarial-review skill, reads the same
+#   code and tries to refute each verdict;
 # - `prove` (code, `proof.py`) runs the tests of each library fix they would merge on main
 #   and on the pull request. A MERGE that isn't proven, or whose pull request isn't ready,
 #   is held;
-# - `deliver` (code) records every item's verdict as a `fastmcp-triage-disposition-<n>`
-#   artifact, carries out only upheld closes that point at something checkable
-#   (a duplicate, a replacement, a merged fix, or a draft or unlinked pull request idle
-#   for more than 14 days), upheld high-confidence closes of issues that aren't worth
-#   doing and that nobody has taken up, upheld closes of bugs nobody has hit, upheld high-confidence closes of items nothing
-#   shows is needed now while more is open than the goals allow (`pressure.py`), and
-#   upheld assignments that `triage.live_refusal` allows,
-#   and hands duplicate issues to the existing duplicate lifecycle (a `possible
-#   duplicate issue` comment plus `potential-duplicate`, which closes after three days
-#   unless a person comments or reacts 👎) instead of closing them,
-#   and keeps everything a maintainer has to say yes or no to in the
-#   `fastmcp-triage-backlog` artifact. The morning digest asks him the upheld ones
-#   (`asks`), and the floor's queue sorts items by them.
+# - `deliver` (code) carries each upheld verdict out and records it as a
+#   `fastmcp-triage-disposition-<n>` artifact.
 #
-# A GUIDE on an issue is carried out too: the author of the gate-closed pull request is
-# told on it what to change, once per commit, under the same checks as an assignment.
-# So is an ASK: the reporter gets the question and the issue gets `needs MRE`, which
-# closes it after seven days without an answer (scripts/close_unanswered_issues.py).
-# And so is a TAKEOVER of an open pull request: its author is asked whether they still
-# want to finish it, and after three days without an answer it waits on a maintainer.
+# `ACTIONS` holds what each verdict does and when it can't be done, and this file doesn't
+# load while a verdict has none. A verdict that only says what somebody else should do is
+# how decided items used to pile up: five kinds of verdict had no action, and an agreed
+# close could be stopped for reasons nothing ever looked at again. One that is refused or
+# can't be done now is judged again soon, with the reason in front of the agents
+# (`unsettled`). Only a merge waits on a person, and the morning digest asks for it.
 #
-# Some accounts only carry an agent's words, and several can end up on one issue, each
-# promising work. The agents name the ones they are sure of from what GitHub shows
-# (`accounts`), the way the waiting check tells people apart; anyone unsure, vouched for
-# or merged here counts as a person. Machines share one clock per issue (`to_release`),
-# and where two or more overlap, their pull requests close (`competing`) or the best one
-# waits on a maintainer, and nobody asks its author.
+# An ASK on an issue sets `needs MRE`, which closes it after seven days without an answer
+# (scripts/close_unanswered_issues.py). One on a pull request is closed here after three.
+# `not_now` closes stop at the goal (`pressure.py`).
 #
-# Merges, fixes and decisions are never carried out here. Writes follow
-# `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or "on";
-# default "dry_run"), each re-checked against GitHub right before it happens. Nothing
-# caps their number: the second agent has to uphold each one, and `not_now` closes stop
-# at the goal. A person's reply to a close brings the item back (`pressure.pushed_back`).
-# A run started with `preview` judges with the goals in view, writes nothing and
-# records nothing; its output says what it would have done.
+# Writes follow `fastmcp_triage_config.github_writes` under `backlog` ("off", "dry_run" or
+# "on"; default "dry_run"), each re-checked against GitHub right before it happens. Nothing
+# caps their number: the second agent has to uphold each one. A person's reply to a close
+# brings the item back (`pressure.pushed_back`). A run started with `preview` judges with
+# the goals in view, writes nothing and records nothing; its output says what it would
+# have done.
 #
-# Each write is also a `fastmcp-triage-decision` artifact, so the morning audit follows
-# it and counts a reopen as an overruled decision. The plan is built in `plans.py`;
-# `python -m flows.backlog` gathers evidence for chosen items locally without writing
-# anything.
+# Each close and assignment is also a `fastmcp-triage-decision` artifact, so the morning
+# audit follows it and counts a reopen as an overruled decision. The plan is built in
+# `plans.py`; `python -m flows.backlog` gathers evidence for chosen items locally without
+# writing anything.
 
 REPOSITORY = "PrefectHQ/fastmcp"
 ROOT = f"repos/{REPOSITORY}"
 DISPOSITION_TYPE = "fastmcp-triage-disposition"
 SUMMARY_KEY = "fastmcp-triage-backlog"
 MAINTAINERS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-IDLE_DAYS = 14
 # Never handled here at all: security work stays private.
 SECURITY_LABELS = frozenset({"security"})
 SECURITY_TEXT = re.compile(
     r"(?i)\bGHSA-|\bCVE-\d|\bvulnerab|security advisor|\bexploit|security issue"
 )
 # Never closed or assigned by automation, whatever the verdict.
-PROTECTED_LABELS = frozenset({"breaking change", "high-priority", "proposal"})
-# Closes that rest on judgment instead of another item. Only issues nobody has
-# invested in yet are closed this way; see `judgment_refusal`.
-JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "nobody_hit"})
-# Judgment closes the guide lets triage make on a pull request, finished or not.
-WITHOUT_NEED = frozenset({"not_now", "nobody_hit"})
-# A duplicate is labeled, not closed here (`flag_duplicate`).
+PROTECTED_LABELS = frozenset({"breaking change"})
+# Closes that rest on judgment instead of another item. Never for one that came back.
+JUDGMENT_CLOSES = frozenset({"not_planned", "low_value", "not_now", "not_shown"})
 STATE_REASON = {
+    "duplicate": "not_planned",
     "already_fixed": "completed",
     "superseded": "not_planned",
-    "abandoned": "not_planned",
     "not_planned": "not_planned",
     "low_value": "not_planned",
     "not_now": "not_planned",
-    "nobody_hit": "not_planned",
+    "not_shown": "not_planned",
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."
+# On a pull request while `backlog.reopen_pull_requests` is off.
+ASK_US = "If you still need this, reply here and a maintainer can reopen it."
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
 # The agent often cites this repo's items by URL; GitHub renders "#N" the same way,
@@ -166,24 +159,29 @@ def security_related(item: dict) -> bool:
     )
 
 
-# How long a verdict nothing came of stands before the item is judged again.
+# How long a verdict nothing came of stands before the item is judged again, at the goal.
 UNSETTLED_AFTER = timedelta(days=2)
-# How long an author has to say whether they'll finish a pull request before a
-# maintainer can.
+# How long a pull request's author has to answer before it closes.
 ANSWER_TIME = timedelta(days=3)
 
 
-def unsettled(item: dict, record: dict) -> bool:
-    """Whether a verdict decided nothing: the second agent refused it, the pull request
-    couldn't merge yet, or triage was to assign, tell or ask someone on an issue and
-    hasn't. Every other verdict is carried out or waits on a person."""
-    if record.get("done"):
+def unsettled(record: dict) -> bool:
+    """Whether a verdict came to nothing: the second agent refused it, or it couldn't be
+    carried out. Only a merge that is ready waits on a person instead."""
+    ready = record.get("verdict") == "MERGE" and record.get("upheld")
+    return not record.get("done") and (bool(record.get("held")) or not ready)
+
+
+def by_todays_rules(record: dict) -> bool:
+    """Whether a verdict has everything one needs now. A rule that asks more of a verdict
+    asks it of `Disposition`, so an older one that lacks it is no answer any more."""
+    try:
+        Disposition.model_validate(
+            {name: record[name] for name in Disposition.model_fields if name in record}
+        )
+    except ValidationError:
         return False
-    if record.get("verdict") in ("MERGE", "WAIT") and record.get("held"):
-        return True
-    return record.get("upheld") is False or (
-        not is_pr(item) and record.get("verdict") in ("ASSIGN", "GUIDE", "ASK")
-    )
+    return True
 
 
 def due(
@@ -198,12 +196,18 @@ def due(
         return True
     if item.get("updated_at") != record.get("item_updated_at"):
         return True
+    # What was already carried out stays: its author was told, and may be at work on it.
+    # A KEEP told nobody anything.
+    told = record.get("done") and record["verdict"] != "KEEP"
+    if not told and not by_todays_rules(record):
+        return True
     kind = pressure.kind_of(item)
     stands = pressure.revisit_after(config, goals, kind)
-    if unsettled(item, record):
-        stands = min(stands, UNSETTLED_AFTER)
-    if record.get("verdict") == "TAKEOVER" and record.get("done"):
-        stands = min(stands, ANSWER_TIME)  # its author was asked
+    if unsettled(record):
+        stands = min(stands, UNSETTLED_AFTER / pressure.times_goal(goals, kind))
+    # Its author was asked. TAKEOVER is what that verdict was called until 2026-12-29.
+    if record.get("done") and is_pr(item) and record["verdict"] in ("ASK", "TAKEOVER"):
+        stands = min(stands, ANSWER_TIME)
     return parse_time(record["at"]) < now - stands
 
 
@@ -216,16 +220,21 @@ def select(
     goals: dict | None = None,
 ) -> list[dict]:
     """Open items with no current verdict that nothing else decides: the ones with a
-    new reply to a question first, then longest-waiting. `held` is what someone claimed
-    or the maintainer put on hold."""
+    new reply to a question first, then longest-waiting. The further a kind is over its
+    goal, the more a day of waiting counts. `held` is what someone claimed or the
+    maintainer put on hold. A maintainer's own pull request is theirs to finish."""
 
     def answered(item: dict) -> bool:
         record = records.get(item["number"]) or {}
         return (
-            record.get("verdict") == "DECIDE"
+            record.get("verdict") in ("ASK", "MERGE")
             and bool(record.get("upheld"))
             and item.get("updated_at") != record.get("item_updated_at")
         )
+
+    def waited(item: dict) -> timedelta:
+        since = parse_time(item["updated_at"])
+        return (now - since) * pressure.times_goal(goals, pressure.kind_of(item))
 
     following = followed(open_items)
     candidates = [
@@ -233,14 +242,12 @@ def select(
         for item in open_items
         if not is_bot(item.get("user"))
         and not security_related(item)
+        and not (is_pr(item) and item.get("author_association") in MAINTAINERS)
         and item["number"] not in held
         and item["number"] not in following
-        # Flagged, and closing in three days unless someone objects, which takes the
-        # label off (scripts/close_unanswered_issues.py).
-        and DUPLICATE_LABEL not in labels_of(item)
         and due(item, records.get(item["number"]), config, now, goals)
     ]
-    candidates.sort(key=lambda item: (not answered(item), item.get("updated_at") or ""))
+    candidates.sort(key=lambda item: (answered(item), waited(item)), reverse=True)
     return candidates
 
 
@@ -389,6 +396,18 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     }
 
 
+def reopened_by(events: list[dict], author: str | None) -> str | None:
+    """The person who undid this item's last close, or None. GitHub lets nobody but its
+    author and the people who can write here reopen an item, so it is a maintainer."""
+    for event in reversed(events):
+        if event.get("event") == "closed":
+            return None
+        actor = event.get("actor")
+        if event.get("event") == "reopened" and actor and not is_bot(actor):
+            return actor["login"] if actor["login"] != author else None
+    return None
+
+
 def bundle(
     read: Read,
     pages: Pages,
@@ -417,6 +436,10 @@ def bundle(
         "maintainer_commented": any(
             comment.get("author_association") in MAINTAINERS for comment in comments
         ),
+        "maintainer_reopened": reopened_by(
+            pages(f"{ROOT}/issues/{number}/events"),
+            (item.get("user") or {}).get("login"),
+        ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
         "related": related[:5],
@@ -424,7 +447,7 @@ def bundle(
     if is_pr(item):
         evidence["pull"] = pull_evidence(read, pages, number)
     else:
-        # An issue's fix PRs decide ASSIGN, TAKEOVER and superseded closes, and the
+        # An issue's fix PRs decide ASSIGN and superseded closes, and the
         # issue-link gate closes most of them, so read the newest few in full.
         fixes = [
             other
@@ -472,18 +495,6 @@ def accounts(evidence: dict, look_up: Callable[[str], dict]) -> list[dict]:
     return found
 
 
-def machines(disposition: Disposition, evidence: dict) -> set[str]:
-    """The accounts on an item the agents call machines and nothing here contradicts."""
-    return {
-        account["login"]
-        for account in evidence.get("accounts") or []
-        if account["login"] in disposition.machines
-        and account.get("standing") != "vouched"
-        and not account.get("merged_here")
-        and "unavailable" not in account
-    }
-
-
 def source_sha() -> str:
     """The commit this code was downloaded at (a code node unpacks it into
     `fastmcp-<sha>/`), or main when run from a checkout."""
@@ -491,16 +502,21 @@ def source_sha() -> str:
     return found.group(1) if found else "main"
 
 
+def file_text(read: Read, path: str, ref: str) -> str:
+    """A file of the repository at a commit, empty when it isn't there."""
+    found = read(f"{ROOT}/contents/{path}?ref={ref}")
+    content = found.get("content") if isinstance(found, dict) else None
+    return base64.b64decode(content or "").decode("utf-8", "replace")
+
+
 def policy(read: Read, ref: str) -> dict:
     """The repository's rules, whole: the pass closes and assigns on them, so it stops
     rather than judge with part of them missing."""
     texts = {}
     for name, path in POLICY_FILES.items():
-        found = read(f"{ROOT}/contents/{path}?ref={ref}")
-        content = found.get("content") if isinstance(found, dict) else None
-        if not content:
+        texts[name] = file_text(read, path, ref)
+        if not texts[name]:
             raise RuntimeError(f"Couldn't read {path} at {ref}")
-        texts[name] = base64.b64decode(content).decode()
     return texts
 
 
@@ -543,6 +559,7 @@ def gather(
                 and item.get("state") == "closed"
                 and number not in held
                 and not security_related(item)
+                and (config.reopen_pull_requests or not is_pr(item))
             ):
                 chosen.append(item)
         for item in select(open_items, records, held, config, now, goals):
@@ -561,7 +578,7 @@ def gather(
         evidence["came_back"] = record.get("came_back") or pressure.closed_by_triage(
             record
         )
-        if record and unsettled(item, record):
+        if record and unsettled(record):
             evidence["last_verdict"] = {
                 key: record.get(key)
                 for key in (
@@ -623,173 +640,175 @@ def assign_protected(item: dict) -> str | None:
     return None
 
 
-# How many times over its goal a kind is before being finished or likely is no longer
-# reason enough to keep an item. The backlog prompt says the same.
-FAR_OVER = 2
+CAME_BACK = "it came back after triage closed it"
 
 
-def judgment_refusal(
-    disposition: Disposition, item: dict, gathered: dict, times_goal: float
-) -> str | None:
-    """Why a close on judgment can't be carried out, or None."""
-    if gathered.get("came_back"):
-        return "it came back after triage closed it"
-    if is_pr(item) and disposition.close_reason not in WITHOUT_NEED:
-        return f"a {disposition.close_reason} pull request is the maintainer's call"
-    # Far over the goal, it is keeping an item that has to be the sure thing. Two agents
-    # agreed that nothing shows a need for it, and a reply brings it back.
-    far_over = disposition.close_reason in WITHOUT_NEED and times_goal >= FAR_OVER
-    if disposition.confidence != "high" and not far_over:
-        return "the verdict isn't high confidence"
-    if gathered.get("maintainer_commented"):
-        return "a maintainer has commented on it"
-    # Work under way doesn't show that anyone hit the bug, and whoever is doing it is
-    # better told now than after they finish.
-    if disposition.close_reason == "nobody_hit":
-        return None
-    if item.get("assignees"):
-        return "someone is assigned to it"
-    if any(
-        other.get("kind") == "pr" and other.get("state") == "open"
-        for other in gathered.get("linked") or []
-    ):
-        return "an open pull request is linked to it"
+def author_hold(read: Read, number: int) -> str | None:
+    """Why a pull request's author wants it left alone, when they said so on it."""
+    pull = read(f"{ROOT}/pulls/{number}")
+    if not isinstance(pull, dict):
+        return "the pull request is unreadable"
+    hold = hold_reason(pull)
+    if hold and hold != "it is a draft":
+        return f"the author is holding it back: {hold}"
     return None
-
-
-def competing_refusal(
-    disposition: Disposition, item: dict, gathered: dict
-) -> str | None:
-    """Why one of several machines' pull requests can't be closed, or None."""
-    if not is_pr(item):
-        return "only pull requests are closed as competing"
-    found = machines(disposition, gathered)
-    if len(found) < 2 or item["user"]["login"] not in found:
-        return "it isn't one of several accounts with nobody behind them"
-    if gathered.get("came_back"):
-        return "it came back after triage closed it"
-    if gathered.get("maintainer_commented"):
-        return "a maintainer has commented on it"
-    return None
-
-
-# A machine's whole time on an issue, shared with any others that follow it. The same
-# five days everyone gets in scripts/close_unanswered_issues.py, but words don't add to it.
-MACHINE_DAYS = 5
-
-
-def machine_since(read: Read, number: int, found: set[str]) -> datetime | None:
-    """When the first of these accounts was assigned to an issue."""
-    events = read(f"{ROOT}/issues/{number}/events?per_page=100")
-    if not isinstance(events, list):
-        return None
-    return min(
-        (
-            parse_time(event["created_at"])
-            for event in events
-            if event.get("event") == "assigned"
-            and (event.get("assignee") or {}).get("login") in found
-        ),
-        default=None,
-    )
-
-
-def to_release(
-    read: Read, disposition: Disposition, gathered: dict, now: datetime
-) -> list[str]:
-    """The assignees whose time on an issue is over: every one is a machine and none has
-    an open pull request for it."""
-    found = machines(disposition, gathered)
-    assigned = gathered.get("assignees") or []
-    if gathered.get("kind") != "issue" or not assigned or not set(assigned) <= found:
-        return []
-    if any(
-        other["kind"] == "pr" and other["state"] == "open"
-        for other in gathered.get("linked") or []
-    ):
-        return []
-    number = gathered["number"]
-    try:
-        since = machine_since(read, number, found)
-        if since is None or now - since < timedelta(days=MACHINE_DAYS):
-            return []
-        return [] if moved_on(read, number, gathered) else assigned
-    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-        print(f"#{number}: assignment kept, a lookup failed: {type(error).__name__}")
-        return []
-
-
-def moved_on(read: Read, number: int, gathered: dict) -> bool:
-    """Whether the issue changed since the agents read it, or an assignee has a pull
-    request open for it by now. Opening one doesn't change the issue itself."""
-    item = read(f"{ROOT}/issues/{number}")
-    if not isinstance(item, dict):
-        raise ValueError("the issue is unreadable")
-    if item["state"] != "open" or item["updated_at"] != gathered["updated_at"]:
-        return True
-    pulls = read(f"{ROOT}/pulls?state=open&sort=updated&direction=desc&per_page=100")
-    if not isinstance(pulls, list):
-        raise ValueError("open pull requests are unreadable")
-    return any(
-        pull["user"]["login"] in gathered["assignees"]
-        and number in referenced_issues(pull.get("body") or "")
-        for pull in pulls
-    )
 
 
 def close_refusal(
-    read: Read,
-    disposition: Disposition,
-    item: dict,
-    gathered: dict,
-    now: datetime,
-    times_goal: float,
+    read: Read, disposition: Disposition, item: dict, gathered: dict, now: datetime
 ) -> str | None:
     """Why this upheld CLOSE can't be carried out now, or None when it can."""
     reason = disposition.close_reason
     if why := protected(item):
         return why
-    if is_pr(item):
-        pull = read(f"{ROOT}/pulls/{item['number']}")
-        if not isinstance(pull, dict):
-            return "the pull request is unreadable"
-        hold = hold_reason(pull)
-        if hold and hold != "it is a draft":
-            return f"the author is holding it back: {hold}"
-    if reason == "competing":
-        return competing_refusal(disposition, item, gathered)
+    if is_pr(item) and (why := author_hold(read, item["number"])):
+        return why
     if reason in JUDGMENT_CLOSES:
-        return judgment_refusal(disposition, item, gathered, times_goal)
-    if reason == "abandoned":
-        if not is_pr(item):
-            return "only pull requests are closed as abandoned"
-        if not (gathered.get("pull", {}).get("draft") or GATE_LABEL in labels_of(item)):
-            return "only drafts and pull requests missing an issue link"
-        if parse_time(item["updated_at"]) > now - timedelta(days=IDLE_DAYS):
-            return f"it was active in the last {IDLE_DAYS} days"
-        return None
-    if reason == "duplicate" and is_pr(item):
-        return "a duplicate pull request is the maintainer's call (or superseded)"
+        return CAME_BACK if gathered.get("came_back") else None
     canonical = read(f"{ROOT}/issues/{disposition.canonical}")
     if not isinstance(canonical, dict):
         return "the canonical item is unreadable"
     merged = bool((canonical.get("pull_request") or {}).get("merged_at"))
     if reason == "already_fixed":
-        if not merged:
-            return "the fix it names hasn't merged"
+        return None if merged else "the fix it names hasn't merged"
+    if merged:
         return None
-    if reason == "superseded" and is_pr(canonical) and not merged:
-        # A replacement can still be parked or closed; the original stays open
-        # until the work it carries forward has landed.
-        return "the pull request that supersedes it hasn't merged"
-    if canonical.get("state") == "open" or merged:
+    if canonical.get("state") == "open":
+        # A pull request can give way to a better one, but an issue stays until its
+        # fix lands.
+        if is_pr(canonical) and not is_pr(item):
+            return "the pull request it names hasn't merged"
         return None
     if canonical.get("state_reason") == "completed" and not is_pr(canonical):
         return None
     return "the canonical item was closed without landing"
 
 
+def unread(
+    read: Read, disposition: Disposition, gathered: dict, main_sha: str
+) -> str | None:
+    """Why a recommendation doesn't rest on the repository's code, or None. Each line it
+    quotes has to be there, on main or on the pull request."""
+    asks_for_change = disposition.verdict == "ASK" and gathered["kind"] == "pr"
+    if disposition.verdict not in SHAPES_CODE and not asks_for_change:
+        return None
+    if not disposition.code:
+        return "it says what to change without naming any code"
+    # An ASSIGN is on the issue, and what it quotes can be in the fix it reopens.
+    fix = (gathered.get("fix_pulls") or {}).get(str(disposition.pr))
+    heads = [
+        main_sha,
+        *((pull or {}).get("head_sha") for pull in (gathered.get("pull"), fix)),
+    ]
+    for place in disposition.code:
+        line = " ".join(place.line.split())
+        if ".." in place.path or not any(
+            line in " ".join(file_text(read, place.path, ref).split())
+            for ref in heads
+            if ref
+        ):
+            return f"the line it quotes isn't in {place.path}"
+    return None
+
+
 WITHIN_GOAL = "no more is open than the goal allows"
+REOPENING_OFF = "reopening pull requests is switched off"
+
+
+def usable(answer: dict) -> Dispositions:
+    """The judge's answer without the entries that lack something their verdict needs.
+    Those items get no record, so the next pass takes them up again."""
+    kept, failure = [], None
+    for entry in answer["items"]:
+        try:
+            kept.append(Disposition.model_validate(entry))
+        except ValidationError as error:
+            failure = error
+            print(f"No usable verdict for {entry.get('number')}: {error}")
+    if failure and not kept:
+        raise failure
+    return Dispositions(items=kept, why=answer["why"])
+
+
+@dataclass
+class Step:
+    """One upheld verdict on its way to being carried out."""
+
+    read: Read
+    disposition: Disposition
+    # The item as it is on GitHub now, and what the agents read about it.
+    item: dict
+    gathered: dict
+    now: datetime
+    # `triage.live_refusal` against the pull request the agents read.
+    assign_refusal: Callable[[Disposition, dict, int], str | None]
+    # How many assignments each author already gets in this run.
+    assigned: dict[str, int]
+
+
+# What to do about an item, or why nothing can be done now. The first is a key of WRITES.
+Planned = tuple[str | None, str | None]
+
+
+def merge(step: Step) -> Planned:
+    """The maintainer merges it: the morning digest asks (`asks`)."""
+    return None, None
+
+
+def close(step: Step) -> Planned:
+    disposition = step.disposition
+    why = close_refusal(step.read, disposition, step.item, step.gathered, step.now)
+    return (None, why) if why else ("close", None)
+
+
+def assign(step: Step) -> Planned:
+    login = str(step.disposition.assignee).lower()
+    why = assign_protected(step.item) or step.assign_refusal(
+        step.disposition, step.gathered, step.assigned.get(login, 0)
+    )
+    if why:
+        return None, why
+    step.assigned[login] = step.assigned.get(login, 0) + 1
+    return "assign", None
+
+
+def ask(step: Step) -> Planned:
+    if is_pr(step.item):
+        return ask_author(step)
+    why = ask_refusal(step.read, step.item)
+    return (None, why) if why else ("ask", None)
+
+
+def keep(step: Step) -> Planned:
+    """Leaving an item open is only an answer when nothing about it is unfinished."""
+    if why := step.gathered.get("not_ready"):
+        return None, why
+    return "keep", None
+
+
+# What triage does about each verdict.
+ACTIONS: dict[str, Callable[[Step], Planned]] = {
+    "MERGE": merge,
+    "CLOSE": close,
+    "ASSIGN": assign,
+    "ASK": ask,
+    "KEEP": keep,
+}
+if set(ACTIONS) != set(get_args(Verdict)):
+    raise TypeError("Every verdict needs an action, and every action a verdict")
+# The verdicts that say something in public.
+SAYS = frozenset({"CLOSE", "ASSIGN", "ASK"})
+
+
+def reworded(disposition: Disposition, wording: Wording | None) -> Disposition:
+    """The decision with the public text its challenger wrote again."""
+    texts = {k: v for k, v in (wording.model_dump() if wording else {}).items() if v}
+    case = disposition.case
+    if case:
+        changed = {k: v for k, v in texts.items() if k in Case.model_fields}
+        case = case.model_copy(update=changed)
+    own = {k: v for k, v in texts.items() if getattr(disposition, k, None)}
+    return disposition.model_copy(update={**own, "case": case})
 
 
 def plan_writes(
@@ -817,30 +836,30 @@ def plan_writes(
     for disposition in sorted(
         dispositions.items, key=lambda d: d.close_reason == "not_now"
     ):
+        number = disposition.number
+        challenge = upheld.get(number)
+        if challenge and challenge.upheld:
+            disposition = reworded(disposition, challenge.wording)
         disposition = disposition.model_copy(
             update={"public_note": short_links(disposition.public_note)}
         )
-        number = disposition.number
-        challenge = upheld.get(number)
-        if challenge:
-            # Whoever either agent takes for a person is one.
-            disposition.machines = [
-                login for login in disposition.machines if login not in challenge.people
-            ]
+        gathered = evidence.get(number) or {}
         entry = {
             "disposition": disposition,
             "upheld": bool(challenge and challenge.upheld),
             "challenge": challenge.why if challenge else "not challenged",
             "act": None,
             "held": None,
-            "item_updated_at": (evidence.get(number) or {}).get("updated_at"),
-            "came_back": (evidence.get(number) or {}).get("came_back"),
-            "head_sha": (evidence.get(number, {}).get("pull") or {}).get("head_sha"),
+            "item_updated_at": gathered.get("updated_at"),
+            "came_back": gathered.get("came_back"),
+            "head_sha": (gathered.get("pull") or {}).get("head_sha"),
             "proof": None,
-            "release": [],
         }
         plans.append(entry)
-        if (evidence.get(number) or {}).get("state") == "closed":
+        if not gathered:
+            entry["held"] = "the item wasn't in the gathered batch"
+            continue
+        if gathered.get("state") == "closed":
             # Triage closed it and someone replied: anything but an agreed close
             # brings it back.
             agreed = disposition.verdict == "CLOSE" and entry["upheld"]
@@ -848,191 +867,124 @@ def plan_writes(
             if agreed:
                 entry["came_back"] = None
             continue
-        gathered = evidence.get(number) or {}
-        if disposition.verdict == "MERGE" and entry["upheld"]:
+        if not entry["upheld"]:
+            entry["held"] = "the challenger didn't uphold it"
+            continue
+        if disposition.verdict == "MERGE":
             shown = (proofs or {}).get(str(number)) or {"ok": True, "why": None}
             entry["held"] = gathered.get("not_ready") or (
                 None if shown["ok"] else shown["why"]
             )
             entry["proof"] = shown["why"] if shown["ok"] else None
-        elif disposition.verdict == "WAIT":
-            # CI finishing doesn't change the item, so nothing else would bring it back.
-            entry["held"] = gathered.get("not_ready")
-        found = machines(disposition, gathered) if entry["upheld"] else set()
-        if found and number not in held:
-            entry["release"] = to_release(read, disposition, gathered, now)
-        # A pull request's author already has the triage reviewer's findings on it.
-        # The one behind an issue was closed by the gate and has heard nothing.
-        guides = disposition.verdict == "GUIDE" and gathered.get("kind") == "issue"
-        takes_over = disposition.verdict == "TAKEOVER" and gathered.get("kind") == "pr"
-        if takes_over and len(found) > 1 and gathered.get("author") in found:
-            continue  # nobody is there to ask, so it waits on a maintainer
-        if disposition.verdict not in ("CLOSE", "ASSIGN", "ASK") and not (
-            guides or takes_over
-        ):
-            continue
-        if number not in evidence:
-            entry["held"] = "the item wasn't in the gathered batch"
-            continue
-        if not entry["upheld"]:
-            entry["held"] = "the challenger didn't uphold it"
-            continue
-        if guides and disposition.pr is None:
-            entry["held"] = "it names no pull request whose author to tell"
-            continue
-        if not note_ok(disposition.public_note):
+            if entry["held"]:
+                continue
+        if disposition.verdict in SAYS and not note_ok(disposition.public_note):
             entry["held"] = "the public note is empty, too long or not plain"
             continue
-        easing = disposition.close_reason == "not_now"
-        if easing and room[evidence[number]["kind"]] <= 0:
+        kind = gathered["kind"]
+        if disposition.close_reason == "not_now" and room[kind] <= 0:
             entry["held"] = WITHIN_GOAL
             continue
         try:
             item = read(f"{ROOT}/issues/{number}")
             if not isinstance(item, dict) or item.get("state") != "open":
-                why = "the item is closed or unreadable"
-            elif item.get("updated_at") != evidence[number].get("updated_at"):
-                why = "the item changed since the evidence was gathered"
+                entry["held"] = "the item is closed or unreadable"
+            elif item.get("updated_at") != gathered.get("updated_at"):
+                entry["held"] = "the item changed since the evidence was gathered"
             elif number in held:
-                why = "someone else claimed it"
-            elif disposition.verdict == "CLOSE":
-                why = close_refusal(
-                    read,
-                    disposition,
-                    item,
-                    evidence[number],
-                    now,
-                    pressure.times_goal(goals, evidence[number]["kind"]),
-                )
-            elif disposition.verdict == "ASK":
-                why = ask_refusal(read, disposition, item)
-            elif takes_over:
-                why = takeover_refusal(read, item, evidence[number], now)
-            elif guides:
-                why = (
-                    assign_protected(item)
-                    or assign_refusal(disposition, evidence[number], 0)
-                    or guide_refusal(read, disposition, evidence[number])
-                )
+                entry["held"] = "someone else claimed it"
+            elif why := unread(read, disposition, gathered, context["main_sha"]):
+                entry["held"] = why
             else:
-                login = str(disposition.assignee).lower()
-                why = assign_protected(item) or assign_refusal(
-                    disposition, evidence[number], assigned.get(login, 0)
+                step = Step(
+                    read, disposition, item, gathered, now, assign_refusal, assigned
                 )
+                entry["act"], entry["held"] = ACTIONS[disposition.verdict](step)
         except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-            why = f"a lookup failed ({type(error).__name__})"
-        if why:
-            entry["held"] = why
-        else:
-            if guides:
-                entry["mark"] = guide_mark(disposition, evidence[number])
-            if takes_over:
-                entry["mark"] = author_mark(
-                    "takeover", number, evidence[number]["pull"]
-                )
-            entry["act"] = (
-                "flag_duplicate"
-                if disposition.verdict == "CLOSE"
-                and disposition.close_reason == "duplicate"
-                else disposition.verdict.lower()
-            )
-            if entry["act"] == "close":
-                room[evidence[number]["kind"]] -= 1
-            if disposition.verdict == "ASSIGN":
-                login = str(disposition.assignee).lower()
-                assigned[login] = assigned.get(login, 0) + 1
+            entry["held"] = f"a lookup failed ({type(error).__name__})"
+        if entry["held"] == NO_ANSWER:
+            entry.update(act="close", held=None)
+            entry["disposition"] = disposition.model_copy(update=UNANSWERED)
+        if entry["act"] == "close":
+            room[kind] -= 1
     return plans
 
 
 # The person already has this on GitHub, so the verdict counts as carried out.
-ALREADY_TOLD = "its author was already told"
-ALREADY_ASKED = "its reporter was already asked"
+ALREADY_ASKED = "it was already asked"
+# Their time is up, so the pull request closes. That holds for one that came back after
+# an earlier close too: nothing is judged here, and a reply reopens it.
+NO_ANSWER = "its author didn't answer"
+UNANSWERED = {
+    "verdict": "CLOSE",
+    "close_reason": "not_planned",
+    "public_note": "Closing this, since the question here has had no answer for three days.",
+}
 
 
-def author_mark(kind: str, number: int | None, pull: dict | None) -> str:
-    """Hidden in the comment, so the author hears once about each commit."""
-    head = (pull or {}).get("head_sha")
-    return f"<!-- fastmcp-triage-{kind} pr:{number} head:{head} -->"
-
-
-def guide_mark(disposition: Disposition, evidence: dict) -> str:
-    pulls = evidence.get("fix_pulls") or {}
-    return author_mark("guide", disposition.pr, pulls.get(str(disposition.pr)))
+def author_mark(number: int, pull: dict) -> str:
+    """Hidden in the question, so the author hears it once about each commit."""
+    return f"<!-- fastmcp-triage-takeover pr:{number} head:{pull['head_sha']} -->"
 
 
 def asked_author(comments: list[dict], mark: str, author: int) -> datetime | None:
     """When triage asked a pull request's author about this commit, unless they have
     said something since."""
+
+    def at(row: dict) -> str:
+        return row.get("created_at") or row.get("submitted_at") or ""
+
     asked = None
-    for comment in sorted(comments, key=lambda row: row["created_at"]):
+    for comment in sorted(comments, key=at):
         user = comment.get("user") or {}
         if user.get("id") == author:
             asked = None
         elif is_bot(user) and mark in (comment.get("body") or ""):
-            asked = parse_time(comment["created_at"])
+            asked = parse_time(at(comment))
     return asked
 
 
-def takeover_refusal(
-    read: Read, item: dict, evidence: dict, now: datetime
-) -> str | None:
-    """Why the author isn't asked whether they still want to finish it, or None."""
-    if why := assign_protected(item):
-        return why
-    if item.get("author_association") in MAINTAINERS or is_bot(item.get("user")):
-        return "its author maintains the project"
-    number = item["number"]
-    comments = read(f"{ROOT}/issues/{number}/comments?per_page=100")
-    if not isinstance(comments, list) or len(comments) >= 100:
-        return "the pull request's comments are unreadable"
-    mark = author_mark("takeover", number, evidence["pull"])
-    if asked := asked_author(comments, mark, item["user"]["id"]):
-        # Left open once their time is up, so the floor shows it to a maintainer.
-        time_is_up = now - asked >= ANSWER_TIME
-        return "its author didn't answer" if time_is_up else ALREADY_TOLD
-    return None
+def ask_author(step: Step) -> Planned:
+    """Ask a pull request's author to finish it, or close it when they never answered."""
+    item, number = step.item, step.item["number"]
+    if why := protected(item) or author_hold(step.read, number):
+        return None, why
+    said: list[dict] = []
+    # An author can answer in the conversation, on a review's lines or with a review.
+    for path in (
+        f"issues/{number}/comments",
+        f"pulls/{number}/comments",
+        f"pulls/{number}/reviews",
+    ):
+        rows = step.read(f"{ROOT}/{path}?per_page=100")
+        if not isinstance(rows, list) or len(rows) >= 100:
+            return None, "the pull request's comments are unreadable"
+        said += rows
+    mark = author_mark(number, step.gathered["pull"])
+    if asked := asked_author(said, mark, item["user"]["id"]):
+        time_is_up = step.now - asked >= ANSWER_TIME
+        return None, NO_ANSWER if time_is_up else ALREADY_ASKED
+    return "ask_author", None
 
 
-def takeover_question(disposition: Disposition, login: str, mark: str) -> str:
+def question_to_author(
+    disposition: Disposition, login: str, mark: str, *, reopening: bool = True
+) -> str:
+    later = (
+        "a later reply opens it again" if reopening else "a maintainer can reopen it"
+    )
     return (
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
-        f"Do you want to finish it? Push here or reply and it stays yours. Without an "
-        f"answer in three days, a maintainer can finish it in a new pull request "
-        f"with you as co-author.\n\n{mark}"
+        f"Push it here, or reply if you need longer. Without an answer in three days "
+        f"this closes, and {later}.\n\n{mark}"
     )
 
 
-def guide_refusal(read: Read, disposition: Disposition, evidence: dict) -> str | None:
-    """Why the author can't be told now, or None. Runs after the assignment checks,
-    which hold a pull request that moved since the evidence was gathered."""
-    comments = read(f"{ROOT}/issues/{disposition.pr}/comments?per_page=100")
-    if not isinstance(comments, list):
-        return "the pull request's comments are unreadable"
-    mark = guide_mark(disposition, evidence)
-    if any(mark in (comment.get("body") or "") for comment in comments):
-        return ALREADY_TOLD
-    return None
-
-
-def guidance(disposition: Disposition, mark: str) -> str:
-    return (
-        f"@{disposition.assignee} Triage read this again for #{disposition.number} "
-        f"and would take the fix with a change.\n\n{disposition.public_note.strip()}\n\n"
-        f"Push it here, then comment on #{disposition.number}. Triage looks again when "
-        f"the issue has a new comment, and can assign you, which reopens this pull "
-        f"request.\n\n{mark}"
-    )
-
-
-def ask_refusal(read: Read, disposition: Disposition, item: dict) -> str | None:
+def ask_refusal(read: Read, item: dict) -> str | None:
     """Why the reporter can't be asked now, or None. Asking starts a closing clock."""
     if why := protected(item):
         return why
-    if is_pr(item):
-        return "only an issue's reporter is asked for a reproduction"
-    if disposition.confidence != "high":
-        return "the verdict isn't high confidence"
     if item.get("assignees"):
         return "someone is assigned to it"
     if MRE_LABEL in labels_of(item):
@@ -1061,6 +1013,8 @@ def assign_checker(
     standing: Callable[[str], str],
     burst_limits: BurstConfig,
     now: datetime,
+    *,
+    reopening: bool = True,
 ) -> Callable[[Disposition, dict, int], str | None]:
     """`triage.live_refusal`, against the PR head the agents read.
 
@@ -1068,6 +1022,8 @@ def assign_checker(
     """
 
     def check(disposition: Disposition, evidence: dict, pending: int) -> str | None:
+        if not reopening:
+            return REOPENING_OFF
         if evidence.get("kind") != "issue":
             return "only issues are assigned"
         reviewed = (evidence.get("fix_pulls") or {}).get(str(disposition.pr)) or {}
@@ -1095,9 +1051,12 @@ def apply(
     read: Read,
     kind: str,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> bool:
     """Carry out one checked write and read it back. `rerun` runs the issue-link
-    gate's failed checks on a head again."""
+    gate's failed checks on a head again; `reopening` is whether a reply reopens a
+    pull request."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1135,15 +1094,16 @@ def apply(
                 return False
         request(f"{ROOT}/issues/{number}/comments", {"body": disposition.public_note})
         return True
-    if entry["act"] == "guide":
-        body = guidance(disposition, entry["mark"])
-        request(f"{ROOT}/issues/{disposition.pr}/comments", {"body": body})
+    if entry["act"] == "keep":
         return True
-    if entry["act"] == "takeover":
+    if entry["act"] == "ask_author":
         item = read(f"{ROOT}/issues/{number}")
         if not isinstance(item, dict):
             return False
-        body = takeover_question(disposition, item["user"]["login"], entry["mark"])
+        mark = author_mark(number, {"head_sha": entry["head_sha"]})
+        body = question_to_author(
+            disposition, item["user"]["login"], mark, reopening=reopening
+        )
         request(f"{ROOT}/issues/{number}/comments", {"body": body})
         return True
     if entry["act"] == "ask":
@@ -1163,19 +1123,10 @@ def apply(
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)
-    if entry["act"] == "flag_duplicate":
-        # scripts/close_unanswered_issues.py closes it after its cooldown unless a
-        # person comments or reacts 👎.
-        request(
-            f"{ROOT}/issues/{number}/comments",
-            {"body": duplicate_notice(disposition)},
-        )
-        request(f"{ROOT}/issues/{number}/labels", {"labels": [DUPLICATE_LABEL]})
-        current = read(f"{ROOT}/issues/{number}")
-        return isinstance(current, dict) and DUPLICATE_LABEL in labels_of(current)
+    way_back = WAY_BACK if reopening or kind == "issue" else ASK_US
     note = request(
         f"{ROOT}/issues/{number}/comments",
-        {"body": f"{disposition.public_note.strip()}\n\n{WAY_BACK}"},
+        {"body": f"{disposition.public_note.strip()}\n\n{way_back}"},
     )
     body: dict = {"state": "closed"}
     if kind == "issue":
@@ -1189,32 +1140,6 @@ def apply(
         raise
     current = read(f"{ROOT}/issues/{number}")
     return isinstance(current, dict) and current.get("state") == "closed"
-
-
-RELEASED = (
-    "I'm taking the assignment off, since this has been assigned for a while without a "
-    "pull request to show for it. The issue stays open."
-)
-
-
-def release(entry: dict, request: Callable[..., object]) -> None:
-    """Free an issue. That changes it, so the next run judges it as unassigned."""
-    root = f"{ROOT}/issues/{entry['disposition'].number}"
-    try:
-        request(f"{root}/assignees", {"assignees": entry["release"]}, method="DELETE")
-        request(f"{root}/comments", {"body": RELEASED})
-    except (OSError, ValueError) as error:
-        print(f"#{entry['disposition'].number}: not released: {error}")
-
-
-def duplicate_notice(disposition: Disposition) -> str:
-    """The comment the duplicate lifecycle recognizes ("possible duplicate issue")."""
-    return (
-        f"Possible duplicate issue: #{disposition.canonical}\n\n"
-        f"{disposition.public_note}\n\n"
-        "This will close in 3 days unless someone comments here or reacts 👎 "
-        "to this comment."
-    )
 
 
 def record(entry: dict, mode: str, now: datetime, done: bool | None) -> dict:
@@ -1263,26 +1188,7 @@ def decision(entry: dict, now: datetime, done: bool) -> dict:
         "close_reason": disposition.close_reason,
         "canonical": disposition.canonical,
         "closed": done,
-        **({"via": DUPLICATE_LABEL} if entry["act"] == "flag_duplicate" else {}),
     }
-
-
-GROUPS = (
-    ("MERGE", "Merge (sound, CI green)"),
-    ("TAKEOVER", "Take over with credit"),
-    ("FIX", "Write the fix"),
-    ("DECIDE", "Needs your yes or no"),
-    ("CLOSE", "Close (not carried out)"),
-    ("ASSIGN", "Assign (not carried out)"),
-    ("GUIDE", "Guide the author"),
-    ("ASK", "Ask the reporter"),
-    ("DEFER", "Deferred breaking changes"),
-    ("WAIT", "Waiting"),
-)
-
-
-# Upheld verdicts only the maintainer can carry out.
-ASKED = frozenset({"MERGE", "DECIDE", "CLOSE"})
 
 
 def asks(
@@ -1291,7 +1197,7 @@ def asks(
     parked: set[int],
     heads: dict[int, str],
 ) -> list[dict]:
-    """What the pass wants a yes or no on, oldest verdict first. `heads` is each open
+    """The merges the pass wants a yes or no on, oldest verdict first. `heads` is each open
     pull request's latest commit: a merge is only recommended for the one it judged."""
     following = followed(open_items)
     found = []
@@ -1300,16 +1206,12 @@ def asks(
         r = records.get(number)
         if (
             r is None
-            or r.get("verdict") not in ASKED
-            or r.get("close_reason")
-            in (*WITHOUT_NEED, "competing")  # triage's own to do or leave
+            or r.get("verdict") != "MERGE"
             or not r.get("upheld")
             or r.get("done")
+            or r.get("held")
             or number in parked | following
-            or (
-                r["verdict"] == "MERGE"
-                and (r.get("held") or r.get("head_sha") != heads.get(number))
-            )
+            or r.get("head_sha") != heads.get(number)
             or security_related(item)
         ):
             continue
@@ -1319,7 +1221,6 @@ def asks(
                 "kind": "pr" if is_pr(item) else "issue",
                 "title": item.get("title"),
                 "verdict": r["verdict"],
-                "question": r.get("question") or None,
                 "case": r.get("case"),
                 "why": trim(r.get("why"), 500),
                 "at": r["at"],
@@ -1329,15 +1230,16 @@ def asks(
 
 
 def summary(records: list[dict]) -> str:
-    """The maintainer's batch: every current verdict nothing has carried out yet."""
+    """Every current verdict nothing has carried out yet, and what stopped it."""
     lines = ["# Backlog verdicts", ""]
-    for verdict, title in GROUPS:
+    for verdict in ACTIONS:
         rows = [r for r in records if r.get("verdict") == verdict and not r.get("done")]
         if not rows:
             continue
-        lines.append(f"## {title} ({len(rows)})")
+        lines.append(f"## {verdict} ({len(rows)})")
         for r in sorted(rows, key=lambda r: r["number"]):
-            detail = r.get("question") or r.get("change") or r.get("why") or ""
+            asked = (r.get("case") or {}).get("ask")
+            detail = asked or r.get("change") or r.get("why") or ""
             extra = f" (held: {r['held']})" if r.get("held") else ""
             upheld = "" if r.get("upheld") else " [not upheld]"
             lines.append(
@@ -1368,6 +1270,8 @@ def deliver_plans(
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1376,9 +1280,7 @@ def deliver_plans(
     """
     records, decisions = [], []
     for entry in plans:
-        done = True if entry["held"] in (ALREADY_TOLD, ALREADY_ASKED) else None
-        if entry["release"] and mode == "on" and request is not None:
-            release(entry, request)
+        done = True if entry["held"] == ALREADY_ASKED else None
         if entry["act"] and mode == "on" and request is not None:
             kind = kinds.get(entry["disposition"].number, "issue")
             try:
@@ -1390,18 +1292,17 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind, rerun)
+                done = apply(entry, request, read, kind, rerun, reopening=reopening)
+                if done and entry["act"] in ("ask", "ask_author", "assign"):
+                    # Triage's own comment isn't news about the item.
+                    changed = read(f"{ROOT}/issues/{entry['disposition'].number}")
+                    if isinstance(changed, dict):
+                        entry["item_updated_at"] = changed.get("updated_at")
             except Exception as error:  # noqa: BLE001 - recorded, never fatal
                 entry["held"] = f"the write failed ({type(error).__name__})"
                 done = False
-            # The audit follows closes and assignments. The rest decides nothing.
-            if entry["act"] not in (
-                "reopen",
-                "stay_closed",
-                "guide",
-                "ask",
-                "takeover",
-            ):
+            # The audit follows closes and assignments.
+            if entry["act"] in ("close", "assign"):
                 decisions.append(decision(entry, now, bool(done)))
         if entry["act"] in ("reopen", "stay_closed") and not done:
             continue  # the record of the close stands, so the next run tries again
@@ -1487,6 +1388,11 @@ def memory_leads(config: Settings) -> Callable[[dict], list[dict]]:
     return leads
 
 
+def dated(step: dict) -> str:
+    """What triage found on an issue and when, since it can be long out of date."""
+    return f"On {step['at'][:10]}: {step['line']}"
+
+
 def gather_context(numbers: list[int], preview: bool) -> dict:
     """The gather code node. `numbers` picks items by hand; empty picks the batch.
     `preview` judges as if closing toward the goal were on, and changes nothing."""
@@ -1502,7 +1408,7 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
 
     def next_steps(number: int) -> str | None:
         found = artifacts(next_key(number), 1)
-        return found[0].get("line") if found else None
+        return dated(found[0]) if found else None
 
     parked = current.fix_batch
 
@@ -1530,6 +1436,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         return facts(login, read.request, standing)
 
     def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not current.backlog.reopen_pull_requests:
+            return REOPENING_OFF
         if not pull.get("author") or not pull.get("head_sha"):
             return "the PR is unreadable"
         try:
@@ -1582,7 +1490,6 @@ def foreseen(entry: dict) -> dict:
         "challenge": entry["challenge"],
         "act": entry["act"],
         "held": entry["held"],
-        "release": entry["release"],
     }
 
 
@@ -1612,10 +1519,16 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
 
     plans = plan_writes(
         context,
-        Dispositions.model_validate(dispositions),
+        usable(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(read.request, standing, config.burst, now),
+        assign_checker(
+            read.request,
+            standing,
+            config.burst,
+            now,
+            reopening=config.backlog.reopen_pull_requests,
+        ),
         claimed(config) | set(config.fix_batch.parked),
         now,
         proofs,
@@ -1665,6 +1578,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
                 now,
                 over_goal,
                 rerun,
+                reopening=config.backlog.reopen_pull_requests,
             )
     else:
         records, decisions = deliver_plans(
@@ -1782,7 +1696,7 @@ def main() -> None:
         except (OSError, ValueError):
             return None
         data = found[0].get("data") if found else None
-        return data.get("line") if isinstance(data, dict) else None
+        return dated(data) if isinstance(data, dict) else None
 
     now = datetime.now(UTC)
     for number in arguments.numbers:

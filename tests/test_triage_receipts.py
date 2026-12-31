@@ -16,7 +16,7 @@ RULE = "Close a settled decision with that history linked; leave a deferred desi
 AGREED = {
     "at": "2026-12-07T00:00:00Z",
     "rule": RULE,
-    "verdict": "GUIDE",
+    "verdict": "KEEP",
     "upheld": True,
     "done": True,
 }
@@ -40,9 +40,8 @@ def checked(receipt, *, updated="2026-12-01T00:00:00Z", agreed=True, **on):
         ({"rule": ""}, {}, ["rule"]),
         ({"upheld": False, "done": None}, {}, ["done"]),
         ({"done": None}, {"triage_acts": True}, ["done"]),
-        # It waits on a person now, such as an author who never answered.
-        ({"verdict": "TAKEOVER", "done": None}, {}, []),
-        ({"verdict": "DECIDE", "done": None}, {}, []),
+        # It waits on the maintainer's yes.
+        ({"verdict": "MERGE", "done": None}, {}, []),
         ({}, {"late": True}, ["on-time"]),
     ],
 )
@@ -68,12 +67,11 @@ def test_what_triage_did_needs_a_receipt_from_that_run_the_second_agent_agreed_t
 
 
 def test_a_rule_matches_however_its_markdown_was_copied():
-    linked = "Any other PR is a maintainer's to turn down."
-    assert receipts.plain(linked) in receipts.guide()
-    marked = (
-        "Either can close as "
-        "[not needed now, or as a bug nobody has hit](#how-much-stays-open)."
+    linked = (
+        "It leans toward closing, and a PR closes for the same reasons as an issue."
     )
+    assert receipts.plain(linked) in receipts.guide()
+    marked = linked.replace("leans", "[leans").replace("closing,", "closing](#x),")
     assert receipts.plain(marked) in receipts.guide()
 
 
@@ -102,14 +100,16 @@ def test_the_floor_counts_open_items_and_what_triage_closed_today():
         for n in (1, 2)
     ]
     since = "2026-12-07T20:00:00Z"
-    groups = {1: ("guide", since), 2: ("not-assessed", since)}
+    groups = {1: ("ask", since), 2: ("not-assessed", since)}
     record = queue.queue_record(rows, groups, None, NOW)
     wrote = datetime(2026, 12, 7, 0, 5, tzinfo=UTC)
     verdicts = {1: AGREED, 8: AGREED}
-    written = {8: [AGREED], 10: [AGREED | {"rule": ""}]}
-    writes = dict.fromkeys((8, 9, 10), wrote)
+    # 11 is the PR that assigning its author on issue 12 reopened.
+    fix = AGREED | {"verdict": "ASSIGN", "pr": 11}
+    written = {8: [AGREED], 10: [AGREED | {"rule": ""}], 12: [fix]}
+    writes = dict.fromkeys((8, 9, 10, 11), wrote)
     out = queue.receipts(record, rows, verdicts, writes, written, NOW)
-    assert (out["items"], out["passing"]) == (5, 2)
+    assert (out["items"], out["passing"]) == (6, 3)
     assert {c["id"]: c["failing"] for c in out["checks"]} == {
         "looked": [2],
         "rule": [10],
