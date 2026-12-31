@@ -121,6 +121,9 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
 // Adapter
 // ---------------------------------------------------------------------------
 
+/** Used when neither the client nor the server picks a model. */
+const DEFAULT_MODEL = 'claude-opus-5-6'
+
 /**
  * The part of an `@anthropic-ai/sdk` client this adapter uses. Naming the SDK's own type here
  * would put its import in the published types, and type checking would then
@@ -144,24 +147,38 @@ export class AnthropicSamplingAdapter implements SamplingAdapter {
 
   asHandler(): SamplingHandler {
     return async (params: CreateMessageRequestParams): Promise<AnySamplingResult> => {
-      const model = resolveModel(
+      const chosenModel = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'claude-opus-4-5',
+        this._options.defaultModel,
       )
+      const usesDefaultModel = chosenModel === undefined
 
       const tools = params.tools?.length
         ? toAnthropicTools(params.tools)
         : undefined
-      const toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined
+      let toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined
+      let system = params.systemPrompt
+      // The default model rejects a forced tool call, so ask for one instead.
+      if (usesDefaultModel && toolChoice?.type === 'any') {
+        toolChoice = { type: 'auto' }
+        system = [system, 'You must call at least one of the provided tools.']
+          .filter(Boolean)
+          .join('\n\n')
+      }
       const onToken = this._options.onToken
 
       const stream = this._client.messages.stream({
-        model,
+        model: chosenModel ?? DEFAULT_MODEL,
         messages: toAnthropicMessages(params.messages),
         max_tokens: params.maxTokens ?? 1024,
-        ...(params.systemPrompt !== undefined ? { system: params.systemPrompt } : {}),
-        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+        ...(system !== undefined ? { system } : {}),
+        // The default model always thinks, which counts toward `max_tokens`, and
+        // rejects `temperature`.
+        ...(usesDefaultModel ? { output_config: { effort: 'low' as const } } : {}),
+        ...(!usesDefaultModel && params.temperature !== undefined
+          ? { temperature: params.temperature }
+          : {}),
         ...(params.stopSequences?.length ? { stop_sequences: params.stopSequences } : {}),
         ...(tools ? { tools } : {}),
         ...(toolChoice ? { tool_choice: toolChoice } : {}),

@@ -18,7 +18,9 @@ from triage_floor_queue import KEPT_PRIVATE  # noqa: E402
 def said(item: dict) -> list[str]:
     case = item.get("case") or {}
     # The pull request decides what a verdict holds, so read only what is there.
-    fields = [(name, case.get(name)) for name in ("ask", "today", "after", "because")]
+    stakes = item.get("stakes") or {}
+    fields = [(name, stakes.get(name)) for name in ("affected", "loses", "matters")]
+    fields += [(name, case.get(name)) for name in ("ask", "today", "after", "because")]
     fields += [("change", item.get("change")), ("note", item.get("public_note"))]
     return [
         f"  {name}: {'(kept private)' if KEPT_PRIVATE.search(text) else text}"
