@@ -460,18 +460,57 @@ class _PrefixedRemoteAuthProvider(RemoteAuthProvider):
         return [f"api://notes/{scope}" for scope in scopes]
 
 
-async def test_remote_auth_hook_translates_missing_scopes(rsa_key_pair: RSAKeyPair):
-    auth = _PrefixedRemoteAuthProvider(
-        token_verifier=_verifier(
-            rsa_key_pair.public_key, required_scopes=["read", "write"]
-        ),
+def _prefixed_remote(verifier: JWTVerifier) -> _PrefixedRemoteAuthProvider:
+    return _PrefixedRemoteAuthProvider(
+        token_verifier=verifier,
         authorization_servers=[AnyHttpUrl(ISSUER)],
         base_url=BASE_URL,
     )
+
+
+@pytest.mark.parametrize("wrap", ["direct", "multi", "multi-override", "nested-multi"])
+async def test_remote_auth_hook_translates_missing_scopes(
+    rsa_key_pair: RSAKeyPair, wrap: str
+):
+    provider = _prefixed_remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"])
+    )
+    auth = {
+        "direct": provider,
+        "multi": MultiAuth(server=provider),
+        "multi-override": MultiAuth(server=provider, required_scopes=[]),
+        "nested-multi": MultiAuth(server=MultiAuth(server=provider)),
+    }[wrap]
     response = await _post(auth, _token(rsa_key_pair, scopes=["read"]))
 
     assert response.status_code == 403
     assert _challenge_scope(response) == "api://notes/write"
+
+
+async def test_multi_auth_server_hook_only_translates_its_own_rejection(
+    rsa_key_pair: RSAKeyPair,
+):
+    server = _prefixed_remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read", "write"])
+    )
+    machine = JWTVerifier(
+        public_key=rsa_key_pair.public_key,
+        issuer="https://machine.example.com",
+        audience=AUDIENCE,
+        required_scopes=["read", "write"],
+    )
+    auth = MultiAuth(server=server, verifiers=[machine])
+
+    from_server = await _post(auth, _token(rsa_key_pair, scopes=["read"]))
+    from_machine = await _post(
+        auth,
+        _token(rsa_key_pair, scopes=["read"], issuer="https://machine.example.com"),
+    )
+
+    assert from_server.status_code == 403
+    assert _challenge_scope(from_server) == "api://notes/write"
+    assert from_machine.status_code == 403
+    assert _challenge_scope(from_machine) == "write"
 
 
 @pytest.mark.parametrize("wrap", ["remote", "multi", "multi-remote"])

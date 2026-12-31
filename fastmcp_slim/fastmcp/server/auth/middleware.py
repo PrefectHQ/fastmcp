@@ -99,6 +99,23 @@ def underscoped_token_rejection() -> UnderscopedTokenRejection | None:
     return _underscoped_token_rejection.get()
 
 
+def translate_underscoped_token_rejection(provider: object) -> None:
+    """Translate the recorded shortfall through the provider that produced it.
+
+    Providers that wrap another verifier, such as `RemoteAuthProvider`, may
+    define their own `get_challenge_scopes` translation. Applying it here keeps
+    that translation when the provider is one of several MultiAuth sources.
+    """
+    pending = underscoped_token_rejection()
+    translate = getattr(provider, "_translate_missing_scopes", None)
+    if pending is None or translate is None:
+        return
+    translated = translate(list(pending.missing_scopes), list(pending.challenge_scopes))
+    _underscoped_token_rejection.set(
+        replace(pending, challenge_scopes=tuple(translated))
+    )
+
+
 class BearerAuthBackend(SDKBearerAuthBackend):
     """SDK bearer backend that scopes JWT scope shortfalls to the current request."""
 
@@ -260,8 +277,8 @@ class RequireAuthMiddleware(SDKRequireAuthMiddleware):
         `challenge_scopes`, replaces the full required set and defines no
         translation for individual scopes. It is kept whole, including when it
         is empty. Otherwise use the missing scopes as translated by
-        `get_challenge_scopes`; under MultiAuth that is the rejecting
-        verifier's own translation.
+        `get_challenge_scopes`; under MultiAuth that is the translation of the
+        source that rejected the token.
         """
         has_fixed = pending.has_fixed_challenge_scopes
         if has_fixed is not None and has_fixed(list(self.required_scopes)):

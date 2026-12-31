@@ -64,7 +64,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, request_response
 from starlette.types import ASGIApp
 
-from fastmcp.server.auth.middleware import BearerAuthBackend
+from fastmcp.server.auth.middleware import (
+    BearerAuthBackend,
+    translate_underscoped_token_rejection,
+    underscoped_token_rejection,
+)
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
@@ -1129,7 +1133,8 @@ class MultiAuth(AuthProvider):
     def _translate_missing_scopes(
         self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
     ) -> list[str]:
-        # Each source may use its own scope format, so keep the rejecting one's.
+        # Each source may use its own scope format. verify_token() has already
+        # applied the rejecting source's translation, so keep it.
         return verifier_challenge_scopes
 
     async def verify_token(self, token: str) -> AccessToken | None:
@@ -1140,6 +1145,8 @@ class MultiAuth(AuthProvider):
         re-raised if no source ultimately succeeds.
         """
         verification_error: TokenVerificationError | None = None
+        rejecting_source: AuthProvider | None = None
+        awaiting_rejection = underscoped_token_rejection() is None
         for source_id, source in zip(self._source_ids, self._sources, strict=True):
             try:
                 result = await source.verify_token(token)
@@ -1182,8 +1189,15 @@ class MultiAuth(AuthProvider):
                     exc_info=True,
                 )
 
+            if awaiting_rejection and underscoped_token_rejection() is not None:
+                rejecting_source = source
+                awaiting_rejection = False
+
         if verification_error is not None:
             raise verification_error
+
+        if rejecting_source is not None:
+            translate_underscoped_token_rejection(rejecting_source)
 
         return None
 
