@@ -434,6 +434,171 @@ describe('Proxy — buildProxyFromClient', () => {
       const { tools } = await consumer.listTools()
       expect(tools.map((t) => t.name)).toContain('late_tool')
     })
+
+    async function setupResourceProxy() {
+      const backend = trackFastMCP(new FastMCP({ name: 'backend' }))
+      backend.resource({ uri: 'mem://summary', name: 'summary' }, () => 'report')
+      backend.resource({ uri: 'mem://items/{id}', name: 'item' }, (params) => `item:${params?.id}`)
+      const proxyClient = trackClient(await connectBackendToClient(backend))
+      const { logger, calls } = collectingSink()
+      const proxy = trackFastMCP(
+        await buildProxyFromClient(proxyClient, { cacheTtl: 5_000, logger, logLevel: 'debug' }),
+      )
+      proxyClient.setNotificationHandler('notifications/resources/list_changed', vi.fn())
+      const consumer = trackClient(await connectConsumerToProxy(proxy))
+      return { backend, proxy, proxyClient, consumer, calls }
+    }
+
+    it('preserves cached resources and retries immediately after a failed resources/list refresh', async () => {
+      const { backend, proxyClient, consumer } = await setupResourceProxy()
+      const listResources = vi.spyOn(proxyClient, 'listResources')
+      const listTemplates = vi.spyOn(proxyClient, 'listResourceTemplates')
+      const transient = Object.assign(new Error('Catalog temporarily unavailable'), { code: -32000 })
+
+      expect((await consumer.readResource({ uri: 'mem://summary' })).contents[0]).toMatchObject({ text: 'report' })
+      expect((await consumer.readResource({ uri: 'mem://items/42' })).contents[0]).toMatchObject({ text: 'item:42' })
+
+      listResources.mockRejectedValueOnce(transient)
+      vi.advanceTimersByTime(5_001)
+
+      expect((await consumer.listResources()).resources.map((r) => r.uri)).toEqual(['mem://summary'])
+      expect((await consumer.readResource({ uri: 'mem://summary' })).contents[0]).toMatchObject({ text: 'report' })
+      expect((await consumer.readResource({ uri: 'mem://items/42' })).contents[0]).toMatchObject({ text: 'item:42' })
+      expect(listResources).toHaveBeenCalledTimes(1)
+      expect(listTemplates).not.toHaveBeenCalled()
+
+      // Transient failure does not advance lastSync.resources, so the next list retries immediately.
+      backend.resource({ uri: 'mem://extra', name: 'extra' }, () => 'fresh')
+      expect((await consumer.listResources()).resources.map((r) => r.uri)).toEqual(['mem://summary', 'mem://extra'])
+      expect(listResources).toHaveBeenCalledTimes(2)
+    })
+
+    it('preserves cached templates and retries immediately after a failed resources/templates/list refresh', async () => {
+      const { backend, proxyClient, consumer } = await setupResourceProxy()
+      const listResources = vi.spyOn(proxyClient, 'listResources')
+      const listTemplates = vi.spyOn(proxyClient, 'listResourceTemplates')
+      const transient = Object.assign(new Error('Templates temporarily unavailable'), { code: -32000 })
+
+      listTemplates.mockRejectedValueOnce(transient)
+      vi.advanceTimersByTime(5_001)
+
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((t) => t.uriTemplate)).toEqual(['mem://items/{id}'])
+      expect((await consumer.readResource({ uri: 'mem://items/42' })).contents[0]).toMatchObject({ text: 'item:42' })
+      expect((await consumer.readResource({ uri: 'mem://summary' })).contents[0]).toMatchObject({ text: 'report' })
+      expect(listTemplates).toHaveBeenCalledTimes(1)
+      expect(listResources).not.toHaveBeenCalled()
+
+      backend.resource({ uri: 'mem://notes/{id}', name: 'note' }, (params) => `note:${params?.id}`)
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((t) => t.uriTemplate)).toEqual([
+        'mem://items/{id}',
+        'mem://notes/{id}',
+      ])
+      expect(listTemplates).toHaveBeenCalledTimes(2)
+    })
+
+    it('still clears resources and templates independently on successful empty responses', async () => {
+      const { backend, consumer } = await setupResourceProxy()
+      backend._removeResource('mem://summary')
+      vi.advanceTimersByTime(5_001)
+
+      expect((await consumer.listResources()).resources).toEqual([])
+      await expect(consumer.readResource({ uri: 'mem://summary' })).rejects.toThrow('Unknown resource')
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((t) => t.uriTemplate)).toEqual(['mem://items/{id}'])
+
+      backend._removeResource('mem://items/{id}')
+      vi.advanceTimersByTime(5_001)
+
+      expect((await consumer.listResourceTemplates()).resourceTemplates).toEqual([])
+      await expect(consumer.readResource({ uri: 'mem://items/42' })).rejects.toThrow('Unknown resource')
+    })
+
+    it('backs off for cacheTtl when resources/list fails with method-not-found', async () => {
+      const { proxyClient, consumer } = await setupResourceProxy()
+      const unsupported = Object.assign(new Error('not supported'), { code: -32601 })
+      const listResources = vi.spyOn(proxyClient, 'listResources').mockRejectedValue(unsupported)
+
+      vi.advanceTimersByTime(5_001)
+      expect((await consumer.listResources()).resources.map((r) => r.uri)).toEqual(['mem://summary'])
+      expect(listResources).toHaveBeenCalledTimes(1)
+
+      // Within cacheTtl, the proxy does not re-probe the unsupported endpoint.
+      vi.advanceTimersByTime(1_000)
+      await consumer.listResources()
+      expect(listResources).toHaveBeenCalledTimes(1)
+
+      // After cacheTtl elapses, it probes again.
+      vi.advanceTimersByTime(4_001)
+      await consumer.listResources()
+      expect(listResources).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not roll back a newer resource list when an earlier refresh finishes late', async () => {
+      const { backend, proxyClient, consumer } = await setupResourceProxy()
+      const stale = await proxyClient.listResources()
+      let release!: (result: typeof stale) => void
+      const delayed = new Promise<typeof stale>((resolve) => { release = resolve })
+      const listResources = vi.spyOn(proxyClient, 'listResources').mockReturnValueOnce(delayed)
+
+      vi.advanceTimersByTime(5_001)
+      const pending = consumer.listResources()
+      await vi.waitFor(() => expect(listResources).toHaveBeenCalledOnce())
+
+      backend.resource({ uri: 'mem://newer', name: 'newer' }, () => 'fresh')
+      const refreshed = await consumer.listResources()
+      release(stale)
+      await pending
+
+      expect(refreshed.resources.map((r) => r.uri)).toEqual(['mem://summary', 'mem://newer'])
+      expect((await consumer.listResources()).resources.map((r) => r.uri)).toEqual(['mem://summary', 'mem://newer'])
+    })
+
+    it('keeps non-colliding sibling resources and retries failed mount mirrors on the next refresh', async () => {
+      const { logger } = collectingSink()
+      const freshBackend = trackFastMCP(new FastMCP({ name: 'fresh-backend' }))
+      const freshClient = trackClient(await connectBackendToClient(freshBackend))
+      const freshProxy = trackFastMCP(
+        await buildProxyFromClient(freshClient, { cacheTtl: 5_000, logger, logLevel: 'debug' }),
+      )
+      freshClient.setNotificationHandler('notifications/resources/list_changed', vi.fn())
+      const freshParent = trackFastMCP(new FastMCP({ name: 'fresh-parent' }))
+      freshParent.resource({ uri: 'mem://shared', name: 'local-shared' }, () => 'parent-shared')
+      freshParent.resource({ uri: 'mem://tpl/{id}', name: 'local-tpl' }, (params) => `parent:${params?.id}`)
+      freshParent.mount(freshProxy)
+      const proxyConsumer = trackClient(await connectConsumerToProxy(freshProxy))
+      const consumer = trackClient(await connectConsumerToProxy(freshParent))
+
+      freshBackend.resource({ uri: 'mem://shared', name: 'shared' }, () => 'backend-shared')
+      freshBackend.resource({ uri: 'mem://ok', name: 'ok' }, () => 'backend-ok')
+      freshBackend.resource({ uri: 'mem://tpl/{id}', name: 'tpl' }, (params) => `backend:${params?.id}`)
+      freshBackend.resource({ uri: 'mem://tpl-ok/{id}', name: 'tpl-ok' }, (params) => `ok:${params?.id}`)
+
+      vi.advanceTimersByTime(5_001)
+      await proxyConsumer.listResources()
+      await proxyConsumer.listResourceTemplates()
+      expect((await consumer.listResources()).resources.map((r) => r.uri).sort()).toEqual(['mem://ok', 'mem://shared'])
+      expect((await consumer.readResource({ uri: 'mem://shared' })).contents[0]).toMatchObject({ text: 'parent-shared' })
+      expect((await consumer.readResource({ uri: 'mem://ok' })).contents[0]).toMatchObject({ text: 'backend-ok' })
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((t) => t.uriTemplate).sort()).toEqual([
+        'mem://tpl-ok/{id}',
+        'mem://tpl/{id}',
+      ])
+      expect((await consumer.readResource({ uri: 'mem://tpl/7' })).contents[0]).toMatchObject({ text: 'parent:7' })
+      expect((await consumer.readResource({ uri: 'mem://tpl-ok/7' })).contents[0]).toMatchObject({ text: 'ok:7' })
+
+      // Once the parent drops its colliding entries, the next refresh mirrors the backend's resources.
+      freshParent._removeResource('mem://shared')
+      freshParent._removeResource('mem://tpl/{id}')
+      vi.advanceTimersByTime(5_001)
+      await proxyConsumer.listResources()
+      await proxyConsumer.listResourceTemplates()
+      expect((await consumer.listResources()).resources.map((r) => r.uri).sort()).toEqual(['mem://ok', 'mem://shared'])
+      expect((await consumer.readResource({ uri: 'mem://shared' })).contents[0]).toMatchObject({ text: 'backend-shared' })
+      expect((await consumer.listResourceTemplates()).resourceTemplates.map((t) => t.uriTemplate).sort()).toEqual([
+        'mem://tpl-ok/{id}',
+        'mem://tpl/{id}',
+      ])
+      expect((await consumer.readResource({ uri: 'mem://tpl/7' })).contents[0]).toMatchObject({ text: 'backend:7' })
+    })
   })
 
   // ─── execution forwarding ────────────────────────────────────────────────
