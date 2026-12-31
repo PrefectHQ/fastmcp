@@ -13,6 +13,7 @@ import pytest
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
+from fastmcp.server.auth import AuthContext
 from fastmcp.tools import tool
 from fastmcp.tools.base import Tool
 from fastmcp.tools.function_tool import DecoratedTool, FunctionTool, ToolMeta
@@ -140,6 +141,85 @@ class TestToolDecorator:
         assert created_tool.description == "Greets people"
         assert created_tool.tags == {"greeting", "demo"}
         assert created_tool.meta == {"custom": "value"}
+
+    @pytest.mark.parametrize(
+        "factory", [Tool.from_function, FunctionTool.from_function]
+    )
+    def test_from_function_override_preserves_decorator_metadata(self, factory):
+        """Overriding one parameter should keep the decorator's other metadata."""
+
+        def require_admin(ctx: AuthContext) -> bool:
+            return False
+
+        @tool(
+            name="delete_records",
+            version="1.0",
+            title="Delete records",
+            description="Deletes records.",
+            tags={"admin", "write"},
+            meta={"owner": "ops"},
+            auth=require_admin,
+            run_in_thread=False,
+        )
+        def delete_records() -> str:
+            return "deleted"
+
+        created_tool = factory(delete_records, name="delete_records_v2")
+
+        assert created_tool.name == "delete_records_v2"
+        assert created_tool.version == "1.0"
+        assert created_tool.title == "Delete records"
+        assert created_tool.description == "Deletes records."
+        assert created_tool.tags == {"admin", "write"}
+        assert created_tool.meta == {"owner": "ops"}
+        assert created_tool.auth is require_admin
+        assert created_tool.run_in_thread is False
+
+    @pytest.mark.parametrize(
+        "factory", [Tool.from_function, FunctionTool.from_function]
+    )
+    def test_from_function_explicit_overrides_win_over_decorator(self, factory):
+        """Explicit arguments should replace the decorator's values."""
+
+        def old_auth(ctx: AuthContext) -> bool:
+            return False
+
+        def new_auth(ctx: AuthContext) -> bool:
+            return True
+
+        @tool(
+            name="old_name",
+            version="1.0",
+            title="Old title",
+            description="Old description.",
+            tags={"old"},
+            meta={"source": "decorator"},
+            auth=old_auth,
+            run_in_thread=False,
+        )
+        def old_tool() -> str:
+            return "result"
+
+        created_tool = factory(
+            old_tool,
+            name="new_name",
+            version="2.0",
+            title="New title",
+            description="New description.",
+            tags={"new"},
+            meta={"source": "override"},
+            auth=new_auth,
+            run_in_thread=True,
+        )
+
+        assert created_tool.name == "new_name"
+        assert created_tool.version == "2.0"
+        assert created_tool.title == "New title"
+        assert created_tool.description == "New description."
+        assert created_tool.tags == {"new"}
+        assert created_tool.meta == {"source": "override"}
+        assert created_tool.auth is new_auth
+        assert created_tool.run_in_thread is True
 
     async def test_tool_function_still_callable(self):
         """Decorated function should still be directly callable."""

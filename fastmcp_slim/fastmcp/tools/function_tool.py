@@ -7,7 +7,7 @@ import inspect
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from types import MethodType
 from typing import (
@@ -347,28 +347,34 @@ class FunctionTool(Tool):
                 "Use metadata alone or individual parameters alone."
             )
 
-        if metadata is None and not individual_params_provided:
-            fmeta = get_fastmcp_meta(fn)
-            if isinstance(fmeta, ToolMeta):
-                metadata = fmeta
-
-        # Build metadata from kwargs if not provided
+        # Build metadata from the decorator and explicit overrides if not provided.
+        # Individual arguments override only the fields they set; everything else
+        # keeps the @tool metadata so renaming or retitling a decorated function
+        # does not silently drop its auth, tags, or execution settings.
         if metadata is None:
-            metadata = ToolMeta(
-                name=name,
-                version=version,
-                title=title,
-                description=description,
-                icons=icons,
-                tags=tags,
-                output_schema=output_schema,
-                annotations=annotations,
-                meta=meta,
-                task=task,
-                timeout=timeout,
-                auth=auth,
-                run_in_thread=True if run_in_thread is None else run_in_thread,
-            )
+            fmeta = get_fastmcp_meta(fn)
+            base = fmeta if isinstance(fmeta, ToolMeta) else ToolMeta()
+            overrides: dict[str, Any] = {
+                field_name: value
+                for field_name, value in (
+                    ("name", name),
+                    ("version", version),
+                    ("title", title),
+                    ("description", description),
+                    ("icons", icons),
+                    ("tags", tags),
+                    ("annotations", annotations),
+                    ("meta", meta),
+                    ("task", task),
+                    ("timeout", timeout),
+                    ("auth", auth),
+                    ("run_in_thread", run_in_thread),
+                )
+                if value is not None
+            }
+            if output_schema is not NotSet:
+                overrides["output_schema"] = output_schema
+            metadata = replace(base, **overrides)
 
         parsed_fn = ParsedFunction.from_function(fn)
         func_name = metadata.name or parsed_fn.name
