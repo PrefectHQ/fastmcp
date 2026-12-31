@@ -549,3 +549,18 @@ class TestMCPServerConfigRoundtrip:
         assert reconstructed.source.path == "server.py"
         assert reconstructed.environment.python == "3.11"
         assert reconstructed.deployment.port == 8080
+
+@pytest.mark.parametrize(
+    "env_kwargs",
+    [
+        {"dependencies": []},
+        {"editable": []},
+        {"dependencies": [], "editable": []},
+    ],
+)
+def test_empty_list_fields_do_not_require_uv(env_kwargs):
+    """Empty dependencies or editable lists should not trigger uv run."""
+    env = UVEnvironment(**env_kwargs)
+    assert not env._must_run_with_uv()
+    cmd = ["fastmcp", "run", "server.py"]
+    assert env.build_command(cmd) == cmd
