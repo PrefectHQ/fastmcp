@@ -522,6 +522,44 @@ describe('buildRequest', () => {
     const request = buildRequest(route, { title: 'Example' }, BASE)
     expect(request.body).toBe(JSON.stringify({ title: 'Example' }))
   })
+
+  it('sends an empty JSON object for a required JSON object requestBody when all fields are optional (issue #7933)', () => {
+    const makeSearchSpec = (required: boolean) => ({
+      openapi: '3.1.0',
+      info: { title: 'Search', version: '1' },
+      paths: {
+        '/search': {
+          post: {
+            operationId: 'search',
+            requestBody: {
+              required,
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: { limit: { type: 'integer' } },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'ok' } },
+          },
+        },
+      },
+    })
+
+    const [requiredRoute] = parseOpenAPIToHttpRoutes(makeSearchSpec(true))
+    const emptyReq = buildRequest(requiredRoute, {}, BASE)
+    expect(emptyReq.body).toBe('{}')
+    expect(emptyReq.headers['content-type']).toBe('application/json')
+
+    const populatedReq = buildRequest(requiredRoute, { limit: 5 }, BASE)
+    expect(populatedReq.body).toBe(JSON.stringify({ limit: 5 }))
+
+    const [optionalRoute] = parseOpenAPIToHttpRoutes(makeSearchSpec(false))
+    const optionalReq = buildRequest(optionalRoute, {}, BASE)
+    expect(optionalReq.body).toBeUndefined()
+  })
 })
 
 // Port of Python FastMCP's tests/utilities/openapi/test_null_body.py.

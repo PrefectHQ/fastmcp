@@ -252,6 +252,19 @@ function unflattenArguments(
     } else {
       body = bodyProps
     }
+  } else if (route.requestBody?.required) {
+    const contentSchema = route.requestBody.contentSchema
+    if (contentSchema && Object.keys(contentSchema).length > 0) {
+      const contentType = Object.keys(contentSchema)[0]
+      const bodySchema = contentSchema[contentType]
+      if (
+        isJsonMediaType(contentType) &&
+        isPlainObject(bodySchema) &&
+        (bodySchema.type === 'object' || truthy(bodySchema.properties))
+      ) {
+        body = {}
+      }
+    }
   }
 
   return { pathParams, queryParams, headerParams, cookieParams, body }
