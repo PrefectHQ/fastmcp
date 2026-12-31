@@ -442,6 +442,27 @@ function buildUrl(
 }
 
 /**
+ * Serialize a header parameter value per OpenAPI `simple` style (default
+ * `explode = false`), or as ASCII-safe JSON when declared with a JSON media type.
+ */
+function serializeHeaderValue(param: ParameterInfo | undefined, value: unknown): string {
+  if (param !== undefined && isJsonMediaType(param.contentType)) {
+    return jsonHeaderValue(value)
+  }
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value)
+    if (param?.explode) {
+      return entries.map(([k, v]) => `${queryScalarToStr(k)}=${queryScalarToStr(v)}`).join(',')
+    }
+    return entries.flatMap(([k, v]) => [queryScalarToStr(k), queryScalarToStr(v)]).join(',')
+  }
+  if (Array.isArray(value)) {
+    return value.map(queryScalarToStr).join(',')
+  }
+  return queryScalarToStr(value)
+}
+
+/**
  * Build the complete HTTP request for a route from flat tool arguments,
  * handling all OpenAPI serialization rules.
  */
@@ -470,13 +491,11 @@ export function buildRequest(
   }
 
   const headers: Record<string, string> = {}
-  const jsonHeaders = new Set(
-    route.parameters
-      .filter((p) => p.location === 'header' && isJsonMediaType(p.contentType))
-      .map((p) => p.name),
+  const headerParamLookup = new Map<string, ParameterInfo>(
+    route.parameters.filter((p) => p.location === 'header').map((p) => [p.name, p]),
   )
   for (const [key, value] of Object.entries(headerParams)) {
-    headers[key] = jsonHeaders.has(key) ? jsonHeaderValue(value) : queryScalarToStr(value)
+    headers[key] = serializeHeaderValue(headerParamLookup.get(key), value)
   }
   const cookiePairs = Object.entries(cookieParams).map(
     ([key, value]) => `${key}=${cookieValue(value)}`,
