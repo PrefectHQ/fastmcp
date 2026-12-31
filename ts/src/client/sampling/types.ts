@@ -28,11 +28,11 @@ export interface SamplingAdapter {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-export function resolveModel(
+export function resolveModel<Default extends string | undefined>(
   prefs: ModelPreferences | undefined,
   selector: ModelSelector | undefined,
-  defaultModel: string,
-): string {
+  defaultModel: Default,
+): string | Default {
   if (!selector) {
     return prefs?.hints?.[0]?.name ?? defaultModel
   }

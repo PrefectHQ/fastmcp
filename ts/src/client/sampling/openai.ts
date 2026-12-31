@@ -147,6 +147,9 @@ function buildResult(completion: OpenAI.Chat.ChatCompletion): AnySamplingResult 
 // Adapter
 // ---------------------------------------------------------------------------
 
+/** Used when neither the client nor the server picks a model. */
+const DEFAULT_MODEL = 'gpt-5.5'
+
 /**
  * The part of an `openai` client this adapter uses. Naming the SDK's own type here
  * would put its import in the published types, and type checking would then
@@ -170,11 +173,12 @@ export class OpenAISamplingAdapter implements SamplingAdapter {
 
   asHandler(): SamplingHandler {
     return async (params: CreateMessageRequestParams): Promise<AnySamplingResult> => {
-      const model = resolveModel(
+      const chosenModel = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'gpt-4o',
+        this._options.defaultModel,
       )
+      const usesDefaultModel = chosenModel === undefined
 
       const omitTools = params.toolChoice?.mode === 'none'
       const tools = !omitTools && params.tools?.length
@@ -184,11 +188,14 @@ export class OpenAISamplingAdapter implements SamplingAdapter {
       const onToken = this._options.onToken
 
       const stream = this._client.chat.completions.stream({
-        model,
+        model: chosenModel ?? DEFAULT_MODEL,
         messages: toOpenAIMessages(params.messages, params.systemPrompt),
         max_completion_tokens: params.maxTokens ?? 1024,
+        // The default model takes `temperature` only with reasoning off, rejects tools
+        // when a reasoning level is set, and never takes `stop`.
+        ...(usesDefaultModel ? { reasoning_effort: 'none' as const } : {}),
         ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-        ...(params.stopSequences?.length ? { stop: params.stopSequences } : {}),
+        ...(!usesDefaultModel && params.stopSequences?.length ? { stop: params.stopSequences } : {}),
         ...(tools ? { tools } : {}),
         ...(toolChoice !== undefined ? { tool_choice: toolChoice } : {}),
       })
