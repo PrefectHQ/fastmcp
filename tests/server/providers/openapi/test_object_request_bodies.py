@@ -650,52 +650,12 @@ async def test_required_json_object_with_omitted_properties_sends_empty_object(
         assert requests[0].content == b"{}"
 
 
-@pytest.mark.parametrize(
-    ("body", "schema", "required"),
-    [
-        ({}, {"$ref": "#/components/schemas/Item"}, ["name"]),
-        ({"required": False}, {"$ref": "#/components/schemas/Item"}, []),
-        (
-            {},
-            {"$ref": "#/components/schemas/Item", "default": {"name": "unnamed"}},
-            [],
-        ),
-        ({}, {"$ref": "#/components/schemas/Defaulted"}, []),
-        ({}, {"allOf": [{"$ref": "#/components/schemas/Defaulted"}]}, []),
-        (
-            {"required": True},
-            {"$ref": "#/components/schemas/Defaulted"},
-            ["name", "undefined"],
-        ),
-    ],
-    ids=[
-        "not-said",
-        "required-false",
-        "default-beside-ref",
-        "default-behind-ref",
-        "default-behind-allof",
-        "required-true-with-default",
-    ],
-)
-async def test_body_lists_its_required_fields(
-    body: dict[str, Any], schema: dict[str, Any], required: list[str]
-) -> None:
-    """The fields a body needs are required unless the spec says it is optional.
+async def test_unmarked_body_describes_the_fields_it_needs() -> None:
+    """A body without `required: true` can be left out, so no field is required.
 
-    Many specs never say whether the body is required. There, a name the schema
-    requires but never defines is left out, or clients would refuse calls that
-    work without it.
+    The fields it needs say so in their description, and a field that is only a
+    `$ref` keeps the description of the schema it points to.
     """
-    item = {
-        "type": "object",
-        "properties": {
-            "name": {"type": "string"},
-            "note": {"type": "string", "default": ""},
-        },
-        "required": ["name", "undefined"],
-        "additionalProperties": True,
-    }
-    defaulted = {**item, "default": {"name": "unnamed"}}
     spec = {
         "openapi": "3.1.0",
         "info": {"title": "Items", "version": "1.0"},
@@ -705,16 +665,50 @@ async def test_body_lists_its_required_fields(
                 "post": {
                     "operationId": "create_item",
                     "requestBody": {
-                        **body,
-                        "content": {"application/json": {"schema": schema}},
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {
+                                            "type": "string",
+                                            "description": "The name.",
+                                        },
+                                        "size": {
+                                            "$ref": "#/components/schemas/Item%20Size"
+                                        },
+                                        "color": {"type": "string"},
+                                        "note": {
+                                            "type": "string",
+                                            "description": "A note.",
+                                        },
+                                    },
+                                    "required": ["name", "size", "color"],
+                                }
+                            }
+                        }
                     },
                     "responses": {"200": {"description": "OK"}},
                 }
             }
         },
-        "components": {"schemas": {"Item": item, "Defaulted": defaulted}},
+        "components": {
+            "schemas": {"Item Size": {"type": "integer", "description": "The size."}}
+        },
     }
-    async with Client(FastMCP.from_openapi(openapi_spec=spec)) as client:
-        tools = await client.list_tools()
+    async with Client(FastMCP.from_openapi(spec)) as client:
+        [tool] = await client.list_tools()
 
-    assert tools[0].input_schema["required"] == required
+    assert tool.input_schema["required"] == []
+    assert tool.input_schema["properties"] == {
+        "name": {
+            "type": "string",
+            "description": "The name. (Required in the request body)",
+        },
+        "size": {
+            "type": "integer",
+            "description": "The size. (Required in the request body)",
+        },
+        "color": {"type": "string", "description": "(Required in the request body)"},
+        "note": {"type": "string", "description": "A note."},
+    }

@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from typing import Any
+from urllib.parse import unquote
 
 from fastmcp.utilities.json_schema import (
     _SUBSCHEMA_LIST_KEYS,
@@ -16,6 +17,7 @@ from fastmcp.utilities.json_schema_type import _json_values_equal
 from fastmcp.utilities.logging import get_logger
 
 from .json_schema_converter import (
+    _scope_schemas,
     convert_openapi_schema_to_json_schema,
     resolve_definition_pointer,
 )
@@ -677,6 +679,21 @@ def _flatten_discriminator_definitions(
     return flattened
 
 
+def _describe_as_required(
+    schema: dict[str, Any], definitions: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a copy of *schema* whose description says the request body needs it."""
+    # A description beside a $ref replaces the target's, so carry that one over.
+    described = (
+        _scope_schemas({**schema, "$ref": unquote(schema["$ref"])}, definitions)
+        if isinstance(schema.get("$ref"), str)
+        else [schema]
+    )
+    existing = next((s["description"] for s in described if s.get("description")), None)
+    note = "(Required in the request body)"
+    return {**schema, "description": f"{existing} {note}" if existing else note}
+
+
 def _combine_schemas_and_map_params(
     route: HTTPRoute,
     convert_refs: bool = True,
@@ -733,14 +750,6 @@ def _combine_schemas_and_map_params(
 
         if route.request_body.description and not body_schema.get("description"):
             body_schema["description"] = route.request_body.description
-
-        # A default behind a $ref or allOf also says the body is optional. It's noted
-        # on the body because the merge below drops the members.
-        if "required" not in route.request_body.model_fields_set and any(
-            "default" in member
-            for member in _allof_members(body_schema, route.request_schemas)
-        ):
-            route.request_body.required = False
 
         # Handle allOf at the top level by merging all schemas. A $ref that
         # sits beside its own properties is merged the same way; there, a
@@ -900,7 +909,19 @@ def _combine_schemas_and_map_params(
     if route.request_body and route.request_body.content_schema:
         if body_props:
             # Normal case: body has properties
+            body_required = body_schema.get("required", [])
             for prop_name, prop_schema in body_props.items():
+                # A body that isn't marked required can be left out, so its fields
+                # stay optional and their descriptions say which ones it needs.
+                if (
+                    not route.request_body.required
+                    and isinstance(body_required, list)
+                    and prop_name in body_required
+                    and isinstance(prop_schema, dict)
+                ):
+                    prop_schema = _describe_as_required(
+                        prop_schema, {**route.request_schemas, **body_defs}
+                    )
                 properties[prop_name] = prop_schema
 
                 # Track parameter mapping for body properties
@@ -910,15 +931,7 @@ def _combine_schemas_and_map_params(
                 }
 
             if route.request_body.required:
-                required.extend(body_schema.get("required", []))
-            elif "required" not in route.request_body.model_fields_set:
-                # Many specs never say whether the body is required. A name the schema
-                # never defines is then left out: clients would refuse calls without it.
-                required.extend(
-                    name
-                    for name in body_schema.get("required", [])
-                    if name in body_props
-                )
+                required.extend(body_required)
         else:
             properties[body_param_name] = body_schema
             if route.request_body.required:
