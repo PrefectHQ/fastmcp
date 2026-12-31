@@ -111,6 +111,8 @@ client = Client(
 )
 ```
 
+GPT-5.5 rejects a `temperature` or stop sequences sent by the server. Pick a model that accepts them if the servers you connect to send either one.
+
 Point the handler at any OpenAI-compatible API, including a local model server, by passing your own provider client:
 
 ```python
@@ -152,7 +154,7 @@ client = Client(
 <Note>
 Install the Anthropic handler with `pip install 'fastmcp[anthropic]'`. The handler supports Anthropic SDK 0.48.0 through 1.x.
 
-When upgrading to Anthropic SDK 1.x, custom HTTP clients passed to `AsyncAnthropic` must use `httpx2` instead of `httpx`. See Anthropic's [migration guide](https://github.com/anthropics/anthropic-sdk-python/blob/main/MIGRATION.md) for changes to SDK integrations. The handler continues to forward an explicitly requested temperature, including zero, for models that support it.
+When upgrading to Anthropic SDK 1.x, custom HTTP clients passed to `AsyncAnthropic` must use `httpx2` instead of `httpx`. See Anthropic's [migration guide](https://github.com/anthropics/anthropic-sdk-python/blob/main/MIGRATION.md) for changes to SDK integrations. The handler sends a server's `temperature` and required tool choice to the model you pick, and current Claude models reject both, so a request that includes either one fails. Claude Sonnet 4.6 still accepts a required tool choice, and accepts `temperature` through an SDK version below 1.0.
 </Note>
 
 ### Google Gemini Handler
