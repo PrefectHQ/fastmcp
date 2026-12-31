@@ -17,6 +17,23 @@ class TestEnvironmentBuildUVRunCommand:
         expected = ["fastmcp", "run", "server.py"]
         assert cmd == expected
 
+    def test_build_uv_run_command_with_empty_lists(self):
+        """Empty dependency and editable lists do not require uv run."""
+        command = ["fastmcp", "run", "server.py"]
+
+        assert UVEnvironment(dependencies=[]).build_command(command) == command
+        assert UVEnvironment(editable=[]).build_command(command) == command
+        assert (
+            UVEnvironment(dependencies=[], editable=[]).build_command(command)
+            == command
+        )
+        assert not UVEnvironment(dependencies=[], editable=[])._must_run_with_uv()
+
+        # Another setting that needs uv still does, without empty --with flags
+        assert UVEnvironment(python="3.10", dependencies=[], editable=[]).build_command(
+            command
+        ) == ["uv", "run", "--python", "3.10", *command]
+
     def test_build_uv_run_command_with_editable(self):
         """Test building uv command with editable package."""
         editable_path = Path("/path/to/package")
