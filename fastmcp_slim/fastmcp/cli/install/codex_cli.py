@@ -12,7 +12,12 @@ from rich.markup import escape
 
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args, run_cli_command, validate_server_name
+from .shared import (
+    process_common_args,
+    run_cli_command,
+    stdio_run_command,
+    validate_server_name,
+)
 
 
 def find_codex_command() -> str | None:
@@ -72,7 +77,7 @@ def install_codex_cli(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(stdio_run_command(server_spec))
 
     # Codex rejects spaces in server names
     name = validate_server_name(name).replace(" ", "-")

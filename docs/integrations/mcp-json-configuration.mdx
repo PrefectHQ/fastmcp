@@ -129,7 +129,9 @@ This outputs the server configuration JSON with the server name as the root key:
       "fastmcp", 
       "fastmcp",
       "run",
-      "/absolute/path/to/server.py"
+      "/absolute/path/to/server.py",
+      "--transport",
+      "stdio"
     ]
   }
 }
@@ -148,7 +150,9 @@ To use this in a client configuration file, add it to the `mcpServers` object in
         "fastmcp", 
         "fastmcp",
         "run",
-        "/absolute/path/to/server.py"
+        "/absolute/path/to/server.py",
+        "--transport",
+        "stdio"
       ]
     }
   }
@@ -281,7 +285,9 @@ Output:
       "fastmcp",
       "fastmcp", 
       "run",
-      "/home/user/dice_server.py"
+      "/home/user/dice_server.py",
+      "--transport",
+      "stdio"
     ]
   }
 }
@@ -313,7 +319,9 @@ Output:
       "requests",
       "fastmcp",
       "run", 
-      "/home/user/api_server.py"
+      "/home/user/api_server.py",
+      "--transport",
+      "stdio"
     ],
     "env": {
       "API_BASE_URL": "https://api.example.com",
@@ -348,7 +356,9 @@ The advanced configuration example generates:
       "/home/user/requirements.txt",
       "fastmcp",
       "run",
-      "/home/user/ml_server.py"
+      "/home/user/ml_server.py",
+      "--transport",
+      "stdio"
     ],
     "env": {
       "GPU_DEVICE": "0"
@@ -395,7 +405,9 @@ Output:
       "fastmcp",
       "fastmcp",
       "run",
-      "/absolute/path/to/project/server.py"
+      "/absolute/path/to/project/server.py",
+      "--transport",
+      "stdio"
     ]
   }
 }

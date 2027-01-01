@@ -117,7 +117,7 @@ The output follows the standard format used by Claude Desktop, Cursor, and other
 {
   "server-name": {
     "command": "uv",
-    "args": ["run", "--with", "fastmcp", "fastmcp", "run", "/path/to/server.py"],
+    "args": ["run", "--with", "fastmcp", "fastmcp", "run", "/path/to/server.py", "--transport", "stdio"],
     "env": {
       "API_KEY": "value"
     }
@@ -133,14 +133,14 @@ The `stdio` target outputs the shell command an MCP host would use to start your
 
 ```bash
 fastmcp install stdio server.py
-# Output: uv run --with fastmcp fastmcp run /absolute/path/to/server.py
+# Output: uv run --with fastmcp fastmcp run /absolute/path/to/server.py --transport stdio
 ```
 
 When installing from a `fastmcp.json`, dependencies from the config are included automatically:
 
 ```bash
 fastmcp install stdio fastmcp.json
-# Output: uv run --with fastmcp --with pillow --with 'qrcode[pil]>=8.0' fastmcp run /path/to/server.py
+# Output: uv run --with fastmcp --with pillow --with 'qrcode[pil]>=8.0' fastmcp run /path/to/server.py --transport stdio
 ```
 
 Use `--copy` to copy to clipboard.

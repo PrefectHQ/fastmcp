@@ -13,7 +13,7 @@ from rich import print as rich_print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args
+from .shared import process_common_args, stdio_run_command
 
 logger = get_logger(__name__)
 
@@ -59,7 +59,7 @@ def install_stdio(
             server_spec = str(file.resolve())
 
         # Build the full command
-        full_command = env_config.build_command(["fastmcp", "run", server_spec])
+        full_command = env_config.build_command(stdio_run_command(server_spec))
         command_str = shlex.join(full_command)
 
         if copy:

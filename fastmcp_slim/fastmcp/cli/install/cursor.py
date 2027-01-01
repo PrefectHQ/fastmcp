@@ -15,7 +15,7 @@ from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
 from .shared import open_deeplink as _shared_open_deeplink
-from .shared import process_common_args
+from .shared import process_common_args, stdio_run_command
 
 logger = get_logger(__name__)
 
@@ -116,7 +116,7 @@ def install_cursor_workspace(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(stdio_run_command(server_spec))
 
     # Create server configuration
     server_config = StdioMCPServer(
@@ -186,7 +186,7 @@ def install_cursor(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(stdio_run_command(server_spec))
 
     # If workspace is specified, install to workspace-specific config
     if workspace:

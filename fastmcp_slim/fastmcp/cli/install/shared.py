@@ -29,6 +29,16 @@ logger = get_logger(__name__)
 _SAFE_NAME_RE = re.compile(r"^[\w\-. ]+$")
 
 
+def stdio_run_command(server_spec: str) -> list[str]:
+    """Return the `fastmcp run` command MCP clients use to launch a local server.
+
+    Clients start installed servers over stdio. `fastmcp run` defaults FastMCP
+    servers to stdio, but official SDK `MCPServer` instances default to HTTP
+    when no transport is given, so install entries request stdio explicitly.
+    """
+    return ["fastmcp", "run", server_spec, "--transport", "stdio"]
+
+
 def validate_server_name(name: str) -> str:
     """Validate that a server name is safe for use as a subprocess argument.
 

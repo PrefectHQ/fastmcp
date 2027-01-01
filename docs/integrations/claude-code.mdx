@@ -147,23 +147,23 @@ For more control over the configuration, you can manually use Claude Code's buil
 
 ```bash
 # Add a server with custom configuration
-claude mcp add dice-roller -- uv run --with fastmcp fastmcp run server.py
+claude mcp add dice-roller -- uv run --with fastmcp fastmcp run server.py --transport stdio
 
 # Add with environment variables
-claude mcp add weather-server -e API_KEY=secret -e DEBUG=true -- uv run --with fastmcp fastmcp run server.py
+claude mcp add weather-server -e API_KEY=secret -e DEBUG=true -- uv run --with fastmcp fastmcp run server.py --transport stdio
 
 # Add with specific scope (local, user, or project)
-claude mcp add my-server --scope user -- uv run --with fastmcp fastmcp run server.py
+claude mcp add my-server --scope user -- uv run --with fastmcp fastmcp run server.py --transport stdio
 ```
 
 You can also manually specify Python versions and project directories in your Claude Code commands:
 
 ```bash
 # With specific Python version
-claude mcp add ml-server -- uv run --python 3.11 --with fastmcp fastmcp run server.py
+claude mcp add ml-server -- uv run --python 3.11 --with fastmcp fastmcp run server.py --transport stdio
 
 # Within a project directory
-claude mcp add project-server -- uv run --project /path/to/project --with fastmcp fastmcp run server.py
+claude mcp add project-server -- uv run --project /path/to/project --with fastmcp fastmcp run server.py --transport stdio
 ```
 
 ## Using the Server

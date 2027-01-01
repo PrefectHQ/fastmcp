@@ -62,7 +62,7 @@ fastmcp install goose server.py:my_custom_server
 Under the hood, the generated command uses `uvx` to run your server in an isolated environment. Goose requires `uvx` rather than `uv run`, so the install produces a command like:
 
 ```bash
-uvx --with pandas fastmcp run /path/to/server.py
+uvx --with pandas fastmcp run /path/to/server.py --transport stdio
 ```
 
 #### Dependencies

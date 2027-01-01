@@ -12,7 +12,12 @@ from rich import print
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args, run_cli_command, validate_server_name
+from .shared import (
+    process_common_args,
+    run_cli_command,
+    stdio_run_command,
+    validate_server_name,
+)
 
 logger = get_logger(__name__)
 
@@ -119,7 +124,7 @@ def install_gemini_cli(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(stdio_run_command(server_spec))
 
     # Build gemini mcp add command
     cmd_parts = [gemini_cmd, "mcp", "add"]

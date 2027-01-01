@@ -587,7 +587,9 @@ def test_native_windows_cmd_wrapper_receives_literal_arguments(
 
     full_command = UVEnvironment(
         dependencies=[*packages, "fastmcp"], project=project
-    ).build_command(["fastmcp", "run", f"{server.resolve()}:mcp"])
+    ).build_command(
+        ["fastmcp", "run", f"{server.resolve()}:mcp", "--transport", "stdio"]
+    )
     env_option = "--env" if installer.module is codex_cli else "-e"
     env_arguments = [
         argument
