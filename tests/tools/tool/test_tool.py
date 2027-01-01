@@ -747,3 +747,73 @@ class TestToolExecutionField:
         mcp_tool = tool.to_mcp_tool()
         assert mcp_tool.execution is not None
         assert mcp_tool.execution.task_support == "forbidden"
+
+
+class TestFromFunctionMetadataPreservation:
+    def test_from_function_preserves_decorator_auth_and_tags_on_name_override(self):
+        from fastmcp.tools import FunctionTool, tool
+
+        def require_admin(ctx) -> bool:
+            return False
+
+        @tool(
+            auth=require_admin,
+            tags={"admin"},
+            timeout=15.0,
+            title="Delete Records",
+            meta={"owner": "security"},
+        )
+        def delete_records() -> str:
+            return "deleted"
+
+        renamed = FunctionTool.from_function(delete_records, name="delete_records_v2")
+        assert renamed.name == "delete_records_v2"
+        assert renamed.auth == require_admin
+        assert renamed.tags == {"admin"}
+        assert renamed.timeout == 15.0
+        assert renamed.title == "Delete Records"
+        assert renamed.meta == {"owner": "security"}
+
+    def test_from_function_preserves_disabled_tool_meta_on_override(self):
+        from fastmcp.tools import FunctionTool
+        from fastmcp.tools.function_tool import ToolMeta
+
+        def require_admin(ctx) -> bool:
+            return False
+
+        def secret_action() -> str:
+            return "secret"
+
+        secret_action.__fastmcp__ = ToolMeta(auth=require_admin, enabled=False)
+
+        renamed = FunctionTool.from_function(secret_action, name="secret_action_v2")
+        assert renamed.name == "secret_action_v2"
+        assert renamed.auth == require_admin
+        assert renamed.meta is not None
+        assert renamed.meta["fastmcp"]["_internal"]["visibility"] is False
+
+    def test_from_function_allows_overriding_decorator_fields(self):
+        from fastmcp.tools import FunctionTool, tool
+
+        def require_admin(ctx) -> bool:
+            return False
+
+        def require_superuser(ctx) -> bool:
+            return True
+
+        @tool(
+            auth=require_admin,
+            tags={"admin"},
+            output_schema={"type": "object", "properties": {"ok": {"type": "integer"}}},
+        )
+        def my_tool() -> dict[str, int]:
+            return {"ok": 1}
+
+        updated = FunctionTool.from_function(
+            my_tool,
+            auth=require_superuser,
+            output_schema=None,
+        )
+        assert updated.auth == require_superuser
+        assert updated.tags == {"admin"}
+        assert updated.output_schema is None

@@ -7,7 +7,7 @@ import inspect
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from types import MethodType
 from typing import (
@@ -347,10 +347,37 @@ class FunctionTool(Tool):
                 "Use metadata alone or individual parameters alone."
             )
 
-        if metadata is None and not individual_params_provided:
+        if metadata is None:
             fmeta = get_fastmcp_meta(fn)
             if isinstance(fmeta, ToolMeta):
-                metadata = fmeta
+                overrides: dict[str, Any] = {}
+                if name is not None:
+                    overrides["name"] = name
+                if version is not None:
+                    overrides["version"] = version
+                if title is not None:
+                    overrides["title"] = title
+                if description is not None:
+                    overrides["description"] = description
+                if icons is not None:
+                    overrides["icons"] = icons
+                if tags is not None:
+                    overrides["tags"] = tags
+                if output_schema is not NotSet:
+                    overrides["output_schema"] = output_schema
+                if annotations is not None:
+                    overrides["annotations"] = annotations
+                if meta is not None:
+                    overrides["meta"] = meta
+                if task is not None:
+                    overrides["task"] = task
+                if timeout is not None:
+                    overrides["timeout"] = timeout
+                if auth is not None:
+                    overrides["auth"] = auth
+                if run_in_thread is not None:
+                    overrides["run_in_thread"] = run_in_thread
+                metadata = replace(fmeta, **overrides) if overrides else fmeta
 
         # Build metadata from kwargs if not provided
         if metadata is None:
