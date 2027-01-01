@@ -163,6 +163,16 @@ def run_cli_command(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=True, capture_output=True, text=True)
 
 
+def build_run_command(server_spec: str) -> list[str]:
+    """Build the `fastmcp run` command an MCP client uses to start a server.
+
+    Clients talk to the servers they start over stdio. The transport is explicit
+    because `fastmcp run` can default to HTTP: it does for the MCP SDK's
+    `MCPServer`, and for any server when `FASTMCP_TRANSPORT` is set to HTTP.
+    """
+    return ["fastmcp", "run", server_spec, "--transport", "stdio"]
+
+
 def parse_env_var(env_var: str) -> tuple[str, str]:
     """Parse environment variable string in format KEY=VALUE."""
     if "=" not in env_var:

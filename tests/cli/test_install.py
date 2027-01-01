@@ -195,7 +195,7 @@ class TestClaudeDesktopConfigFile:
 
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert list(saved["mcpServers"]) == ["demo"]
-        assert saved["mcpServers"]["demo"]["args"][-1] == f"{server_file.resolve()}:mcp"
+        assert f"{server_file.resolve()}:mcp" in saved["mcpServers"]["demo"]["args"]
 
     def test_install_keeps_other_settings_in_existing_config_file(
         self, server_file: Path, config_dir: Path
@@ -218,7 +218,7 @@ class TestClaudeDesktopConfigFile:
         saved = json.loads(config_file.read_text(encoding="utf-8"))
         assert saved["preferences"] == {"theme": "dark"}
         assert saved["mcpServers"]["other"] == {"command": "npx", "args": ["other"]}
-        assert saved["mcpServers"]["demo"]["args"][-1] == f"{server_file.resolve()}:mcp"
+        assert f"{server_file.resolve()}:mcp" in saved["mcpServers"]["demo"]["args"]
 
 
 class TestInstallConfigEncoding:
@@ -444,7 +444,7 @@ class TestMcpJsonInstall:
         assert result is True
         config = json.loads(capsys.readouterr().out)
         server_config = config["test-server"]
-        assert server_config["args"][-1] == str(server_file.resolve())
+        assert str(server_file.resolve()) in server_config["args"]
         assert server_config["env"] == {"PATTERN": "[red]value[/red]"}
 
 
@@ -637,6 +637,8 @@ class TestCodexCliInstall:
             "fastmcp",
             "run",
             f"{server_file}:mcp",
+            "--transport",
+            "stdio",
         ]
         assert "installed 'Dice-Roller' in Codex CLI" in capsys.readouterr().out
 

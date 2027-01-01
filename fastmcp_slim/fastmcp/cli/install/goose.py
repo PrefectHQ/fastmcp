@@ -12,7 +12,7 @@ from rich import print
 
 from fastmcp.utilities.logging import get_logger
 
-from .shared import open_deeplink, process_common_args
+from .shared import build_run_command, open_deeplink, process_common_args
 
 logger = get_logger(__name__)
 
@@ -65,7 +65,7 @@ def _build_uvx_command(
     """Build a uvx command for running a FastMCP server.
 
     Goose requires uvx (not uv run) as the command. The uvx format is:
-        uvx [--with pkg] [--python X] fastmcp run <spec>
+        uvx [--with pkg] [--python X] fastmcp run <spec> --transport stdio
 
     uvx automatically infers that the `fastmcp` command comes from the
     `fastmcp` package, so --from is not needed.
@@ -79,7 +79,7 @@ def _build_uvx_command(
         if pkg != "fastmcp":
             args.extend(["--with", pkg])
 
-    args.extend(["fastmcp", "run", server_spec])
+    args.extend(build_run_command(server_spec))
     return args
 
 

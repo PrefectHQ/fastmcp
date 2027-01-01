@@ -12,7 +12,7 @@ from fastmcp.mcp_config import StdioMCPServer, update_config_file
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
-from .shared import process_common_args
+from .shared import build_run_command, process_common_args
 
 logger = get_logger(__name__)
 
@@ -101,7 +101,7 @@ def install_claude_desktop(
         server_spec = str(file.resolve())
 
     # Build the full command
-    full_command = env_config.build_command(["fastmcp", "run", server_spec])
+    full_command = env_config.build_command(build_run_command(server_spec))
 
     # Create server configuration
     server_config = StdioMCPServer(

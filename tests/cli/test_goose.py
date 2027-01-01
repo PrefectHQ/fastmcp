@@ -39,7 +39,7 @@ class TestSlugify:
 class TestBuildUvxCommand:
     def test_basic(self):
         cmd = _build_uvx_command("server.py")
-        assert cmd == ["uvx", "fastmcp", "run", "server.py"]
+        assert cmd == ["uvx", "fastmcp", "run", "server.py", "--transport", "stdio"]
 
     def test_with_python_version(self):
         cmd = _build_uvx_command("server.py", python_version="3.11")
@@ -50,6 +50,8 @@ class TestBuildUvxCommand:
             "fastmcp",
             "run",
             "server.py",
+            "--transport",
+            "stdio",
         ]
 
     def test_with_packages(self):
@@ -75,7 +77,7 @@ class TestBuildUvxCommand:
 
     def test_server_spec_with_object(self):
         cmd = _build_uvx_command("server.py:app")
-        assert cmd[-1] == "server.py:app"
+        assert "server.py:app" in cmd
 
 
 class TestGooseDeeplinkGeneration:
