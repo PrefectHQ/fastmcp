@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2027-01-01T01:35:51+00:00",
- "source_commit": "182520a7119ffa09bcff89e00c6af48387a805a9",
+ "generated_at": "2027-01-01T01:49:40+00:00",
+ "source_commit": "1a2c74f32e1a3b7207246938cd9b300166400a8e",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -3197,15 +3197,15 @@
    "module": "fastmcp.server.middleware.response_limiting",
    "path": "fastmcp_slim/fastmcp/server/middleware/response_limiting.py",
    "public": true,
-   "statements": 34,
+   "statements": 49,
    "hit": 0,
-   "functions": 7,
+   "functions": 8,
    "functions_hit": 0,
    "symbols": [
     {
      "name": "ResponseLimitingMiddleware",
      "kind": "class",
-     "statements": 34,
+     "statements": 49,
      "hit": 0
     }
    ],
