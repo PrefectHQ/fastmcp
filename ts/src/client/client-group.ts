@@ -25,6 +25,8 @@ export class ClientGroup implements IToolsClient {
   private _connecting = new Set<symbol>()
   private _toolRoutes = new Map<string, ToolRoute>()
   private _catalogLoaded = false
+  private _listRequest = 0
+  private _lastAppliedListRequest = 0
 
   constructor(clients: Record<string, Client>) {
     this.clients = new Map(Object.entries(clients))
@@ -107,6 +109,7 @@ export class ClientGroup implements IToolsClient {
    */
   async listTools(options?: CacheableRequestOptions): Promise<Tool[]> {
     this._assertConnected()
+    const request = ++this._listRequest
     const listings = await Promise.all(
       [...this.clients].map(async ([serverName, client]) => ({
         serverName,
@@ -128,8 +131,12 @@ export class ClientGroup implements IToolsClient {
         tools.push({ ...tool, name })
       }
     }
-    this._toolRoutes = routes
-    this._catalogLoaded = true
+    // Each call returns its own listing, but a late reply must not undo newer routes.
+    if (request > this._lastAppliedListRequest) {
+      this._lastAppliedListRequest = request
+      this._toolRoutes = routes
+      this._catalogLoaded = true
+    }
     return tools
   }
 

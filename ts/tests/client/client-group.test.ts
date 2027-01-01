@@ -147,6 +147,40 @@ describe('ClientGroup', () => {
       expect((await group.callTool('a_added')).content).toEqual(text('new'))
     })
 
+    it('keeps routes from a newer listing when an older response arrives later', async () => {
+      let capture!: () => void
+      let release!: () => void
+      const captured = new Promise<void>((resolve) => (capture = resolve))
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let firstListing = true
+      const server = makeServer('a', 'ping').use({
+        onListTools: async (_ctx, next) => {
+          const result = await next()
+          if (firstListing) {
+            firstListing = false
+            capture()
+            await held
+          }
+          return result
+        },
+      })
+      await using group = await ClientGroup.connect({ a: new Client(server) })
+
+      const older = group.listTools()
+      try {
+        await captured
+        server.tool({ name: 'added', description: 'added' }, () => 'new')
+        expect((await group.listTools()).map((tool) => tool.name)).toEqual(['a_ping', 'a_added'])
+        expect((await group.callTool('a_added')).content).toEqual(text('new'))
+      } finally {
+        release()
+        await older
+      }
+
+      expect((await older).map((tool) => tool.name)).toEqual(['a_ping'])
+      expect((await group.callTool('a_added')).content).toEqual(text('new'))
+    })
+
     it('needs every client connected to list tools', async () => {
       const connected = new Client(makeServer('a', 'ping'))
       await using _ = connected
