@@ -13,6 +13,7 @@ import pytest
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
+from fastmcp.server.auth import AuthContext
 from fastmcp.tools import tool
 from fastmcp.tools.base import Tool
 from fastmcp.tools.function_tool import DecoratedTool, FunctionTool, ToolMeta
@@ -140,6 +141,135 @@ class TestToolDecorator:
         assert created_tool.description == "Greets people"
         assert created_tool.tags == {"greeting", "demo"}
         assert created_tool.meta == {"custom": "value"}
+
+    @pytest.mark.parametrize(
+        "factory", [Tool.from_function, FunctionTool.from_function]
+    )
+    def test_from_function_override_preserves_unspecified_decorator_metadata(
+        self, factory
+    ) -> None:
+        """Individual overrides should preserve unspecified @tool metadata."""
+
+        def require_admin(ctx: AuthContext) -> bool:
+            return False
+
+        @tool(
+            name="delete_records",
+            version="1.0",
+            title="Delete Records",
+            description="Deletes records",
+            tags={"admin"},
+            meta={"owner": "ops"},
+            task=True,
+            timeout=5.0,
+            auth=require_admin,
+        )
+        async def delete_records() -> str:
+            return "deleted"
+
+        renamed = factory(delete_records, name="delete_records_v2")
+
+        assert renamed.name == "delete_records_v2"
+        assert renamed.version == "1.0"
+        assert renamed.title == "Delete Records"
+        assert renamed.description == "Deletes records"
+        assert renamed.tags == {"admin"}
+        assert renamed.meta == {"owner": "ops"}
+        assert renamed.task_config.mode == "optional"
+        assert renamed.timeout == 5.0
+        assert renamed.auth is require_admin
+
+        @tool(auth=require_admin, run_in_thread=False)
+        def sync_inline() -> str:
+            return "ok"
+
+        renamed_inline = factory(sync_inline, name="sync_inline_v2")
+
+        assert renamed_inline.name == "sync_inline_v2"
+        assert renamed_inline.auth is require_admin
+        assert renamed_inline.run_in_thread is False
+
+    @pytest.mark.parametrize(
+        "factory", [Tool.from_function, FunctionTool.from_function]
+    )
+    def test_from_function_explicit_overrides_replace_decorator_metadata(
+        self, factory
+    ) -> None:
+        """Explicit overrides replace only the supplied @tool metadata fields."""
+
+        def require_admin(ctx: AuthContext) -> bool:
+            return False
+
+        def require_ops(ctx: AuthContext) -> bool:
+            return True
+
+        @tool(
+            name="orig",
+            description="Original description",
+            tags={"admin"},
+            output_schema={
+                "type": "object",
+                "properties": {"ok": {"type": "boolean"}},
+            },
+            auth=require_admin,
+            run_in_thread=False,
+        )
+        def delete_records() -> dict[str, bool]:
+            return {"ok": True}
+
+        with_auth = factory(delete_records, auth=require_ops)
+        assert with_auth.auth is require_ops
+        assert with_auth.tags == {"admin"}
+        assert with_auth.name == "orig"
+
+        with_tags = factory(delete_records, tags={"v2"})
+        assert with_tags.tags == {"v2"}
+        assert with_tags.auth is require_admin
+
+        with_empty_tags = factory(delete_records, tags=set())
+        assert with_empty_tags.tags == set()
+        assert with_empty_tags.auth is require_admin
+
+        with_empty_description = factory(delete_records, description="")
+        assert with_empty_description.description == ""
+        assert with_empty_description.auth is require_admin
+
+        with_no_output_schema = factory(delete_records, output_schema=None)
+        assert with_no_output_schema.output_schema is None
+        assert with_no_output_schema.auth is require_admin
+
+        with_thread = factory(delete_records, run_in_thread=True)
+        assert with_thread.run_in_thread is True
+        assert with_thread.auth is require_admin
+
+        with_default_none_auth = factory(delete_records, auth=None)
+        assert with_default_none_auth.auth is require_admin
+
+    def test_from_function_explicit_metadata_replaces_decorator_metadata(
+        self,
+    ) -> None:
+        """Passing metadata= replaces @tool metadata instead of merging."""
+
+        def require_admin(ctx: AuthContext) -> bool:
+            return False
+
+        @tool(auth=require_admin, tags={"admin"})
+        def delete_records() -> str:
+            return "deleted"
+
+        created_tool = FunctionTool.from_function(
+            delete_records, metadata=ToolMeta(name="explicit_only")
+        )
+        assert created_tool.name == "explicit_only"
+        assert created_tool.auth is None
+        assert created_tool.tags == set()
+
+        with pytest.raises(
+            TypeError, match="Cannot pass both 'metadata' and individual parameters"
+        ):
+            FunctionTool.from_function(
+                delete_records, metadata=ToolMeta(name="explicit_only"), name="x"
+            )
 
     async def test_tool_function_still_callable(self):
         """Decorated function should still be directly callable."""

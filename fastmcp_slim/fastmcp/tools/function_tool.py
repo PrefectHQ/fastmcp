@@ -7,7 +7,7 @@ import inspect
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from types import MethodType
 from typing import (
@@ -347,28 +347,56 @@ class FunctionTool(Tool):
                 "Use metadata alone or individual parameters alone."
             )
 
-        if metadata is None and not individual_params_provided:
+        if metadata is None:
             fmeta = get_fastmcp_meta(fn)
             if isinstance(fmeta, ToolMeta):
-                metadata = fmeta
-
-        # Build metadata from kwargs if not provided
-        if metadata is None:
-            metadata = ToolMeta(
-                name=name,
-                version=version,
-                title=title,
-                description=description,
-                icons=icons,
-                tags=tags,
-                output_schema=output_schema,
-                annotations=annotations,
-                meta=meta,
-                task=task,
-                timeout=timeout,
-                auth=auth,
-                run_in_thread=True if run_in_thread is None else run_in_thread,
-            )
+                if not individual_params_provided:
+                    metadata = fmeta
+                else:
+                    metadata = replace(
+                        fmeta,
+                        name=fmeta.name if name is None else name,
+                        version=fmeta.version if version is None else version,
+                        title=fmeta.title if title is None else title,
+                        description=(
+                            fmeta.description if description is None else description
+                        ),
+                        icons=fmeta.icons if icons is None else icons,
+                        tags=fmeta.tags if tags is None else tags,
+                        output_schema=(
+                            fmeta.output_schema
+                            if isinstance(output_schema, NotSetT)
+                            else output_schema
+                        ),
+                        annotations=(
+                            fmeta.annotations if annotations is None else annotations
+                        ),
+                        meta=fmeta.meta if meta is None else meta,
+                        task=fmeta.task if task is None else task,
+                        timeout=fmeta.timeout if timeout is None else timeout,
+                        auth=fmeta.auth if auth is None else auth,
+                        run_in_thread=(
+                            fmeta.run_in_thread
+                            if run_in_thread is None
+                            else run_in_thread
+                        ),
+                    )
+            else:
+                metadata = ToolMeta(
+                    name=name,
+                    version=version,
+                    title=title,
+                    description=description,
+                    icons=icons,
+                    tags=tags,
+                    output_schema=output_schema,
+                    annotations=annotations,
+                    meta=meta,
+                    task=task,
+                    timeout=timeout,
+                    auth=auth,
+                    run_in_thread=True if run_in_thread is None else run_in_thread,
+                )
 
         parsed_fn = ParsedFunction.from_function(fn)
         func_name = metadata.name or parsed_fn.name
