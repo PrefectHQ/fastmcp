@@ -32,6 +32,21 @@ from fastmcp.utilities.versions import parse_version_key
 logger = get_logger(__name__)
 
 
+def _fastmcp_request_version(meta: Mapping[str, Any] | None) -> str | None:
+    """The tool version pinned in request metadata, as the server reads it.
+
+    A version pin travels either through the `version` argument or directly in
+    `meta={"fastmcp": {"version": ...}}`; the server selects the tool version
+    from the merged request metadata. Result validation and hydration use this
+    helper so both forms resolve the same wire version.
+    """
+    fastmcp_meta = (meta or {}).get("fastmcp")
+    if not isinstance(fastmcp_meta, dict):
+        return None
+    version = fastmcp_meta.get("version")
+    return None if version is None else str(version)
+
+
 class ClientToolsMixin:
     """Mixin providing tool-related methods for Client."""
 
@@ -234,12 +249,9 @@ class ClientToolsMixin:
             # schema. Mark the call for the duration of the request so the
             # session can skip revalidation when the pinned version is a
             # different one; nothing else is affected. (#5721)
-            fastmcp_meta = (meta or {}).get("fastmcp")
-            pinned_version = (
-                fastmcp_meta.get("version") if isinstance(fastmcp_meta, dict) else None
-            )
+            pinned_version = _fastmcp_request_version(meta)
             pin_token = (
-                pinned_call.set(PinnedCall(self.session, str(pinned_version)))
+                pinned_call.set(PinnedCall(self.session, pinned_version))
                 if pinned_version is not None
                 else None
             )
@@ -365,6 +377,10 @@ class ClientToolsMixin:
                 "version": version,
             }
 
+        # The version pin may arrive through `meta` instead of the keyword;
+        # the server runs that version, so hydrate its result the same way.
+        pinned_version = _fastmcp_request_version(request_meta)
+
         result = await self.call_tool_mcp(
             name=name,
             arguments=arguments or {},
@@ -376,7 +392,7 @@ class ClientToolsMixin:
             name,
             result,
             raise_on_error=raise_on_error,
-            pinned_version=version,
+            pinned_version=pinned_version,
         )
 
 

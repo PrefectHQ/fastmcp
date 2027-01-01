@@ -504,6 +504,8 @@ def risky_operation() -> str:
 
 The `tools/call risky_operation` server span gets status `ERROR` with the error message as its description, an exception event carrying the stack trace, and an `error.type` attribute. FastMCP wraps exceptions raised by a tool in a `ToolError`, so tool failures report `error.type` as `tool_error`. A request rejected with a JSON-RPC error, such as a read of an unknown resource, reports the error code (for example `-32602`) as both `error.type` and `rpc.response.status_code`. Other failures report the exception class name.
 
+A tool can also fail without raising, by returning a result with `isError` set. A proxy does this when a backend tool fails. The `tools/call` server span gets status `ERROR` and `error.type` `tool_error`, with no exception event.
+
 ## Attributes Reference
 
 <Warning>

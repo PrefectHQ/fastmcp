@@ -17,7 +17,6 @@ from mcp.server.auth.handlers.token import TokenErrorResponse
 from mcp.server.auth.handlers.token import TokenHandler as _SDKTokenHandler
 from mcp.server.auth.json_response import PydanticJSONResponse
 from mcp.server.auth.middleware.auth_context import AuthContextMiddleware
-from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
 from mcp.server.auth.middleware.client_auth import (
     AuthenticationError,
     ClientAuthenticator,
@@ -65,6 +64,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, request_response
 from starlette.types import ASGIApp
 
+from fastmcp.server.auth.middleware import (
+    BearerAuthBackend,
+    translate_underscoped_token_rejection,
+    underscoped_token_rejection,
+)
 from fastmcp.utilities.logging import get_logger
 
 if TYPE_CHECKING:
@@ -518,6 +522,27 @@ class AuthProvider(TokenVerifierProtocol):
         """
         return self.required_scopes if required_scopes is None else required_scopes
 
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        """Whether the challenge for `required_scopes` is a configured list.
+
+        A configured list replaces the whole challenge and defines no
+        translation for a subset of the required scopes.
+        """
+        return False
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        """Translate missing scopes through this provider's challenge hook.
+
+        When this provider adds no translation of its own, keep the one from
+        the verifier that rejected the token.
+        """
+        translated = list(self.get_challenge_scopes(list(missing_scopes)))
+        if translated == missing_scopes:
+            return verifier_challenge_scopes
+        return translated
+
     def set_mcp_path(self, mcp_path: str | None) -> None:
         """Set the MCP endpoint path and compute resource URL.
 
@@ -773,6 +798,28 @@ class RemoteAuthProvider(AuthProvider):
         if translator is None:
             return effective_scopes
         return translator(required_scopes)
+
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        return (
+            self._challenge_scopes is not None
+            and required_scopes == self.required_scopes
+        )
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        # A verifier can reject a JWT before the provider checks its own
+        # additional scopes. Keep the full translated challenge in that case.
+        verifier_scopes = getattr(self.token_verifier, "required_scopes", None)
+        if self._challenge_scopes is None and not set(self.required_scopes).issubset(
+            verifier_scopes or []
+        ):
+            return self.get_challenge_scopes()
+        if self._has_fixed_challenge_scopes(missing_scopes):
+            return verifier_challenge_scopes
+        return super()._translate_missing_scopes(
+            missing_scopes, verifier_challenge_scopes
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify token using the configured token verifier."""
@@ -1091,6 +1138,20 @@ class MultiAuth(AuthProvider):
                 return translator(required_scopes)
         return effective_scopes
 
+    def _has_fixed_challenge_scopes(self, required_scopes: list[str]) -> bool:
+        # Mirrors get_challenge_scopes(): the server's configured list applies
+        # only when the effective scopes match the server's required scopes.
+        if self.server is None:
+            return False
+        return self.server._has_fixed_challenge_scopes(required_scopes)
+
+    def _translate_missing_scopes(
+        self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
+    ) -> list[str]:
+        # Each source may use its own scope format. verify_token() has already
+        # applied the rejecting source's translation, so keep it.
+        return verifier_challenge_scopes
+
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify a token by trying the server, then each verifier in order.
 
@@ -1099,6 +1160,8 @@ class MultiAuth(AuthProvider):
         re-raised if no source ultimately succeeds.
         """
         verification_error: TokenVerificationError | None = None
+        rejecting_source: AuthProvider | None = None
+        awaiting_rejection = underscoped_token_rejection() is None
         for source_id, source in zip(self._source_ids, self._sources, strict=True):
             try:
                 result = await source.verify_token(token)
@@ -1141,8 +1204,15 @@ class MultiAuth(AuthProvider):
                     exc_info=True,
                 )
 
+            if awaiting_rejection and underscoped_token_rejection() is not None:
+                rejecting_source = source
+                awaiting_rejection = False
+
         if verification_error is not None:
             raise verification_error
+
+        if rejecting_source is not None:
+            translate_underscoped_token_rejection(rejecting_source)
 
         return None
 

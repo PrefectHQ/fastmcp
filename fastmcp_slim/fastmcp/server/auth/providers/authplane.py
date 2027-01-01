@@ -7,6 +7,10 @@ from typing import Annotated, Literal
 from pydantic import AnyHttpUrl, TypeAdapter, UrlConstraints
 
 from fastmcp.server.auth import AccessToken, RemoteAuthProvider, TokenVerifier
+from fastmcp.server.auth.middleware import (
+    restore_underscoped_token_rejection,
+    underscoped_token_rejection,
+)
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.utilities.auth import parse_scopes
 from fastmcp.utilities.logging import get_logger
@@ -48,8 +52,15 @@ class _BearerOnlyJWTVerifier(JWTVerifier):
     """
 
     async def load_access_token(self, token: str) -> AccessToken | None:
+        previous_rejection = underscoped_token_rejection()
         access = await super().load_access_token(token)
-        if access is not None and "cnf" in access.claims:
+        if access is None:
+            pending = underscoped_token_rejection()
+            recorded_here = pending is not None and pending is not previous_rejection
+            if recorded_here and "cnf" in pending.claims:
+                restore_underscoped_token_rejection(previous_rejection)
+            return None
+        if "cnf" in access.claims:
             logger.warning(
                 "Authplane: rejecting DPoP-bound token (cnf present). This "
                 "provider validates bearer tokens only; use authplane-fastmcp "
