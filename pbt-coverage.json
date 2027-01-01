@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2027-01-01T12:30:44+00:00",
- "source_commit": "66129630c4cb0bae2dd09c7bf5d8280d8d52a349",
+ "generated_at": "2027-01-01T17:18:54+00:00",
+ "source_commit": "4110681da8c66bfb2d9177045af970f825b1df30",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -544,7 +544,7 @@
    "module": "fastmcp.cli.install.goose",
    "path": "fastmcp_slim/fastmcp/cli/install/goose.py",
    "public": false,
-   "statements": 38,
+   "statements": 41,
    "hit": 0,
    "functions": 5,
    "functions_hit": 0,
@@ -568,7 +568,7 @@
    "module": "fastmcp.cli.install.shared",
    "path": "fastmcp_slim/fastmcp/cli/install/shared.py",
    "public": false,
-   "statements": 122,
+   "statements": 130,
    "hit": 0,
    "functions": 9,
    "functions_hit": 0,
