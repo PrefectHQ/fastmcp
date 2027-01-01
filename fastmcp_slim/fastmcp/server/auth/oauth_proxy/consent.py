@@ -233,6 +233,28 @@ class ConsentMixin:
             path="/",
         )
 
+    def _remove_from_list_cookie(
+        self: OAuthProxy,
+        request: Request,
+        response: HTMLResponse | RedirectResponse,
+        base_name: str,
+        client_key: str,
+    ) -> None:
+        """Remove a remembered entry from a list cookie when switching decisions."""
+        existing = self._decode_list_cookie(request, base_name)
+        if client_key not in existing:
+            return
+        remaining = [entry for entry in existing if entry != client_key]
+        if remaining:
+            self._set_list_cookie(
+                response,
+                base_name,
+                self._encode_list_cookie(remaining),
+                max_age=365 * 24 * 3600,
+            )
+        else:
+            self._expire_cookie(response, self._cookie_name(base_name))
+
     def _read_consent_state_cookies(
         self: OAuthProxy, request: Request
     ) -> dict[str, tuple[str, float]]:
@@ -475,7 +497,7 @@ class ConsentMixin:
                 )
                 denied = set(self._decode_list_cookie(request, "MCP_DENIED_CLIENTS"))
 
-                if client_key in approved:
+                if client_key in approved and client_key not in denied:
                     consent_token = secrets.token_urlsafe(32)
                     txn_model.consent_token = consent_token
                     await self._transaction_store.put(
@@ -486,7 +508,8 @@ class ConsentMixin:
                     self._set_consent_binding_cookie(response, txn_id, consent_token)
                     return response
 
-                if client_key in denied:
+                if client_key in denied and client_key not in approved:
+                    await self._transaction_store.delete(key=txn_id)
                     if not self._validate_client_redirect_uri(
                         txn["client_redirect_uri"]
                     ):
@@ -707,6 +730,9 @@ class ConsentMixin:
                     self._encode_list_cookie(approved),
                     max_age=365 * 24 * 3600,
                 )
+                self._remove_from_list_cookie(
+                    request, response, "MCP_DENIED_CLIENTS", client_key
+                )
 
             # Retire this transaction's consent state, both halves of it: the
             # stored token so it cannot be replayed, and the cookies that
@@ -719,15 +745,21 @@ class ConsentMixin:
             return response
 
         elif action == "deny":
+            await self._transaction_store.delete(key=txn_id)
+            await self._consent_csrf_store.delete(key=_hash_token(csrf_token))
             if not self._validate_client_redirect_uri(txn["client_redirect_uri"]):
                 logger.warning(
                     "Blocked consent denial redirect to disallowed URI for transaction %s",
                     txn_id,
                 )
-                return create_secure_html_response(
+                response = create_secure_html_response(
                     "<h1>Error</h1><p>Invalid redirect URI</p>",
                     status_code=400,
                 )
+                self._clear_consent_state_for_transaction(
+                    request, response, txn_id, include_legacy=legacy_csrf
+                )
+                return response
 
             callback_params = {
                 "error": "access_denied",
@@ -750,8 +782,10 @@ class ConsentMixin:
                     self._encode_list_cookie(denied),
                     max_age=365 * 24 * 3600,
                 )
+                self._remove_from_list_cookie(
+                    request, response, "MCP_APPROVED_CLIENTS", client_key
+                )
 
-            await self._consent_csrf_store.delete(key=_hash_token(csrf_token))
             self._clear_consent_state_for_transaction(
                 request, response, txn_id, include_legacy=legacy_csrf
             )

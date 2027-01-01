@@ -947,6 +947,85 @@ class TestConsentSecurity:
             assert "MCP_DENIED_CLIENTS" in ";\n".join(
                 r.headers.get("set-cookie", "").splitlines()
             )
+            # Transaction must be retired so it cannot be reloaded or approved later
+            assert c.get(f"/consent?txn_id={txn_id}").status_code == 400
+
+    async def test_deny_retires_transaction_in_default_mode(self, oauth_proxy_https):
+        """Explicitly denying consent must delete the transaction so other tabs cannot approve it."""
+        txn_id, _ = await _start_flow(
+            oauth_proxy_https, "client-deny-retire", "http://localhost:5011/callback"
+        )
+        app = Starlette(routes=oauth_proxy_https.get_routes())
+        with TestClient(app) as c:
+            tab_a = c.get(f"/consent?txn_id={txn_id}")
+            tab_b = c.get(f"/consent?txn_id={txn_id}")
+            csrf_a = _extract_csrf(tab_a.text)
+            csrf_b = _extract_csrf(tab_b.text)
+            assert csrf_a and csrf_b
+
+            # Tab A submits Deny with its own cookie.
+            for k, v in tab_a.cookies.items():
+                c.cookies.set(k, v)
+            deny_resp = c.post(
+                "/consent",
+                data={"action": "deny", "txn_id": txn_id, "csrf_token": csrf_a},
+                follow_redirects=False,
+            )
+            assert deny_resp.status_code in (302, 303)
+            assert parse_qs(urlparse(deny_resp.headers["location"]).query).get(
+                "error"
+            ) == ["access_denied"]
+
+            # Reloading the denied transaction must fail with 400.
+            assert c.get(f"/consent?txn_id={txn_id}").status_code == 400
+
+            # Even if Tab B already had a valid CSRF token and cookie in flight,
+            # approving the denied transaction must fail with 400.
+            for k, v in tab_b.cookies.items():
+                c.cookies.set(k, v)
+            replay_resp = c.post(
+                "/consent",
+                data={"action": "approve", "txn_id": txn_id, "csrf_token": csrf_b},
+                follow_redirects=False,
+            )
+            assert replay_resp.status_code == 400
+
+    async def test_silent_deny_retires_transaction(self, oauth_proxy_https_remember):
+        """Silent denial from a remembered cookie must also retire the transaction."""
+        client_id = "client-silent-deny-retire"
+        redirect = "http://localhost:5012/callback"
+        txn1, _ = await _start_flow(oauth_proxy_https_remember, client_id, redirect)
+        app = Starlette(routes=oauth_proxy_https_remember.get_routes())
+        with TestClient(app) as c:
+            consent = c.get(f"/consent?txn_id={txn1}")
+            csrf = _extract_csrf(consent.text)
+            assert csrf
+            for k, v in consent.cookies.items():
+                c.cookies.set(k, v)
+            r1 = c.post(
+                "/consent",
+                data={"action": "deny", "txn_id": txn1, "csrf_token": csrf},
+                follow_redirects=False,
+            )
+            m = re.search(
+                r"__Host-MCP_DENIED_CLIENTS=([^;]+)",
+                ";\n".join(r1.headers.get_list("set-cookie")),
+            )
+            assert m
+            c.cookies.set("__Host-MCP_DENIED_CLIENTS", m.group(1))
+
+            txn2, _ = await _start_flow(oauth_proxy_https_remember, client_id, redirect)
+            r2 = c.get(
+                f"/consent?txn_id={txn2}",
+                headers={"Sec-Fetch-Site": "none"},
+                follow_redirects=False,
+            )
+            assert r2.status_code in (302, 303)
+            assert parse_qs(urlparse(r2.headers["location"]).query).get("error") == [
+                "access_denied"
+            ]
+            # Reloading the silently-denied transaction must fail with 400.
+            assert c.get(f"/consent?txn_id={txn2}").status_code == 400
 
     async def test_deny_redirect_does_not_duplicate_iss_already_in_redirect_uri(
         self, oauth_proxy_https_remember
