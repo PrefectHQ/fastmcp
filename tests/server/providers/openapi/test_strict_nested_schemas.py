@@ -241,3 +241,46 @@ async def test_strict_validation_accepts_property_schema_with_own_id() -> None:
         _spec(ID_SCHEMA), {"options": {"level": 3}}, strict=True
     )
     assert [json.loads(r.content) for r in requests] == [{"options": {"level": 3}}]
+
+
+def _spec_with_decimal_component() -> dict[str, Any]:
+    spec = _spec(REF_SCHEMA)
+    spec["components"] = {
+        "schemas": {
+            "Item": {
+                "$id": "https://schemas.example.com/item",
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {"amount": {"type": "number", "multipleOf": 0.01}},
+                "required": ["amount"],
+                "additionalProperties": False,
+            }
+        }
+    }
+    return spec
+
+
+@pytest.mark.parametrize("amount", [0.29, 0.58, 1.15])
+async def test_strict_validation_accepts_decimal_multiple_in_draft_component(
+    amount: float,
+) -> None:
+    requests = await _call_tool(
+        _spec_with_decimal_component(), {"payload": {"amount": amount}}, strict=True
+    )
+    assert [json.loads(r.content) for r in requests] == [
+        {"payload": {"amount": amount}}
+    ]
+
+
+async def test_strict_validation_rejects_non_multiple_in_draft_component() -> None:
+    requests = []
+    with pytest.raises(ToolError, match="does not match its schema"):
+        async with _upstream_client(requests) as http_client:
+            server = FastMCP.from_openapi(
+                openapi_spec=_spec_with_decimal_component(),
+                client=http_client,
+                strict_input_validation=True,
+            )
+            async with Client(server) as client:
+                await client.call_tool("submit", {"payload": {"amount": 0.291}})
+    assert requests == []

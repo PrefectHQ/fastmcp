@@ -159,6 +159,30 @@ def _validate_multiple_of(
 _OpenAPISchemaValidator = extend(
     Draft202012Validator, validators={"multipleOf": _validate_multiple_of}
 )
+_openapi_validator_evolve = _OpenAPISchemaValidator.evolve
+
+
+def _evolve_openapi_validator(validator: Any, **changes: Any) -> Any:
+    """Keep the OpenAPI keyword overrides when evolving a 2020-12 schema.
+
+    ``jsonschema`` selects the registered validator for an explicit ``$schema``
+    during ``evolve``. That would replace this extended validator with the
+    vanilla Draft 2020-12 validator and lose exact decimal ``multipleOf``
+    handling. Removing the matching dialect marker from the evolved copy keeps
+    the same draft semantics while allowing ``evolve`` to retain this class.
+    """
+    schema = changes.get("schema", validator.schema)
+    if (
+        isinstance(schema, dict)
+        and schema.get("$schema") == Draft202012Validator.META_SCHEMA["$id"]
+    ):
+        changes["schema"] = {
+            key: value for key, value in schema.items() if key != "$schema"
+        }
+    return _openapi_validator_evolve(validator, **changes)
+
+
+_OpenAPISchemaValidator.evolve = _evolve_openapi_validator
 
 
 def _bounded_error_body(body: str) -> str:
