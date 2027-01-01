@@ -38,6 +38,7 @@ from fastmcp.client.telemetry import client_span
 from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import tool_arguments_to_jsonable
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID
 from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 from fastmcp_tasks.client_models import (
@@ -559,6 +560,9 @@ async def call_tool_task(
     `version` targets a specific component version, the same as
     `client.call_tool(..., version=...)`: the server tasks that version rather
     than the highest. It is carried in the request metadata FastMCP reads.
+
+    Raises `ValueError` before sending if any argument contains `NaN` or
+    `Infinity`, matching `client.call_tool`.
     """
     read_timeout_seconds = normalize_timeout_to_seconds(timeout)
     combined_meta: dict[str, Any] = dict(meta) if meta else {}
@@ -576,13 +580,14 @@ async def call_tool_task(
     )
     pinned_version = str(wire_version) if wire_version is not None else None
     with client_span("tools/call", "tools/call", name, tool_name=name):
+        jsonable_arguments = tool_arguments_to_jsonable(name, arguments or {})
         # Propagate the trace into the tasked submission, like a foreground call.
         propagated = inject_trace_context(combined_meta)
         request_meta = cast("mcp_types.RequestParamsMeta | None", propagated or None)
         raw = await client._await_with_session_monitoring(
             client.session.call_tool(
                 name=name,
-                arguments=arguments or {},
+                arguments=jsonable_arguments,
                 read_timeout_seconds=read_timeout_seconds,
                 meta=request_meta,
                 allow_claimed=True,
