@@ -30,7 +30,10 @@ def _decode_jwt_part(token: str, part_index: int) -> dict[str, Any]:
 
     part_b64 = parts[part_index]
     part_b64 += "=" * (-len(part_b64) % 4)  # Add padding
-    return json.loads(base64.urlsafe_b64decode(part_b64))
+    decoded = json.loads(base64.urlsafe_b64decode(part_b64))
+    if not isinstance(decoded, dict):
+        raise ValueError("Invalid JWT segment (expected a JSON object)")
+    return decoded
 
 
 def decode_jwt_header(token: str) -> dict[str, Any]:

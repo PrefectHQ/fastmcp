@@ -117,6 +117,13 @@ class TestDecodeJwtPayload:
         with pytest.raises(ValueError, match="Invalid JWT format"):
             decode_jwt_payload("not-a-jwt")
 
+    def test_non_object_jwt_segment_raises_value_error(self):
+        import base64
+
+        encoded_list = base64.urlsafe_b64encode(b"[1,2]").decode().rstrip("=")
+        with pytest.raises(ValueError, match="JSON object"):
+            decode_jwt_payload(f"e30.{encoded_list}.sig")
+
     def test_decode_payload_with_padding_edge_cases(self):
         """Test that base64 padding is handled correctly."""
         # Create payloads of different sizes to test padding
