@@ -16,6 +16,10 @@ from typing import Any
 
 import yaml
 
+from fastmcp.cli.claude_desktop import (
+    CONFIG_FILE_NAME,
+    find_claude_desktop_config_dir,
+)
 from fastmcp.client.transports.base import ClientTransport
 from fastmcp.mcp_config import (
     MCPConfig,
@@ -158,19 +162,10 @@ def _parse_mcp_config(path: Path, source: str) -> list[DiscoveredServer]:
 
 def _scan_claude_desktop() -> list[DiscoveredServer]:
     """Scan the Claude Desktop config file."""
-    if sys.platform == "win32":
-        config_dir = Path(Path.home(), "AppData", "Roaming", "Claude")
-    elif sys.platform == "darwin":
-        config_dir = Path(Path.home(), "Library", "Application Support", "Claude")
-    elif sys.platform.startswith("linux"):
-        config_dir = Path(
-            os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"), "Claude"
-        )
-    else:
+    config_dir = find_claude_desktop_config_dir()
+    if config_dir is None:
         return []
-
-    path = config_dir / "claude_desktop_config.json"
-    return _parse_mcp_config(path, "claude-desktop")
+    return _parse_mcp_config(config_dir / CONFIG_FILE_NAME, "claude-desktop")
 
 
 def _scan_claude_code(start_dir: Path) -> list[DiscoveredServer]:

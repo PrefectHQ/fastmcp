@@ -169,7 +169,7 @@ fastmcp install claude-desktop server.py --name "Weather Server" --env-file .env
 
 For more control over the configuration, you can manually edit Claude Desktop's configuration file. You can open the configuration file from Claude's developer settings, or find it in the following locations:
 - **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+- **Windows**: `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json`, or `%APPDATA%\Claude\claude_desktop_config.json` for older versions
 
 The configuration file is a JSON object with a `mcpServers` key, which contains the configuration for each MCP server.
 

@@ -1,6 +1,5 @@
 """Claude Desktop integration for FastMCP install using Cyclopts."""
 
-import os
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -8,6 +7,10 @@ from typing import Annotated
 import cyclopts
 from rich import print
 
+from fastmcp.cli.claude_desktop import (
+    CONFIG_FILE_NAME,
+    find_claude_desktop_config_dir,
+)
 from fastmcp.mcp_config import StdioMCPServer, update_config_file
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
@@ -30,20 +33,7 @@ def get_claude_config_path(config_path: Path | None = None) -> Path | None:
             return None
         return config_path
 
-    if sys.platform == "win32":
-        path = Path(Path.home(), "AppData", "Roaming", "Claude")
-    elif sys.platform == "darwin":
-        path = Path(Path.home(), "Library", "Application Support", "Claude")
-    elif sys.platform.startswith("linux"):
-        path = Path(
-            os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"), "Claude"
-        )
-    else:
-        return None
-
-    if path.exists():
-        return path
-    return None
+    return find_claude_desktop_config_dir()
 
 
 def install_claude_desktop(
@@ -81,11 +71,13 @@ def install_claude_desktop(
         if not config_path:
             print(
                 "[red]Claude Desktop config directory not found.[/red]\n"
-                "[blue]Please ensure Claude Desktop is installed and has been run at least once to initialize its config.[/blue]"
+                "[blue]Please ensure Claude Desktop is installed and has been run at least once to initialize its config. "
+                "If it is, find its folder with Settings > Developer > Edit Config in Claude Desktop "
+                "and pass that folder with --config-path.[/blue]"
             )
         return False
 
-    config_file = config_dir / "claude_desktop_config.json"
+    config_file = config_dir / CONFIG_FILE_NAME
 
     env_config = UVEnvironment(
         python=python_version,

@@ -90,7 +90,7 @@ A server that is already running over HTTP is configured with a `url` instead of
 
 This format is widely adopted across the MCP ecosystem:
 
-- **Claude Desktop**: Uses `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows
+- **Claude Desktop**: Uses `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS. On Windows the folder depends on the version, so open it with **Settings > Developer > Edit Config**
 - **Cursor**: Uses `~/.cursor/mcp.json`
 - **VS Code**: Uses workspace `.vscode/mcp.json`, with servers under a top-level `servers` key instead of `mcpServers`
 - **Other clients**: Many MCP-compatible applications follow this standard
@@ -462,7 +462,7 @@ The generated configuration works with any MCP-compatible application:
 <Note>
 **Prefer [`fastmcp install claude-desktop`](/integrations/claude-desktop)** for automatic installation. Use MCP JSON for advanced configuration needs.
 </Note>
-Copy the `mcpServers` object into Claude Desktop's config file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows)
+Copy the `mcpServers` object into Claude Desktop's config file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS; on Windows, open it with **Settings > Developer > Edit Config**)
 
 ### Cursor
 <Note>
