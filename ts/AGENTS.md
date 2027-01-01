@@ -18,7 +18,7 @@ Releases are automated with changesets. On every push to `main`, the TypeScript 
 
 **Protocol eras:** FastMCP is dual-era. One server instance serves both the 2025 legacy revision and the modern 2026-07-28 revision — a hybrid HTTP router forks the legacy sessionful transport from the modern stateless `createMcpHandler` path — and a client negotiates which era to use per connection. This split is the backdrop for the era-gated behavior described throughout this document: server→client requests (sampling/elicitation/roots), session state, `ping`/`setLogLevel`, and resource subscriptions each behave differently per era. The library `Client` default is `{ mode: 'auto' }` — probe once, modern when offered, legacy fallback (see Client → version negotiation).
 
-**SDK foundation:** Built on the v2 scoped MCP SDK packages (`@modelcontextprotocol/{client,core,node,server,server-legacy}` at `2.0.0-beta.5`), replacing the 1.x `@modelcontextprotocol/sdk`. `ProtocolError` / `ProtocolErrorCode` replace `McpError` / `ErrorCode`. The frozen `@modelcontextprotocol/server-legacy` carries the 2025-era transports and backs the built-in OAuth authorization server.
+**SDK foundation:** Built on the v2 scoped MCP SDK packages (`@modelcontextprotocol/{client,core,node,server,server-legacy}`; versions in `package.json`), replacing the 1.x `@modelcontextprotocol/sdk`. `ProtocolError` / `ProtocolErrorCode` replace `McpError` / `ErrorCode`. The frozen `@modelcontextprotocol/server-legacy` carries the 2025-era transports and backs the built-in OAuth authorization server.
 
 **Multi-round-trip (MRTR / input-required):** A handler returns `inputRequired(...)` (re-exported from `fastmcp-ts/server`, alongside `acceptedContent` / `inputResponse`) to ask the caller for more input mid-call. The caller re-invokes with `ctx.inputResponses` populated; flow state is carried across rounds via `ctx.requestState<T>()` / `ctx.mintRequestState<T>(payload)` (HMAC-signed when `FastMCPOptions.requestState` is set). Tuned through `FastMCPOptions.inputRequired`. This is the era-transparent replacement for push-style `ctx.sample()` / `ctx.elicit()`, which are deprecated and era-gated (see Context).
 
@@ -474,7 +474,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - `inputSchema` → `input_schema` (field rename required by Anthropic SDK)
 - `toolChoice: 'required'` → `{ type: 'any' }`
 - `end_turn` / `tool_use` / `max_tokens` / `stop_sequence` → `endTurn` / `toolUse` / `maxTokens` / `stopSequence`
-- Default model: `claude-opus-4-5`
+- Default model: `claude-opus-5-6`, used only when neither the client nor the server picks one. It rejects `temperature` and `tool_choice: any`, so on that path the adapter drops the temperature, asks for a tool call in the system prompt, and sends `effort: low`. A chosen model gets the request unchanged
 
 **`OpenAISamplingAdapter`** — uses `client.chat.completions.stream()` + `stream.on('content', cb)` + `stream.finalChatCompletion()`. Key translations:
 - **Critical:** `maxTokens` → `max_completion_tokens` (NOT `max_tokens`) — the older field is silently ignored by recent OpenAI models
@@ -482,7 +482,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - Image content → `{ type: 'image_url', image_url: { url: 'data:<mimeType>;base64,<data>' } }`
 - `tool_use` in messages → `tool_calls` array on the assistant message
 - `finish_reason: 'tool_calls'` → `stopReason: 'toolUse'` with `ToolUseContent[]`
-- Default model: `gpt-4o`
+- Default model: `gpt-5.5`, used only when neither the client nor the server picks one. On that path the adapter sends `reasoning_effort: none`, which `temperature` needs and tools accept, and drops `stop`, which the model rejects. A chosen model gets the request unchanged
 
 **`GoogleSamplingAdapter`** — uses `client.models.generateContentStream({ model, contents, config })`. Key translations:
 - All Gemini-specific options go inside `config`: `maxOutputTokens`, `temperature`, `stopSequences`, `systemInstruction`, `tools`, `toolConfig`
@@ -593,7 +593,7 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 
 ---
 
-**Foundation:** Built on the v2 scoped MCP SDK packages — `@modelcontextprotocol/{client,core,node,server,server-legacy}` at `2.0.0-beta.5` — replacing the 1.x `@modelcontextprotocol/sdk`.
+**Foundation:** Built on the v2 scoped MCP SDK packages — `@modelcontextprotocol/{client,core,node,server,server-legacy}` (versions in `package.json`) — replacing the 1.x `@modelcontextprotocol/sdk`.
 
 **Module format:** ESM throughout (`"type": "module"`).
 

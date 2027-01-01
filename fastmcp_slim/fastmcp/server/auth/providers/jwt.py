@@ -22,6 +22,7 @@ from pydantic import AnyHttpUrl, SecretStr
 from typing_extensions import TypedDict
 
 from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.auth.middleware import record_underscoped_token_rejection
 from fastmcp.server.auth.ssrf import SSRFError, SSRFFetchError, ssrf_safe_fetch
 from fastmcp.utilities.auth import decode_jwt_header, parse_scopes
 from fastmcp.utilities.logging import get_logger
@@ -678,6 +679,16 @@ class JWTVerifier(TokenVerifier):
                         client_id,
                         sorted(token_scopes),
                         sorted(required_scopes),
+                    )
+                    missing_scopes = [
+                        scope
+                        for scope in self.required_scopes
+                        if scope not in token_scopes
+                    ]
+                    record_underscoped_token_rejection(
+                        claims,
+                        missing_scopes=missing_scopes,
+                        challenge_scopes=self.get_challenge_scopes(missing_scopes),
                     )
                     return None
 

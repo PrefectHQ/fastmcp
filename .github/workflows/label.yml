@@ -1,0 +1,40 @@
+name: Label issues and PRs
+
+# Gives each new or changed issue and pull request its type and its languages
+# (.github/languages.json). An issue that doesn't follow CONTRIBUTING.md's "Issue and PR
+# format" also gets `needs:format` with one comment. It never closes anything. The rules
+# are in .github/scripts/label.mjs.
+
+on:
+  issues:
+    types: [opened, edited]
+  pull_request_target:
+    # SECURITY: never check out or run PR-head code here. The checkout below takes the
+    # base branch's scripts, and issue and PR text reaches the model as untrusted data.
+    types: [opened, edited, reopened, ready_for_review, synchronize]
+
+concurrency:
+  group: label-${{ github.event.issue.number || github.event.pull_request.number }}-${{ github.event.action }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY_FOR_CI }}
+        with:
+          script: |
+            const { label } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/label.mjs`);
+            await label(github, context, core);

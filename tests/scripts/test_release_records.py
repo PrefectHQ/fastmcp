@@ -143,3 +143,89 @@ def test_release_tag_reads_the_pinned_revision():
 
     assert release_tag(manifest) == "v4.2.10"
     assert release_tag({"artifacts": []}) is None
+
+
+@pytest.mark.parametrize("failure", [None, 403, 404])
+def test_release_with_delayed_npm_metadata_and_tarball(monkeypatch, tmp_path, failure):
+    import json
+    import sys
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    from scripts import release_records as records
+
+    tag = f"{records.TS_PACKAGE}@1.22.0"
+    url = records.NPM_TARBALLS + "fastmcp-ts-1.22.0.tgz"
+    monkeypatch.setenv("TS_RELEASE_SHA", "abc")
+    monkeypatch.setattr(records, "tag_commits", lambda: {tag: "abc"})
+    monkeypatch.setattr(records, "gh_all", lambda path: [])
+    monkeypatch.setattr(records, "PY_PROJECTS", [])
+    monkeypatch.setattr(records.Pds, "list", lambda self, collection: [])
+    plan = tmp_path / "plan.json"
+    monkeypatch.setattr(sys, "argv", ["release_records.py", "--plan-file", str(plan)])
+    sleeps = []
+    monkeypatch.setattr(records.time, "sleep", sleeps.append)
+    listings = 0
+    downloads = 0
+
+    def listing(url):
+        nonlocal listings
+        listings += 1
+        if listings == 1:
+            return {"versions": {}}
+        return {
+            "versions": {
+                "1.22.0": {
+                    "dist": {"tarball": records.NPM_TARBALLS + "fastmcp-ts-1.22.0.tgz"}
+                }
+            },
+            "dist-tags": {"latest": "1.21.0" if listings == 2 else "1.22.0"},
+        }
+
+    def download(target):
+        nonlocal downloads
+        assert target == url
+        downloads += 1
+        if downloads == 1 or failure:
+            raise HTTPError(url, failure or 404, "unavailable", Message(), None)
+        return "ab" * 32, 42
+
+    monkeypatch.setattr(records, "http_json", listing)
+    monkeypatch.setattr(records, "sha256_of", download)
+    if failure:
+        with pytest.raises(HTTPError) as exc:
+            records.main()
+        assert exc.value.code == failure
+        assert not plan.exists()
+        if failure == 403:
+            assert downloads == 1
+        else:
+            assert 2 < downloads < 30
+            assert sum(sleeps) <= 600
+    else:
+        assert records.main() == 0
+        assert downloads == 2
+        assert sleeps == [30, 30, 30]
+        result = json.loads(plan.read_text())
+        assert result["new_versions"] == ["fastmcp-ts:1.22.0"]
+        assert result["channel_moves"] == {
+            "fastmcp-ts:latest": "1.22.0",
+            "fastmcp-ts:next": "1.22.0",
+        }
+
+
+def test_only_wait_for_a_matching_release_tag(monkeypatch):
+    from scripts import release_records as records
+
+    monkeypatch.setenv("TS_RELEASE_SHA", "version-pr")
+    monkeypatch.setattr(records, "http_json", lambda url: {"versions": {}})
+    monkeypatch.setattr(
+        records.time, "sleep", lambda seconds: pytest.fail("unexpected wait")
+    )
+    tags = {f"{records.TS_PACKAGE}@1.22.0": "release"}
+    assert records.npm_snapshot(tags, {}, set()) == ([], [], None)
+
+    monkeypatch.setenv("TS_RELEASE_SHA", "release")
+    monkeypatch.setattr(records.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="1.22.0"):
+        records.npm_snapshot(tags, {}, set())

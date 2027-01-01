@@ -503,7 +503,7 @@ mcp.add_middleware(ResponseCachingMiddleware(
 See [Storage Backends](/servers/storage-backends) for complete options.
 
 <Note>
-Cache keys include the method name, arguments, the requested component version, and the caller's access token with its scopes and claims — entries are partitioned per token and per grant, so responses cannot leak across users with different permissions, or to a token whose scopes were reduced since the response was cached. On every hit the component is looked up again, so a cached response is not served for a tool, resource or prompt that has since been disabled, hidden or denied to the caller. Unauthenticated callers (including STDIO) share a single anonymous partition. Data derived from request context *other than* the auth token — custom HTTP headers, session state — is not part of the key, so disable caching for tools whose results depend on it.
+Cache keys include the method name, arguments, the requested component version, and the caller's access token with its scopes and claims — entries are partitioned per token and per grant, so responses cannot leak across users with different permissions, or to a token whose scopes were reduced since the response was cached. On every hit the component is looked up again, so a cached response is not served for a tool, resource or prompt that has since been disabled, hidden or denied to the caller. Cached lists are also kept separate for each set of [session visibility](/servers/visibility#per-session-visibility) rules. Unauthenticated callers (including STDIO) share a single anonymous partition. Data derived from request context *other than* the auth token — custom HTTP headers, session state — is not part of the key, so disable caching for tools whose results depend on it.
 </Note>
 
 ### Rate Limiting
@@ -611,7 +611,7 @@ mcp.add_middleware(RetryMiddleware(
 from fastmcp.server.middleware import PingMiddleware
 ```
 
-Keeps long-lived connections alive by sending periodic pings.
+Keeps an older client's session alive by sending periodic pings. The `2026-07-28` protocol removed sessions and `ping`, so clients on that version don't need this middleware.
 
 ```python
 from fastmcp import FastMCP
@@ -625,7 +625,7 @@ mcp.add_middleware(PingMiddleware(interval_ms=5000))
 |-----------|------|---------|-------------|
 | `interval_ms` | `int` | `30000` | Ping interval in milliseconds |
 
-The ping task starts on the first message and stops automatically when the session ends. Most useful for stateful HTTP connections; has no effect on stateless connections.
+The ping task starts on the first message and stops automatically when the session ends. It has no effect on stateless connections.
 
 ### Response Limiting
 
@@ -897,14 +897,14 @@ prompt = await context.fastmcp_context.fastmcp.get_prompt(context.message.name)
 Middleware can store state that tools access later through the FastMCP context.
 
 ```python
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 class UserMiddleware(Middleware):
     async def on_request(self, context: MiddlewareContext, call_next):
-        # Extract user from headers (HTTP transport)
-        from fastmcp.server.dependencies import get_http_headers
-        headers = get_http_headers() or {}
-        user_id = headers.get("x-user-id", "anonymous")
+        # Identify the user from their verified token
+        token = get_access_token()
+        user_id = (token.subject if token else None) or "anonymous"
 
         # Store for tools to access
         if context.fastmcp_context:

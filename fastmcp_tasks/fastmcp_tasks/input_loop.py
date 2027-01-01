@@ -39,7 +39,7 @@ from uncalled_for import get_call_argument_parameters
 from fastmcp.exceptions import FastMCPError
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from fastmcp_tasks.context import get_task_context, get_task_leg_number
-from fastmcp_tasks.input_store import store_outstanding
+from fastmcp_tasks.input_store import store_outstanding, task_key_ttl_seconds
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -221,6 +221,7 @@ def reentrant_task_fn(
             get_task_leg_number(),
             _serialize_requests(requests),
             request_state,
+            ttl_seconds=task_key_ttl_seconds(docket),
         )
         # The leg ends here: the Docket execution completes and the worker is
         # freed. The task is now input_required until tasks/update enqueues the

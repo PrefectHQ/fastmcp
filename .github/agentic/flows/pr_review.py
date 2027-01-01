@@ -1,7 +1,7 @@
 """Adversarial review of a ready PR at its current head.
 
-It runs on every push to a maintainer's PR. A contributor's PR is reviewed by intake with
-the issue it fixes, and here only when the hourly follow-through finds its head unreviewed.
+It runs on every push to any ready PR, a contributor's or a maintainer's, and nothing
+else posts a review. The hourly health check starts it for a head whose event was missed.
 """
 
 from __future__ import annotations
@@ -22,26 +22,28 @@ from flows.github import (
     REPOSITORY,
     EvidenceChanged,
     GitHub,
-    can_write,
     format_review,
     hold_reason,
     post_review,
     review_client,
     verdict,
 )
+from flows.plans import MARKER, covered_head, normalized
 from flows.runtime import judge, secret_sync, skills
 
 # An adversarial review of every PR head, posted by the reviewer App.
 #
-# Intake skips PRs from maintainers, and agents open PRs as a maintainer, so most
-# PRs used to land without an independent review. This flow reviews every ready
-# maintainer PR at its current head and posts the result as a
-# comment-only review from the reviewer App. Contributor PRs keep their review
-# from the issue lane, and the hourly follow-through pass starts this flow with
-# `catch_up` for any ready PR head, a contributor's included, that is still
-# unreviewed an hour after its latest commit. The review's marker names the head
+# This flow reviews every ready PR at its current head and posts the result as a
+# comment-only review from the reviewer App. The hourly health check starts it
+# for any ready head still unreviewed an hour after its latest commit. Triage's item run
+# judges the issue and what to do with it, and posts no review. The marker names the head
 # and base it judged, so a merge can check that the latest review covers the
 # current head. A session can't post as the App, so the review is the record.
+#
+# A branch often moves only to catch up with main, because main requires that before a
+# merge. When the PR's own diff is still the one the last review found clean, that review
+# stands: the App adds a line to it naming the new head (`plans.COVERS`), and no agent
+# runs. Everything that asks which head was reviewed reads it with `covered_head`.
 #
 # The reviewer's standards come from the PR's base, never its head: a PR can't
 # rewrite the skill that judges it. A backport into a `release/` branch is judged by
@@ -52,9 +54,9 @@ from flows.runtime import judge, secret_sync, skills
 # "private_key_block"}}); without it the flow does nothing.
 
 MAX_FILES = 300
-# Contributor PRs get their review from the issue lane, which reviews them with
-# the issue they fix. This lane takes the PRs intake skips: the maintainers'.
-MAINTAINER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# Past these GitHub may cut a diff short, and two cut diffs can match by accident.
+MAX_DIFF_LINES = 20_000
+MAX_DIFF_CHARS = 1_000_000
 
 
 def reviewed_base(ref: str) -> bool:
@@ -70,17 +72,8 @@ def skills_revision(pr: dict) -> str:
     return pr["base"]["sha"] if pr["base"].get("ref") == "main" else "main"
 
 
-def skip_reason(
-    pr: dict,
-    catch_up: bool = False,
-    writes: Callable[[str], bool] = lambda login: False,
-) -> str | None:
-    """Why this PR gets no review right now, or None to review it.
-
-    `catch_up` is the hourly follow-through pass picking up a head nobody reviewed,
-    which takes contributor PRs too: the issue lane reviews those only when their
-    issue runs, and a run can fail or a gate reopen can arrive from a bot.
-    """
+def skip_reason(pr: dict) -> str | None:
+    """Why this PR gets no review right now, or None to review it."""
     if pr["state"] != "open" or pr.get("merged"):
         return "closed"
     if pr["draft"]:
@@ -91,26 +84,10 @@ def skip_reason(
         return "not based on main or a release branch"
     if pr["user"].get("type") != "User":
         return "bot author"
-    # The app sees a maintainer whose org membership is private as a contributor,
-    # so check write access before handing their PR to the issue lane (#6940).
-    if (
-        not catch_up
-        and pr.get("author_association") not in MAINTAINER_ASSOCIATIONS
-        and not writes(pr["user"]["login"])
-    ):
-        return "contributor PR, reviewed with its issue"
-    # Last, so "held" means a PR this lane would otherwise review.
+    # Last, so "held" means a PR that would otherwise be reviewed.
     if hold_reason(pr):
         return "held"
     return None
-
-
-def writer(github: GitHub, login: str) -> bool:
-    """Whether `login` can write to the repository; a failed lookup says no."""
-    try:
-        return can_write(github.request, login)
-    except (OSError, ValueError):
-        return False
 
 
 def transient(error: Exception) -> bool:
@@ -154,7 +131,10 @@ def latest_review(github: GitHub, number: int, reviewer: str) -> dict | None:
 
 # A head the reviewer judged, then the public part of what it said. Reviews
 # carry their tier and outcome in a hidden line; older ones led with them.
-REVIEW_STATE = re.compile(r"<!-- fastmcp-pr-review:v1 (\{.*?\}) -->")
+# `triage-feedback` is on reviews the item run posted until 2026-12-29.
+REVIEW_STATE = re.compile(
+    r"<!-- fastmcp-(?:pr-review|triage-feedback):v1 (\{.*?\}) -->"
+)
 LEGACY_OUTCOME = re.compile(r"\*\*(Light|Standard|Heavy) · ([a-z ]+)\.\*\*")
 
 
@@ -171,6 +151,62 @@ def review_state(body: str) -> tuple[str | None, str | None, str]:
         tier, outcome = found.group(1).lower(), found.group(2).replace(" ", "_")
         return tier, outcome, body[found.start() :]
     return None, None, body
+
+
+def whole(diff: str | None) -> bool:
+    """Whether a diff is complete and shows everything it changes."""
+    if not diff or len(diff) > MAX_DIFF_CHARS:
+        return False
+    lines = diff.split("\n")
+    return (
+        len(lines) < MAX_DIFF_LINES
+        and sum(line.startswith("diff --git ") for line in lines) < MAX_FILES
+        and not any(line.startswith("Binary files ") for line in lines)
+    )
+
+
+def still_stands(
+    github: GitHub, review: dict | None, number: int, base: str, head: str
+) -> bool:
+    """Whether the PR at `head` makes exactly the change this clean review judged.
+
+    A review with findings never carries over: catching up with main can be what
+    clears one, and the PR can't merge on it anyway.
+
+    Each head is compared with where it left main, so merging main in, or rebasing onto
+    it, leaves the diff alone. The diffs have to match to the character. They carry each
+    file's hashes, modes and line numbers, so a file that main changed too gets a new
+    review, as does anything that can't be read or compared.
+    """
+    if not review:
+        return False
+    marker = MARKER.fullmatch(normalized(review.get("body") or "").split("\n", 1)[0])
+    if marker is None or (int(marker[1]), marker[2]) != (
+        number,
+        review.get("commit_id"),
+    ):
+        return False
+    if review_state(review.get("body") or "")[1] != "no_findings":
+        return False
+    try:
+        judged = github.diff(marker[3], marker[2])
+        return whole(judged) and github.diff(base, head) == judged
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def extend(github: GitHub, review: dict, number: int, head: str) -> None:
+    """Record on the review itself that it covers `head` too."""
+    body = (
+        f"{normalized(review['body']).rstrip()}\n\n"
+        f"<!-- fastmcp-triage-review-covers:v1 head:{head} -->\n"
+        f"Also covers {head[:9]}, where this PR makes the same changes."
+    )
+    github.request(
+        f"repos/{REPOSITORY}/pulls/{number}/reviews/{review['id']}",
+        {"body": body},
+        method="PUT",
+    )
 
 
 def previous_review(
@@ -282,7 +318,7 @@ def author_standing(login: str) -> str:
 
 
 def review_text(number: int, head: str, base: str, result: dict) -> str:
-    # The verdict leads, worded like the issue lane's; tier and outcome ride in a
+    # The verdict leads; tier and outcome ride in a
     # hidden line for the next review and the floor to read.
     state = json.dumps({"tier": result["tier"], "outcome": result["outcome"]})
     summary = (
@@ -296,7 +332,7 @@ def review_text(number: int, head: str, base: str, result: dict) -> str:
 
 
 @flow(name="fastmcp-pr-review", timeout_seconds=1200)
-def pr_review(number: int, catch_up: bool = False) -> dict:
+def pr_review(number: int) -> dict:
     logger = get_run_logger()
     config = settings.load().pr_review
     if config is None:
@@ -309,14 +345,28 @@ def pr_review(number: int, catch_up: bool = False) -> dict:
     with review_client(config.app, secret_sync(config.app.private_key_block)) as github:
         pr = github.request(f"repos/{REPOSITORY}/pulls/{number}")
         assert isinstance(pr, dict)
-        if why := skip_reason(pr, catch_up, lambda login: writer(github, login)):
+        if why := skip_reason(pr):
             return {"reviewed": False, "why": why}
         head, base = pr["head"]["sha"], pr["base"]["sha"]
         latest = latest_review(github, number, reviewer)
-        if latest and latest.get("commit_id") == head:
+        if latest and covered_head(latest) == head:
             return {"reviewed": False, "why": "head already reviewed"}
+        floor = minimum_tier(author_standing(pr["user"]["login"]))
+        if (
+            latest
+            and not below_minimum(review_state(latest.get("body") or "")[0], floor)
+            and still_stands(github, latest, number, base, head)
+        ):
+            standing = latest
+            with_retries(lambda: extend(github, standing, number, head) or {})
+            return {
+                "reviewed": False,
+                "why": "the same changes were already reviewed",
+                "head": head,
+                "review_id": latest["id"],
+            }
         state = pr_context(github, pr)
-        if floor := minimum_tier(author_standing(pr["user"]["login"])):
+        if floor:
             state["minimum_tier"] = floor
         state |= previous_review(github, latest, head, base, state["files"])
         deadline = datetime.now(UTC) + timedelta(minutes=18)

@@ -27,6 +27,7 @@ class Job(BaseModel):
     starts: str
     cron: tuple[str, ...] = ()
     late_after: timedelta | None = None
+    red_is_an_answer: tuple[str, ...] = ()
     does: str
     changes: str
     next: str = Field(min_length=1)
@@ -38,10 +39,6 @@ class Job(BaseModel):
         if self.late_after and not self.cron:
             raise ValueError(f"{self.name} can't be late without a schedule")
         return self
-
-    @property
-    def weekdays_only(self) -> bool:
-        return bool(self.cron) and all(cron.split()[4] != "*" for cron in self.cron)
 
 
 @cache

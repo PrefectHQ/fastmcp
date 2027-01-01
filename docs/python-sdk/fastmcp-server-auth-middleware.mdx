@@ -15,9 +15,89 @@ Implements RFC 6750 §3.1 compliance by distinguishing between missing
 authentication (no error attribute) and invalid authentication (with error).
 
 
+## Functions
+
+### `reset_underscoped_token_rejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L60" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+reset_underscoped_token_rejection() -> None
+```
+
+
+Clear any recorded scope shortfall for the current request.
+
+
+### `restore_underscoped_token_rejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L65" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+restore_underscoped_token_rejection(rejection: UnderscopedTokenRejection | None) -> None
+```
+
+
+Replace the current request's recorded scope shortfall.
+
+
+### `record_underscoped_token_rejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L72" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+record_underscoped_token_rejection(claims: Mapping[str, Any]) -> None
+```
+
+
+Remember that HTTP auth rejected a fully validated JWT for missing scopes.
+
+MultiAuth may try several verifiers for one request. Keep the first recorded
+shortfall so a later source cannot replace the scopes of the verifier that
+already rejected this token.
+
+
+### `underscoped_token_rejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L97" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+underscoped_token_rejection() -> UnderscopedTokenRejection | None
+```
+
+
+Return the recorded scope shortfall for the current request, if any.
+
+
+### `translate_underscoped_token_rejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L102" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+translate_underscoped_token_rejection(provider: object) -> None
+```
+
+
+Translate the recorded shortfall through the provider that produced it.
+
+Providers that wrap another verifier, such as `RemoteAuthProvider`, may
+define their own `get_challenge_scopes` translation. Applying it here keeps
+that translation when the provider is one of several MultiAuth sources.
+
+
 ## Classes
 
-### `RequireAuthMiddleware` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L27" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+### `UnderscopedTokenRejection` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L44" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+Scope shortfall recorded by the verifier that rejected a valid JWT.
+
+
+### `BearerAuthBackend` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L119" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+
+SDK bearer backend that scopes JWT scope shortfalls to the current request.
+
+
+**Methods:**
+
+#### `authenticate` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L122" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+
+```python
+authenticate(self, conn: HTTPConnection)
+```
+
+### `RequireAuthMiddleware` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/server/auth/middleware.py#L148" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 
 Enhanced authentication middleware with detailed error messages.

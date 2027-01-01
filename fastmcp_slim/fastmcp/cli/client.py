@@ -3,7 +3,6 @@
 import difflib
 import hashlib
 import json
-import math
 import shlex
 import sys
 import warnings
@@ -42,6 +41,7 @@ from fastmcp.utilities.json_schema import (
     dereference_refs,
 )
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import find_nonfinite
 
 logger = get_logger("cli.client")
 console = Console()
@@ -591,20 +591,13 @@ def coerce_value(
 
 
 def _reject_nonfinite(value: Any, name: str) -> None:
-    """Reject NaN/Infinity CLI inputs.
+    """Reject NaN and Infinity in a typed elicitation answer.
 
-    JSON cannot represent them, and the JSON-RPC layer serializes a non-finite
-    float to null, so the server would silently receive None instead of the
-    value that was typed. Mirrors the tool-result guard in tools/base.py.
+    The JSON-RPC layer would serialize them to null. `Client.call_tool` does
+    this check itself for tool arguments.
     """
-    if isinstance(value, float) and not math.isfinite(value):
-        raise ValueError(f"JSON cannot represent {value!r}")
-    if isinstance(value, dict):
-        for key, item in value.items():
-            _reject_nonfinite(item, f"{name}.{key}")
-    elif isinstance(value, list | tuple):
-        for index, item in enumerate(value):
-            _reject_nonfinite(item, f"{name}[{index}]")
+    if found := find_nonfinite(value, name):
+        raise ValueError(f"JSON cannot represent {found.value!r}")
 
 
 def parse_tool_arguments(
@@ -655,15 +648,6 @@ def parse_tool_arguments(
         prop_schema = properties.get(key, {})
         try:
             result[key] = coerce_value(value, prop_schema, input_schema)
-        except ValueError as exc:
-            console.print(
-                f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
-            )
-            sys.exit(1)
-
-    for key, value in result.items():
-        try:
-            _reject_nonfinite(value, key)
         except ValueError as exc:
             console.print(
                 f"[bold red]Error:[/bold red] Argument [cyan]{escape_rich_markup(key)}[/cyan]: {escape_rich_markup(str(exc))}"
@@ -753,15 +737,28 @@ def _print_schema(label: str, schema: dict[str, Any]) -> None:
     console.print(f"    [dim]{label}: {json.dumps(schema)}[/dim]")
 
 
-def _sanitize_untrusted_text(value: str) -> str:
-    """Escape rich markup and encode control chars for terminal-safe output."""
-    sanitized = escape_rich_markup(value)
+def _encode_control_chars(value: str) -> str:
+    """Encode control chars, other than newlines and tabs, as ``\\xNN``."""
     return "".join(
         ch
         if ch in {"\n", "\t"} or (0x20 <= ord(ch) < 0x7F) or ord(ch) > 0x9F
         else f"\\x{ord(ch):02x}"
-        for ch in sanitized
+        for ch in value
     )
+
+
+def _sanitize_untrusted_text(value: str) -> str:
+    """Escape rich markup and encode control chars for terminal-safe output."""
+    return _encode_control_chars(escape_rich_markup(value))
+
+
+def _print_untrusted_text(value: str) -> None:
+    """Print server text as it is, apart from encoded control chars.
+
+    Rich would wrap long lines at the console width, expand tabs, and replace
+    emoji codes such as ``:100:``, so this uses the builtin ``print``.
+    """
+    print(_encode_control_chars(value), file=console.file)
 
 
 def _format_call_result_text(result: CallToolResult) -> None:
@@ -769,14 +766,11 @@ def _format_call_result_text(result: CallToolResult) -> None:
 
     if result.is_error:
         for block in result.content:
+            console.print("[bold red]Error:[/bold red] ", end="")
             if isinstance(block, mcp_types.TextContent):
-                console.print(
-                    f"[bold red]Error:[/bold red] {_sanitize_untrusted_text(block.text)}"
-                )
+                _print_untrusted_text(block.text)
             else:
-                console.print(
-                    f"[bold red]Error:[/bold red] {_sanitize_untrusted_text(str(block))}"
-                )
+                _print_untrusted_text(str(block))
         return
 
     if result.structured_content is not None:
@@ -785,7 +779,7 @@ def _format_call_result_text(result: CallToolResult) -> None:
 
     for block in result.content:
         if isinstance(block, mcp_types.TextContent):
-            console.print(_sanitize_untrusted_text(block.text))
+            _print_untrusted_text(block.text)
         elif isinstance(block, mcp_types.ImageContent):
             size = len(block.data) * 3 // 4  # rough decoded size
             console.print(f"[dim][Image: {block.mime_type}, ~{size} bytes][/dim]")
@@ -793,7 +787,7 @@ def _format_call_result_text(result: CallToolResult) -> None:
             size = len(block.data) * 3 // 4
             console.print(f"[dim][Audio: {block.mime_type}, ~{size} bytes][/dim]")
         else:
-            console.print(_sanitize_untrusted_text(str(block)))
+            _print_untrusted_text(str(block))
 
 
 def _content_block_to_dict(block: mcp_types.ContentBlock) -> dict[str, Any]:
@@ -915,7 +909,7 @@ async def _handle_resource(
 
     for block in contents:
         if isinstance(block, mcp_types.TextResourceContents):
-            console.print(_sanitize_untrusted_text(block.text))
+            _print_untrusted_text(block.text)
         elif isinstance(block, mcp_types.BlobResourceContents):
             size = len(block.blob) * 3 // 4
             console.print(f"[dim][Blob: {block.mime_type}, ~{size} bytes][/dim]")
@@ -969,7 +963,7 @@ async def _handle_prompt(
     for msg in result.messages:
         console.print(f"[bold]{_sanitize_untrusted_text(msg.role)}:[/bold]")
         if isinstance(msg.content, mcp_types.TextContent):
-            console.print(f"  {_sanitize_untrusted_text(msg.content.text)}")
+            _print_untrusted_text(f"  {msg.content.text}")
         elif isinstance(msg.content, (mcp_types.ImageContent, mcp_types.AudioContent)):
             size = len(msg.content.data) * 3 // 4
             label = msg.content.type.title()
@@ -977,7 +971,7 @@ async def _handle_prompt(
                 f"  [dim][{label}: {msg.content.mime_type}, ~{size} bytes][/dim]"
             )
         else:
-            console.print(f"  {_sanitize_untrusted_text(str(msg.content))}")
+            _print_untrusted_text(f"  {msg.content}")
         console.print()
 
 

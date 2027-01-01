@@ -18,7 +18,7 @@ from prefect.client.orchestration import get_client
 from prefect.client.schemas.actions import ArtifactCreate
 from prefect.client.schemas.filters import ArtifactFilter, FlowRunFilter
 from prefect.utilities.asyncutils import run_coro_as_sync
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from flows import evidence, instructions, settings
 from flows.github import (
@@ -252,7 +252,6 @@ def project_assessment(item: dict, read: Read, now: datetime | None = None) -> d
         "evidence": evidence,
         "route": item["route"],
         "group_rationale": item["group_rationale"],
-        "retained_intake_sha256": digest(raw),
         "people": people(evidence, read, now or datetime.now(UTC), load_standing()),
         "context_policy": "Full discussion text is preserved. Timelines contain event and source identities rather than repeated issue bodies; successful checks are counted. The complete original intake is retained separately. Revision evidence covers open and closed unmerged contributions; closure does not supersede current-head review. Missing or bounded patches are explicit; closed contributions in omitted_revision_evidence lost their diffs to the size budget. Verification work belongs to agents, not maintainer questions.",
     }
@@ -293,14 +292,7 @@ class Runtime(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     source_sha: str = Field(pattern=r"^[a-f0-9]{40}$")
-    publish_reviews: bool = False
     reviewer_app: ReviewApp | None = None
-
-    @model_validator(mode="after")
-    def check_app(self) -> Runtime:
-        if self.publish_reviews and self.reviewer_app is None:
-            raise ValueError("Review publication requires a separate GitHub App")
-        return self
 
 
 @task(

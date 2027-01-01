@@ -24,8 +24,6 @@ import yaml
 print(json.dumps({
   "forms": {name: yaml.safe_load(Path(f".github/ISSUE_TEMPLATE/{name}.yml").read_text())
             for name in ["bug", "enhancement"]},
-  "labelers": {name: yaml.load(Path(f".github/workflows/{name}.yml").read_text(), Loader=yaml.BaseLoader)
-               for name in ["label-pr-type", "label-issue-type"]},
 }))
 `,
     ],
@@ -143,16 +141,4 @@ test("an issue gets the language its form names", async () => {
     core,
   );
   assert.deepEqual(github.added, ["lang:ts"]);
-});
-
-test("both labelers run the language job from base-branch scripts", () => {
-  for (const [name, workflow] of Object.entries(loaded.labelers)) {
-    const job = workflow.jobs.language;
-    assert.ok(job, name);
-    const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-    assert.equal(checkout.with["sparse-checkout"], ".github/scripts", name);
-    assert.equal(checkout.with.ref, undefined, `${name} must not check out PR code`);
-    assert.match(job.steps.at(-1).with.script, /labelLanguages/, name);
-  }
-  assert.deepEqual(loaded.labelers["label-issue-type"].on.issues.types, ["opened", "edited"]);
 });

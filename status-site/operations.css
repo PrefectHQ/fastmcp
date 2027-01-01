@@ -1,32 +1,5 @@
-:root {
-  color-scheme: dark;
-  --bg: #101214;
-  --panel: #171a1d;
-  --line: #2c3136;
-  --text: #e0e4e7;
-  --muted: #a1a9b0;
-  --green: #86bdab;
-  --amber: #d6b57b;
-  --red: #e39794;
-  --blue: #92b2d1;
-  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-  background: var(--bg);
-  color: var(--text);
-}
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f9faf9;
-  --panel: #f0f3f1;
-  --line: #d3dbd7;
-  --text: #26322e;
-  --muted: #5b6963;
-  --green: #246b50;
-  --amber: #855814;
-  --red: #a53b37;
-  --blue: #315f92;
-}
+/* Automation health, linked from the status page. The colors, font and top bar it
+   shares with the other pages are in site.css. */
 * {
   box-sizing: border-box;
 }
@@ -34,16 +7,16 @@ body {
   margin: 0;
 }
 main {
-  max-width: 880px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 36px 28px 48px;
+  padding: 6px 20px 32px;
 }
 a {
   color: inherit;
   text-decoration: none;
 }
 a:hover {
-  color: var(--green);
+  color: var(--good);
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -71,20 +44,16 @@ button:disabled {
   cursor: wait;
 }
 :focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--focus);
   outline-offset: 4px;
 }
 header,
-nav,
 .section-heading,
 .status-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-}
-nav {
-  gap: 8px;
 }
 h1,
 h2,
@@ -93,32 +62,31 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 16px;
-  font-weight: 600;
-}
-h1 span {
-  font-weight: 400;
-  color: var(--muted);
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--bright);
 }
 h2 {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bright);
 }
 .status-line {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
-  margin-top: 18px;
   flex-wrap: wrap;
 }
 #health {
-  color: var(--green);
+  color: var(--good);
 }
 #health.warning {
-  color: var(--amber);
+  color: var(--warn);
 }
 section {
-  margin-top: 36px;
+  margin-top: 56px;
+  padding-top: 14px;
+  border-top: 1px solid var(--bright);
 }
 .section-heading {
   margin-bottom: 14px;
@@ -126,7 +94,7 @@ section {
 .muted,
 .caption {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .caption {
   margin: 10px 0;
@@ -134,34 +102,33 @@ section {
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  padding: 20px 0;
   gap: 18px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  margin-top: 24px;
+  margin-top: 28px;
 }
 .metric strong {
   display: block;
-  font-size: 25px;
+  font-size: 38px;
   font-weight: 500;
-  letter-spacing: -1px;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+  color: var(--bright);
   font-variant-numeric: tabular-nums;
 }
 .metric span {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 4px;
 }
 .metric.warn strong {
-  color: var(--amber);
+  color: var(--warn);
 }
 .notice {
-  border-left: 2px solid var(--amber);
+  border-left: 2px solid var(--warn);
   padding: 10px 14px;
-  color: var(--amber);
+  color: var(--warn);
   margin-top: 20px;
-  background: var(--panel);
+  background: var(--surface);
 }
 .attention-row {
   padding: 12px 0;
@@ -183,39 +150,34 @@ section {
   padding: 8px 0;
 }
 .state {
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
   color: var(--muted);
 }
 .state.ok {
-  color: var(--green);
+  color: var(--good);
 }
 .state.failed,
 .state.degraded,
 .state.off {
-  color: var(--red);
+  color: var(--bad);
 }
 .state.pending,
 .state.unknown,
 .state.stale {
-  color: var(--amber);
+  color: var(--warn);
 }
 .checks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 1px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  overflow: hidden;
-  background: var(--bg);
+  gap: 0 18px;
 }
 .check {
   border-bottom: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 12px 14px;
-  background: var(--bg);
+  padding: 12px 0;
   font-size: 12px;
 }
 .legend {
@@ -227,13 +189,13 @@ section {
   font-variant-numeric: tabular-nums;
 }
 .legend .passed {
-  color: var(--green);
+  color: var(--good);
 }
 .legend .failed {
-  color: var(--red);
+  color: var(--bad);
 }
 .legend .blocked {
-  color: var(--amber);
+  color: var(--warn);
 }
 .chart {
   display: block;
@@ -242,22 +204,21 @@ section {
 }
 .chart text {
   fill: var(--muted);
-  font:
-    11px ui-monospace,
-    monospace;
+  font-family: inherit;
+  font-size: 12px;
 }
 .chart .grid {
   stroke: var(--line);
   stroke-width: 1;
 }
 .chart .passed {
-  fill: var(--green);
+  fill: var(--good);
 }
 .chart .failed {
-  fill: var(--red);
+  fill: var(--bad);
 }
 .chart .blocked {
-  fill: var(--amber);
+  fill: var(--warn);
 }
 .chart .bar {
   opacity: 0.8;
@@ -276,13 +237,13 @@ section {
 }
 .queue-row .number {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .queue-row .age {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  color: var(--amber);
-  font-size: 11px;
+  color: var(--warn);
+  font-size: 12px;
 }
 .queue-row a {
   overflow-wrap: anywhere;
@@ -317,7 +278,7 @@ summary .state {
 summary .count {
   color: var(--muted);
   text-align: right;
-  font-size: 11px;
+  font-size: 12px;
 }
 .detail {
   padding: 0 0 15px 20px;
@@ -328,21 +289,21 @@ summary .count {
 .detail a {
   display: inline-block;
   margin-top: 8px;
-  color: var(--green);
+  color: var(--good);
 }
 label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 input {
-  accent-color: var(--green);
+  accent-color: var(--good);
 }
 footer {
-  margin-top: 38px;
-  padding-top: 18px;
+  margin-top: 56px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 footer a {
@@ -353,20 +314,21 @@ footer p {
 }
 @media (max-width: 560px) {
   main {
-    padding: 22px 18px 32px;
-  }
-  h1 {
-    font-size: 14px;
-  }
-  h1 span {
-    font-size: 12px;
+    padding: 6px 18px 32px;
   }
   .metrics {
     grid-template-columns: repeat(2, 1fr);
     gap: 22px;
   }
   .metric strong {
-    font-size: 27px;
+    font-size: 32px;
+  }
+  /* the chart shrinks with the page, so its labels need to start bigger */
+  .chart {
+    overflow: visible;
+  }
+  .chart text {
+    font-size: 25px;
   }
   .checks {
     grid-template-columns: repeat(2, 1fr);
@@ -376,7 +338,7 @@ footer p {
   }
   select {
     max-width: 160px;
-    font-size: 11px;
+    font-size: 12px;
   }
   summary {
     grid-template-columns: 1fr 55px 70px;
@@ -389,7 +351,7 @@ footer p {
     font-size: 12px;
   }
   .muted {
-    font-size: 10px;
+    font-size: 12px;
   }
 }
 
@@ -404,7 +366,7 @@ footer p {
   align-items: start;
 }
 .rank-score {
-  color: var(--green);
+  color: var(--good);
   font-variant-numeric: tabular-nums;
   font-size: 16px;
 }

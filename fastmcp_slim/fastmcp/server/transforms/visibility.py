@@ -8,7 +8,8 @@ Final filtering happens at the Provider level.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import mcp_types
@@ -324,6 +325,13 @@ def _visibility_rules_key(context: Context) -> str | None:
     return f"{scope}:_visibility_rules"
 
 
+# A list cache must know which rules were actually applied, even if another
+# request changes them and changes them back before the list finishes.
+_visibility_observers: ContextVar[
+    tuple[Callable[[Context, list[dict[str, Any]]], None], ...]
+] = ContextVar("visibility_observers", default=())
+
+
 async def get_visibility_rules(context: Context) -> list[dict[str, Any]]:
     """Load visibility rule dicts from session state.
 
@@ -337,7 +345,12 @@ async def get_visibility_rules(context: Context) -> list[dict[str, Any]]:
     if key is None:
         return []
     result = await context.fastmcp._state_store.get(key=key)
-    return result.value if result is not None else []
+    rules = result.value if result is not None else []
+    # Include a mounted server's own cache lookup, which can satisfy its
+    # list without evaluating the transforms a second time.
+    for observe in _visibility_observers.get():
+        observe(context, rules)
+    return rules
 
 
 async def save_visibility_rules(

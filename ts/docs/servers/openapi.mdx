@@ -6,6 +6,8 @@ icon: "file-code"
 
 Most HTTP APIs already describe themselves. An OpenAPI spec names every operation, types every parameter, and shapes every response; that is exactly the information an MCP server needs to advertise tools. `createOpenAPIServer()` reads a spec and returns a ready `FastMCP`: every operation becomes a tool whose input schema is derived from the operation's parameters and request body, and whose handler calls the real API endpoint. You write no handlers and no schemas; the spec is the source of truth.
 
+Generation is a quick way to try an API with a model, or to expose a few operations that already match what a user would ask for. Don't mirror a whole API this way. Models do better with a few [tools](/servers/tools) designed around tasks than with one tool per endpoint, so exclude the operations you don't need with [route maps](#route-maps) and write tools for the tasks that take several calls. [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp) explains why.
+
 ```typescript
 import { createOpenAPIServer } from '@prefecthq/fastmcp-ts/server'
 import { readFileSync } from 'node:fs'
@@ -25,6 +27,8 @@ await server.run()
 ## Generated tools
 
 Each operation's tool advertises a single flat input schema. Path, query, header, and cookie parameters merge with the request body's properties into one object, so a model calling the tool fills in plain named arguments and the generator routes each one back to its proper location in the HTTP request. When a parameter name appears in more than one location, the non-body occurrences are disambiguated with a location suffix (`id__path`, `id__query`); body properties always keep their bare names.
+
+When a query or header parameter is declared with `content` of type `application/json` or a `+json` media type, the whole value is sent as one JSON string. For example, `[1, 2]` in a query parameter named `ids` becomes `?ids=%5B1%2C2%5D`, and a string keeps its JSON quotes.
 
 The generator also respects OpenAPI access modes. A property marked
 `readOnly: true` belongs to responses only, so it is omitted from the tool's
@@ -63,6 +67,8 @@ const server = createOpenAPIServer({
   },
 })
 ```
+
+Everyone who can call the server uses the API with these credentials. If other people connect to it, [verify who they are](/servers/auth/overview) and limit the credentials to what all of them are allowed to do.
 
 The client sends with the global `fetch`. Pass `client.fetch` to substitute your own, for proxying, recording, or tests.
 

@@ -1,0 +1,89 @@
+name: Preview agentic triage
+
+# Tries a pull request's version of the backlog pass on a few open items, and says on
+# the pull request what it would decide. It posts nothing to the items. The pull
+# request's code runs with triage's Prefect credentials, so its branch has to be in this
+# repository, where only people who can push get to put one.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request to try"
+        required: true
+        type: string
+      numbers:
+        description: "Up to 8 open issues or pull requests to judge, such as 7562, 7932"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-agentic
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ inputs.pr }}
+      NUMBERS: ${{ inputs.numbers }}
+      PREFECT_WORKSPACE_ID: b2ae5e38-e3b3-420c-a774-60b1b582b581
+    steps:
+      - name: Require a branch in this repository
+        id: head
+        run: |
+          [[ $PR =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" | jq -er --arg repo "$GITHUB_REPOSITORY" '
+            if .state != "open" then error("The pull request is not open")
+            elif .head.repo.full_name != $repo then error("The branch is not in this repository")
+            else "sha=\(.head.sha)" end' >> "$GITHUB_OUTPUT"
+          numbers=$(jq -enc '[env.NUMBERS | scan("[0-9]+") | tonumber] | select(length > 0 and length <= 8)')
+          echo "numbers=$numbers" >> "$GITHUB_OUTPUT"
+      # The driver always comes from main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: driver
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: source
+          ref: ${{ steps.head.outputs.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+        working-directory: source/.github/agentic
+      - name: Resolve workspace API URL
+        env:
+          PREFECT_API_KEY: ${{ secrets.PREFECT_API_KEY }}
+        run: |
+          url=$(curl -fsS -H "Authorization: Bearer $PREFECT_API_KEY" \
+            https://api.prefect.cloud/api/me/workspaces | jq -er \
+            --arg id "$PREFECT_WORKSPACE_ID" '
+              [.[] | select(.workspace_id == $id)]
+              | if length != 1 then error("Workspace not visible to PREFECT_API_KEY")
+                else "https://api.prefect.cloud/api/accounts/\(.[0].account_id)/workspaces/\(.[0].workspace_id)" end')
+          echo "PREFECT_API_URL=$url" >> "$GITHUB_ENV"
+      - name: Preview
+        env:
+          PREFECT_API_KEY: ${{ secrets.PREFECT_API_KEY }}
+          CHOSEN: ${{ steps.head.outputs.numbers }}
+        run: |
+          FASTMCP_AGENTIC_DIR="$PWD/source/.github/agentic" \
+            bash driver/.github/agentic/scripts/agentic_stack.sh preview "$CHOSEN" "$RUNNER_TEMP/preview.json"
+      - name: Say what it would decide
+        env:
+          SHA: ${{ steps.head.outputs.sha }}
+        run: |
+          uv run --no-project python driver/scripts/triage_preview.py "$RUNNER_TEMP/preview.json" "$SHA" > "$RUNNER_TEMP/comment.md"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$RUNNER_TEMP/comment.md" --jq .html_url

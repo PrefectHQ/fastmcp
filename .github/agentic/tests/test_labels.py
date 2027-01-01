@@ -1,5 +1,4 @@
 from flows.github import (
-    DUPLICATE_LABEL,
     MRE_LABEL,
     TRIAGE_LABEL,
     admission_labels,
@@ -26,19 +25,10 @@ def evidence_item(number: int, decision: str = "evidence_needed", review=True) -
     return item
 
 
-def duplicate_item(number: int, canonical: int, comment: str = "") -> dict:
+def duplicate_item(number: int, canonical: int) -> dict:
     return {
         "issue_number": number,
-        "adversarial_review": {
-            "recommendations": [
-                {
-                    "action": "close_duplicate",
-                    "target_number": number,
-                    "canonical_issue": canonical,
-                    "public_comment": comment,
-                }
-            ]
-        },
+        "adversarial_review": {"canonical_issue": canonical},
     }
 
 
@@ -62,7 +52,7 @@ def test_triage_never_starts_a_closing_clock_on_its_own() -> None:
         (1, TRIAGE_LABEL),
         (2, TRIAGE_LABEL),
     ]
-    assert not any(w["label"] in {MRE_LABEL, DUPLICATE_LABEL} for w in writes)
+    assert not any(w["label"] == MRE_LABEL for w in writes)
 
 
 def test_assessed_issues_get_area_and_maintainer_queue_labels() -> None:
