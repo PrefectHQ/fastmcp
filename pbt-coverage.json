@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2027-01-01T00:02:31+00:00",
- "source_commit": "b1f6420eda8ee88eff4e8be38ac15c048f848c85",
+ "generated_at": "2027-01-01T01:35:51+00:00",
+ "source_commit": "182520a7119ffa09bcff89e00c6af48387a805a9",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -979,10 +979,10 @@
    "module": "fastmcp.client.mixins.tools",
    "path": "fastmcp_slim/fastmcp/client/mixins/tools.py",
    "public": false,
-   "statements": 99,
-   "hit": 81,
-   "functions": 9,
-   "functions_hit": 9,
+   "statements": 104,
+   "hit": 86,
+   "functions": 10,
+   "functions_hit": 10,
    "symbols": [],
    "tests": 7,
    "test_ids": [
@@ -2722,10 +2722,10 @@
    "module": "fastmcp.server.dependencies",
    "path": "fastmcp_slim/fastmcp/server/dependencies.py",
    "public": true,
-   "statements": 432,
-   "hit": 185,
-   "functions": 67,
-   "functions_hit": 21,
+   "statements": 441,
+   "hit": 199,
+   "functions": 68,
+   "functions_hit": 23,
    "symbols": [
     {
      "name": "CurrentAccessToken",
@@ -3610,21 +3610,21 @@
    "module": "fastmcp.server.providers.openapi.components",
    "path": "fastmcp_slim/fastmcp/server/providers/openapi/components.py",
    "public": true,
-   "statements": 202,
+   "statements": 221,
    "hit": 46,
-   "functions": 24,
+   "functions": 26,
    "functions_hit": 10,
    "symbols": [
     {
      "name": "OpenAPIResource",
      "kind": "class",
-     "statements": 26,
+     "statements": 29,
      "hit": 0
     },
     {
      "name": "OpenAPIResourceTemplate",
      "kind": "class",
-     "statements": 19,
+     "statements": 21,
      "hit": 0
     },
     {
@@ -3644,7 +3644,7 @@
    "module": "fastmcp.server.providers.openapi.provider",
    "path": "fastmcp_slim/fastmcp/server/providers/openapi/provider.py",
    "public": true,
-   "statements": 159,
+   "statements": 161,
    "hit": 58,
    "functions": 18,
    "functions_hit": 9,
@@ -3652,7 +3652,7 @@
     {
      "name": "OpenAPIProvider",
      "kind": "class",
-     "statements": 158,
+     "statements": 160,
      "hit": 57
     }
    ],
@@ -4875,7 +4875,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 471,
+   "hit": 475,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
@@ -5159,8 +5159,8 @@
    "module": "fastmcp.utilities.openapi.parser",
    "path": "fastmcp_slim/fastmcp/utilities/openapi/parser.py",
    "public": false,
-   "statements": 355,
-   "hit": 154,
+   "statements": 364,
+   "hit": 155,
    "functions": 16,
    "functions_hit": 14,
    "symbols": [],
