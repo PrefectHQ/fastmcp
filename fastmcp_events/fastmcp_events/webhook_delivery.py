@@ -21,7 +21,7 @@ import secrets
 import socket
 import ssl
 import time
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -53,11 +53,13 @@ from fastmcp_events.models import (
     SubscribeEventsParams,
     SubscribeEventsResult,
 )
+from fastmcp_events.observation import SubscriptionInfo
 from fastmcp_events.webhooks import secret_bytes, signed_headers
 
 if TYPE_CHECKING:
     from key_value.aio.protocols import AsyncKeyValue
 
+    from fastmcp_events.observation import Observer
     from fastmcp_events.registration import EventRegistration
 
 logger = get_logger(__name__)
@@ -92,6 +94,9 @@ class _Subscription(BaseModel):
     arguments: dict[str, Any]
     secret: str
     refresh_before: datetime
+    # Only for `subscriptions()`; absent from records of earlier versions.
+    client: str | None = None
+    created_at: datetime | None = None
 
 
 class _Progress(BaseModel):
@@ -146,6 +151,23 @@ def _client_index(principal: str) -> str:
 def _control_id(kind: str, sub: _Subscription, at: str | None) -> str:
     """A control envelope's webhook-id: the same for every resend at one position."""
     return f"msg_{kind}_" + _digest(sub.id, at or "")[:24]
+
+
+def _info(sub: _Subscription, progress: _Progress) -> SubscriptionInfo:
+    """What the server's own code may see: no secret, principal or identity."""
+    return SubscriptionInfo(
+        id=sub.id,
+        delivery="webhook",
+        event=sub.name,
+        arguments=sub.arguments,
+        client=sub.client,
+        started_at=sub.created_at,
+        last_delivery_at=progress.last_delivery_at,
+        expires_at=sub.refresh_before,
+        url=sub.url,
+        last_error=progress.last_error,
+        failed_since=progress.failed_since,
+    )
 
 
 @contextmanager
@@ -245,6 +267,8 @@ class WebhookDelivery:
         self.max_subscriptions_per_client = max_subscriptions_per_client
         self.max_verifications_per_host = max_verifications_per_host
         self._wake = anyio.Event()
+        # Set by the `EventsExtension` this is passed to.
+        self._observer: Observer | None = None
         self._sender_id = secrets.token_hex(8)
         # Index updates read the whole entry and write it back. Within one
         # process they take a lock per key (sharded, so the set stays small),
@@ -390,6 +414,8 @@ class WebhookDelivery:
         registration: EventRegistration,
         params: SubscribeEventsParams,
         principal: str | None,
+        *,
+        client: str | None = None,
     ) -> SubscribeEventsResult:
         """Create or refresh one webhook subscription."""
         if principal is None:
@@ -410,7 +436,7 @@ class WebhookDelivery:
             await self._reserve(client_key, subscription_id)
         try:
             return await self._subscribe(
-                registration, params, principal, subscription_id, existing
+                registration, params, principal, subscription_id, existing, client
             )
         except BaseException:
             if reserved:
@@ -425,6 +451,7 @@ class WebhookDelivery:
         principal: str,
         subscription_id: str,
         existing: _Subscription | None,
+        client: str | None,
     ) -> SubscribeEventsResult:
         target = params.delivery
         arguments = params.arguments or {}
@@ -459,6 +486,8 @@ class WebhookDelivery:
             arguments=arguments,
             secret=target.secret,
             refresh_before=now + grant,
+            client=client,
+            created_at=existing.created_at if existing else now,
         )
         await self._put(f"sub-{subscription_id}", sub, grant.total_seconds())
         if created:
@@ -544,6 +573,18 @@ class WebhookDelivery:
             if error.error.code in _TERMINAL_CODES:
                 await self._forget(registration.name, subscription_id, principal)
             raise
+
+    async def subscriptions(self, names: Iterable[str]) -> list[SubscriptionInfo]:
+        """The live webhook subscriptions to these event types."""
+        found = []
+        for name in names:
+            for subscription_id in await self._index(f"index-{name}"):
+                sub = await self._load(_Subscription, f"sub-{subscription_id}")
+                if sub is None or sub.refresh_before <= _now():
+                    continue
+                progress = await self._load(_Progress, f"progress-{subscription_id}")
+                found.append(_info(sub, progress or _Progress()))
+        return found
 
     async def unsubscribe(
         self,
@@ -966,6 +1007,8 @@ class WebhookDelivery:
                     if progress.failing in (None, identity):
                         progress.last_error = None
                         progress.clear_failure()
+                    if self._observer is not None:
+                        self._observer.sent(_info(sub, progress), occurrence)
                 sent += 1
             progress.cursor = batch.cursor
             progress.clear_failure()

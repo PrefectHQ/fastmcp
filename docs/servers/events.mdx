@@ -542,6 +542,62 @@ Any replica can then accept a subscribe, a renewal or an unsubscribe. One replic
 
 On hosts that can't run background work, such as AWS Lambda, set `sender=False` and call `await events.deliver_webhooks()` on a schedule. Events only go out during those calls, so call it at least once per `max_ttl` to reach every subscription while it is live.
 
+## Seeing subscriptions and sent events
+
+When an operator asks why a client did or didn't hear about something, you need to know who is subscribed and what went out to them. `await events.subscriptions()` returns the live subscriptions, and a function registered with `@events.on_sent` is called with each event sent to one of them. This server logs what it sends and has a tool that lists its subscribers:
+
+```python
+import logging
+
+from pydantic import BaseModel
+
+from fastmcp import FastMCP
+from fastmcp_events import EventOccurrence, EventsExtension, SubscriptionInfo
+
+logger = logging.getLogger(__name__)
+
+mcp = FastMCP("Alerts")
+events = EventsExtension()
+mcp.add_extension(events)
+
+
+@events.event("alert.fired")
+class AlertFired(BaseModel):
+    """An alert fired."""
+
+    service: str
+
+
+@events.on_sent
+async def log_sent(subscription: SubscriptionInfo, event: EventOccurrence) -> None:
+    logger.info("Sent %s to %s", event.event_id, subscription.client)
+
+
+@mcp.tool
+async def list_subscribers() -> list[str]:
+    """List the clients subscribed to this server's events."""
+    subscriptions = await events.subscriptions()
+    return [f"{s.client} ({s.delivery}): {s.event}" for s in subscriptions]
+```
+
+Both describe a subscription with a `SubscriptionInfo`, which looks the same in every delivery mode:
+
+| Field | What it holds |
+| --- | --- |
+| `id` | An ID that stays the same while the subscription lives |
+| `delivery` | `"poll"`, `"push"` or `"webhook"` |
+| `event`, `arguments` | The event type's name, and the arguments as the client sent them |
+| `client` | The name and version the client gives for itself, which nothing verifies |
+| `started_at`, `last_polled_at`, `last_delivery_at` | When it began, last polled and was last sent an event |
+| `expires_at` | When it lapses unless the client polls or renews; `None` for push |
+| `url`, `last_error`, `failed_since` | A webhook's callback URL, and its latest failure until a delivery succeeds |
+
+It leaves out a webhook's signing secret and the subscriber's identity and token. Arguments and callback URLs are included as the client gave them, and either can hold something private, so think about who sees them before you return them from a tool.
+
+`subscriptions()` returns the push and poll subscriptions of the process you call it in, and every webhook subscription in the [shared store](#running-more-than-one-replica). A polling client has no connection to watch, so it counts as subscribed until it misses three polls, and for at least a minute. Identical polls from one client name and one authenticated user count as one subscription. The server remembers the 1,000 most recent polling subscriptions and leaves out any with more than about 16 KB of arguments.
+
+`on_sent` functions are called in the process that sent the event: after a push stream sends it, once a poll's answer holds it, or once a webhook's receiver answers with a `2xx`. An event that goes out twice is reported twice. The functions run in the background, one call at a time, so they never hold up a delivery. An exception is logged and the next call goes ahead. If they fall 10,000 events behind, further events are skipped with a warning until they catch up. When the server stops, they get up to five seconds to finish. Await any slow I/O: as in any async function, a blocking call stops the whole server.
+
 ## Subscribing from a client
 
 A client turns on the extension with `EventsClientExtension`. The event calls are functions that take the client, not methods on it. `list_events()` returns the event types the server offers, and `subscribe_events()` subscribes to one of them. It uses push when the event type offers it and polls otherwise, and either way it skips events it has already yielded. Pass `delivery="poll"` or `delivery="push"` to choose.
