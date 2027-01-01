@@ -443,6 +443,9 @@ class ToolTask:
     ) -> ClientGetTaskResult:
         """Poll until the task reaches `state` (or any terminal state if `None`).
 
+        Raises `TimeoutError` if the deadline expires or a poll observes a
+        terminal status other than the requested state.
+
         Does not answer input prompts: a caller that wants automatic answering
         should use `result()`. `wait(state="input_required")` lets a caller
         observe the parked state and answer it manually.
@@ -463,11 +466,14 @@ class ToolTask:
             current = await _send_get(
                 self._session, self.task_id, read_timeout_seconds=remaining
             )
-            if state is not None:
-                if current.status == state:
-                    return current
-            elif current.status in _TERMINAL_STATES:
+            if current.status == state:
                 return current
+            if current.status in _TERMINAL_STATES:
+                if state is None:
+                    return current
+                raise TimeoutError(
+                    f"Task {self.task_id} reached {current.status} instead of {state}"
+                )
             remaining = deadline - loop.time()
             if remaining <= 0:
                 raise TimeoutError(
