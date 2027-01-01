@@ -290,6 +290,40 @@ class TestConfigEnvironment:
             app.parent / "dev.txt"
         )
 
+    @pytest.mark.parametrize("target", ["claude-code", "mcp-json"])
+    async def test_symlinked_config_anchors_beside_link(
+        self, tmp_path: Path, app: Path, install: Install, target: str
+    ):
+        """A symlinked config's relative paths are beside the link, not its target."""
+        shared_config = tmp_path.resolve() / "shared" / "fastmcp.json"
+        shared_config.parent.mkdir()
+        shared_config.write_text(
+            json.dumps(
+                {
+                    # Absolute, so only the environment depends on the anchor
+                    "source": {"path": str(app / "server.py")},
+                    "environment": {
+                        "project": ".",
+                        "requirements": "requirements.txt",
+                        "editable": ["lib"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        try:
+            (app / "fastmcp.json").symlink_to(shared_config)
+        except OSError:
+            pytest.skip("Symlinks are not supported")
+
+        command = await install(target, "app/fastmcp.json")
+
+        assert command[command.index("--project") + 1] == str(app)
+        assert command[command.index("--with-requirements") + 1] == str(
+            app / "requirements.txt"
+        )
+        assert command[command.index("--with-editable") + 1] == str(app / "lib")
+
     @pytest.mark.parametrize("target", UV_TARGETS)
     @pytest.mark.parametrize(
         "environment,arguments,expected",

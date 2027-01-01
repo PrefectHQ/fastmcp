@@ -205,7 +205,9 @@ async def process_common_args(
     config = None
     config_path: Path | None = None
     if server_spec.endswith(".json"):
-        config_path = Path(server_spec).resolve()
+        # absolute without following symlinks, so a symlinked fastmcp.json anchors its
+        # relative paths beside the link, as from_file() does.
+        config_path = Path(os.path.abspath(Path(server_spec).expanduser()))
         if not config_path.exists():
             print(f"[red]Configuration file not found: {config_path}[/red]")
             sys.exit(1)
