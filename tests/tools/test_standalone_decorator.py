@@ -201,3 +201,59 @@ class TestToolDecorator:
 
             result = await client.call_tool("greet", {"name": "World"})
             assert result.data == "Hello, World!"
+
+
+def test_from_function_override_keeps_decorator_auth_and_tags():
+    def deny(ctx) -> bool:
+        return False
+
+    @tool(auth=deny, tags={"admin"})
+    def delete_records() -> str:
+        return "deleted"
+
+    renamed = FunctionTool.from_function(delete_records, name="delete_records_v2")
+
+    assert renamed.name == "delete_records_v2"
+    assert renamed.auth is deny
+    assert renamed.tags == {"admin"}
+
+
+def test_from_function_override_replaces_decorator_tags():
+    @tool(tags={"admin"})
+    def delete_records() -> str:
+        return "deleted"
+
+    overridden = FunctionTool.from_function(delete_records, tags={"ops"})
+
+    assert overridden.tags == {"ops"}
+
+
+def test_from_function_override_keeps_decorator_run_in_thread():
+    @tool(run_in_thread=False)
+    def inline_op() -> str:
+        return "done"
+
+    renamed = FunctionTool.from_function(inline_op, name="inline_op_v2")
+
+    assert renamed.run_in_thread is False
+
+
+def test_from_function_explicit_output_schema_none_is_kept():
+    @tool
+    def no_schema() -> str:
+        return "ok"
+
+    renamed = FunctionTool.from_function(
+        no_schema, name="no_schema_v2", output_schema=None
+    )
+
+    assert renamed.output_schema is None
+
+
+def test_from_function_undecorated_defaults_run_in_thread():
+    def plain() -> str:
+        return "ok"
+
+    renamed = FunctionTool.from_function(plain, name="plain_v2")
+
+    assert renamed.run_in_thread is True
