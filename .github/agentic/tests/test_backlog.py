@@ -118,6 +118,51 @@ def test_event_intake_resolves_pull_requests_to_referenced_open_issues(github_se
     assert Intake(issues=[9]).scope() != config.scope()
 
 
+def test_pr_event_only_queues_issues_the_pr_closes(github_server):
+    read, responses, requests = github_server
+    responses["/repos/PrefectHQ/fastmcp/pulls/8174"] = {
+        "state": "open",
+        "body": "Closes #8173. Tests passed except for unrelated Windows issue #7997.",
+    }
+    for n in (8173, 7997):
+        responses[f"/repos/PrefectHQ/fastmcp/issues/{n}"] = issue(n)
+
+    result = inventory(read, Intake(pull_requests=[8174], queue="events"), 1)
+
+    assert [row["issue_number"] for row in result["pending"]] == [8173]
+    assert "/repos/PrefectHQ/fastmcp/issues/7997" not in requests
+
+
+def test_pr_event_counts_only_closing_links_toward_limit(github_server):
+    read, responses, _ = github_server
+    responses["/repos/PrefectHQ/fastmcp/pulls/7"] = {
+        "body": (
+            "Related: #1 #2 #3 #4 #5. Fixes other/repo#6. "
+            "Fixes PrefectHQ/fastmcp#8. Closes: #8. "
+            "Resolves https://github.com/PrefectHQ/fastmcp/issues/9."
+        ),
+    }
+    for n in range(1, 10):
+        responses[f"/repos/PrefectHQ/fastmcp/issues/{n}"] = issue(n)
+
+    result = inventory(read, Intake(pull_requests=[7], queue="events"), 1)
+
+    assert [row["issue_number"] for row in result["pending"]] == [8, 9]
+    assert result["coverage"]["metadata_rows"] == 2
+
+
+def test_pr_event_with_only_incidental_mentions_starts_no_issue_work(github_server):
+    read, responses, requests = github_server
+    responses["/repos/PrefectHQ/fastmcp/pulls/7"] = {
+        "body": "Related to #9. Fixes other/repo#8.",
+    }
+
+    result = inventory(read, Intake(pull_requests=[7], queue="events"), 1)
+
+    assert result["pending"] == []
+    assert requests == ["/repos/PrefectHQ/fastmcp/pulls/7"]
+
+
 def test_event_intake_skips_closed_pull_requests(github_server):
     read, responses, requests = github_server
     responses["/repos/PrefectHQ/fastmcp/pulls/7"] = {

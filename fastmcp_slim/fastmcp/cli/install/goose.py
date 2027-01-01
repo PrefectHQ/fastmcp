@@ -1,5 +1,6 @@
 """Goose integration for FastMCP install using Cyclopts."""
 
+import builtins
 import re
 import sys
 from pathlib import Path
@@ -127,8 +128,10 @@ def install_goose(
     else:
         print(
             "[red]Could not open Goose automatically.[/red]\n"
-            f"[blue]Please copy this link and open it in Goose: {deeplink}[/blue]"
+            "[blue]Please copy this link and open it in Goose:[/blue]"
         )
+        # Rich's print would wrap the link, putting line breaks inside it.
+        builtins.print(deeplink)
         return False
 
 

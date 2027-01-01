@@ -32,7 +32,14 @@ from fastmcp_tasks.context import (
     register_task_server,
 )
 from fastmcp_tasks.dependencies import _current_docket
-from fastmcp_tasks.input_store import save_current_leg, save_task_args
+from fastmcp_tasks.input_store import (
+    TASK_MAPPING_TTL_BUFFER_SECONDS as TASK_MAPPING_TTL_BUFFER_SECONDS,
+)
+from fastmcp_tasks.input_store import (
+    save_current_leg,
+    save_task_args,
+    task_key_ttl_seconds,
+)
 from fastmcp_tasks.keys import build_task_key, task_redis_prefix
 from fastmcp_tasks.models import CreateTaskResult
 
@@ -43,10 +50,6 @@ if TYPE_CHECKING:
     from fastmcp.server.server import FastMCP
 
 logger = get_logger(__name__)
-
-# Redis mapping TTL buffer: keep task metadata a little longer than the Docket
-# execution TTL so a client polling right at the edge still resolves the task.
-TASK_MAPPING_TTL_BUFFER_SECONDS = 15 * 60
 
 # Bounded read-your-writes wait so durable creation holds on distributed
 # backends where the enqueued execution may not be immediately visible.
@@ -102,7 +105,7 @@ async def create_task(
     task_key = build_task_key(task_scope, task_id, "tool", key)
 
     ttl_ms = int(docket.execution_ttl.total_seconds() * 1000)
-    ttl_seconds = int(ttl_ms / 1000) + TASK_MAPPING_TTL_BUFFER_SECONDS
+    ttl_seconds = task_key_ttl_seconds(docket)
     poll_interval_ms = int(component.task_config.poll_interval.total_seconds() * 1000)
 
     prefix = task_redis_prefix(task_scope)

@@ -31,10 +31,13 @@ from flows.github import (
     referenced_issues,
 )
 from flows.plans import (
+    SHAPES_CODE,
+    Case,
     Challenges,
     Disposition,
     Dispositions,
     Verdict,
+    Wording,
     covered_head,
 )
 from flows.settings import BacklogConfig, BurstConfig, Settings, WorkConfig
@@ -53,9 +56,10 @@ from flows.triage import DECISION_TYPE, bypass, failed_gate_runs, live_refusal
 # - `gather` (code) builds the evidence: the body, every comment and review, linked
 #   issues and pull requests (closed ones too), CI on the head, the diff, triage's last
 #   next step and leads from triage memory;
-# - the `backlog` agent picks one verdict: MERGE, CLOSE, ASSIGN, ASK or KEEP;
-# - the `backlog_challenge` agent applies the adversarial-review skill and tries to
-#   refute each verdict;
+# - the `backlog` agent picks one verdict: MERGE, CLOSE, ASSIGN, ASK or KEEP. It checks
+#   out main, and a verdict that says what to build quotes the code it rests on;
+# - the `backlog_challenge` agent applies the adversarial-review skill, reads the same
+#   code and tries to refute each verdict;
 # - `prove` (code, `proof.py`) runs the tests of each library fix they would merge on main
 #   and on the pull request. A MERGE that isn't proven, or whose pull request isn't ready,
 #   is held;
@@ -110,6 +114,8 @@ STATE_REASON = {
 }
 # True because `pressure.pushed_back` looks for replies every hour.
 WAY_BACK = "If you still need this, reply here and it will be looked at again."
+# On a pull request while `backlog.reopen_pull_requests` is off.
+ASK_US = "If you still need this, reply here and a maintainer can reopen it."
 # Words that never belong in a public note from the triage app.
 NOTE_BLOCK = re.compile(r"(?i)horizon|prefect|<[^>]+>|```|[a-f0-9]{40}")
 # The agent often cites this repo's items by URL; GitHub renders "#N" the same way,
@@ -390,6 +396,18 @@ def pull_evidence(read: Read, pages: Pages, number: int) -> dict:
     }
 
 
+def reopened_by(events: list[dict], author: str | None) -> str | None:
+    """The person who undid this item's last close, or None. GitHub lets nobody but its
+    author and the people who can write here reopen an item, so it is a maintainer."""
+    for event in reversed(events):
+        if event.get("event") == "closed":
+            return None
+        actor = event.get("actor")
+        if event.get("event") == "reopened" and actor and not is_bot(actor):
+            return actor["login"] if actor["login"] != author else None
+    return None
+
+
 def bundle(
     read: Read,
     pages: Pages,
@@ -417,6 +435,10 @@ def bundle(
         )[:20],
         "maintainer_commented": any(
             comment.get("author_association") in MAINTAINERS for comment in comments
+        ),
+        "maintainer_reopened": reopened_by(
+            pages(f"{ROOT}/issues/{number}/events"),
+            (item.get("user") or {}).get("login"),
         ),
         "linked": linked(read, pages, item),
         "triage_next_step": next_step,
@@ -480,16 +502,21 @@ def source_sha() -> str:
     return found.group(1) if found else "main"
 
 
+def file_text(read: Read, path: str, ref: str) -> str:
+    """A file of the repository at a commit, empty when it isn't there."""
+    found = read(f"{ROOT}/contents/{path}?ref={ref}")
+    content = found.get("content") if isinstance(found, dict) else None
+    return base64.b64decode(content or "").decode("utf-8", "replace")
+
+
 def policy(read: Read, ref: str) -> dict:
     """The repository's rules, whole: the pass closes and assigns on them, so it stops
     rather than judge with part of them missing."""
     texts = {}
     for name, path in POLICY_FILES.items():
-        found = read(f"{ROOT}/contents/{path}?ref={ref}")
-        content = found.get("content") if isinstance(found, dict) else None
-        if not content:
+        texts[name] = file_text(read, path, ref)
+        if not texts[name]:
             raise RuntimeError(f"Couldn't read {path} at {ref}")
-        texts[name] = base64.b64decode(content).decode()
     return texts
 
 
@@ -532,6 +559,7 @@ def gather(
                 and item.get("state") == "closed"
                 and number not in held
                 and not security_related(item)
+                and (config.reopen_pull_requests or not is_pr(item))
             ):
                 chosen.append(item)
         for item in select(open_items, records, held, config, now, goals):
@@ -656,7 +684,35 @@ def close_refusal(
     return "the canonical item was closed without landing"
 
 
+def unread(
+    read: Read, disposition: Disposition, gathered: dict, main_sha: str
+) -> str | None:
+    """Why a recommendation doesn't rest on the repository's code, or None. Each line it
+    quotes has to be there, on main or on the pull request."""
+    asks_for_change = disposition.verdict == "ASK" and gathered["kind"] == "pr"
+    if disposition.verdict not in SHAPES_CODE and not asks_for_change:
+        return None
+    if not disposition.code:
+        return "it says what to change without naming any code"
+    # An ASSIGN is on the issue, and what it quotes can be in the fix it reopens.
+    fix = (gathered.get("fix_pulls") or {}).get(str(disposition.pr))
+    heads = [
+        main_sha,
+        *((pull or {}).get("head_sha") for pull in (gathered.get("pull"), fix)),
+    ]
+    for place in disposition.code:
+        line = " ".join(place.line.split())
+        if ".." in place.path or not any(
+            line in " ".join(file_text(read, place.path, ref).split())
+            for ref in heads
+            if ref
+        ):
+            return f"the line it quotes isn't in {place.path}"
+    return None
+
+
 WITHIN_GOAL = "no more is open than the goal allows"
+REOPENING_OFF = "reopening pull requests is switched off"
 
 
 def usable(answer: dict) -> Dispositions:
@@ -744,6 +800,17 @@ if set(ACTIONS) != set(get_args(Verdict)):
 SAYS = frozenset({"CLOSE", "ASSIGN", "ASK"})
 
 
+def reworded(disposition: Disposition, wording: Wording | None) -> Disposition:
+    """The decision with the public text its challenger wrote again."""
+    texts = {k: v for k, v in (wording.model_dump() if wording else {}).items() if v}
+    case = disposition.case
+    if case:
+        changed = {k: v for k, v in texts.items() if k in Case.model_fields}
+        case = case.model_copy(update=changed)
+    own = {k: v for k, v in texts.items() if getattr(disposition, k, None)}
+    return disposition.model_copy(update={**own, "case": case})
+
+
 def plan_writes(
     context: dict,
     dispositions: Dispositions,
@@ -769,11 +836,13 @@ def plan_writes(
     for disposition in sorted(
         dispositions.items, key=lambda d: d.close_reason == "not_now"
     ):
+        number = disposition.number
+        challenge = upheld.get(number)
+        if challenge and challenge.upheld:
+            disposition = reworded(disposition, challenge.wording)
         disposition = disposition.model_copy(
             update={"public_note": short_links(disposition.public_note)}
         )
-        number = disposition.number
-        challenge = upheld.get(number)
         gathered = evidence.get(number) or {}
         entry = {
             "disposition": disposition,
@@ -824,6 +893,8 @@ def plan_writes(
                 entry["held"] = "the item changed since the evidence was gathered"
             elif number in held:
                 entry["held"] = "someone else claimed it"
+            elif why := unread(read, disposition, gathered, context["main_sha"]):
+                entry["held"] = why
             else:
                 step = Step(
                     read, disposition, item, gathered, now, assign_refusal, assigned
@@ -896,12 +967,17 @@ def ask_author(step: Step) -> Planned:
     return "ask_author", None
 
 
-def question_to_author(disposition: Disposition, login: str, mark: str) -> str:
+def question_to_author(
+    disposition: Disposition, login: str, mark: str, *, reopening: bool = True
+) -> str:
+    later = (
+        "a later reply opens it again" if reopening else "a maintainer can reopen it"
+    )
     return (
         f"@{login} This is worth landing and still needs a change.\n\n"
         f"{disposition.public_note.strip()}\n\n"
         f"Push it here, or reply if you need longer. Without an answer in three days "
-        f"this closes, and a later reply opens it again.\n\n{mark}"
+        f"this closes, and {later}.\n\n{mark}"
     )
 
 
@@ -937,6 +1013,8 @@ def assign_checker(
     standing: Callable[[str], str],
     burst_limits: BurstConfig,
     now: datetime,
+    *,
+    reopening: bool = True,
 ) -> Callable[[Disposition, dict, int], str | None]:
     """`triage.live_refusal`, against the PR head the agents read.
 
@@ -944,6 +1022,8 @@ def assign_checker(
     """
 
     def check(disposition: Disposition, evidence: dict, pending: int) -> str | None:
+        if not reopening:
+            return REOPENING_OFF
         if evidence.get("kind") != "issue":
             return "only issues are assigned"
         reviewed = (evidence.get("fix_pulls") or {}).get(str(disposition.pr)) or {}
@@ -971,9 +1051,12 @@ def apply(
     read: Read,
     kind: str,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> bool:
     """Carry out one checked write and read it back. `rerun` runs the issue-link
-    gate's failed checks on a head again."""
+    gate's failed checks on a head again; `reopening` is whether a reply reopens a
+    pull request."""
     disposition: Disposition = entry["disposition"]
     number = disposition.number
     if entry["act"] == "stay_closed":
@@ -1018,7 +1101,9 @@ def apply(
         if not isinstance(item, dict):
             return False
         mark = author_mark(number, {"head_sha": entry["head_sha"]})
-        body = question_to_author(disposition, item["user"]["login"], mark)
+        body = question_to_author(
+            disposition, item["user"]["login"], mark, reopening=reopening
+        )
         request(f"{ROOT}/issues/{number}/comments", {"body": body})
         return True
     if entry["act"] == "ask":
@@ -1038,9 +1123,10 @@ def apply(
         request(f"{ROOT}/issues/{number}/labels", {"labels": [MRE_LABEL]})
         current = read(f"{ROOT}/issues/{number}")
         return isinstance(current, dict) and MRE_LABEL in labels_of(current)
+    way_back = WAY_BACK if reopening or kind == "issue" else ASK_US
     note = request(
         f"{ROOT}/issues/{number}/comments",
-        {"body": f"{disposition.public_note.strip()}\n\n{WAY_BACK}"},
+        {"body": f"{disposition.public_note.strip()}\n\n{way_back}"},
     )
     body: dict = {"state": "closed"}
     if kind == "issue":
@@ -1184,6 +1270,8 @@ def deliver_plans(
     now: datetime,
     over_goal: Callable[[str], bool] = lambda kind: False,
     rerun: Callable[[str], None] | None = None,
+    *,
+    reopening: bool = True,
 ) -> tuple[list[dict], list[dict]]:
     """(disposition records, decision records) after carrying out what may be.
 
@@ -1204,7 +1292,7 @@ def deliver_plans(
                     entry["act"], entry["held"] = None, WITHIN_GOAL
                     records.append(record(entry, mode, now, None))
                     continue
-                done = apply(entry, request, read, kind, rerun)
+                done = apply(entry, request, read, kind, rerun, reopening=reopening)
                 if done and entry["act"] in ("ask", "ask_author", "assign"):
                     # Triage's own comment isn't news about the item.
                     changed = read(f"{ROOT}/issues/{entry['disposition'].number}")
@@ -1348,6 +1436,8 @@ def gather_context(numbers: list[int], preview: bool) -> dict:
         return facts(login, read.request, standing)
 
     def cannot_assign(number: int, pr: str, pull: dict) -> str | None:
+        if not current.backlog.reopen_pull_requests:
+            return REOPENING_OFF
         if not pull.get("author") or not pull.get("head_sha"):
             return "the PR is unreadable"
         try:
@@ -1432,7 +1522,13 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
         usable(dispositions),
         Challenges.model_validate(challenges),
         read.request,
-        assign_checker(read.request, standing, config.burst, now),
+        assign_checker(
+            read.request,
+            standing,
+            config.burst,
+            now,
+            reopening=config.backlog.reopen_pull_requests,
+        ),
         claimed(config) | set(config.fix_batch.parked),
         now,
         proofs,
@@ -1482,6 +1578,7 @@ def deliver(context: dict, dispositions: dict, challenges: dict, proofs: dict) -
                 now,
                 over_goal,
                 rerun,
+                reopening=config.backlog.reopen_pull_requests,
             )
     else:
         records, decisions = deliver_plans(

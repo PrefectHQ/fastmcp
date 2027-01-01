@@ -243,6 +243,69 @@ describe('buildRequest', () => {
     expect(request.headers.cookie).toBe('session=true')
   })
 
+  it('serializes object header parameters using OpenAPI simple style (issue #8173)', () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Demo', version: '1.0.0' },
+      paths: {
+        '/items': {
+          get: {
+            operationId: 'listItems',
+            parameters: [
+              {
+                name: 'X-Filter',
+                in: 'header',
+                schema: {
+                  type: 'object',
+                  properties: { role: { type: 'string' }, region: { type: 'string' } },
+                },
+              },
+              {
+                name: 'X-Filter-Explode',
+                in: 'header',
+                explode: true,
+                schema: {
+                  type: 'object',
+                  properties: { role: { type: 'string' }, region: { type: 'string' } },
+                },
+              },
+              {
+                name: 'X-Tags',
+                in: 'header',
+                schema: { type: 'array', items: { type: 'string' } },
+              },
+              {
+                name: 'X-Meta',
+                in: 'header',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', properties: { role: { type: 'string' } } },
+                  },
+                },
+              },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+    }
+    const [route] = parseOpenAPIToHttpRoutes(spec)
+    const request = buildRequest(
+      route,
+      {
+        'X-Filter': { role: 'admin', region: 'us' },
+        'X-Filter-Explode': { role: 'admin', region: 'us' },
+        'X-Tags': ['alpha', 'beta'],
+        'X-Meta': { role: 'admin' },
+      },
+      BASE,
+    )
+    expect(request.headers['X-Filter']).toBe('role,admin,region,us')
+    expect(request.headers['X-Filter-Explode']).toBe('role=admin,region=us')
+    expect(request.headers['X-Tags']).toBe('alpha,beta')
+    expect(request.headers['X-Meta']).toBe('{"role":"admin"}')
+  })
+
   it('sends object bodies as JSON with the declared content type', () => {
     const request = buildRequest(
       fixtureRoute('POST', '/pets'),

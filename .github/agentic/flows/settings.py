@@ -110,6 +110,11 @@ class BacklogConfig(Section):
         description="While more is open than the goals allow, close what nothing "
         "shows is needed now.",
     )
+    reopen_pull_requests: bool = Field(
+        False,
+        description="Reopen closed pull requests, by assigning their author or because "
+        "someone replied. Off until a maintainer turns it on; issues still reopen.",
+    )
 
 
 class BurstConfig(Section):

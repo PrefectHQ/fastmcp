@@ -17,6 +17,11 @@ ITEM = {
     "why": "The account posts filler.",
     "challenge": "Looks automated.",
     "needed_by": "someone",
+    "stakes": {
+        "affected": "Anyone who titles a tool.",
+        "loses": "The title.",
+        "matters": "little",
+    },
     "public_note": "Thanks @dev. ```We wait``` until someone hits #9.",
 }
 
@@ -30,6 +35,7 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
         "act": None,
         "upheld": False,
         "public_note": "",
+        "stakes": None,
         "case": {
             "ask": "Keep the title?",
             "today": "It's lost.",
@@ -43,6 +49,9 @@ def test_it_says_what_would_happen_and_keeps_private_notes_private():
     assert "run-1" in head and tail == "\n"
     assert block.splitlines()[1:] == [
         "7: CLOSE not_shown, high confidence; the second agent agreed; would close",
+        "  affected: Anyone who titles a tool.",
+        "  loses: The title.",
+        "  matters: little",
         "  note: Thanks @dev. '''We wait''' until someone hits #9.",
         "8: MERGE, high confidence; the second agent refused it; would change nothing",
         "  ask: Keep the title?",
