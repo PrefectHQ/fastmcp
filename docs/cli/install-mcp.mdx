@@ -45,11 +45,13 @@ fastmcp install claude-desktop server.py --with pandas --with "sqlalchemy>=2.0"
 fastmcp install cursor server.py --with-editable . --with-requirements requirements.txt
 ```
 
-**`fastmcp.json`** configuration files declare dependencies alongside the server definition. When you install from a config file explicitly, dependencies are picked up automatically:
+**`fastmcp.json`** configuration files declare dependencies alongside the server definition. When you install from a config file explicitly, its whole `environment` is picked up automatically: `python`, `dependencies`, `requirements`, `project`, and `editable`.
 
 ```bash
 fastmcp install claude-desktop fastmcp.json
 ```
+
+Relative paths in the file resolve from the file's directory. You can still pass flags: `--python`, `--project`, `--with-requirements`, and `--with-editable` override the matching field, and `--with` adds to `dependencies`.
 
 See [Server Configuration](/deployment/server-configuration) for the full config format.
 
@@ -69,7 +71,7 @@ See [Server Configuration](/deployment/server-configuration) for the full config
 | Workspace | `--workspace` | Write `.cursor/mcp.json` in this workspace directory instead of opening a deeplink (`cursor` only) |
 | Copy | `--copy` | Copy the generated output to the clipboard (`mcp-json` and `stdio` only) |
 
-`goose` installs through a deeplink that runs your server with `uvx`, so it accepts only `--name`, `--with`, and `--python`. Options that depend on a local uv project — `--with-editable`, `--project`, and `--with-requirements` — are unavailable there. Deeplinks also cannot carry environment variables: passing `--env` or `--env-file` exits with an error directing you to `fastmcp install mcp-json`, which generates a config you can add to Goose by hand with the variables included.
+`goose` installs through a deeplink that runs your server with `uvx`, so it accepts only `--name`, `--with`, and `--python`. Options that depend on a local uv project — `--with-editable`, `--project`, and `--with-requirements` — are unavailable there. When a `fastmcp.json` sets `editable`, `project`, or `requirements`, the install prints a warning and leaves them out. Deeplinks also cannot carry environment variables: passing `--env` or `--env-file` exits with an error directing you to `fastmcp install mcp-json`, which generates a config you can add to Goose by hand with the variables included.
 
 ## Examples
 
@@ -136,7 +138,7 @@ fastmcp install stdio server.py
 # Output: uv run --with fastmcp fastmcp run /absolute/path/to/server.py
 ```
 
-When installing from a `fastmcp.json`, dependencies from the config are included automatically:
+When installing from a `fastmcp.json`, the environment from the config is included automatically. For example, with `dependencies` set:
 
 ```bash
 fastmcp install stdio fastmcp.json

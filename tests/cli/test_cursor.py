@@ -13,6 +13,7 @@ from fastmcp.cli.install.cursor import (
     open_deeplink,
 )
 from fastmcp.mcp_config import StdioMCPServer
+from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 
 
 class TestCursorDeeplinkGeneration:
@@ -478,7 +479,7 @@ class TestCursorCommand:
             Path("server.py"),
             None,
             "test-server",
-            [],
+            UVEnvironment(),
             {},
         )
         mock_install.return_value = True
@@ -490,12 +491,13 @@ class TestCursorCommand:
             file=Path("server.py"),
             server_object=None,
             name="test-server",
-            with_editable=[],
-            with_packages=[],
+            with_editable=None,
+            with_packages=None,
             env_vars={},
             python_version=None,
             with_requirements=None,
             project=None,
+            python_overrides_project=False,
             workspace=None,
         )
         mock_exit.assert_not_called()
@@ -508,7 +510,7 @@ class TestCursorCommand:
             Path("server.py"),
             None,
             "test-server",
-            [],
+            UVEnvironment(),
             {},
         )
         mock_install.return_value = False
