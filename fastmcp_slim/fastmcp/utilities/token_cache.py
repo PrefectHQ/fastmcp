@@ -23,6 +23,7 @@ Example:
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from dataclasses import dataclass
 
@@ -74,12 +75,20 @@ class TokenCache:
                 reached, expired entries are swept first; if still full the
                 oldest entry is evicted.  Defaults to 10 000.
         """
-        if ttl_seconds is not None and ttl_seconds < 0:
-            raise ValueError(
-                f"cache_ttl_seconds must be non-negative, got {ttl_seconds}"
-            )
-        if max_size is not None and max_size < 0:
-            raise ValueError(f"max_cache_size must be non-negative, got {max_size}")
+        if ttl_seconds is not None:
+            if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int | float):
+                raise TypeError(f"cache_ttl_seconds must be a number, got {type(ttl_seconds)}")
+            if not math.isfinite(ttl_seconds):
+                raise ValueError(f"cache_ttl_seconds must be finite, got {ttl_seconds}")
+            if ttl_seconds < 0:
+                raise ValueError(
+                    f"cache_ttl_seconds must be non-negative, got {ttl_seconds}"
+                )
+        if max_size is not None:
+            if isinstance(max_size, bool) or not isinstance(max_size, int):
+                raise TypeError(f"max_cache_size must be an integer, got {type(max_size)}")
+            if max_size < 0:
+                raise ValueError(f"max_cache_size must be non-negative, got {max_size}")
         self._ttl = ttl_seconds or 0
         self._max_size = max_size if max_size is not None else DEFAULT_MAX_CACHE_SIZE
         self._entries: dict[str, _CacheEntry] = {}

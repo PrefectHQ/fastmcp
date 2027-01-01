@@ -46,6 +46,15 @@ class TestTokenCacheDisabled:
         with pytest.raises(ValueError, match="max_cache_size must be non-negative"):
             TokenCache(max_size=-1)
 
+    def test_bool_and_non_finite_ttl_or_size_raises(self):
+        with pytest.raises(TypeError, match="cache_ttl_seconds"):
+            TokenCache(ttl_seconds=True)  # type: ignore[arg-type]
+        with pytest.raises(TypeError, match="max_cache_size"):
+            TokenCache(max_size=False)  # type: ignore[arg-type]
+        for bad in (float("nan"), float("inf")):
+            with pytest.raises(ValueError, match="finite"):
+                TokenCache(ttl_seconds=bad)  # type: ignore[arg-type]
+
     def test_get_returns_miss_when_disabled(self):
         cache = TokenCache(ttl_seconds=0)
         cache.set("tok", _make_token())
