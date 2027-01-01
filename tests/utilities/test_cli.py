@@ -195,6 +195,12 @@ class TestEnvironmentNeedsUV:
         env = UVEnvironment(dependencies=None, editable=None)
         assert env._must_run_with_uv() is False
 
+    def test_build_command_unchanged_with_empty_lists(self):
+        """Empty dependencies/editable lists should not wrap the command in uv run."""
+        env = UVEnvironment(dependencies=[], editable=[])
+        command = ["fastmcp", "run", "server.py"]
+        assert env.build_command(command) == command
+
 
 class TestLoadAndMergeConfig:
     def test_port_zero_override_is_kept(self, tmp_path: Path):
