@@ -2,7 +2,7 @@
 
 checks that every FastMCP implementation does the same thing, over HTTP and stdio, as a server and as a client. it covers the [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28) and what FastMCP adds on top of it. each language also runs the [official MCP conformance suite](https://github.com/modelcontextprotocol/conformance) on its own.
 
-**live:** [the results on main](https://prefecthq.github.io/fastmcp/#sdk-conformance)
+**live:** [the results on main](https://sites.wisp.place/prefect.io/fastmcp/#sdk-conformance)
 
 ## install
 

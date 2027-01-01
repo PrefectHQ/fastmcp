@@ -786,6 +786,14 @@ class RemoteAuthProvider(AuthProvider):
             and self._challenge_scopes is not None
         ):
             return self._challenge_scopes
+        if required_scopes is None:
+            verifier_scopes = getattr(self.token_verifier, "required_scopes", None)
+            if not set(self.required_scopes).issubset(verifier_scopes or []):
+                # Tokens must satisfy both sets, but the verifier's default
+                # challenge only covers its own.
+                required_scopes = effective_scopes = list(
+                    dict.fromkeys([*(verifier_scopes or []), *self.required_scopes])
+                )
         translator = getattr(self.token_verifier, "get_challenge_scopes", None)
         if translator is None:
             return effective_scopes

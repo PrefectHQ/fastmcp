@@ -1,4 +1,4 @@
-# [triage floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/)
+# [triage floor](https://sites.wisp.place/prefect.io/fastmcp/floor/)
 
 a live picture of [FastMCP](https://github.com/PrefectHQ/fastmcp)'s open issues and pull
 requests, who is working on each, and what triage is doing about them. the page reads
@@ -6,15 +6,15 @@ public atproto records that this repository publishes, so it never calls GitHub'
 new data never needs a deploy. the sections and their names come with those records, from
 [`sections.toml`](../.github/agentic/sections.toml), so renaming one there renames it here.
 
-**live:** [sites.wisp.place/fastmcp-triage.prefect.io/triage-floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/)
+**live:** [sites.wisp.place/prefect.io/fastmcp/floor](https://sites.wisp.place/prefect.io/fastmcp/floor/)
 
 ## develop
 
-there is no build step. from this directory:
+it is one page of the [public site](../status-site/README.md), which holds the bar, colors and
+font it shares with the other pages. from the root of the repository:
 
 ```sh
-python3 -m http.server 8765 --directory site  # run it on live data
-DRY_RUN=1 bash deploy.sh                      # build the copy a deploy would publish
+python3 -m http.server 8765 --directory "$(DRY_RUN=1 bash status-site/deploy.sh)"  # then open /floor/
 ```
 
 merging a change to `main` deploys it.

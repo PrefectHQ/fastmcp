@@ -5,11 +5,13 @@ from __future__ import annotations
 import base64
 from datetime import UTC, datetime, timedelta
 from email.message import Message
+from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
 
 from flows.backlog import (
+    ASK_US,
     CANNOT_REOPEN,
     ROOT,
     WAY_BACK,
@@ -19,6 +21,7 @@ from flows.backlog import (
     due,
     gather,
     plan_writes,
+    question_to_author,
     without_writes,
 )
 from flows.plans import Challenges, Dispositions
@@ -90,6 +93,7 @@ def judged(
             for target in targets
         ],
         **({"pressure": goals} if goals else {}),
+        "main_sha": "d" * 40,
     }
     proposed = {
         "verdict": "CLOSE",
@@ -137,14 +141,28 @@ def test_pace_follows_how_far_over_the_goal_each_kind_is():
     assert revisit_after(config, over, "issue") == timedelta(days=12)
 
 
-def test_a_verdict_given_while_there_was_room_is_given_again_once_over():
-    record = {"item_updated_at": OLD, "at": "2026-12-29T00:00:00+00:00"}
-    config = BacklogConfig()
-    assert not due(item(1), record, config, NOW, pressure(100, 50))
-    assert due(item(1), record, config, NOW, pressure(101, 0))
-    assert not due(
-        item(1), {**record, "over_goal": True}, config, NOW, pressure(101, 0)
-    )
+def test_going_over_the_goal_does_not_undo_verdicts_that_stand():
+    record = {
+        "number": 1,
+        "verdict": "KEEP",
+        "confidence": "high",
+        "why": "waiting on a release",
+        "needed_by": "#5",
+        "change": "Wait for the release.",
+        "waits": True,
+        "code": [{"path": "a.py", "line": "def title():", "shows": "It is kept here."}],
+        "upheld": True,
+        "done": True,
+        "item_updated_at": OLD,
+        "at": "2026-12-29T00:00:00+00:00",
+    }
+    assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
+    # Nobody was told about a KEEP, so one that lacks what a KEEP needs now is judged
+    # again. What an author was told stands.
+    del record["waits"]
+    assert due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
+    record["verdict"] = "ASSIGN"
+    assert not due(item(1), record, BacklogConfig(), NOW, pressure(101, 0))
 
 
 @pytest.mark.parametrize("pr", [False, True])
@@ -154,7 +172,6 @@ def test_not_now_closes_stop_at_the_goal(pr):
     plans = judged(targets, goals)
     assert [plan["act"] for plan in plans] == ["close", "close", None]
     assert "than the goal allows" in plans[2]["held"]
-    assert all(plan["over_goal"] for plan in plans)
 
 
 def test_other_closes_use_up_the_room_first():
@@ -170,6 +187,7 @@ def test_other_closes_use_up_the_room_first():
             for target in (not_now, worthless)
         ],
         "pressure": pressure(101, 0),
+        "main_sha": "d" * 40,
     }
     items = [
         {
@@ -250,8 +268,6 @@ def test_nothing_closes_as_not_now_until_the_setting_is_on():
     [
         ({}, {"came_back": "not_now"}, {}, "came back"),
         ({}, {"came_back": "not_now"}, {"close_reason": "low_value"}, "came back"),
-        ({}, {"maintainer_commented": True}, {}, "has commented"),
-        ({"assignees": [{"login": "ada"}]}, {}, {}, "assigned"),
         ({"labels": [{"name": "breaking change"}]}, {}, {}, "breaking change"),
         ({"title": "[DNM] try this"}, {}, {}, "holding it back"),
         ({"author_association": "MEMBER"}, {}, {}, "a maintainer opened it"),
@@ -264,16 +280,6 @@ def test_pressure_never_overrides_what_protects_an_item(
     target = item(1, pr="DNM" in extra.get("title", ""), **extra)
     [plan] = judged([target], pressure(900, 90), evidence=evidence, **proposal)
     assert plan["act"] is None and held in plan["held"]
-
-
-@pytest.mark.parametrize("opened, act", [(150, None), (900, "close")])
-def test_far_over_the_goal_a_likely_not_now_is_enough(opened, act):
-    [plan] = judged([item(1)], pressure(opened, 5), confidence="medium")
-    assert plan["act"] == act
-    [other] = judged(
-        [item(1)], pressure(opened, 5), confidence="medium", close_reason="low_value"
-    )
-    assert other["act"] is None and "high confidence" in other["held"]
 
 
 def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
@@ -289,7 +295,7 @@ def test_a_reply_from_a_person_after_the_close_brings_an_item_back():
         2: closed_record(2, "superseded"),
         3: closed_record(3),
         4: closed_record(4, done=False),
-        5: {**closed_record(5), "act": "flag_duplicate"},
+        5: {**closed_record(5), "act": "keep"},
     }
     late, early = "2026-12-29T09:00:00Z", "2026-12-28T01:00:00Z"
     comments = [
@@ -338,7 +344,24 @@ def test_what_came_back_is_judged_first_and_remembered():
     [
         ({}, True, "stay_closed"),
         ({}, False, "reopen"),
-        ({"verdict": "WAIT", "close_reason": None}, True, "reopen"),
+        (
+            {
+                "verdict": "KEEP",
+                "close_reason": None,
+                "needed_by": "#5",
+                "change": "Keep the title.",
+                "waits": False,
+                "code": [
+                    {
+                        "path": "a.py",
+                        "line": "def title():",
+                        "shows": "It is kept here.",
+                    }
+                ],
+            },
+            True,
+            "reopen",
+        ),
     ],
 )
 def test_a_closed_item_reopens_unless_both_agents_agree_it_should_not(
@@ -427,8 +450,11 @@ def test_a_close_says_how_to_undo_it_and_takes_the_note_back_if_it_fails():
     assert records[0]["done"] is False
 
 
-def test_a_not_now_close_is_never_the_maintainers_question():
-    record = closed_record(1, done=False, upheld=True, held="someone is assigned to it")
+@pytest.mark.parametrize("reason", ["not_now", "not_shown"])
+def test_a_close_for_want_of_need_is_never_the_maintainers_question(reason):
+    record = closed_record(
+        1, reason, done=False, upheld=True, held="someone is assigned to it"
+    )
     assert asks({1: record}, [item(1)], set(), {}) == []
 
 
@@ -457,3 +483,48 @@ def test_releases_show_the_newest_of_each_line_and_what_opened_since():
         "@prefecthq/fastmcp-ts@1.21.0",
     ]
     assert [i["number"] for i in found["opened_since"]] == [2]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_a_reply_reopens_a_pull_request_only_when_that_is_switched_on(allowed):
+    closed = item(1, state="closed", pull_request={})
+    contents = {"content": base64.b64encode(b"rules").decode()}
+
+    def read(path: str) -> object:
+        if path == f"{ROOT}/issues/1":
+            return closed
+        return contents if "/contents/" in path else None
+
+    found = gather(
+        read,
+        lambda path: [],
+        NOW,
+        BacklogConfig(reopen_pull_requests=allowed),
+        {1: closed_record(1)},
+        set(),
+        lambda number: None,
+        lambda target: [],
+        returned=[1],
+    )
+    assert [i["number"] for i in found["items"]] == ([1] if allowed else [])
+    assert not BacklogConfig().reopen_pull_requests
+
+
+def test_a_closed_pull_request_isnt_told_a_reply_reopens_it_while_that_is_off():
+    sent = []
+
+    def request(path, body=None, *, method=None):
+        sent.append(body)
+        return {"id": 77}
+
+    plans = judged([item(1, pr=True)], pressure(200, 200))
+    deliver_plans(
+        plans, "on", request, {}.get, {1: "pr"}, NOW, lambda kind: True, reopening=False
+    )
+    assert ASK_US in sent[0]["body"] and WAY_BACK not in sent[0]["body"]
+
+    ask = SimpleNamespace(public_note="The empty case still fails.")
+    assert "a maintainer can reopen it" in question_to_author(
+        ask, "ada", "", reopening=False
+    )
+    assert "a later reply opens it again" in question_to_author(ask, "ada", "")

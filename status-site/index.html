@@ -9,8 +9,10 @@
     />
     <title>FastMCP / status</title>
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="site.css" />
     <link rel="stylesheet" href="style.css" />
+    <script src="site.js"></script>
     <script src="app.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js" defer></script>
@@ -23,19 +25,12 @@
     <script src="anchors.js" defer></script>
   </head>
   <body>
+    <nav class="site-bar" data-page="status" aria-label="Pages"></nav>
     <main>
       <header>
-        <div>
-          <h1>
-            <a href="https://github.com/PrefectHQ/fastmcp">fastmcp</a>
-            <span>status</span>
-          </h1>
-          <p id="freshness" role="status">reading public history…</p>
-        </div>
-        <nav aria-label="Page controls">
-          <button id="refresh">refresh</button
-          ><button id="theme" aria-label="Switch color theme">theme</button>
-        </nav>
+        <h1 class="unseen">status</h1>
+        <p id="freshness" role="status">reading public history…</p>
+        <button id="refresh">refresh</button>
       </header>
       <p id="notice" class="notice" hidden></p>
       <div id="latest-slot"></div>

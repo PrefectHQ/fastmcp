@@ -423,18 +423,6 @@ async function refresh() {
     $("refresh").disabled = false;
   }
 }
-try {
-  document.documentElement.dataset.theme =
-    localStorage.getItem("maintenance-theme") || "dark";
-} catch {}
-$("theme").addEventListener("click", () => {
-  const theme =
-    document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  document.documentElement.dataset.theme = theme;
-  try {
-    localStorage.setItem("maintenance-theme", theme);
-  } catch {}
-});
 $("refresh").addEventListener("click", refresh);
 $("activity-filter").addEventListener("change", chart);
 $("attention-only").addEventListener("change", automations);

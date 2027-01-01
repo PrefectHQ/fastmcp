@@ -8,6 +8,7 @@ using the uncalled-for DI engine. The docket-specific dependencies
 
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 import inspect
 import sys
@@ -1031,6 +1032,33 @@ def without_injected_parameters(
 # --- Dependency resolution ---
 
 
+def _foreground_retry_policies(
+    dependency_params: Mapping[str, Dependency[Any]],
+) -> dict[str, Any]:
+    """Give Docket retry policies their first attempt outside a Docket worker.
+
+    A `task=True` tool also runs in the foreground when the client doesn't ask
+    for a task. Docket resolves `Retry` from the worker's execution, which a
+    foreground call doesn't have, so the tool gets a copy of its declared
+    policy instead and runs once. A subclass with its own `__aenter__` keeps it.
+    """
+    if not is_docket_available():
+        return {}
+
+    from docket import ExponentialRetry, Retry
+    from docket.dependencies import current_execution
+
+    if current_execution.get(None) is not None:
+        return {}
+    worker_only_hooks = (Retry.__aenter__, ExponentialRetry.__aenter__)
+    return {
+        name: copy.copy(dependency)
+        for name, dependency in dependency_params.items()
+        if isinstance(dependency, Retry)
+        and type(dependency).__aenter__ in worker_only_hooks
+    }
+
+
 @asynccontextmanager
 async def _resolve_fastmcp_dependencies(
     fn: Callable[..., Any], arguments: dict[str, Any]
@@ -1071,7 +1099,11 @@ async def _resolve_fastmcp_dependencies(
                 # The frame memoizes each parameter per call, so a
                 # CallArgument() that references a sibling dependency gets
                 # the same value the function receives for it.
-                with frame_scope(fn, arguments) as frame:
+                provided = {
+                    **_foreground_retry_policies(dependency_params),
+                    **arguments,
+                }
+                with frame_scope(fn, provided) as frame:
                     resolved: dict[str, Any] = {}
 
                     for parameter in dependency_params:

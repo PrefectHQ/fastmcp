@@ -37,7 +37,7 @@ body:
     attributes:
       label: What happened?
       description: |
-        Describe the bug in a few sentences. What did you do, what happened, and what did you expect instead?
+        Describe the bug in a few sentences. What were you using FastMCP for when it broke, what happened, and what did you expect instead?
 
         Do NOT include root cause analysis, proposed fixes, or diagnostic writeups — just describe the problem.
     validations:
@@ -50,7 +50,7 @@ body:
       description: >
         If applicable, please provide a self-contained,
         [minimal, reproducible example](https://stackoverflow.com/help/minimal-reproducible-example)
-        demonstrating the bug. If possible, your example should be a single-file script.
+        that shows the bug breaking normal use of FastMCP, however you found it. If possible, your example should be a single-file script.
         The placeholder is Python; for TypeScript, show the same thing with `fastmcp-ts`.
 
       placeholder: |
