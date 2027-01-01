@@ -6,10 +6,14 @@ import base64
 import json
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
+from decimal import Decimal, InvalidOperation
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError as JSONSchemaValidationError
+from jsonschema.validators import extend
 from mcp_types import (
     AudioContent,
     BlobResourceContents,
@@ -108,6 +112,78 @@ logger = get_logger(__name__)
 _DEFAULT_MIME_TYPE = "application/json"
 _ERROR_BODY_LIMIT = 1000
 _ERROR_BODY_TRUNCATION = "… (truncated)"
+
+
+def _validate_multiple_of(
+    validator: Any, divisor: Any, instance: Any, schema: dict[str, Any]
+) -> Iterator[JSONSchemaValidationError]:
+    """Validate ``multipleOf`` with exact decimal arithmetic.
+
+    JSON numbers such as 0.29 are decoded as binary floats. Checking their
+    remainder directly can reject a value that is an exact decimal multiple,
+    for example 0.29 with a divisor of 0.01. Converting each number's shortest
+    decimal representation to an integer ratio preserves the JSON-level value
+    without relying on the active Decimal precision.
+    """
+    if not validator.is_type(instance, "number"):
+        return
+
+    try:
+        value_numerator, value_denominator = Decimal(str(instance)).as_integer_ratio()
+        divisor_numerator, divisor_denominator = Decimal(
+            str(divisor)
+        ).as_integer_ratio()
+    except (InvalidOperation, OverflowError, ValueError, ZeroDivisionError):
+        # A zero or non-finite divisor is an invalid schema. Report a validation
+        # error instead of leaking arithmetic exceptions from request dispatch.
+        yield JSONSchemaValidationError(
+            f"{instance!r} is not a multiple of {divisor}",
+            validator="multipleOf",
+            validator_value=divisor,
+            instance=instance,
+            schema=schema,
+        )
+        return
+
+    if divisor_numerator == 0 or (value_numerator * divisor_denominator) % (
+        value_denominator * divisor_numerator
+    ):
+        yield JSONSchemaValidationError(
+            f"{instance!r} is not a multiple of {divisor}",
+            validator="multipleOf",
+            validator_value=divisor,
+            instance=instance,
+            schema=schema,
+        )
+
+
+_OpenAPISchemaValidator = extend(
+    Draft202012Validator, validators={"multipleOf": _validate_multiple_of}
+)
+_openapi_validator_evolve = _OpenAPISchemaValidator.evolve
+
+
+def _evolve_openapi_validator(validator: Any, **changes: Any) -> Any:
+    """Keep the OpenAPI keyword overrides when evolving a 2020-12 schema.
+
+    ``jsonschema`` selects the registered validator for an explicit ``$schema``
+    during ``evolve``. That would replace this extended validator with the
+    vanilla Draft 2020-12 validator and lose exact decimal ``multipleOf``
+    handling. Removing the matching dialect marker from the evolved copy keeps
+    the same draft semantics while allowing ``evolve`` to retain this class.
+    """
+    schema = changes.get("schema", validator.schema)
+    if (
+        isinstance(schema, dict)
+        and schema.get("$schema") == Draft202012Validator.META_SCHEMA["$id"]
+    ):
+        changes["schema"] = {
+            key: value for key, value in schema.items() if key != "$schema"
+        }
+    return _openapi_validator_evolve(validator, **changes)
+
+
+_OpenAPISchemaValidator.evolve = _evolve_openapi_validator
 
 
 def _bounded_error_body(body: str) -> str:
@@ -284,16 +360,51 @@ class OpenAPITool(Tool):
         # The director drops arguments outside its parameter map unless the
         # JSON body accepts extra fields; strict servers reject them instead,
         # using the same key set.
-        if _strict_input_validation() and not _json_body_accepts_extra_properties(
-            self._route
-        ):
-            accepted = {*self.parameters.get("properties", {}), *parameter_map}
-            if unknown := sorted(arguments.keys() - accepted):
-                raise ValidationError(
-                    f"Unknown arguments: {', '.join(unknown)}. "
-                    f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
-                    log_level=logging.WARNING,
+        if _strict_input_validation():
+            if not _json_body_accepts_extra_properties(self._route):
+                accepted = {*self.parameters.get("properties", {}), *parameter_map}
+                if unknown := sorted(arguments.keys() - accepted):
+                    raise ValidationError(
+                        f"Unknown arguments: {', '.join(unknown)}. "
+                        f"Accepted: {', '.join(sorted(accepted)) or 'none'}",
+                        log_level=logging.WARNING,
+                    )
+            # The director dispatches body values verbatim, and the top-level
+            # key check above cannot see nested schema constraints, so invalid
+            # nested values (wrong type, extra key under
+            # ``additionalProperties: false``, missing required property)
+            # would otherwise reach the HTTP transport. Validate each body
+            # argument against its advertised property schema instead. Refs
+            # inside a property schema resolve against the tool schema's
+            # ``$defs`` because the validator keeps the full document as its
+            # resolution root — the same pattern the director uses for its
+            # null-representation check.
+            properties = self.parameters.get("properties", {})
+            root_validator = _OpenAPISchemaValidator(self.parameters)
+            for name in sorted(arguments.keys() & parameter_map.keys()):
+                if parameter_map[name].get("location") != "body":
+                    continue
+                schema = properties.get(name)
+                if schema is None:
+                    continue
+                # A property schema that declares its own ``$id`` is a separate
+                # schema resource: refs inside it resolve in the subschema scope,
+                # not against the tool schema root. Validate it as its own root
+                # document instead of reusing the root resolver.
+                validator = (
+                    _OpenAPISchemaValidator(schema)
+                    if "$id" in schema
+                    else root_validator.evolve(schema=schema)
                 )
+                errors = list(validator.iter_errors(arguments[name]))
+                if errors:
+                    details = "; ".join(
+                        f"{error.json_path}: {error.message}" for error in errors[:3]
+                    )
+                    raise ValidationError(
+                        f"Argument '{name}' does not match its schema: {details}",
+                        log_level=logging.WARNING,
+                    )
         # Without a path value there is no URL to send. That is the caller's
         # mistake, so report it the way a function tool reports a missing
         # required argument.
