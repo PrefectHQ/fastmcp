@@ -1,7 +1,7 @@
 {
  "schema": "fastmcp-pbt-coverage/1",
- "generated_at": "2027-01-01T01:49:40+00:00",
- "source_commit": "1a2c74f32e1a3b7207246938cd9b300166400a8e",
+ "generated_at": "2027-01-01T04:21:06+00:00",
+ "source_commit": "c94d136be025d252374bc7d00495df4a050c17f8",
  "suite": {
   "status": "passed",
   "pytest_exit_code": 0,
@@ -1967,9 +1967,9 @@
    "module": "fastmcp.server.auth.auth",
    "path": "fastmcp_slim/fastmcp/server/auth/auth.py",
    "public": true,
-   "statements": 369,
+   "statements": 392,
    "hit": 24,
-   "functions": 42,
+   "functions": 48,
    "functions_hit": 4,
    "symbols": [
     {
@@ -1981,7 +1981,7 @@
     {
      "name": "MultiAuth",
      "kind": "class",
-     "statements": 101,
+     "statements": 112,
      "hit": 0
     },
     {
@@ -1993,7 +1993,7 @@
     {
      "name": "RemoteAuthProvider",
      "kind": "class",
-     "statements": 67,
+     "statements": 74,
      "hit": 0
     }
    ],
@@ -2079,9 +2079,9 @@
    "module": "fastmcp.server.auth.middleware",
    "path": "fastmcp_slim/fastmcp/server/auth/middleware.py",
    "public": false,
-   "statements": 36,
+   "statements": 73,
    "hit": 0,
-   "functions": 5,
+   "functions": 12,
    "functions_hit": 0,
    "symbols": [],
    "tests": 0,
@@ -2244,7 +2244,7 @@
    "module": "fastmcp.server.auth.providers.authplane",
    "path": "fastmcp_slim/fastmcp/server/auth/providers/authplane.py",
    "public": true,
-   "statements": 24,
+   "statements": 31,
    "hit": 0,
    "functions": 3,
    "functions_hit": 0,
@@ -2263,9 +2263,9 @@
    "module": "fastmcp.server.auth.providers.aws",
    "path": "fastmcp_slim/fastmcp/server/auth/providers/aws.py",
    "public": true,
-   "statements": 46,
+   "statements": 52,
    "hit": 0,
-   "functions": 9,
+   "functions": 10,
    "functions_hit": 0,
    "symbols": [
     {
@@ -2476,7 +2476,7 @@
    "module": "fastmcp.server.auth.providers.jwt",
    "path": "fastmcp_slim/fastmcp/server/auth/providers/jwt.py",
    "public": true,
-   "statements": 254,
+   "statements": 256,
    "hit": 0,
    "functions": 20,
    "functions_hit": 0,
@@ -2484,7 +2484,7 @@
     {
      "name": "JWTVerifier",
      "kind": "class",
-     "statements": 192,
+     "statements": 194,
      "hit": 0
     },
     {
@@ -3007,10 +3007,10 @@
    "module": "fastmcp.server.middleware.caching",
    "path": "fastmcp_slim/fastmcp/server/middleware/caching.py",
    "public": true,
-   "statements": 183,
-   "hit": 144,
-   "functions": 30,
-   "functions_hit": 27,
+   "statements": 228,
+   "hit": 176,
+   "functions": 33,
+   "functions_hit": 30,
    "symbols": [
     {
      "name": "CallToolSettings",
@@ -3033,8 +3033,8 @@
     {
      "name": "ResponseCachingMiddleware",
      "kind": "class",
-     "statements": 110,
-     "hit": 86
+     "statements": 128,
+     "hit": 98
     }
    ],
    "tests": 1,
@@ -4187,8 +4187,8 @@
    "module": "fastmcp.server.transforms.visibility",
    "path": "fastmcp_slim/fastmcp/server/transforms/visibility.py",
    "public": true,
-   "statements": 138,
-   "hit": 79,
+   "statements": 141,
+   "hit": 82,
    "functions": 22,
    "functions_hit": 17,
    "symbols": [
@@ -4875,7 +4875,7 @@
    "path": "fastmcp_slim/fastmcp/utilities/json_schema_type.py",
    "public": false,
    "statements": 791,
-   "hit": 475,
+   "hit": 471,
    "functions": 71,
    "functions_hit": 53,
    "symbols": [],
