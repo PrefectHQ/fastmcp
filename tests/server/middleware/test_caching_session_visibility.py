@@ -135,3 +135,42 @@ class TestSessionVisibilityListCaching:
             assert await self._premium(client) == [False, False, False]
             store.down = False
             assert await self._premium(client) == [True, True, True]
+
+    @pytest.mark.parametrize("nested", [False, True])
+    @pytest.mark.parametrize("kind", LISTS)
+    async def test_unlock_during_cache_miss_does_not_expose_another_sessions_list(
+        self, kind: str, nested: bool
+    ):
+        import asyncio
+
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+
+        class SlowCache(MemoryStore):
+            async def get(self, *args: Any, **kwargs: Any) -> dict[str, Any] | None:
+                if not entered.is_set():
+                    entered.set()
+                    await resume.wait()
+                return await super().get(*args, **kwargs)
+
+        cache = ResponseCachingMiddleware(
+            cache_storage=SlowCache(),
+            call_tool_settings=CallToolSettings(enabled=False),
+        )
+        mcp = FastMCP("test", middleware=[cache])
+        if nested:
+            child = FastMCP("child", middleware=[self._caching()])
+            self._add_components(child)
+            mcp.mount(child)
+        else:
+            self._add_components(mcp)
+        async with Client(mcp, mode="legacy") as a, Client(mcp, mode="legacy") as b:
+            listing = asyncio.create_task(getattr(a, f"list_{kind}")())
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                await asyncio.wait_for(a.call_tool_mcp("unlock", {}), 5)
+            finally:
+                resume.set()
+            assert any("premium" in item.name for item in await listing)
+            assert await self._premium(b) == [False] * 3
+            assert await self._premium(a) == [True] * 3

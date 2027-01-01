@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from logging import Logger
 from typing import TYPE_CHECKING, Any, NotRequired, Self, TypedDict
 
@@ -38,7 +40,10 @@ from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.server.transforms.catalog import reading_catalog
-from fastmcp.server.transforms.visibility import get_visibility_rules
+from fastmcp.server.transforms.visibility import (
+    _visibility_observers,
+    get_visibility_rules,
+)
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -471,9 +476,10 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_tools_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
-        cache_key = await _get_list_cache_key(context)
-        if cache_key is None:
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
             return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss: `get` returns None when the key is
         # absent, so testing truthiness would re-list on every request for any caller whose
@@ -482,7 +488,10 @@ class ResponseCachingMiddleware(Middleware):
         if cached_value is not None:
             return cached_value
 
-        tools: Sequence[Tool] = await call_next(context)
+        with snapshot.observe():
+            tools: Sequence[Tool] = await call_next(context)
+        if snapshot.changed:
+            return tools
 
         # Turn any subclass of Tool into a Tool
         cacheable_tools = [_to_base_model(tool, Tool) for tool in tools]
@@ -509,16 +518,20 @@ class ResponseCachingMiddleware(Middleware):
         ):
             return await call_next(context)
 
-        cache_key = await _get_list_cache_key(context)
-        if cache_key is None:
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
             return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_resources_cache.get(key=cache_key)
         if cached_value is not None:
             return cached_value
 
-        resources: Sequence[Resource] = await call_next(context)
+        with snapshot.observe():
+            resources: Sequence[Resource] = await call_next(context)
+        if snapshot.changed:
+            return resources
 
         # Turn any subclass of Resource into a Resource
         cacheable_resources = [
@@ -544,16 +557,20 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_prompts_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
-        cache_key = await _get_list_cache_key(context)
-        if cache_key is None:
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
             return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_prompts_cache.get(key=cache_key)
         if cached_value is not None:
             return cached_value
 
-        prompts: Sequence[Prompt] = await call_next(context)
+        with snapshot.observe():
+            prompts: Sequence[Prompt] = await call_next(context)
+        if snapshot.changed:
+            return prompts
 
         # Turn any subclass of Prompt into a Prompt
         cacheable_prompts = [_to_base_model(prompt, Prompt) for prompt in prompts]
@@ -813,7 +830,26 @@ def _get_auth_partition_key() -> str:
     return _hash_cache_key(json.dumps(grant, sort_keys=True, default=str))
 
 
-async def _get_list_cache_key(context: MiddlewareContext[Any]) -> str | None:
+@dataclass
+class _ListSnapshot:
+    key: str
+    rules: dict[int, list[dict[str, Any]]]
+    changed: bool = False
+
+    def _check(self, context: Context, rules: list[dict[str, Any]]) -> None:
+        if self.rules.get(id(context.fastmcp)) != rules:
+            self.changed = True
+
+    @contextmanager
+    def observe(self) -> Generator[None, None, None]:
+        token = _visibility_observers.set((*_visibility_observers.get(), self._check))
+        try:
+            yield
+        finally:
+            _visibility_observers.reset(token)
+
+
+async def _list_snapshot(context: MiddlewareContext[Any]) -> _ListSnapshot | None:
     """Return the cache key for a list request, or None if it can't be cached.
 
     A list also depends on the caller's session visibility rules, both on this
@@ -823,16 +859,18 @@ async def _get_list_cache_key(context: MiddlewareContext[Any]) -> str | None:
     """
     auth_key = _get_auth_partition_key()
     if context.fastmcp_context is None:
-        return auth_key
+        return _ListSnapshot(auth_key, {})
 
-    rules: list[list[dict[str, Any]]] = []
+    rules: dict[int, list[dict[str, Any]]] = {}
     pending: list[FastMCP] = [context.fastmcp_context.fastmcp]
     while pending:
         server = pending.pop()
+        if id(server) in rules:
+            continue
         # Rules are read through the server's own context, as its list methods do.
         try:
             async with Context(fastmcp=server) as server_context:
-                rules.append(await get_visibility_rules(server_context))
+                rules[id(server)] = await get_visibility_rules(server_context)
         except Exception:
             logger.warning(
                 "Not caching this list: could not read session visibility rules of %r",
@@ -843,9 +881,12 @@ async def _get_list_cache_key(context: MiddlewareContext[Any]) -> str | None:
         for provider in server.providers:
             pending.extend(provider._served_servers())
 
-    if not any(rules):
-        return auth_key
-    return _hash_cache_key(f"{auth_key}:{json.dumps(rules, sort_keys=True)}")
+    key = auth_key
+    if any(rules.values()):
+        key = _hash_cache_key(
+            f"{auth_key}:{json.dumps(list(rules.values()), sort_keys=True)}"
+        )
+    return _ListSnapshot(key, rules)
 
 
 def _get_component_version_cache_key(msg: mcp_types.RequestParams) -> str:
