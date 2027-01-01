@@ -808,6 +808,13 @@ class RemoteAuthProvider(AuthProvider):
     def _translate_missing_scopes(
         self, missing_scopes: list[str], verifier_challenge_scopes: list[str]
     ) -> list[str]:
+        # A verifier can reject a JWT before the provider checks its own
+        # additional scopes. Keep the full translated challenge in that case.
+        verifier_scopes = getattr(self.token_verifier, "required_scopes", None)
+        if self._challenge_scopes is None and not set(self.required_scopes).issubset(
+            verifier_scopes or []
+        ):
+            return self.get_challenge_scopes()
         if self._has_fixed_challenge_scopes(missing_scopes):
             return verifier_challenge_scopes
         return super()._translate_missing_scopes(

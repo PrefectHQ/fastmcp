@@ -679,3 +679,26 @@ async def test_concurrent_scope_failure_does_not_change_invalid_token_response(
     assert invalid_response.status_code == 401
     assert 'error="invalid_token"' in invalid_response.headers["www-authenticate"]
     assert 'scope="notes:read"' in invalid_response.headers["www-authenticate"]
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize(
+    "override, expected", [(None, "read write"), ([], None), (["all"], "all")]
+)
+async def test_rejected_jwt_challenge_covers_provider_and_verifier(
+    rsa_key_pair: RSAKeyPair,
+    wrapped: bool,
+    override: list[str] | None,
+    expected: str | None,
+):
+    server = _remote(
+        _verifier(rsa_key_pair.public_key, required_scopes=["read"]),
+        required_scopes=["write"],
+        challenge_scopes=override,
+    )
+    auth = MultiAuth(server=server) if wrapped else server
+    response = await _post(auth, _token(rsa_key_pair, scopes=[]))
+    assert response.status_code == 403
+    assert _challenge_scope(response) == expected
+    granted = await _post(auth, _token(rsa_key_pair, scopes=["read", "write"]))
+    assert granted.status_code == 200
