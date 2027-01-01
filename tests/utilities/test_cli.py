@@ -9,6 +9,12 @@ from fastmcp.utilities.mcp_server_config.v1.environments.uv import UVEnvironment
 class TestEnvironmentBuildUVRunCommand:
     """Test the Environment.build_uv_run_command() method."""
 
+    def test_build_uv_run_command_with_empty_lists(self):
+        """Empty dependency and editable lists ask for no environment, so no uv run."""
+        env = UVEnvironment(dependencies=[], editable=[])
+        cmd = env.build_command(["fastmcp", "run", "server.py"])
+        assert cmd == ["fastmcp", "run", "server.py"]
+
     def test_build_uv_run_command_basic(self):
         """Test building basic uv command with no environment config."""
         env = UVEnvironment()
@@ -189,6 +195,12 @@ class TestEnvironmentNeedsUV:
         """Test that needs_uv returns False with empty config."""
         env = UVEnvironment()
         assert env._must_run_with_uv() is False
+
+    def test_must_run_with_uv_is_false_for_empty_lists(self):
+        """An empty dependencies or editable list is not an environment to set up."""
+        env = UVEnvironment(dependencies=[], editable=[])
+        assert env._must_run_with_uv() is False
+
 
     def test_needs_uv_with_empty_lists(self):
         """Test that needs_uv returns False with empty lists."""
