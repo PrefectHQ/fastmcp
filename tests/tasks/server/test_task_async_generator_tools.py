@@ -11,10 +11,12 @@ materializes the generator the same way the synchronous path does.
 
 from __future__ import annotations
 
+import csv
 from collections.abc import Iterable
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
+from pydantic import PlainSerializer
 
 from fastmcp import FastMCP
 from fastmcp.tools.function_tool import FunctionTool
@@ -148,6 +150,12 @@ def _task_server() -> FastMCP:
     async def returns_map(n: int) -> Iterable[int]:
         return map(int, range(n))
 
+    @mcp.tool(task=True)
+    async def column_names(
+        n: int,
+    ) -> Annotated[Any, PlainSerializer(lambda reader: reader.fieldnames)]:
+        return csv.DictReader([",".join(f"c{i}" for i in range(n))])
+
     return mcp
 
 
@@ -182,3 +190,14 @@ async def test_task_collects_a_returned_iterator(name: str) -> None:
         outcome = await _task_outcome(server, name, {"n": 3})
 
     assert outcome == ("[0,1,2]", False)
+
+
+async def test_task_runs_an_annotated_serializer_on_the_iterator() -> None:
+    server = _task_server()
+    arguments = {"n": 2}
+
+    sync = await _sync_outcome(server, "column_names", arguments)
+    async with running_task_server(server):
+        task = await _task_outcome(server, "column_names", arguments)
+
+    assert task == sync == ('["c0","c1"]', False)

@@ -1,4 +1,5 @@
 import csv
+import functools
 import json
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -6,10 +7,20 @@ from typing import Annotated, Any
 
 import pytest
 from mcp_types import CallToolRequestParams, CallToolResult, TextContent
-from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, with_config
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    PlainSerializer,
+    WrapSerializer,
+    with_config,
+)
 from pydantic_core import CoreSchema, core_schema
 
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
 from tests.conftest import user_meta
@@ -573,6 +584,11 @@ class IterableWithSchema:
         )
 
 
+ColumnNames = Annotated[
+    Any, PlainSerializer(lambda reader: reader.fieldnames, return_type=list[str])
+]
+
+
 class TestIteratorResults:
     """A returned iterator is collected into a list, as a generator is."""
 
@@ -622,3 +638,70 @@ class TestIteratorResults:
 
         assert isinstance(result.content[0], TextContent)
         assert json.loads(result.content[0].text) == {"page": 3}
+
+    @pytest.mark.parametrize("kind", ["sync", "async", "partial"])
+    @pytest.mark.parametrize(
+        "return_type", [ColumnNames, ColumnNames | None], ids=["bare", "optional"]
+    )
+    async def test_annotated_serializer_receives_the_iterator(
+        self, kind: str, return_type: Any
+    ):
+        def columns():
+            return csv.DictReader(["name,age", "Ada,36"])
+
+        async def async_columns():
+            return columns()
+
+        for fn in (columns, async_columns):
+            fn.__annotations__["return"] = return_type
+        fn = {
+            "sync": columns,
+            "async": async_columns,
+            "partial": functools.partial(async_columns),
+        }[kind]
+
+        mcp = FastMCP()
+        mcp.tool(fn, name="columns")
+        async with Client(mcp) as client:
+            result = await client.call_tool("columns")
+
+        assert result.structured_content == {"result": ["name", "age"]}
+        assert isinstance(result.content[0], TextContent)
+        assert json.loads(result.content[0].text) == ["name", "age"]
+
+    @pytest.mark.parametrize(
+        ("metadata", "expected"),
+        [
+            (PlainSerializer(lambda value: sum(value), return_type=int), 6),
+            (WrapSerializer(lambda value, handler: handler(list(value))), [1, 2, 3]),
+            (AfterValidator(lambda value: value), [1, 2, 3]),
+            (Field(description="numbers"), [1, 2, 3]),
+        ],
+        ids=["plain", "wrap", "validator", "description"],
+    )
+    async def test_annotated_iterator_is_read_once(self, metadata: Any, expected: Any):
+        def numbers():
+            return map(int, "123")
+
+        numbers.__annotations__["return"] = Annotated[Iterable[int], metadata]
+        mcp = FastMCP()
+        mcp.tool(numbers)
+        async with Client(mcp) as client:
+            result = await client.call_tool("numbers")
+
+        assert result.structured_content == {"result": expected}
+        assert isinstance(result.content[0], TextContent)
+        assert json.loads(result.content[0].text) == expected
+
+    async def test_failing_annotated_serializer_names_the_tool(self):
+        def numbers() -> Annotated[Any, PlainSerializer(len)]:
+            return map(int, "123")
+
+        mcp = FastMCP(mask_error_details=True)
+        mcp.tool(numbers)
+        async with Client(mcp) as client:
+            with pytest.raises(
+                ToolError,
+                match="Could not serialize the return value of tool 'numbers'",
+            ):
+                await client.call_tool("numbers")

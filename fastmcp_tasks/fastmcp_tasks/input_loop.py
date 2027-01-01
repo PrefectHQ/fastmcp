@@ -129,6 +129,7 @@ def _error_result(tool_name: str, exc: Exception) -> ToolResult:
 def reentrant_task_fn(
     fn: Callable[..., Awaitable[Any]],
     tool_name: str,
+    return_type: Any = Any,
 ) -> Callable[..., Awaitable[Any]]:
     """Wrap a task tool's callable to capture a guard leg's ask (end-and-reenter).
 
@@ -157,7 +158,9 @@ def reentrant_task_fn(
             # The synchronous `tools/call` path consumes iterators through
             # FunctionTool._materialize_generator, so the task path has to
             # consume them the same way or the two paths disagree.
-            result = await FunctionTool._materialize_generator(result)
+            result = await FunctionTool._materialize_generator(
+                result, return_type, tool_name
+            )
         except MCPError:
             # A protocol fault, not a tool error. SEP-2663 reserves `failed`
             # for exactly this, so it must escape the wrapper: the Docket

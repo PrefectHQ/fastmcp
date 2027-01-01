@@ -28,7 +28,7 @@ from mcp_types import Annotations, ContentBlock, ModelPreferences, SamplingMessa
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, TypeAdapter, UrlConstraints
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaMode, JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
-from typing_extensions import TypeVar
+from typing_extensions import TypeAliasType, TypeVar
 
 T = TypeVar("T", default=Any)
 
@@ -66,6 +66,33 @@ def is_plain_iterator(value: Any) -> bool:
         and not is_dataclass(value)
         and not hasattr(type(value), "__get_pydantic_core_schema__")
     )
+
+
+def has_own_serializer(annotation: Any) -> bool:
+    """Check whether `Annotated` metadata decides how a value is serialized.
+
+    `PlainSerializer`, `WrapSerializer`, and similar metadata expect the value
+    the function returned, which its runtime type alone can't reveal.
+    """
+    if isinstance(annotation, TypeAliasType):
+        return has_own_serializer(annotation.__value__)
+    origin = get_origin(annotation)
+    if origin is Union or origin is UnionType:
+        return any(has_own_serializer(arg) for arg in get_args(annotation))
+    if origin is not Annotated:
+        return False
+    try:
+        # A type Pydantic can't build a schema for never runs its serializer.
+        get_cached_typeadapter(annotation)
+        # `Any` adds no serialization, so any that appears is the metadata's.
+        schema: Any = TypeAdapter(Annotated[Any, *annotation.__metadata__]).core_schema
+    except Exception:
+        return False
+    while isinstance(schema, dict):
+        if "serialization" in schema:
+            return True
+        schema = schema.get("schema")
+    return has_own_serializer(annotation.__origin__)
 
 
 def get_function_type_hints(fn: Callable[..., Any]) -> dict[str, Any]:

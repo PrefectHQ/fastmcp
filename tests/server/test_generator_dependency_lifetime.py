@@ -1,12 +1,14 @@
 """Generator results must finish before context-manager dependencies exit."""
 
 import asyncio
+import csv
 import io
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from typing import Annotated, Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, PlainSerializer
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
@@ -88,6 +90,29 @@ async def test_iterator_result_keeps_dependency_open(asynchronous: bool):
     async with Client(mcp) as client:
         result = await client.call_tool("read", {})
     assert result.content[0].text == '["payload"]'
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_annotated_serializer_keeps_dependency_open(asynchronous: bool):
+    @asynccontextmanager
+    async def open_stream():
+        with io.StringIO("name,age\nAda,36\n") as stream:
+            yield stream
+
+    Columns = Annotated[Any, PlainSerializer(lambda reader: reader.fieldnames)]
+
+    # `fieldnames` reads the header from the stream on first access.
+    def read(stream=Depends(open_stream)) -> Columns:
+        return csv.DictReader(stream)
+
+    async def async_read(stream=Depends(open_stream)) -> Columns:
+        return csv.DictReader(stream)
+
+    mcp = FastMCP("serializer-dependency")
+    mcp.tool(async_read if asynchronous else read, name="read")
+    async with Client(mcp) as client:
+        result = await client.call_tool("read", {})
+    assert result.content[0].text == '["name","age"]'
 
 
 @pytest.mark.parametrize("failure", ["exception", "validation", "cancel"])

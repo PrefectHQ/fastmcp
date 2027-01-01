@@ -61,7 +61,6 @@ from fastmcp.utilities.types import (
     find_kwarg_by_type,
     get_function_type_hints,
     is_class_member_of_type,
-    is_plain_iterator,
 )
 
 if TYPE_CHECKING:
@@ -847,11 +846,11 @@ def without_injected_parameters(
                 result = fn(**resolved_kwargs)
                 if inspect.isawaitable(result):
                     result = await result
-            # Consume iterators before dependencies are torn down so
-            # their work still sees open context-manager dependencies.
+            # Consume generators before dependencies are torn down so
+            # generator bodies still see open context-manager dependencies.
             if inspect.isasyncgen(result):
                 return [item async for item in result]
-            if is_plain_iterator(result):
+            if inspect.isgenerator(result):
                 return list(result)
             return result
 

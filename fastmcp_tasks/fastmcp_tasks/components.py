@@ -85,7 +85,8 @@ def register_component_with_docket(component: FastMCPComponent, docket: Docket) 
         # wrapper is signature-preserving, so Docket's dependency injection is
         # unchanged for a body that never asks for input.
         docket.register(
-            reentrant_task_fn(component.fn, component.name), names=[component.key]
+            reentrant_task_fn(component.fn, component.name, component.return_type),
+            names=[component.key],
         )
     elif isinstance(component, Tool):
         # Custom Tool subclasses route through the same wrapper so a raised
