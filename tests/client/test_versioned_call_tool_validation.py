@@ -69,6 +69,39 @@ async def test_pinned_call_hydrates_when_versions_differ_in_shape(
     assert result.data == 7
 
 
+async def test_meta_pinned_call_hydrates_like_the_version_keyword(
+    versioned_server: FastMCP,
+) -> None:
+    """A version pin may arrive in request meta instead of the keyword.
+
+    The server picks the tool version from the request metadata either way, so
+    the result must be hydrated for the version that ran, just as it is when
+    the keyword carries the pin.
+    """
+    async with Client(versioned_server) as client:
+        meta_pinned = await client.call_tool(
+            "shape", meta={"fastmcp": {"version": "1.0"}}
+        )
+        keyword_pinned = await client.call_tool("shape", version="1.0")
+        highest = await client.call_tool("shape")
+
+    assert meta_pinned.structured_content == {"result": 7}
+    assert meta_pinned.data == keyword_pinned.data == 7
+    assert highest.data == {"a": 1}
+
+
+async def test_meta_pin_does_not_override_the_explicit_version_keyword(
+    versioned_server: FastMCP,
+) -> None:
+    """The keyword pin wins over a meta pin, and hydration follows it."""
+    async with Client(versioned_server) as client:
+        result = await client.call_tool(
+            "shape", version="2.0", meta={"fastmcp": {"version": "1.0"}}
+        )
+
+    assert result.data == {"a": 1}
+
+
 async def test_pinned_call_with_matching_schemas_is_unchanged(
     versioned_server: FastMCP,
 ) -> None:
@@ -103,6 +136,24 @@ async def test_pinned_call_to_the_listed_version_still_hydrates() -> None:
         pinned_point = await client.call_tool("point", version="1.0")
 
     assert pinned_when.data == datetime.datetime(2024, 1, 2, 3, 4, 5)
+    assert pinned_point.data.x == 1
+    assert pinned_point.data.y == 2
+    assert not isinstance(pinned_point.data, dict)
+
+
+async def test_meta_pinned_call_to_the_listed_version_still_hydrates() -> None:
+    """Pinning the listed version through meta keeps type coercion."""
+    server = FastMCP("single-meta")
+
+    @server.tool(name="point", version="1.0")
+    def point() -> Point:
+        return Point(x=1, y=2)
+
+    async with Client(server) as client:
+        pinned_point = await client.call_tool(
+            "point", meta={"fastmcp": {"version": "1.0"}}
+        )
+
     assert pinned_point.data.x == 1
     assert pinned_point.data.y == 2
     assert not isinstance(pinned_point.data, dict)

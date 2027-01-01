@@ -20,6 +20,7 @@ from mcp_types import (
     SetLevelRequestParams,
 )
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
+from opentelemetry.trace import get_current_span
 from pydantic import BaseModel
 
 from fastmcp.exceptions import (
@@ -36,6 +37,7 @@ from fastmcp.server.dependencies import (
     bind_request_context,
     extract_version_spec,
 )
+from fastmcp.server.telemetry import is_request_span, record_tool_error_result
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -378,6 +380,10 @@ class MCPOperationsMixin:
                 # shapes; hand it straight to the runner, which serializes it for
                 # the negotiated protocol version.
                 return result
+
+            span = get_current_span()
+            if result.is_error and is_request_span(span):
+                record_tool_error_result(span)
 
             if isinstance(result, InputRequiredToolResult):
                 # A guard tool requested client input (SEP-2322). The
