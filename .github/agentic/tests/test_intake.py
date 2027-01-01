@@ -167,7 +167,7 @@ def test_hold_survives_title_body_labels_and_draft_metadata(pr):
 def test_duplicate_human_intervention_cannot_repeat_pruning(
     evidence, activity, marking
 ):
-    evidence["issue"]["labels"] = ["potential-duplicate", "invalid"]
+    evidence["issue"]["labels"] = ["invalid"]
     evidence["comments"] = [
         comment(1, "2026-10-15T00:00:00Z", marking, "marvin", "Bot")
     ]

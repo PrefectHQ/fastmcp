@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from flows.followup import (
+    GAVE_UP,
     MAX_REVIEW_TRIES,
     busy,
     owed,
     plan,
     plan_reviews,
-    spent_repairs,
     stale,
     unreviewed,
     unseen,
@@ -151,10 +151,8 @@ def test_plan_starts_the_oldest_changes_first_and_bounds_the_pass() -> None:
     settled = handoff_revision(issues[4], [])
     records = {4: {"handoff_revision": settled, "status": "triaged"}}
     found = plan(issues, [], records.get, SHA, 2)
-    assert found["owed"] == 4
-    assert [item["issue_number"] for item in found["due"]] == [1, 3, 5]
-    assert [item["issue_number"] for item in found["dispatch"]] == [1, 3]
-    assert {item["why"] for item in found["due"]} == {"never followed"}
+    assert [item["number"] for item in found["dispatch"]] == [1, 3]
+    assert {item["why"] for item in found["dispatch"]} == {"never followed"}
 
 
 def test_changes_after_a_hand_off_go_before_the_backfill() -> None:
@@ -167,14 +165,13 @@ def test_changes_after_a_hand_off_go_before_the_backfill() -> None:
             "source_sha": OLD_SHA,
         },
     }
-    found = plan(issues, [], records.get, SHA, 2)
-    assert [(item["issue_number"], item["why"]) for item in found["due"]] == [
+    found = plan(issues, [], records.get, SHA, 4)
+    assert [(item["number"], item["why"]) for item in found["dispatch"]] == [
         (9, "changed since triage"),
         (3, "failed on older code"),
         (1, "never followed"),
         (2, "never followed"),
     ]
-    assert [item["issue_number"] for item in found["dispatch"]] == [9, 3]
 
 
 def test_handoffs_snapshot_each_admitted_issue() -> None:
@@ -224,7 +221,7 @@ def test_a_person_clearing_needs_triage_sticks() -> None:
     assert [(w["issue_number"], w["label"]) for w in writes] == [(1, "client")]
 
 
-def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
+def test_re_entry_runs_what_the_issue_automation_runs() -> None:
     from prefect import flow
     from prefect.client.orchestration import get_client
     from prefect.client.schemas.actions import WorkPoolCreate
@@ -233,7 +230,6 @@ def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
     from prefect.testing.utilities import prefect_test_harness
 
     from flows.followup import (
-        REPAIR,
         attempts,
         busy,
         dispatch,
@@ -272,7 +268,7 @@ def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
         target, pinned = intake_target()
         assert target == deployment
         assert pinned == {"runtime": runtime}
-        item = {"issue_number": 6584, "revision": "c" * 64}
+        item = {"number": 6584, "revision": "c" * 64}
         first = dispatch(target, pinned, item)
         assert dispatch(target, pinned, item) == first
         run = client.read_flow_run(first)
@@ -292,17 +288,6 @@ def test_re_entry_runs_what_the_issue_automation_runs(monkeypatch) -> None:
         # A deploy resets the tries for the same issue revision.
         redeployed = {**runtime, "source_sha": OLD_SHA}
         assert attempts(target, redeployed)(6584, "c" * 64) == 0
-        # A repair on the same revision and plans is its own run, started once.
-        repair = {**item, "why": REPAIR}
-        repaired = dispatch(target, pinned, repair)
-        assert repaired not in {first, retry}
-        assert dispatch(target, pinned, repair) == repaired
-        assert attempts(target, runtime)(6584, "c" * 64, True) == 1
-        assert attempts(target, runtime)(6584, "c" * 64) == 2
-        # A deploy of flow code alone doesn't buy another repair; a new plan does.
-        assert attempts(target, redeployed)(6584, "c" * 64, True) == 1
-        monkeypatch.setattr("flows.followup.verdict_code", lambda: "f" * 64)
-        assert attempts(target, runtime)(6584, "c" * 64, True) == 0
         # Scheduled runs count as in flight, so the next pass waits for them.
         assert busy(unfinished(target), []) == {6584}
 
@@ -327,14 +312,12 @@ def test_plan_holds_in_flight_and_repeatedly_failing_revisions() -> None:
         SHA,
         3,
         running={1},
-        tries=lambda number, revision, repair: tries.get(number, 0),
+        tries=lambda number, revision: tries.get(number, 0),
     )
-    assert [(item["issue_number"], item["attempt"]) for item in found["dispatch"]] == [
-        (3, 1)
-    ]
-    assert [(item["issue_number"], item["held"]) for item in found["held"]] == [
+    assert [(item["number"], item["attempt"]) for item in found["dispatch"]] == [(3, 1)]
+    assert [(item["number"], item["held"]) for item in found["held"]] == [
         (1, "intake in flight"),
-        (2, "3 runs on this revision failed"),
+        (2, GAVE_UP),
     ]
 
 
@@ -372,78 +355,6 @@ def test_unseen_backfills_outside_issues_triage_never_recorded() -> None:
     found = unseen(pages, lambda n: {} if n == 2 else None, now)
     assert list(found) == [1, 6]
     assert "since=" not in paths[0]
-
-
-def test_a_reviewer_repair_verdict_reruns_intake_once_per_code() -> None:
-    # #6983: the reviewer found triage's record wrong and the hand-off asked a
-    # person to repair it; nothing ever re-ran intake, so the issue sat.
-    issues = {
-        6983: issue(6983, labels=(TRIAGE_LABEL,)),
-        7: issue(7, labels=(TRIAGE_LABEL,)),
-    }
-    revisions = {n: handoff_revision(item, []) for n, item in issues.items()}
-
-    def records(number: int) -> dict:
-        return {"handoff_revision": revisions[number], "status": "triaged"}
-
-    found = plan(issues, [], records, "sha", 5, repairs=lambda n: n == 6983)
-    assert [(item["issue_number"], item["why"]) for item in found["dispatch"]] == [
-        (6983, "reviewer asked for repair")
-    ]
-
-    tried = plan(
-        issues,
-        [],
-        records,
-        "sha",
-        5,
-        tries=lambda number, revision, repair: 1 if repair else 0,
-        repairs=lambda n: n == 6983,
-    )
-    assert tried["dispatch"] == []
-    assert [item["issue_number"] for item in tried["held"]] == [6983]
-    # #7479: the spent re-run hands the issue to a maintainer instead of leaving a
-    # "broken record" step that nothing will redo.
-    assert spent_repairs(tried["held"]) == [6983]
-
-    # The backfill run that produced the first verdict shares the issue and code
-    # revision but isn't a repair attempt, so it doesn't use up the repair.
-    backfilled = plan(
-        issues,
-        [],
-        records,
-        "sha",
-        5,
-        tries=lambda number, revision, repair: 0 if repair else 1,
-        repairs=lambda n: n == 6983,
-    )
-    assert [item["issue_number"] for item in backfilled["dispatch"]] == [6983]
-
-
-def test_repair_runs_are_named_apart_from_follow_through_runs() -> None:
-    from flows.followup import run_name
-
-    plain = run_name(6983, "a" * 64, "b" * 40)
-    assert run_name(6983, "a" * 64, "b" * 40, repair=True) == plain + "-repair"
-
-
-def test_repair_tries_follow_the_item_plan_not_flow_deploys(
-    tmp_path, monkeypatch
-) -> None:
-    # 12-07..12-14: 15 deploys with two plan versions re-ran the same repair
-    # verdict on 7 unchanged issues 6 to 9 times each.
-    from flows import followup
-
-    runtime, redeployed = {"source_sha": "a" * 40}, {"source_sha": "b" * 40}
-    before = followup.attempt_code(runtime, True)
-    assert followup.attempt_code(redeployed, True) == before
-    assert followup.attempt_code(runtime, False) != followup.attempt_code(
-        redeployed, False
-    )
-    (tmp_path / "code-plans").mkdir()
-    (tmp_path / "code-plans/item.json").write_text('{"plan": "a changed prompt"}')
-    monkeypatch.setattr(followup, "AGENTIC_DIR", tmp_path)
-    assert followup.attempt_code(runtime, True) != before
 
 
 def test_runs_stuck_past_any_normal_wait_are_reaped() -> None:
@@ -520,9 +431,8 @@ def test_review_catch_up_holds_in_flight_and_tried_heads() -> None:
     heads = [{"number": n, "head": f"{n}" * 40} for n in (1, 2, 3, 4)]
     tries = {3: MAX_REVIEW_TRIES}.get
     found = plan_reviews(heads, {2}, lambda n, head: tries(n, 0), limit=1)
-    assert [item["pr_number"] for item in found["due"]] == [1, 4]
-    assert [item["pr_number"] for item in found["dispatch"]] == [1]
-    assert [(item["pr_number"], item["held"]) for item in found["held"]] == [
+    assert [item["number"] for item in found["dispatch"]] == [1]
+    assert [(item["number"], item["held"]) for item in found["held"]] == [
         (2, "review in flight"),
-        (3, f"{MAX_REVIEW_TRIES} catch-up reviews on this head"),
+        (3, GAVE_UP),
     ]

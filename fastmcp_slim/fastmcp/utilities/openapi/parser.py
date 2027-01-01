@@ -499,7 +499,8 @@ class OpenAPIParser(
         Keeps the primary response and every other success, without importing
         error schemas into the tool's output schema. Other successes record
         non-JSON media types without their schemas, which only need to show the
-        operation can answer without structured content.
+        operation can answer without structured content. A secondary default
+        response contributes only media types for resource reads.
         """
         extracted_responses: dict[str, ResponseInfo] = {}
 
@@ -604,12 +605,26 @@ class OpenAPIParser(
             )
 
         for other_status, other_response in operation_responses.items():
-            if other_status != status_code and str(other_status).startswith("2"):
+            if other_status == status_code:
+                continue
+            if str(other_status).startswith("2"):
                 extracted_responses.update(
                     self._extract_responses(
                         {other_status: other_response}, json_schemas_only=True
                     )
                 )
+            elif other_status == "default":
+                # A default can cover an unlisted success or an error. Resources
+                # need its media types, but tools must not inherit its schemas.
+                try:
+                    fallback = self._resolve_ref(other_response)
+                except ValueError:
+                    continue
+                if isinstance(fallback, self.response_cls) and fallback.content:
+                    extracted_responses["default"] = ResponseInfo(
+                        description=fallback.description,
+                        content_schema={key: {} for key in fallback.content},
+                    )
         return extracted_responses
 
     def _extract_schema_dependencies(

@@ -15,12 +15,19 @@ export function getConfigPaths(): Record<string, ConfigTarget> {
   const home = homedir()
   const platform = process.platform
 
+  const appData = process.env['APPDATA'] ?? join(home, 'AppData', 'Roaming')
+
   const claudeDesktop =
     platform === 'darwin'
       ? join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json')
       : platform === 'win32'
-        ? join(process.env['APPDATA'] ?? join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json')
+        ? join(appData, 'Claude', 'claude_desktop_config.json')
         : join(home, '.config', 'Claude', 'claude_desktop_config.json')
+
+  const goose =
+    platform === 'win32'
+      ? join(appData, 'Block', 'goose', 'config', 'config.yaml')
+      : join(home, '.config', 'goose', 'config.yaml')
 
   return {
     'claude-code': {
@@ -45,7 +52,7 @@ export function getConfigPaths(): Record<string, ConfigTarget> {
     },
     goose: {
       name: 'goose',
-      path: join(home, '.config', 'goose', 'config.yaml'),
+      path: goose,
       format: 'yaml',
     },
     'mcp-json': {

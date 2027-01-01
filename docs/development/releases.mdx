@@ -18,6 +18,8 @@ Breaking changes in a minor release require a maintainer decision, clear release
 
 The public compatibility contract covers `FastMCP`, `Client`, `Context`, core MCP components and transports, and their public methods and documented behavior. Private implementation details do not have the same guarantee. Experimental APIs may change or disappear; pin versions when relying on them and read the release notes before upgrading.
 
+Anything built on a draft SEP, an unstable upstream specification, or a feature our docs call experimental, beta or preview lives under `fastmcp.experimental`, and under `fastmcp experimental` in the CLI. It is not a top-level export, a method on `FastMCP`, `Client` or `Context`, a stable setting, or a top-level command. Its docs and docstrings say it may change without deprecation. When it has to hook a stable class, the parameter's docstring says so. A stable API that emits names from an unstable specification, such as OpenTelemetry semantic conventions, says which names can change.
+
 FastMCP also supports multiple MCP protocol eras. Negotiating an older protocol does not select an older FastMCP implementation; see [protocol version support](/getting-started/upgrading/from-fastmcp-3#protocol-version-support).
 
 ### Production upgrades
@@ -32,14 +34,14 @@ This illustrates a pin, not a recommendation to remain on that release. Check th
 
 ## Creating Releases
 
-Only maintainers cut releases. Use the repository's [release skill](https://github.com/PrefectHQ/fastmcp/blob/main/.agents/skills/release/SKILL.md) for the commands and verification steps. It is the maintained procedure; the sequence below explains how the pieces fit together.
+A release happens only when a maintainer says to ship it. An agent working for that maintainer can then carry out every step, including publishing. Use the repository's [release skill](https://github.com/PrefectHQ/fastmcp/blob/main/.agents/skills/release/SKILL.md) for the commands and verification steps. It is the maintained procedure; the sequence below explains how the pieces fit together.
 
 1. Review changes since the last stable release on the target line and agree on the version, title, and handwritten notes.
 2. Merge the changelog documentation PR into `main`, for every release line. Generate notes starting at the last stable tag, so intervening prereleases do not truncate the changelog.
-3. The merge drafts the GitHub release from that changelog entry, targeting `main` or the maintenance branch that owns the version. A maintainer reviews and publishes the draft.
+3. The merge drafts the GitHub release from that changelog entry, targeting `main` or the maintenance branch that owns the version. Once a maintainer has said to ship it, they or their agent publish the draft.
 4. Verify package publication and, for a current-major stable release, complete documentation publication.
 
-Current-major releases come from `main`. Maintenance releases come from the branch that owns their line, such as `release/3.x` or `release/2.x`. A branch's existence does not by itself promise ongoing security support; consult the security policy.
+Current-major releases come from `main`. Maintenance releases come from the branch that owns their line, such as `release/3.x`. A branch's existence does not by itself promise ongoing security support; consult the security policy.
 
 Publishing a release triggers the package workflows, and nothing else can: they have no manual dispatch. The `fastmcp-slim` job waits in the `pypi` environment until a maintainer approves it; whoever cuts the release sends that maintainer a direct link to the waiting run, not to the Actions listing. On the current line, `fastmcp-slim` publishes first, followed by the dependent `fastmcp-tasks`, `fastmcp-events`, `fastmcp-remote`, and `fastmcp` distributions. Verify the relevant workflows and package versions on PyPI rather than treating the GitHub release alone as completion. Published versions are immutable; a correction needs a new release.
 
@@ -49,4 +51,4 @@ The documentation at `https://gofastmcp.com/docs` is built by Mintlify from `doc
 
 Prereleases do not open that publication PR automatically. Docs-only changes between releases can be published through a PR that synchronizes `main` to `published-docs`; follow the release skill's manual publication procedure and publication checks, including preservation of `/docs` metadata in the candidate tree. Do not push directly to the publication branch. Ordinary publication does not change domains or Mintlify's `/docs` base path.
 
-Maintenance releases add their changelog entry on `main` and publish packages without repointing the current documentation site. The `docs/v2/` and `docs/v3/` trees preserve historical documentation; outside their release changelogs, they are frozen snapshots.
+Maintenance releases add their changelog entry on `main` and publish packages without repointing the current documentation site. The `docs/v2/` and `docs/v3/` trees are frozen snapshots of historical documentation.

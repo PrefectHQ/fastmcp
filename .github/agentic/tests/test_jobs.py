@@ -14,6 +14,8 @@ from flows.jobs import DOCS, jobs, page
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT.parent / "workflows"
+# Deployed with triage and not part of it: it counts downloads for the status page.
+NOT_TRIAGE = {"fastmcp-stats"}
 BY_FLOW = {job.flow: job for job in jobs().values() if job.flow}
 BY_WORKFLOW = {job.workflow: job for job in jobs().values() if job.workflow}
 
@@ -25,6 +27,8 @@ def test_every_deployment_is_a_job_with_its_schedule():
             importlib.import_module(module.removesuffix(".py").replace("/", ".")),
             function,
         )
+        if flow.name in NOT_TRIAGE:
+            continue
         schedules = entry.get("schedules") or []
         assert list(BY_FLOW[flow.name].cron) == [
             f"{s['cron']} {s['timezone']}" for s in schedules
@@ -42,7 +46,8 @@ def test_every_code_plan_is_a_job_with_its_schedule():
 
 def test_every_flow_job_exists():
     deployed = yaml.safe_load((ROOT / "prefect.yaml").read_text())["deployments"]
-    assert len(BY_FLOW) == len(deployed) + len(list((ROOT / "code-plans").iterdir()))
+    plans = list((ROOT / "code-plans").iterdir())
+    assert len(BY_FLOW) == len(deployed) - len(NOT_TRIAGE) + len(plans)
 
 
 @pytest.mark.parametrize("job", BY_WORKFLOW.values(), ids=lambda job: job.name)

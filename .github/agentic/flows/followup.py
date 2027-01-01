@@ -1,14 +1,10 @@
-"""The hourly jobs that keep anything from dropping out of view.
-
-Follow-through restarts intake and reviews that were missed, and the health check reports
-anything that stopped.
-"""
+"""The hourly health check: it starts what was missed, then reports what is still wrong."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from urllib.parse import quote
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -34,7 +30,6 @@ from prefect.states import Crashed
 from prefect.variables import Variable
 
 from flows import settings
-from flows.digest import record_next_step
 from flows.github import (
     MAINTAINER_ASSOCIATIONS,
     TRIAGE_LABEL,
@@ -47,46 +42,40 @@ from flows.github import (
     open_pulls,
 )
 from flows.jobs import jobs
-from flows.plans import AGENTIC_DIR, REPAIR_PREFIX, digest
+from flows.plans import covered_head
 from flows.pr_review import skip_reason
 from flows.runtime import secret_sync
 
 # Health check: is every open item somewhere, and did every job run? No model runs.
 #
-# Triage is a dozen moving parts: event automations, an hourly follow-through, a
-# backlog pass, a fix batch, a morning digest, GitHub Actions that gate and label PRs. When one of
+# Triage is a dozen moving parts: event automations, an hourly backlog pass, a morning digest, GitHub Actions that gate and label PRs. When one of
 # them stops, nothing fails loudly. Issues skipped by the burst guard sat unlabeled
 # for a day, the issue-link gate stopped starting when GitHub blocked its trigger, and
 # a quarter of triage batches ended "Degraded" without anyone hearing about it.
 #
-# This pass runs every hour and checks the repository and the runs against what
-# should be true:
+# This pass runs every hour. It first starts the runs an event should have (catch-up,
+# below), then checks the repository and the runs against what should be true:
 #
 # - every scheduled job in jobs.toml ran recently;
 # - no triage run ended failed, crashed, timed out or degraded in the last two hours;
-# - the GitHub Actions in jobs.toml start, and the ones with a limit there keep running;
-# - every open issue from outside the maintainers opened in the last 30 days either
-#   carries `needs:triage` or has a triage record;
-# - every issue waiting on a person has a readable next step, and none says triage's
-#   own record needs repair for more than a day;
+# - the GitHub Actions in jobs.toml start and mostly succeed, and the ones with a limit
+#   there keep running;
+# - no issue or pull request has used up the tries catch-up gives it;
 # - no outside PR's CI has waited more than six hours for a maintainer to approve it;
-# - every ready maintainer PR into main pushed in the last week got the triage
-#   reviewer's review of its head within two hours, and one held back by a DNM or
-#   [DRAFT] marker in its title or description is named.
+# - no ready PR pushed in the last week goes unreviewed because of a DNM or [DRAFT]
+#   marker in its title or description that nobody may have meant as a hold.
 #
 # Each failed check is a problem with a stable key. The full list is saved as the
 # `fastmcp-triage-health` artifact every hour, and the weekday triage check works from
-# it. Slack hears only about problems it hasn't been told of, and only on weekdays
-# between 8 and 5 Chicago time: a problem found at night is held and posted the next
-# morning, even if it has cleared by then.
-# Each line says what broke, on which issue or job. Problems that clear are not posted;
-# a problem that clears and comes back within a day is not posted again.
+# it. Slack hears about a problem when it is found and again each day it is still there,
+# only on weekdays between 8 and 5 Chicago time: a problem found at night is held and
+# posted the next morning, even if it has cleared by then.
+# Each line says what broke, on which issue or job. Problems that clear are not posted.
 #
 # Nothing here writes to GitHub.
 
 REPOSITORY = "PrefectHQ/fastmcp"
 HEALTH_KEY = "fastmcp-triage-health"
-NEXT_KEY = "fastmcp-triage-next-{number}"
 
 # What should run, and the longest gap between finished runs that is normal (jobs.toml).
 SCHEDULED = {name: job for name, job in jobs().items() if job.flow and job.late_after}
@@ -97,21 +86,20 @@ RUN_WINDOW = timedelta(hours=2)
 # the span of runs read.
 WATCHED_WORKFLOWS = {job.workflow: job for job in jobs().values() if job.workflow}
 
-ISSUE_WINDOW = timedelta(days=30)
-ISSUE_GRACE = timedelta(hours=1)
-NEXT_STEP_GRACE = timedelta(hours=24)
 CI_APPROVAL_GRACE = timedelta(hours=6)
-REVIEW_GRACE = timedelta(hours=2)
-# Older heads are backlog from before the reviewer ran, not a review it dropped.
-HEALTH_REVIEW_WINDOW = timedelta(days=7)
+# How long a held PR sits before it is named, and when it stops being news.
+HELD_GRACE = timedelta(hours=2)
+HELD_WINDOW = timedelta(days=7)
 
-# When Slack may hear about problems, and how long a cleared problem is remembered
-# so that one that flickers (a bad run aging out of RUN_WINDOW, a record re-run that
-# resets its clock) isn't announced again.
+# When Slack may hear about problems, and how long it isn't told of the same one again.
+# A little under a day, so one still open tomorrow is posted tomorrow, and one that
+# flickers (a bad run aging out of RUN_WINDOW, a record re-run that resets its clock)
+# isn't posted every time it comes back.
 OFFICE = ZoneInfo("America/Chicago")
 OFFICE_HOURS = range(8, 17)
-REMEMBER = timedelta(hours=24)
+REMEMBER = timedelta(hours=20)
 POST_LIMIT = 15
+REPEAT = " (Not the first day of this.)"
 
 Problem = dict[str, str]
 
@@ -136,8 +124,15 @@ def named(item: dict) -> str:
     return f"#{item['number']} ({title})" if title else f"#{item['number']}"
 
 
-def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> list:
-    """Each scheduled job that hasn't finished a run within its normal gap."""
+def scheduled_jobs(
+    last_finished: dict[str, datetime | None],
+    now: datetime,
+    last_bad: dict[str, dict] | None = None,
+) -> list[Problem]:
+    """Each scheduled job that hasn't finished a run within its normal gap.
+
+    `last_bad` is a job's latest run when that one ended badly: it did run, so the
+    problem is the failure and not that nothing started it."""
     problems = []
     for name, job in SCHEDULED.items():
         last = last_finished.get(name)
@@ -145,6 +140,16 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
         assert job.late_after is not None
         if elapsed is None or elapsed > job.late_after:
             seen = f"last finished {last:%Y-%m-%d %H:%M} UTC" if last else "no run"
+            if bad := (last_bad or {}).get(name):
+                problems.append(
+                    {
+                        "key": f"runs-bad:{name}:{bad['state']}",
+                        "what": f"{name} ran and ended {bad['state']}. It should finish "
+                        f"at least every {job.late_after}, but has {seen}. "
+                        f"Message: {bad['message'][:200] or 'none'}",
+                    }
+                )
+                continue
             problems.append(
                 {
                     "key": f"job-late:{name}",
@@ -156,20 +161,27 @@ def scheduled_jobs(last_finished: dict[str, datetime | None], now: datetime) -> 
 
 
 def bad_runs(runs: Iterable[dict]) -> list[Problem]:
-    """One problem per job whose recent runs failed or degraded."""
+    """One problem per job whose latest run failed or degraded, with at least half of its
+    recent ones. `runs` is newest first, and a good run since clears it.
+
+    One bad run among many is a flake: the checks below notice the issue or pull
+    request it left behind if nothing picked it up again."""
     by_job: dict[str, list[dict]] = {}
     for run in runs:
-        if run.get("state") in BAD_STATES:
-            by_job.setdefault(run["job"], []).append(run)
+        by_job.setdefault(run["job"], []).append(run)
     problems = []
-    for name, found in sorted(by_job.items()):
+    for name, ended in sorted(by_job.items()):
+        found = [run for run in ended if run.get("state") in BAD_STATES]
+        if ended[0].get("state") not in BAD_STATES or 2 * len(found) < len(ended):
+            continue
         states = sorted({run["state"] for run in found})
         message = next((run["message"] for run in found if run.get("message")), "")
         problems.append(
             {
                 "key": f"runs-bad:{name}:{'+'.join(states)}",
                 "what": (
-                    f"{len(found)} {name} run(s) ended {' or '.join(states)} in the "
+                    f"{len(found)} of {len(ended)} {name} run(s) ended "
+                    f"{' or '.join(states)} in the "
                     f"last {RUN_WINDOW}. First message: {message[:200] or 'none'}"
                 ),
             }
@@ -180,7 +192,8 @@ def bad_runs(runs: Iterable[dict]) -> list[Problem]:
 def workflow_starts(
     runs_by_workflow: dict[str, list[dict] | None], now: datetime
 ) -> list[Problem]:
-    """GitHub Actions that failed to start, and scheduled ones that stopped running."""
+    """GitHub Actions that don't start, mostly fail, or stopped running on schedule. Runs
+    are newest first, and a good one since clears a failure."""
     problems = []
     for workflow in WATCHED_WORKFLOWS:
         runs = runs_by_workflow.get(workflow)
@@ -193,7 +206,9 @@ def workflow_starts(
             )
             continue
         blocked = [run for run in runs if run.get("conclusion") == "startup_failure"]
-        if blocked:
+        # One trigger can be blocked while another still starts.
+        newest = {run.get("event"): run for run in reversed(runs)}
+        if any(run in blocked for run in newest.values()):
             problems.append(
                 {
                     "key": f"actions-blocked:{workflow}",
@@ -202,6 +217,25 @@ def workflow_starts(
                         f"last {RUN_WINDOW}, so it isn't running at all."
                     ),
                     "link": blocked[0].get("html_url", ""),
+                }
+            )
+        finished = [
+            run
+            for run in runs
+            if run.get("conclusion") in {"success", "failure", "timed_out"}
+            and run.get("event") not in WATCHED_WORKFLOWS[workflow].red_is_an_answer
+        ]
+        failed = [run for run in finished if run["conclusion"] != "success"]
+        # One failure among many runs is a flake that the next run made up for.
+        if failed and failed[0] is finished[0] and 2 * len(failed) >= len(finished):
+            problems.append(
+                {
+                    "key": f"actions-failed:{workflow}",
+                    "what": (
+                        f"{workflow} failed in {len(failed)} of its {len(finished)} "
+                        f"run(s) in the last {RUN_WINDOW}."
+                    ),
+                    "link": failed[0].get("html_url", ""),
                 }
             )
     for workflow, job in WATCHED_WORKFLOWS.items():
@@ -231,7 +265,11 @@ def workflow_starts(
 def setting_problems(raw: object) -> list[Problem]:
     """Mistakes in the settings, which would otherwise quietly run on the defaults."""
     return [
-        {"key": f"setting:{path}", "what": f"The triage setting {path} {why}."}
+        {
+            "key": f"setting:{path}",
+            "what": f"The triage setting {path} {why}."
+            + (" The next deploy removes it." if why == settings.UNUSED else ""),
+        }
         for path, why in sorted(settings.problems(raw).items())
     ]
 
@@ -244,67 +282,6 @@ def from_outside(item: dict) -> bool:
 
 def labels(item: dict) -> set[str]:
     return {label.get("name") for label in item.get("labels") or []}
-
-
-def untracked_issues(
-    issues: Iterable[dict], has_record: Callable[[int], bool], now: datetime
-) -> list[Problem]:
-    """Recent outside issues that are in no queue: no label, and no triage record."""
-    problems = []
-    for item in issues:
-        created = when(item.get("created_at"))
-        if (
-            "pull_request" in item
-            or not from_outside(item)
-            or created is None
-            or now - created > ISSUE_WINDOW
-            or now - created < ISSUE_GRACE
-            or TRIAGE_LABEL in labels(item)
-            or has_record(item["number"])
-        ):
-            continue
-        number = item["number"]
-        problems.append(
-            {
-                "key": f"issue-untracked:{number}",
-                "what": (
-                    f"{named(item)} was never picked up by triage: it has no "
-                    f"`{TRIAGE_LABEL}` label and no triage record."
-                ),
-                "link": issue_link(number),
-            }
-        )
-    return problems
-
-
-def stuck_handoffs(
-    waiting: Iterable[dict], next_step: Callable[[int], dict | None], now: datetime
-) -> list[Problem]:
-    """Issues waiting on a person with no next step, or one triage says is broken."""
-    problems = []
-    for item in waiting:
-        number = item["number"]
-        step = next_step(number)
-        line = (step or {}).get("line") or ""
-        since = when((step or {}).get("at")) or when(item.get("created_at"))
-        if since is None or now - since < NEXT_STEP_GRACE:
-            continue
-        if not line:
-            what = (
-                f"{named(item)} is waiting on a maintainer, but triage never wrote "
-                "down what the next step is."
-            )
-            key = f"handoff-missing:{number}"
-        elif line.startswith(REPAIR_PREFIX):
-            what = (
-                f"{named(item)}: triage's reviewer said triage's write-up of this "
-                "issue is wrong, and it hasn't been redone for a day."
-            )
-            key = f"handoff-broken:{number}"
-        else:
-            continue
-        problems.append({"key": key, "what": what, "link": issue_link(number)})
-    return problems
 
 
 def unapproved_ci(
@@ -356,54 +333,48 @@ def unapproved_ci(
     return problems
 
 
-def unreviewed_prs(
+def gave_up(held: list[dict]) -> list[Problem]:
+    """Issues and PR heads whose tries are all used, so catch-up won't start another."""
+    return [
+        {
+            "key": f"gave-up:{number}",
+            "what": (
+                f"Triage used up its tries on #{number} and won't look again until it "
+                "changes."
+            ),
+            "link": issue_link(number),
+        }
+        for number in sorted({i["number"] for i in held if i["held"] == GAVE_UP})
+    ]
+
+
+def held_by_text(
     pulls: Iterable[dict],
-    reviewed_head: Callable[[int], str | None],
-    pushed_at: Callable[[int, str], datetime | None],
+    committed_at: Callable[[str], datetime | None],
     now: datetime,
 ) -> list[Problem]:
-    """Ready PRs the triage reviewer is skipping or never got to.
+    """PRs the triage reviewer skips because their title or description says to.
 
-    Follow-through starts a review on an unreviewed head after an hour, so one
-    still unreviewed here failed that too.
-
-    The reviewer skips a PR its author holds back (a hold label, or DNM or [DRAFT]
-    in the title or description) without a word on GitHub. Say which PRs those
-    are and why, so a marker nobody meant as a hold doesn't stall a PR for hours.
+    It does so without a word on GitHub, so a marker nobody meant as a hold would stall
+    a PR for hours. A hold label is on the PR for anyone to see.
     """
     problems = []
     for pull in pulls:
-        number, head = pull["number"], (pull.get("head") or {}).get("sha")
-        why = skip_reason({"state": "open", "labels": [], **pull}, catch_up=True)
-        if why not in (None, "held") or not head or reviewed_head(number) == head:
+        if skip_reason({"state": "open", "labels": [], **pull}) != "held":
             continue
-        pushed = pushed_at(number, head)
-        if pushed is None or not REVIEW_GRACE <= now - pushed <= HEALTH_REVIEW_WINDOW:
+        reason = hold_reason(pull) or "it is held"
+        pushed = committed_at(pull["head"]["sha"]) if "label" not in reason else None
+        if pushed is None or not HELD_GRACE <= now - pushed <= HELD_WINDOW:
             continue
-        link = f"https://github.com/{REPOSITORY}/pull/{number}"
-        if why == "held":
-            reason = hold_reason(pull) or "it is held"
-            if "label" in reason:
-                continue  # a hold label is on the PR for anyone to see
-            problems.append(
-                {
-                    "key": f"pr-held:{number}",
-                    "what": (
-                        f"PR {named(pull)} gets no review from the triage reviewer "
-                        f"because {reason}. If it isn't meant as a hold, reword it."
-                    ),
-                    "link": link,
-                }
-            )
-            continue
+        number = pull["number"]
         problems.append(
             {
-                "key": f"pr-unreviewed:{number}",
+                "key": f"pr-held:{number}",
                 "what": (
-                    f"PR {named(pull)}: the triage reviewer hasn't reviewed its "
-                    f"latest commit, first seen more than {REVIEW_GRACE} ago."
+                    f"PR {named(pull)} gets no review from the triage reviewer "
+                    f"because {reason}. If it isn't meant as a hold, reword it."
                 ),
-                "link": link,
+                "link": f"https://github.com/{REPOSITORY}/pull/{number}",
             }
         )
     return problems
@@ -414,6 +385,9 @@ def office_hours(now: datetime) -> bool:
     return local.weekday() < 5 and local.hour in OFFICE_HOURS
 
 
+CLEARED = " (Found overnight; cleared since.)"
+
+
 def announce(
     current: list[Problem],
     told: dict[str, str],
@@ -422,24 +396,28 @@ def announce(
 ) -> tuple[list[Problem], dict[str, str], dict[str, Problem]]:
     """Problems to post now, and the updated `told` and `held` records.
 
-    `told` maps a problem key to the last time it was open after Slack heard of it.
-    Keys stay while the problem is open and for REMEMBER after it clears. Outside
-    office hours new problems go into `held` instead, and are posted the next
+    `told` maps a problem key to when Slack last heard of it. After REMEMBER the key
+    goes, so a problem that is still open is posted again, marked as a repeat. Outside
+    office hours problems to post go into `held` instead, and are posted the next
     morning even if they have cleared by then (a bad run ages out of RUN_WINDOW
     long before 8am).
     """
+    repeats = {key for key, p in held.items() if p["what"].endswith(REPEAT)}
     remembered = {
         key: seen for key, seen in told.items() if (when(seen) or now) > now - REMEMBER
     }
-    for problem in current:
-        if problem["key"] in remembered:
-            remembered[problem["key"]] = now.isoformat()
-    fresh = [problem for problem in current if problem["key"] not in remembered]
+    fresh = [
+        {**problem, "what": problem["what"] + REPEAT}
+        if problem["key"] in told or problem["key"] in repeats
+        else problem
+        for problem in current
+        if problem["key"] not in remembered
+    ]
     if not office_hours(now):
         return [], remembered, {**held, **{p["key"]: p for p in fresh}}
     open_keys = {problem["key"] for problem in current}
     overnight = [
-        {**problem, "what": problem["what"] + " (Found overnight; cleared since.)"}
+        {**problem, "what": problem["what"] + CLEARED}
         for key, problem in held.items()
         if key not in open_keys and key not in remembered
     ]
@@ -454,13 +432,21 @@ def announce(
 
 
 def report(new: list[Problem]) -> str:
-    lines = [
-        "Triage health check found "
-        + ("a new problem:" if len(new) == 1 else f"{len(new)} new problems:")
-    ]
-    lines += [
-        f"• {p['what']}" + (f" {p['link']}" if p.get("link") else "") for p in new
-    ]
+    def listed(problems: list[Problem]) -> list[str]:
+        return [
+            f"• {p['what'].removesuffix(CLEARED)}"
+            + (f" {p['link']}" if p.get("link") else "")
+            for p in problems
+        ]
+
+    cleared = [p for p in new if p["what"].endswith(CLEARED)]
+    open_now = [p for p in new if p not in cleared]
+    lines = []
+    if open_now:
+        count = "a problem" if len(open_now) == 1 else f"{len(open_now)} problems"
+        lines += [f"Triage has {count}:", *listed(open_now)]
+    if cleared:
+        lines += ["Went wrong overnight and has cleared since:", *listed(cleared)]
     lines.append(
         "Nothing for you to do: the weekday triage check fixes these and asks you "
         "only if it needs a decision."
@@ -496,23 +482,49 @@ def last_finished() -> dict[str, datetime | None]:
     return found
 
 
+def last_bad() -> dict[str, dict]:
+    """Each scheduled job's latest ended run, when it ended badly."""
+    found = {}
+    with get_client(sync_client=True) as client:
+        for name, job in SCHEDULED.items():
+            runs = client.read_flow_runs(
+                flow_filter=FlowFilter(name={"any_": [job.flow]}),
+                flow_run_filter=FlowRunFilter(
+                    state={"type": {"any_": ["COMPLETED", "FAILED", "CRASHED"]}}
+                ),
+                sort=FlowRunSort.END_TIME_DESC,
+                limit=1,
+            )
+            state = runs[0].state if runs else None
+            if state and state.name in BAD_STATES:
+                found[name] = {"state": state.name, "message": state.message or ""}
+    return found
+
+
 def recent_runs(since: datetime) -> list[dict]:
-    """Runs that ended since `since`, however long ago they started."""
+    """Runs that ended since `since`, newest first, however long ago they started."""
     with get_client(sync_client=True) as client:
         runs = client.read_flow_runs(
-            flow_run_filter=FlowRunFilter(end_time={"after_": since}), limit=200
+            flow_run_filter=FlowRunFilter(end_time={"after_": since}),
+            sort=FlowRunSort.END_TIME_DESC,
+            limit=200,
         )
         flows = {flow.id: flow.name for flow in client.read_flows(limit=200)}
     names = {job.flow: name for name, job in jobs().items() if job.flow}
-    return [
-        {
-            # A flow that isn't a job (someone's experiment) goes by its own name.
-            "job": names.get(flow := flows.get(run.flow_id, "unknown"), flow),
-            "state": run.state.name if run.state else None,
-            "message": (run.state.message or "") if run.state else "",
-        }
-        for run in runs
-    ]
+    found = []
+    for run in runs:
+        # Only triage's jobs. An agent plan that a job called fails its job too.
+        job = names.get(flows.get(run.flow_id))
+        if job is None:
+            continue
+        found.append(
+            {
+                "job": job,
+                "state": run.state.name if run.state else None,
+                "message": (run.state.message or "") if run.state else "",
+            }
+        )
+    return found
 
 
 def workflow_runs(read: Callable[[str], object], since: datetime) -> dict:
@@ -537,8 +549,7 @@ def waiting_shas(
 
     Held runs pile up (each push adds one per workflow), so read every page up to
     `pages`; a head on a later page would otherwise look approved. Only fork runs
-    count: a run whose head is this repository (a review-event workflow such as
-    "Minimize Resolved Reviews") is not the contributor's CI and nobody can
+    count: a run whose head is this repository is not the contributor's CI and nobody can
     approve it from the fork's side.
     """
     found: dict[str, datetime] = {}
@@ -590,14 +601,14 @@ def ready_at(
 
 
 def reviewed_head(github: GitHub, reviewer: str, number: int) -> str | None:
-    """The head the reviewer's latest review of this PR judged."""
+    """The newest head the reviewer's latest review of this PR covers."""
     try:
         reviews = github.pages(f"repos/{REPOSITORY}/pulls/{number}/reviews")
     except Exception:  # unreadable: report it as unreviewed rather than drop it
         return None
     mine = [r for r in reviews if (r.get("user") or {}).get("login") == reviewer]
     latest = max(mine, key=lambda review: review["id"], default=None)
-    return latest.get("commit_id") if latest else None
+    return covered_head(latest) if latest else None
 
 
 def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:
@@ -610,7 +621,7 @@ def commit_time(read: Callable[[str], object], sha: str) -> datetime | None:
     return when(((commit.get("commit") or {}).get("committer") or {}).get("date"))
 
 
-@flow(name="fastmcp-triage-health", timeout_seconds=600)
+@flow(name="fastmcp-triage-health", timeout_seconds=1200)
 def health_check() -> dict:
     logger = get_run_logger()
     context = FlowRunContext.get()
@@ -618,55 +629,36 @@ def health_check() -> dict:
     now = datetime.now(UTC)
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read = github.request
-    issues = github.pages(f"repos/{REPOSITORY}/issues?state=open")
-    waiting = github.pages(
-        f"repos/{REPOSITORY}/issues?state=open&labels={quote(TRIAGE_LABEL)}"
-    )
+    problems = []
+    caught_up: dict = {"started": [], "held": []}
+    try:
+        caught_up = catch_up(github, now)
+    except Exception as error:  # the checks below still have to run
+        logger.exception("Catch-up failed")
+        problems.append(
+            {
+                "key": "catch-up-failed:health",
+                "what": "Triage couldn't start the runs it missed "
+                f"({type(error).__name__}), so anything dropped stays dropped.",
+            }
+        )
     pulls = github.pages(f"repos/{REPOSITORY}/pulls?state=open")
-    reviewer = settings.load().reviewer
     previous = latest(HEALTH_KEY) or {}
-    # When each unreviewed head was first seen, since a commit's own date says
-    # nothing about when it was pushed. The first run after this was added seeds
-    # it from commit dates so old backlog heads stay outside HEALTH_REVIEW_WINDOW.
-    before = previous.get("heads")
-    seeding = not isinstance(before, dict)
-    heads: dict[str, list[str]] = {}
-
-    def first_seen(number: int, sha: str) -> datetime | None:
-        old = (before or {}).get(str(number)) if not seeding else None
-        if isinstance(old, list) and len(old) == 2 and old[0] == sha:
-            seen = when(old[1])
-        else:
-            seen = commit_time(read, sha) if seeding else now
-        if seen is not None:
-            heads[str(number)] = [sha, seen.isoformat()]
-        return seen
-
-    problems = [
+    problems += [
+        *gave_up(caught_up["held"]),
         *setting_problems(Variable.get(settings.VARIABLE, default={})),
-        *scheduled_jobs(last_finished(), now),
-        *bad_runs(recent_runs(now - RUN_WINDOW)),
+        *(late := scheduled_jobs(last_finished(), now, last_bad())),
+        *(
+            problem
+            for problem in bad_runs(recent_runs(now - RUN_WINDOW))
+            if problem["key"] not in {p["key"] for p in late}
+        ),
         *workflow_starts(workflow_runs(read, now - RUN_WINDOW), now),
-        *untracked_issues(issues, lambda n: latest(handled_key(n)) is not None, now),
-        *stuck_handoffs(
-            [item for item in waiting if "pull_request" not in item],
-            lambda n: latest(NEXT_KEY.format(number=n)),
-            now,
-        ),
         *unapproved_ci(pulls, waiting_shas(read), now, lambda n: ready_at(read, n)),
-        *unreviewed_prs(
-            pulls,
-            lambda n: reviewed_head(github, reviewer, n),
-            first_seen,
-            now,
-        ),
+        *held_by_text(pulls, lambda sha: commit_time(read, sha), now),
     ]
-    told = previous.get("told")
-    if not isinstance(told, dict):  # reports from before `told`: all were posted
-        told = {p["key"]: now.isoformat() for p in previous.get("problems") or []}
-    held = previous.get("held")
     new, told, held = announce(
-        problems, told, held if isinstance(held, dict) else {}, now
+        problems, previous.get("told") or {}, previous.get("held") or {}, now
     )
     for problem in problems:
         logger.info("%s: %s", problem["key"], problem["what"])
@@ -681,10 +673,10 @@ def health_check() -> dict:
         )
     summary = {
         "checked_at": now.isoformat(),
+        "caught_up": caught_up,
         "problems": problems,
         "new": [problem["key"] for problem in new],
         "told": told,
-        "heads": heads,
         "held": held,
     }
     with get_client(sync_client=True) as client:
@@ -699,7 +691,7 @@ def health_check() -> dict:
     return summary
 
 
-# Follow-through: triage keeps an item until a person clears it. No model runs.
+# Catch-up: triage keeps an item until a person clears it. No model runs.
 #
 # Event automations start triage when a person opens or edits an issue or a ready PR.
 # Most of what happens after triage hands an item off doesn't look like that: a
@@ -715,18 +707,9 @@ def health_check() -> dict:
 #   burst hold dropped their intake, or they predate triage, and nothing else would
 #   retry them. The triage floor lists these as lost.
 #
-# It also starts the triage reviewer (`cloud-pr-review`, with `catch_up`) on any ready
-# PR head, a contributor's included, that has gone an hour without a review: the
-# review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
+# It also starts the triage reviewer (`cloud-pr-review`) on any ready PR head that has gone
+# an hour without a review: the review's event was dropped, its run failed, or a bot (the issue-link gate) reopened
 # a contributor PR, which the review automation doesn't hear. Two tries per head.
-#
-# An issue whose recorded next step says triage's reviewer found the record wrong
-# also goes back through intake, once per issue revision and per version of the
-# prompts and models that produce the verdict (`verdict_code`): the reviewer's
-# verdict is about triage's own work, so asking a person to repair it leaves the
-# issue stuck (#6983). A deploy that changes only flow code doesn't buy another
-# try; the same plans on the same issue give the same verdict, and in the week to
-# 12-14 that loop re-ran 7 issues 6 to 9 times each.
 #
 # Before that, it marks crashed any run that has sat in Pending for an hour or in
 # Running for three: the managed pool sometimes never starts a run, and a stuck run
@@ -738,8 +721,8 @@ def health_check() -> dict:
 # one the last intake recorded under `fastmcp-triage-handled-<n>`. When they differ,
 # or the issue has no record yet, or the last run failed on an older revision of the
 # code, it starts the same intake an issue event would, through the issue
-# automation's pinned deployment and runtime. It starts at most `max_dispatch` per
-# pass, so a backlog drains over a few hours instead of all at once.
+# automation's pinned deployment and runtime. It starts at most `MAX_INTAKES` and
+# `MAX_REVIEWS` per pass, so a backlog drains over a few hours instead of all at once.
 #
 # Nothing here writes to GitHub.
 
@@ -752,6 +735,9 @@ REVIEW_AFTER = timedelta(hours=1)
 # Older PRs are backlog from before the reviewer ran, not a review it dropped.
 REVIEW_WINDOW = timedelta(days=14)
 MAX_REVIEW_TRIES = 2
+MAX_INTAKES = 3
+MAX_REVIEWS = 2
+GAVE_UP = "out of tries"
 
 
 def owed(
@@ -819,12 +805,7 @@ def unseen(
     return found
 
 
-REPAIR = "reviewer asked for repair"
-
-
-def stale(
-    record: dict | None, revision: str, source_sha: str, repair: bool = False
-) -> str | None:
+def stale(record: dict | None, revision: str, source_sha: str) -> str | None:
     """Why the issue needs triage again, or None when the last run still holds."""
     if record is None or not record.get("handoff_revision"):
         return "never followed"
@@ -832,64 +813,23 @@ def stale(
         return "changed since triage"
     if record.get("status") == "operational" and record.get("source_sha") != source_sha:
         return "failed on older code"
-    if repair:
-        return REPAIR
     return None
 
 
 PRIORITY = {
     "changed since triage": 0,
     "failed on older code": 1,
-    REPAIR: 2,
-    "never followed": 3,
+    "never followed": 2,
 }
-# A repair re-run that comes back flagged again needs a person, not a loop: try
-# once per issue revision and verdict code.
-MAX_REPAIR_TRIES = 1
-REPAIR_TRIED = "repair re-run already tried on this code"
-# The next step once that re-run is spent: no longer a broken record waiting on
-# triage, but a disagreement a maintainer settles.
-HANDED_OVER = (
-    "needs a maintainer: the reviewer still disputes triage's record after a re-run"
-)
-
 # Follow-through runs for one revision of one issue. Intake retries a failed issue
 # up to three times itself; past that the failure alert has fired, and the next
 # change to the issue starts over.
 MAX_TRIES = 3
 
 
-def spent_repairs(held: list[dict]) -> list[int]:
-    """Issues whose one repair re-run on this code came back flagged again."""
-    return [item["issue_number"] for item in held if item["held"] == REPAIR_TRIED]
-
-
-def verdict_code() -> str:
-    """The prompts, models and steps that produce triage's verdicts.
-
-    The committed item plan holds a placeholder for the commit, so it changes only
-    when one of those does, not on every deploy.
-    """
-    return digest(json.loads((AGENTIC_DIR / "code-plans/item.json").read_text()))
-
-
-def attempt_code(runtime: dict, repair: bool) -> str:
-    """What resets the tries: any deploy for failures, a changed plan for repairs.
-
-    A failed run can be fixed by any flow change. A repair verdict comes from the
-    item plan, so only a change to that plan is worth another repair attempt.
-    """
-    return verdict_code() if repair else runtime["source_sha"]
-
-
-def run_name(number: int, revision: str, code: str, repair: bool = False) -> str:
-    """One name per issue revision and code (`attempt_code`), so the tries reset.
-
-    Repair re-runs get their own name, so the run that first produced the repair
-    verdict (a backfill, say) doesn't count as the repair attempt.
-    """
-    name = f"follow-through-{number}-{revision[:12]}-{code[:8]}"
-    return f"{name}-repair" if repair else name
+def run_name(number: int, revision: str, code: str) -> str:
+    """One name per issue revision and deployed code, so either resets the tries."""
+    return f"follow-through-{number}-{revision[:12]}-{code[:8]}"
 
 
 def busy(running: list[dict], pulls: list[dict]) -> set[int]:
@@ -919,8 +859,7 @@ def plan(
     source_sha: str,
     limit: int,
     running: frozenset[int] | set[int] = frozenset(),
-    tries: Callable[[int, str, bool], int] = lambda number, revision, repair: 0,
-    repairs: Callable[[int], bool] = lambda number: False,
+    tries: Callable[[int, str], int] = lambda number, revision: 0,
 ) -> dict:
     """Which issues to send back through intake this pass, oldest first."""
     due, held = [], []
@@ -928,28 +867,21 @@ def plan(
         revision = handoff_revision(issues[number], pulls)
         record = records(number)
         why = stale(record, revision, source_sha)
-        # Only a settled record can carry a repair verdict worth re-running; read
-        # the next step for those alone, so the pass doesn't read one per issue.
-        if not why and stale(record, revision, source_sha, repairs(number)):
-            why = REPAIR
         if not why:
             continue
-        item = {"issue_number": number, "revision": revision, "why": why}
+        item = {"number": number, "revision": revision, "why": why}
         if number in running:
             held.append({**item, "held": "intake in flight"})
             continue
-        attempt = tries(number, revision, why == REPAIR)
-        if why == REPAIR and attempt >= MAX_REPAIR_TRIES:
-            held.append({**item, "held": REPAIR_TRIED})
-            continue
+        attempt = tries(number, revision)
         if attempt >= MAX_TRIES:
-            held.append({**item, "held": f"{attempt} runs on this revision failed"})
+            held.append({**item, "held": GAVE_UP})
             continue
         due.append({**item, "attempt": attempt})
     # Something moved on an issue a person was already handed comes first: that is
     # what this pass is for. Backfilling issues triage never saw can wait.
-    due.sort(key=lambda item: (PRIORITY[item["why"]], item["issue_number"]))
-    return {"owed": len(issues), "due": due, "held": held, "dispatch": due[:limit]}
+    due.sort(key=lambda item: (PRIORITY[item["why"]], item["number"]))
+    return {"held": held, "dispatch": due[:limit]}
 
 
 def unreviewed(
@@ -969,7 +901,7 @@ def unreviewed(
         head = (pull.get("head") or {}).get("sha")
         if (
             not head
-            or skip_reason({"merged": False, **pull}, catch_up=True)
+            or skip_reason({"merged": False, **pull})
             or reviewed_head(pull["number"]) == head
         ):
             continue
@@ -995,16 +927,16 @@ def plan_reviews(
     due, held = [], []
     for item in heads:
         number, head = item["number"], item["head"]
-        entry = {"pr_number": number, "head": head}
+        entry = {"number": number, "head": head}
         if number in running:
             held.append({**entry, "held": "review in flight"})
             continue
         attempt = tries(number, head)
         if attempt >= MAX_REVIEW_TRIES:
-            held.append({**entry, "held": f"{attempt} catch-up reviews on this head"})
+            held.append({**entry, "held": GAVE_UP})
             continue
         due.append({**entry, "attempt": attempt})
-    return {"due": due, "held": held, "dispatch": due[:limit]}
+    return {"held": held, "dispatch": due[:limit]}
 
 
 def review_runs(deployment_id: UUID) -> tuple[set[int], Callable[[int, str], int]]:
@@ -1049,12 +981,12 @@ def review_runs(deployment_id: UUID) -> tuple[set[int], Callable[[int, str], int
 
 
 def dispatch_review(deployment_id: UUID, item: dict) -> UUID:
-    number, head = item["pr_number"], item["head"]
+    number, head = item["number"], item["head"]
     with get_client(sync_client=True) as client:
         run = client.create_flow_run_from_deployment(
             deployment_id,
             name=review_run_name(number, head),
-            parameters={"number": number, "catch_up": True},
+            parameters={"number": number},
             idempotency_key=(
                 f"fastmcp-pr-review-catch-up-{number}-{head[:24]}"
                 f"-{item.get('attempt', 0)}"
@@ -1064,29 +996,7 @@ def dispatch_review(deployment_id: UUID, item: dict) -> UUID:
 
 
 def handled(number: int) -> dict | None:
-    with get_client(sync_client=True) as client:
-        found = client.read_artifacts(
-            artifact_filter=ArtifactFilter(key={"any_": [handled_key(number)]}),
-            sort=ArtifactSort.CREATED_DESC,
-            limit=1,
-        )
-    data = found[0].data if found else None
-    return data if isinstance(data, dict) else None
-
-
-def needs_repair(number: int) -> bool:
-    """Whether the issue's recorded next step is the reviewer's repair verdict."""
-    with get_client(sync_client=True) as client:
-        found = client.read_artifacts(
-            artifact_filter=ArtifactFilter(
-                key={"any_": [f"fastmcp-triage-next-{number}"]}
-            ),
-            sort=ArtifactSort.CREATED_DESC,
-            limit=1,
-        )
-    data = found[0].data if found else None
-    line = data.get("line") if isinstance(data, dict) else None
-    return isinstance(line, str) and line.startswith(REPAIR_PREFIX)
+    return latest(handled_key(number))
 
 
 def intake_target() -> tuple[UUID, dict]:
@@ -1132,16 +1042,15 @@ def unfinished(deployment_id: UUID) -> list[dict]:
     return [run.parameters or {} for run in runs]
 
 
-def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str, bool], int]:
-    def count(number: int, revision: str, repair: bool = False) -> int:
-        code = attempt_code(runtime, repair)
+def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str], int]:
+    def count(number: int, revision: str) -> int:
         with get_client(sync_client=True) as client:
             return len(
                 client.read_flow_runs(
                     deployment_filter=DeploymentFilter(id={"any_": [deployment_id]}),
                     flow_run_filter=FlowRunFilter(
                         name=FlowRunFilterName(
-                            any_=[run_name(number, revision, code, repair)]
+                            any_=[run_name(number, revision, runtime["source_sha"])]
                         )
                     ),
                     limit=MAX_TRIES,
@@ -1152,16 +1061,15 @@ def attempts(deployment_id: UUID, runtime: dict) -> Callable[[int, str, bool], i
 
 
 def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
-    number = item["issue_number"]
-    repair = item.get("why") == REPAIR
-    code = attempt_code(pinned["runtime"], repair)
+    number = item["number"]
+    code = pinned["runtime"]["source_sha"]
     with get_client(sync_client=True) as client:
         deployment = client.read_deployment(deployment_id)
         if deployment.name != INTAKE_DEPLOYMENT:
             raise ValueError(f"{ISSUE_AUTOMATION} points at {deployment.name}")
         run = client.create_flow_run_from_deployment(
             deployment_id,
-            name=run_name(number, item["revision"], code, repair),
+            name=run_name(number, item["revision"], code),
             parameters={
                 **pinned,
                 # The same queue as the issue's own events, so they share receipts.
@@ -1180,7 +1088,7 @@ def dispatch(deployment_id: UUID, pinned: dict, item: dict) -> UUID:
             # One run per attempt, however many passes race to start it.
             idempotency_key=(
                 f"fastmcp-follow-through-{number}-{item['revision'][:24]}"
-                f"-{code[:8]}-{item.get('attempt', 0)}" + ("-repair" if repair else "")
+                f"-{code[:8]}-{item.get('attempt', 0)}"
             ),
         )
     return run.id
@@ -1227,7 +1135,7 @@ def reap(now: datetime) -> list[str]:
                 Crashed(
                     message=(
                         f"{run.state.name} since {run.state.timestamp:%Y-%m-%d %H:%M}Z; "
-                        "follow-through marked it crashed so it can be retried"
+                        "the health check marked it crashed so it can be retried"
                     )
                 ),
                 force=True,
@@ -1236,81 +1144,47 @@ def reap(now: datetime) -> list[str]:
     return reaped
 
 
-@flow(name="fastmcp-triage-follow-through", timeout_seconds=900)
-def follow_through(max_dispatch: int = 3, max_reviews: int = 2) -> dict:
+def catch_up(github: GitHub, now: datetime) -> dict:
+    """Start the intakes and reviews that were missed; what it started and couldn't."""
     logger = get_run_logger()
-    context = FlowRunContext.get()
-    assert context is not None and context.flow_run is not None
-    reaped = reap(datetime.now(UTC))
-    for name in reaped:
+    for name in reap(now):
         logger.warning("marked stuck run %s crashed", name)
-    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     read = github.request
     pulls = open_pulls(read)
     # Hand-offs also depend on PRs the issue-link gate closed; reviews don't.
-    contributed = pulls + gated_pulls(read, datetime.now(UTC))
+    contributed = pulls + gated_pulls(read, now)
     deployment_id, pinned = intake_target()
-    source_sha = pinned["runtime"]["source_sha"]
     issues = owed(read, github.pages, contributed)
-    for number, item in unseen(github.pages, handled, datetime.now(UTC)).items():
+    for number, item in unseen(github.pages, handled, now).items():
         issues.setdefault(number, item)
     found = plan(
         issues,
         contributed,
         handled,
-        source_sha,
-        max_dispatch,
+        pinned["runtime"]["source_sha"],
+        MAX_INTAKES,
         busy(unfinished(deployment_id), contributed),
         attempts(deployment_id, pinned["runtime"]),
-        needs_repair,
     )
-    for number in spent_repairs(found["held"]):
-        record_next_step(context.flow_run.id, number, HANDED_OVER)
-    started = []
-    for item in found["dispatch"]:
-        run_id = dispatch(deployment_id, pinned, item)
-        started.append({**item, "flow_run_id": str(run_id)})
-        logger.info("#%s %s: intake %s", item["issue_number"], item["why"], run_id)
     with get_client(sync_client=True) as client:
         review_id = client.read_deployment_by_name(REVIEW_DEPLOYMENT).id
     running, tries = review_runs(review_id)
     reviewer = settings.load().reviewer
-    reviews = plan_reviews(
-        unreviewed(
-            pulls,
-            lambda n: reviewed_head(github, reviewer, n),
-            lambda sha: commit_time(read, sha),
-            datetime.now(UTC),
-        ),
-        running,
-        tries,
-        max_reviews,
+    heads = unreviewed(
+        pulls,
+        lambda n: reviewed_head(github, reviewer, n),
+        lambda sha: commit_time(read, sha),
+        now,
     )
-    reviewing = []
-    for item in reviews["dispatch"]:
-        run_id = dispatch_review(review_id, item)
-        reviewing.append({**item, "flow_run_id": str(run_id)})
-        logger.info("PR #%s %s: review %s", item["pr_number"], item["head"], run_id)
-    summary = {
-        "owed": found["owed"],
-        "due": len(found["due"]),
-        "started": started,
-        "waiting": [item["issue_number"] for item in found["due"][max_dispatch:]],
-        "held": found["held"],
-        "reaped": reaped,
-        "reviews": {
-            "started": reviewing,
-            "waiting": [i["pr_number"] for i in reviews["due"][max_reviews:]],
-            "held": reviews["held"],
-        },
-    }
-    with get_client(sync_client=True) as client:
-        client.create_artifact(
-            ArtifactCreate(
-                key="fastmcp-triage-follow-through",
-                flow_run_id=context.flow_run.id,
-                type="fastmcp-triage-follow-through",
-                data=summary,
-            )
+    reviews = plan_reviews(heads, running, tries, MAX_REVIEWS)
+    started = [
+        {**item, "flow_run_id": str(start(item))}
+        for items, start in (
+            (found["dispatch"], partial(dispatch, deployment_id, pinned)),
+            (reviews["dispatch"], partial(dispatch_review, review_id)),
         )
-    return summary
+        for item in items
+    ]
+    for item in started:
+        logger.info("started %s", item)
+    return {"started": started, "held": found["held"] + reviews["held"]}

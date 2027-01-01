@@ -5,7 +5,8 @@
 Triage reads these from the `fastmcp_triage_config` variable on Prefect Cloud, a JSON
 object with one key per section. Every run reads it again, so a change needs no
 deploy. The health check reports a key that isn't here or a value that isn't
-allowed, and a section with a mistake runs on its defaults.
+allowed, and a section with a mistake runs on its defaults. A deploy removes the
+keys that aren't here.
 
 How many open issues and pull requests are okay is in
 [`.github/goals.json`](../../goals.json), and each job's schedule is in
@@ -13,14 +14,13 @@ How many open issues and pull requests are okay is in
 
 ## github_writes
 
-What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all four. Reviews aren't covered: `pr_review` and the intake automation's `publish_reviews` are.
+What triage may change on GitHub. `dry_run` records what it would have done. One value for the whole section (`"github_writes": "off"`) sets all three. Reviews aren't covered: `pr_review` is.
 
 | key | default | what it does |
 | --- | --- | --- |
 | `labels` | `"dry_run"` | Labels on issues. |
-| `assign` | `"dry_run"` | Assigning the author of a fix the issue-link check closed, which reopens their pull request. |
 | `ignore` | `"dry_run"` | Closing issues from people maintainers denounced. |
-| `backlog` | `"dry_run"` | The backlog pass's closes, assignments and duplicates. |
+| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, questions to authors and reporters, and duplicates. |
 
 ## pr_review
 
@@ -40,8 +40,10 @@ The backlog pass.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `per_run` | `4` | Items decided in one run. |
-| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. |
+| `per_run` | `4` | Items decided in one run while no more is open than the goals allow. It rises with how far over they are. |
+| `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. It shrinks with how far over the goals are. |
+| `close_toward_goal` | `true` | While more is open than the goals allow, close what nothing shows is needed now. |
+| `reopen_pull_requests` | `false` | Reopen closed pull requests, by assigning their author or because someone replied. Off until a maintainer turns it on; issues still reopen. |
 
 ## burst
 
@@ -54,11 +56,11 @@ When one person opens so much at once that triage holds it.
 
 ## fix_batch
 
-The daily fix batch.
+What the maintainer put on hold.
 
 | key | default | what it does |
 | --- | --- | --- |
-| `parked` | `{}` | Pull requests the maintainer said no or not yet to, with why. They are never raised again. |
+| `parked` | `{}` | Issues and pull requests the maintainer said no or not yet to, with why. They are never raised again. |
 
 ## memory
 
@@ -107,6 +109,15 @@ The contributor graph: who triage trusts, and who it is careful with.
 | `prebaked_minutes` | `10` | A pull request this soon after the person's own issue is a red flag. |
 | `fast_follow_hours` | `6` | A pull request this soon after someone else's issue is a red flag. |
 | `assess_per_run` | `40` | People assessed in one sync. |
-| `merge_vouch_days` | `90` | Days one clean merge vouches for its author. 0 turns that off. |
 | `skeptical_days` | `180` | Days triage stays careful after a red flag. |
 | `burst_skeptical_days` | `30` | The same after a burst. |
+
+## waiting
+
+The Slack message when a real person is waiting for a maintainer's answer.
+
+| key | default | what it does |
+| --- | --- | --- |
+| `mode` | `"off"` | Whether triage looks for them. |
+| `slack_block` | `null` | The Slack Webhook block it posts through. |
+| `mention` | `null` | The Slack member ID it notifies. |

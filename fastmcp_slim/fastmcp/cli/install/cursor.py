@@ -1,6 +1,7 @@
 """Cursor integration for FastMCP install using Cyclopts."""
 
 import base64
+import builtins
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -220,8 +221,10 @@ def install_cursor(
     else:
         print(
             "[red]Could not open Cursor automatically.[/red]\n"
-            f"[blue]Please copy this link and open it in Cursor: {deeplink}[/blue]"
+            "[blue]Please copy this link and open it in Cursor:[/blue]"
         )
+        # Rich's print would wrap the link, putting line breaks inside it.
+        builtins.print(deeplink)
         return False
 
 

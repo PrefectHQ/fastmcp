@@ -71,7 +71,7 @@ describe('OpenAISamplingAdapter', () => {
       expect(call.messages[0]).toMatchObject({ role: 'system', content: 'be brief' })
     })
 
-    it('uses first modelPreferences hint as model; defaults to gpt-4o', async () => {
+    it('uses first modelPreferences hint as model; defaults to gpt-5.5', async () => {
       const mock = makeMockClient(makeCompletion())
       const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
       const handler = adapter.asHandler()
@@ -81,17 +81,55 @@ describe('OpenAISamplingAdapter', () => {
 
       vi.clearAllMocks()
       await handler(makeParams())
-      expect((mock.chat.completions.stream.mock.calls[0][0] as { model: string }).model).toBe('gpt-4o')
+      expect((mock.chat.completions.stream.mock.calls[0][0] as { model: string }).model).toBe('gpt-5.5')
     })
 
-    it('passes stopSequences → stop', async () => {
+    it('passes stopSequences → stop for a chosen model', async () => {
       const mock = makeMockClient(makeCompletion())
-      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI, { defaultModel: 'llama-3.3-70b' })
       await adapter.asHandler()(makeParams({ stopSequences: ['<|end|>'] }))
 
       expect(mock.chat.completions.stream).toHaveBeenCalledWith(
         expect.objectContaining({ stop: ['<|end|>'] }),
       )
+    })
+  })
+
+  describe('default model', () => {
+    const request = makeParams({ temperature: 0.2, stopSequences: ['END'] })
+
+    it('turns reasoning off so temperature works, and leaves out stop', async () => {
+      const mock = makeMockClient(makeCompletion())
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI)
+
+      await adapter.asHandler()(request)
+
+      expect(mock.chat.completions.stream.mock.calls[0][0]).toEqual({
+        model: 'gpt-5.5',
+        messages: [{ role: 'user', content: 'hi' }],
+        max_completion_tokens: 256,
+        reasoning_effort: 'none',
+        temperature: 0.2,
+      })
+    })
+
+    it.each([
+      ['defaultModel', { defaultModel: 'llama-3.3-70b' }, {}],
+      ['modelSelector', { modelSelector: 'llama-3.3-70b' }, {}],
+      ['a server hint', {}, { modelPreferences: { hints: [{ name: 'llama-3.3-70b' }] } }],
+    ])('sends the request unchanged when %s picks the model', async (_, options, overrides) => {
+      const mock = makeMockClient(makeCompletion())
+      const adapter = new OpenAISamplingAdapter(mock as unknown as OpenAI, options)
+
+      await adapter.asHandler()({ ...request, ...overrides })
+
+      expect(mock.chat.completions.stream.mock.calls[0][0]).toEqual({
+        model: 'llama-3.3-70b',
+        messages: [{ role: 'user', content: 'hi' }],
+        max_completion_tokens: 256,
+        temperature: 0.2,
+        stop: ['END'],
+      })
     })
   })
 

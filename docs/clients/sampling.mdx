@@ -107,9 +107,11 @@ from fastmcp.client.sampling.handlers.openai import OpenAISamplingHandler
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=OpenAISamplingHandler(default_model="gpt-4o"),
+    sampling_handler=OpenAISamplingHandler(default_model="gpt-5.5"),
 )
 ```
+
+GPT-5.5 rejects a `temperature` or stop sequences sent by the server. Pick a model that accepts them if the servers you connect to send either one.
 
 Point the handler at any OpenAI-compatible API, including a local model server, by passing your own provider client:
 
@@ -145,14 +147,14 @@ from fastmcp.client.sampling.handlers.anthropic import AnthropicSamplingHandler
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=AnthropicSamplingHandler(default_model="claude-sonnet-4-5"),
+    sampling_handler=AnthropicSamplingHandler(default_model="claude-sonnet-5-6"),
 )
 ```
 
 <Note>
 Install the Anthropic handler with `pip install 'fastmcp[anthropic]'`. The handler supports Anthropic SDK 0.48.0 through 1.x.
 
-When upgrading to Anthropic SDK 1.x, custom HTTP clients passed to `AsyncAnthropic` must use `httpx2` instead of `httpx`. See Anthropic's [migration guide](https://github.com/anthropics/anthropic-sdk-python/blob/main/MIGRATION.md) for changes to SDK integrations. The handler continues to forward an explicitly requested temperature, including zero, for models that support it.
+When upgrading to Anthropic SDK 1.x, custom HTTP clients passed to `AsyncAnthropic` must use `httpx2` instead of `httpx`. See Anthropic's [migration guide](https://github.com/anthropics/anthropic-sdk-python/blob/main/MIGRATION.md) for changes to SDK integrations. The handler sends a server's `temperature` and required tool choice to the model you pick, and current Claude models reject both, so a request that includes either one fails. Claude Sonnet 4.6 still accepts a required tool choice, and accepts `temperature` through an SDK version below 1.0.
 </Note>
 
 ### Google Gemini Handler
@@ -167,7 +169,7 @@ from fastmcp.client.sampling.handlers.google_genai import GoogleGenaiSamplingHan
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=GoogleGenaiSamplingHandler(default_model="gemini-2.0-flash"),
+    sampling_handler=GoogleGenaiSamplingHandler(default_model="gemini-3.8-flash"),
 )
 ```
 
@@ -192,7 +194,7 @@ from mcp_types import SamplingCapability, SamplingToolsCapability
 
 client = Client(
     Path("my_mcp_server.py"),
-    sampling_handler=OpenAISamplingHandler(default_model="gpt-4o"),
+    sampling_handler=OpenAISamplingHandler(default_model="gpt-5.5"),
     sampling_capabilities=SamplingCapability(tools=SamplingToolsCapability()),
 )
 ```

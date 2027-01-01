@@ -247,6 +247,27 @@ def record_span_exception(span: Span, e: Exception) -> None:
         span.set_status(Status(StatusCode.ERROR, str(e)))
 
 
+def is_request_span(span: Span) -> bool:
+    """Whether `span` is the SERVER span opened for the current client request."""
+    seam = _active_seam_span.get()
+    return seam is not None and seam.span is span
+
+
+def record_tool_error_result(span: Span) -> None:
+    """Mark a span for a tool failure returned as a result rather than raised.
+
+    Details the tool already put on the span are kept.
+    """
+    if not span.is_recording():
+        return
+    # Only SDK spans expose their state; the API `Span` has no getters.
+    status = getattr(span, "status", None)
+    if status is None or status.status_code is not StatusCode.ERROR:
+        span.set_status(Status(StatusCode.ERROR))
+    if "error.type" not in (getattr(span, "attributes", None) or {}):
+        span.set_attributes({"error.type": "tool_error"})
+
+
 @contextmanager
 def seam_span(method: str, server_name: str) -> Generator[Span, None, None]:
     """Open the per-request SERVER span at the FastMCP middleware seam.
@@ -486,7 +507,9 @@ __all__ = [
     "get_auth_span_attributes",
     "get_protocol_span_attributes",
     "get_session_span_attributes",
+    "is_request_span",
     "record_span_exception",
+    "record_tool_error_result",
     "seam_span",
     "server_span",
 ]

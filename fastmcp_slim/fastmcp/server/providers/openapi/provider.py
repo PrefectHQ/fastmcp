@@ -384,6 +384,7 @@ class OpenAPIProvider(Provider):
             tags=set(route.tags or []) | tags,
             forward_client_headers=self._forward_client_headers,
         )
+        resource._inferred_mime_type = resource.mime_type
 
         if self._mcp_component_fn is not None:
             try:
@@ -448,6 +449,7 @@ class OpenAPIProvider(Provider):
             mime_type=_extract_mime_type_from_route(route),
             forward_client_headers=self._forward_client_headers,
         )
+        template._inferred_mime_type = template.mime_type
 
         if self._mcp_component_fn is not None:
             try:

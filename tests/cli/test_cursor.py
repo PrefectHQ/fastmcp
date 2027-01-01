@@ -357,6 +357,20 @@ class TestInstallCursor:
         # Verify failure message was printed
         mock_print.assert_called()
 
+    @patch("fastmcp.cli.install.cursor.open_deeplink", return_value=False)
+    def test_install_cursor_failure_prints_link_on_one_line(
+        self, mock_open_deeplink: Mock, capsys: pytest.CaptureFixture[str]
+    ):
+        """The link to copy must not be wrapped at the console width."""
+        install_cursor(
+            file=Path("/path/to/server.py"),
+            server_object=None,
+            name="test-server",
+        )
+
+        deeplink = mock_open_deeplink.call_args.args[0]
+        assert deeplink in capsys.readouterr().out.splitlines()
+
     def test_install_cursor_workspace_path_is_file(self, tmp_path):
         """Test that passing a file as workspace_path returns False."""
         file_path = tmp_path / "somefile.txt"

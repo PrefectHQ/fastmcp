@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+from flows import followup
 from flows.followup import (
+    GAVE_UP,
     POST_LIMIT,
-    REPAIR_PREFIX,
+    REPEAT,
     SCHEDULED,
     WATCHED_WORKFLOWS,
     announce,
     bad_runs,
+    gave_up,
+    held_by_text,
     office_hours,
     ready_at,
+    recent_runs,
     report,
     scheduled_jobs,
     setting_problems,
-    stuck_handoffs,
     unapproved_ci,
-    unreviewed_prs,
-    untracked_issues,
     waiting_shas,
     workflow_starts,
 )
@@ -45,11 +49,11 @@ def issue(number: int, *, age=timedelta(days=2), labels=(), association="NONE"):
 def test_scheduled_jobs_flags_late_and_missing():
     finished = {name: NOW - timedelta(minutes=10) for name in SCHEDULED}
     assert scheduled_jobs(finished, NOW) == []
-    finished["follow-through"] = NOW - timedelta(hours=3)
+    finished["memory-sync"] = NOW - timedelta(hours=3)
     finished["digest"] = None
     keys = {p["key"] for p in scheduled_jobs(finished, NOW)}
     assert keys == {
-        "job-late:follow-through",
+        "job-late:memory-sync",
         "job-late:digest",
     }
 
@@ -66,6 +70,22 @@ def test_the_digest_is_late_when_it_misses_a_weekend_morning():
     assert keys == {"job-late:digest"}
 
 
+def test_a_job_that_ran_and_failed_is_not_called_late():
+    finished = {name: NOW for name in SCHEDULED}
+    finished["digest"] = NOW - timedelta(days=9)
+    bad = {"digest": {"state": "Failed", "message": "an answer was refused"}}
+    (problem,) = scheduled_jobs(finished, NOW, bad)
+    assert problem["key"] == "runs-bad:digest:Failed"
+    assert "an answer was refused" in problem["what"]
+
+
+def test_one_bad_run_among_many_is_a_flake():
+    runs = [{"job": "pr-review", "state": "Completed", "message": ""}] * 9
+    failed = {"job": "pr-review", "state": "Failed", "message": "refused"}
+    assert bad_runs([*runs, failed]) == []
+    assert len(bad_runs([*[failed] * 9, *runs])) == 1
+
+
 def test_bad_runs_groups_by_job():
     runs = [
         {"job": "item", "state": "Degraded", "message": "bins"},
@@ -78,7 +98,22 @@ def test_bad_runs_groups_by_job():
         "runs-bad:digest:Failed",
         "runs-bad:item:Degraded",
     ]
-    assert "2 item" in problems[1]["what"]
+    assert "2 of 2 item" in problems[1]["what"]
+
+
+def test_only_failures_of_triages_own_jobs_count(monkeypatch):
+    names = {1: "fastmcp-triage-item", 2: "fastmcp-stats", 3: "fastmcp-stack-agent"}
+    failed = SimpleNamespace(name="Failed", message="boom")
+    client = SimpleNamespace(
+        read_flow_runs=lambda **_: [
+            SimpleNamespace(flow_id=number, state=failed) for number in names
+        ],
+        read_flows=lambda **_: [
+            SimpleNamespace(id=number, name=name) for number, name in names.items()
+        ],
+    )
+    monkeypatch.setattr(followup, "get_client", lambda **_: nullcontext(client))
+    assert recent_runs(NOW) == [{"job": "item", "state": "Failed", "message": "boom"}]
 
 
 def healthy_workflows() -> dict:
@@ -108,13 +143,13 @@ def test_workflow_starts_flags_blocked_trigger_and_stopped_sweep():
         "conclusion": "startup_failure",
         "html_url": "u",
     }
-    runs["label-pr-type.yml"] = [blocked]
+    runs["label.yml"] = [blocked]
     runs[GATE] = [
         {**blocked, "event": "schedule", "created_at": stamp(timedelta(minutes=5))}
     ]
     keys = {p["key"] for p in workflow_starts(runs, NOW)}
     assert keys == {
-        "actions-blocked:label-pr-type.yml",
+        "actions-blocked:label.yml",
         f"actions-blocked:{GATE}",
         f"schedule-late:{GATE}",
     }
@@ -128,38 +163,46 @@ def test_workflow_starts_flags_a_stopped_floor_feed():
     ]
 
 
+def test_workflow_starts_flags_one_that_mostly_fails():
+    runs = healthy_workflows()
+    bad = {"event": "schedule", "conclusion": "failure", "html_url": "u"}
+    good = {"event": "schedule", "conclusion": "success"}
+    runs["approve-contributor-ci.yml"] = [bad, bad, good]
+    runs["label.yml"] = [bad, good, good]  # one flake among good runs
+    problems = workflow_starts(runs, NOW)
+    assert [p["key"] for p in problems] == ["actions-failed:approve-contributor-ci.yml"]
+    assert "2 of its 3" in problems[0]["what"]
+
+
+def test_a_good_run_since_clears_a_failure():
+    bad = {"job": "item", "state": "Failed", "message": "boom"}
+    good = {"job": "item", "state": "Completed", "message": ""}
+    assert bad_runs([bad, bad, good])
+    assert bad_runs([good, bad, bad]) == []
+    runs = healthy_workflows()
+    failed = {"event": "schedule", "conclusion": "failure"}
+    passed = {"event": "schedule", "conclusion": "success"}
+    blocked = {"event": "issues", "conclusion": "startup_failure"}
+    started = {"event": "issues", "conclusion": "success"}
+    runs["approve-contributor-ci.yml"] = [passed, failed, failed]
+    runs["label.yml"] = [started, blocked]
+    assert workflow_starts(runs, NOW) == []
+
+
+def test_the_gate_turning_a_pull_request_red_is_its_answer():
+    runs = healthy_workflows()
+    runs[GATE].append({"event": "pull_request_target", "conclusion": "failure"})
+    assert workflow_starts(runs, NOW) == []
+    runs[GATE][0]["conclusion"] = "failure"
+    assert [p["key"] for p in workflow_starts(runs, NOW)] == [f"actions-failed:{GATE}"]
+
+
 def test_workflow_starts_unreadable_is_a_problem():
     runs = healthy_workflows()
     runs["triage-floor-feed.yml"] = None
     assert [p["key"] for p in workflow_starts(runs, NOW)] == [
         "actions-unreadable:triage-floor-feed.yml"
     ]
-
-
-def test_untracked_issues_finds_burst_skipped_issues():
-    issues = [
-        issue(1),  # outside, no label, no record: lost (the 12-02 burst)
-        issue(2, labels=("needs:triage",)),
-        issue(3),  # has a triage record
-        issue(4, association="MEMBER"),
-        issue(5, age=timedelta(minutes=20)),  # intake still has time
-        issue(6, age=timedelta(days=60)),  # older than the window
-        {**issue(7), "pull_request": {}},
-    ]
-    found = untracked_issues(issues, lambda n: n == 3, NOW)
-    assert [p["key"] for p in found] == ["issue-untracked:1"]
-
-
-def test_stuck_handoffs_missing_or_broken_record():
-    waiting = [issue(n, labels=("needs:triage",)) for n in (1, 2, 3, 4)]
-    steps = {
-        1: None,
-        2: {"line": f"{REPAIR_PREFIX}: repair it", "at": stamp(timedelta(days=3))},
-        3: {"line": "review PR #9", "at": stamp(timedelta(days=3))},
-        4: {"line": f"{REPAIR_PREFIX}: fresh", "at": stamp(timedelta(hours=2))},
-    }
-    found = stuck_handoffs(waiting, steps.get, NOW)
-    assert [p["key"] for p in found] == ["handoff-missing:1", "handoff-broken:2"]
 
 
 def test_unapproved_ci_measures_the_wait_not_the_pr_age():
@@ -251,7 +294,18 @@ def test_office_hours_are_weekdays_8_to_5_chicago():
     assert not office_hours(NOW + timedelta(days=1, hours=3))  # Saturday 9am
 
 
-def test_announce_says_each_problem_once():
+def test_announce_repeats_a_problem_each_day_it_is_still_there():
+    a = {"key": "a", "what": "A"}
+    told, held, posts = {}, {}, []
+    for hour in range(70):  # Monday 9:20am to Thursday 7:20am
+        now = datetime(2026, 12, 7, 15, 20, tzinfo=UTC) + timedelta(hours=hour)
+        new, told, held = announce([a], told, held, now)
+        posts += [(now.date().day, p["what"]) for p in new]
+    assert [what for _, what in posts] == ["A", "A" + REPEAT, "A" + REPEAT]
+    assert [day for day, _ in posts] == [7, 8, 9]
+
+
+def test_announce_says_each_problem_once_a_day():
     a = {"key": "a", "what": "A"}
     b = {"key": "b", "what": "B"}
     new, told, held = announce([a], {}, {}, MORNING)
@@ -269,7 +323,7 @@ def test_announce_ignores_a_problem_that_flickers():
     _, told, _ = announce([], told, {}, MORNING + timedelta(hours=1))
     new, told, _ = announce([a], told, {}, MORNING + timedelta(hours=2))
     assert new == []  # back within a day: already said
-    _, told, _ = announce([], told, {}, MORNING + timedelta(hours=3))
+    _, told, _ = announce([], told, {}, MORNING + timedelta(days=2))
     new, _, _ = announce([a], told, {}, MORNING + timedelta(days=3))
     assert new == [a]  # gone for days, then back: say it again
 
@@ -299,8 +353,21 @@ def test_announce_posts_overflow_in_the_next_hour():
 
 def test_report_names_the_problem_and_says_who_acts():
     text = report([{"key": "a", "what": "#5 (Some bug): broke", "link": "https://x"}])
-    assert "a new problem" in text and "#5 (Some bug): broke https://x" in text
+    assert "Triage has a problem:" in text and "#5 (Some bug): broke https://x" in text
     assert "Nothing for you to do" in text and "cleared" not in text
+
+
+def test_report_keeps_what_cleared_overnight_apart_from_what_is_wrong_now():
+    a, b = {"key": "a", "what": "A."}, {"key": "b", "what": "B."}
+    _, told, held = announce([a, b], {}, {}, NOW)
+    new, _, _ = announce([a], told, held, MORNING)
+    lines = report(new).splitlines()
+    assert lines[:4] == [
+        "Triage has a problem:",
+        "• A.",
+        "Went wrong overnight and has cleared since:",
+        "• B.",
+    ]
 
 
 def test_waiting_shas_reads_every_page():
@@ -338,60 +405,52 @@ def test_waiting_shas_ignores_runs_from_this_repository():
     assert waiting_shas(lambda path: page) == {"b": NOW - timedelta(hours=8)}
 
 
-def test_unreviewed_prs_names_holds_and_missed_reviews():
-    def pull(number, **extra):
+def test_a_pr_held_by_its_text_is_named():
+    def pull(number, title="[DNM] Try a thing", **extra):
         return {
             "number": number,
-            "title": f"PR {number}",
+            "title": title,
             "body": "",
             "labels": [],
             "draft": False,
             "base": {"ref": "main"},
             "head": {"sha": f"sha{number}"},
             "user": {"type": "User"},
-            "author_association": "MEMBER",
             **extra,
         }
 
     pulls = [
-        pull(1),  # reviewed at head
-        pull(2),  # pushed 3h ago, never reviewed
-        pull(3),  # pushed 30 minutes ago: the reviewer still has time
-        pull(4, title="[DNM] Try a thing"),
-        pull(5, title="Don't count draft time"),  # prose, not a hold
-        pull(6, draft=True),
-        pull(7, author_association="CONTRIBUTOR"),  # contributors too
-        pull(8),  # pushed before the reviewer ran: backlog
-        pull(9, labels=[{"name": "DNM"}]),  # a hold label is visible already
-        pull(10, title="[DNM] x", author_association="CONTRIBUTOR"),
-        pull(11, title="[DNM] x", base={"ref": "release/3.x"}),  # backports too
+        pull(1),
+        pull(2, title="Don't count draft time"),  # prose, not a hold
+        pull(3, draft=True),
+        pull(4, labels=[{"name": "DNM"}]),  # a hold label is visible already
+        pull(5, base={"ref": "release/3.x"}),
+        pull(6),  # pushed 30 minutes ago
+        pull(7),  # held for a month: whoever holds it knows
     ]
-    reviewed = {1: "sha1"}.get
-    pushed = {
-        "sha2": NOW - timedelta(hours=3),
-        "sha3": NOW - timedelta(minutes=30),
-        "sha5": NOW - timedelta(hours=3),
-        "sha4": NOW - timedelta(hours=3),
-        "sha7": NOW - timedelta(hours=3),
-        "sha8": NOW - timedelta(days=30),
-        "sha9": NOW - timedelta(hours=3),
-        "sha10": NOW - timedelta(hours=3),
-        "sha11": NOW - timedelta(hours=3),
-    }.get
-    found = unreviewed_prs(pulls, reviewed, lambda n, sha: pushed(sha), NOW)
-    assert [p["key"] for p in found] == [
-        "pr-unreviewed:2",
-        "pr-held:4",
-        "pr-unreviewed:5",
-        "pr-unreviewed:7",
-        "pr-held:10",
-        "pr-held:11",
+    ages = {"sha6": timedelta(minutes=30), "sha7": timedelta(days=30)}
+    found = held_by_text(
+        pulls, lambda sha: NOW - ages.get(sha, timedelta(hours=3)), NOW
+    )
+    assert [p["key"] for p in found] == ["pr-held:1", "pr-held:5"]
+    assert "its title says “DNM”" in found[0]["what"]
+
+
+def test_each_item_out_of_tries_is_a_problem():
+    held = [
+        {"number": 9, "held": GAVE_UP},
+        {"number": 4, "held": "intake in flight"},
+        {"number": 2, "held": GAVE_UP},
     ]
-    assert "its title says “DNM”" in found[1]["what"]
+    assert [p["key"] for p in gave_up(held)] == ["gave-up:2", "gave-up:9"]
+    assert gave_up(held[1:2]) == []
 
 
 def test_a_mistyped_setting_is_reported_by_name():
     assert setting_problems({"memory": {"mode": "on"}}) == []
     found = setting_problems({"burst": {"max_item": 3}, "sweep": {}})
     assert [p["key"] for p in found] == ["setting:burst.max_item", "setting:sweep"]
-    assert found[1]["what"] == "The triage setting sweep isn't a setting."
+    assert found[1]["what"] == (
+        "The triage setting sweep does nothing, because triage has no setting by "
+        "that name. The next deploy removes it."
+    )

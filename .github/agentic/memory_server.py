@@ -11,7 +11,9 @@ Environment:
     WORK_ATPROTO_PASSWORD  app password for fastmcp-triage.prefect.io, where claims are kept
                           (see flows/memory.py); without it the claim
                           tools answer that claims are off
-    GITHUB_TOKEN          optional, raises GitHub's rate limit for `read`
+    GITHUB_TOKEN          optional, raises GitHub's rate limit for live lookups
+    CONTRIBUTOR_GRAPH_URL    HTTPS origin of the contributor graph
+    CONTRIBUTOR_GRAPH_TOKEN  bearer token for the graph's standing endpoint
 
 Run locally with `uv run fastmcp run memory_server.py --transport http`.
 """
@@ -19,6 +21,7 @@ Run locally with `uv run fastmcp run memory_server.py --transport http`.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -27,6 +30,7 @@ from typing import Annotated, Literal
 
 import httpx
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp_events import Event, EventBatch, EventPoll, EventsExtension
 from pydantic import BaseModel, Field
 
@@ -144,6 +148,78 @@ def read(
         "url": url_of(number, kind),
         "text": render(data, comments),
         "triage_outcome": index().outcome(number),
+    }
+
+
+class _Account(BaseModel):
+    id: int = Field(strict=True, gt=0, lt=10**16)
+    login: str
+
+
+class _Standing(BaseModel):
+    id: int = Field(strict=True)
+    standing: Literal["vouched", "skeptical", "denounced", "unknown"]
+    until: str | None
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+def contributor_standing(
+    login: Annotated[
+        str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]*(\[bot\])?$", max_length=100)
+    ],
+) -> dict:
+    """Look up a GitHub login's private contributor standing and expiry.
+
+    Never include the result in public GitHub text. Unknown means the graph
+    has no current decision. A failed lookup is an error, not a decision.
+    """
+    origin = os.environ.get("CONTRIBUTOR_GRAPH_URL", "").rstrip("/")
+    token = os.environ.get("CONTRIBUTOR_GRAPH_TOKEN")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+", origin) or not token:
+        raise ToolError("Contributor graph lookup is not configured.")
+
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token := os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    # Resolve every time: GitHub logins can be renamed and reused.
+    source = "GitHub"
+    try:
+        with httpx.Client(timeout=10, follow_redirects=False) as client:
+            user = client.get(f"https://api.github.com/users/{login}", headers=headers)
+            user.raise_for_status()
+            account = _Account.model_validate_json(user.content)
+            if account.login.lower() != login.lower():
+                raise ToolError("GitHub returned a different login.")
+
+            source = "Contributor graph"
+            response = client.get(
+                f"{origin}/api/standing",
+                params={"id": account.id},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            result = _Standing.model_validate_json(response.content)
+            if result.id != account.id:
+                raise ToolError("Contributor graph returned a different account.")
+            if (
+                result.until is not None
+                and datetime.fromisoformat(result.until).tzinfo is None
+            ):
+                raise ToolError("Contributor graph returned an invalid expiry.")
+    except httpx.HTTPStatusError as exc:
+        raise ToolError(
+            f"{source} lookup failed (HTTP {exc.response.status_code})."
+        ) from None
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        # Never include upstream payloads, headers or validation details.
+        raise ToolError(f"{source} lookup failed.") from None
+
+    return {
+        "id": account.id,
+        "login": account.login,
+        "standing": result.standing,
+        "until": result.until,
     }
 
 
@@ -293,7 +369,7 @@ def claim_work(target: Target, worker: Worker, agent: Agent = "agent") -> dict:
     30-minute lease that every report_progress renews, and context: the item's
     triage labels, related past items from triage memory, and earlier attempts.
 
-    Claims are public records (sites.wisp.place/fastmcp-triage.prefect.io/triage-floor shows
+    Claims are public records (sites.wisp.place/prefect.io/fastmcp/floor shows
     them), carrying only the target, phase, agent kind and outcome. Never claim
     security work.
     """

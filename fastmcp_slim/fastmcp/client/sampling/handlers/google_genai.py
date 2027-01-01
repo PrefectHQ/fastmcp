@@ -101,7 +101,7 @@ class GoogleGenaiSamplingHandler:
         )
 
         handler = GoogleGenaiSamplingHandler(
-            default_model="gemini-2.0-flash",
+            default_model="gemini-3.8-flash",
             client=GoogleGenaiClient(),
         )
 
