@@ -883,19 +883,21 @@ def evidence_revision(evidence: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+CLOSING_REFERENCE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(?:https://(?:redirect\.)?github\.com/PrefectHQ/fastmcp/issues/"
+    r"|PrefectHQ/fastmcp#|#)([1-9][0-9]{0,18})(?![\w/])",
+    re.I,
+)
+
+
 def directly_addresses(body: str, issue_number: int) -> bool:
-    reference = (
-        rf"(?:https://(?:redirect\.)?github\.com/PrefectHQ/fastmcp/issues/"
-        rf"|PrefectHQ/fastmcp\#|\#){issue_number}(?![\w/])"
-    )
-    return (
-        re.search(
-            rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*{reference}",
-            body,
-            re.I,
-        )
-        is not None
-    )
+    return str(issue_number) in CLOSING_REFERENCE.findall(body)
+
+
+def closing_issues(body: str) -> list[int]:
+    """Limit the issues a PR can queue after excluding incidental mentions."""
+    return sorted({int(number) for number in CLOSING_REFERENCE.findall(body)})[:5]
 
 
 def held(pr: dict) -> bool:
@@ -1120,7 +1122,7 @@ def inventory(read: Callable[[str], object], config: Intake, page: int) -> dict:
             # by the time intake runs there's no contribution left to verify.
             if pull.get("state") == "closed":
                 continue
-            numbers.update(referenced_issues(pull.get("body") or ""))
+            numbers.update(closing_issues(pull.get("body") or ""))
         rows = [read(f"{root}/issues/{number}") for number in sorted(numbers)]
         pages = {"scoped": len(rows), "pull_requests": len(set(config.pull_requests))}
         next_page = 1
@@ -1218,9 +1220,8 @@ def addressed(pulls: list[dict]) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {}
     for pull in contributions(pulls):
         body = pull.get("body") or ""
-        for number in referenced_issues(body):
-            if directly_addresses(body, number):
-                found.setdefault(number, []).append(pull)
+        for number in closing_issues(body):
+            found.setdefault(number, []).append(pull)
     return found
 
 
@@ -1231,7 +1232,7 @@ def followed(open_items: list[dict]) -> set[int]:
     for item in open_items:
         if "pull_request" in item:
             body = item.get("body") or ""
-            found |= {n for n in referenced_issues(body) if directly_addresses(body, n)}
+            found.update(closing_issues(body))
     return found
 
 
