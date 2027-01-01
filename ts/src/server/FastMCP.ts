@@ -1730,7 +1730,17 @@ export class FastMCP {
   /** @internal */
   _syncResourceMounts(resource: RegisteredResource): void {
     if (resource.mountsSynced) return
-    for (const callback of this._resourceRegisteredCallbacks) callback(resource)
+    // A local override can block one mount. Finish the other mounts and leave
+    // this resource unsynced so the next refresh retries the blocked one.
+    let firstFailure: { error: unknown } | undefined
+    for (const callback of this._resourceRegisteredCallbacks) {
+      try {
+        callback(resource)
+      } catch (error) {
+        firstFailure ??= { error }
+      }
+    }
+    if (firstFailure) throw firstFailure.error
     resource.mountsSynced = true
   }
 

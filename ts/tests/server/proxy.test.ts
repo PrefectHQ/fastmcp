@@ -436,6 +436,23 @@ describe('Proxy — buildProxyFromClient', () => {
       expect((await mounted.listResources()).resources.map(item => item.name)).toEqual(['v1_latest', 'v1_control'])
     })
 
+    it('refreshes an unaffected sibling with a local override on the first mount', async () => {
+      const { backend, proxy, parent, consumer, mounted } = await setupResourceProxy(5_000)
+      const second = trackFastMCP(new FastMCP({ name: 'second' })).mount(proxy, 'v2')
+      const other = trackClient(await connectConsumerToProxy(second))
+      parent.resource({ uri: 'memo://v1/summary', name: 'local' }, () => 'local')
+      backend.resource({ uri: 'memo://summary', name: 'updated', mimeType: 'application/json' }, () => '{"ok":true}')
+
+      for (let i = 0; i < 2; i++) {
+        vi.advanceTimersByTime(5_001)
+        await consumer.listResources()
+      }
+
+      expect((await mounted.readResource({ uri: 'memo://v1/summary' })).contents[0]).toMatchObject({ text: 'local' })
+      expect((await other.readResource({ uri: 'memo://v2/summary' })).contents[0]).toMatchObject({ text: '{"ok":true}' })
+      expect((await other.listResources()).resources[0]).toMatchObject({ name: 'v2_updated', mimeType: 'application/json' })
+    })
+
     it('retries a blocked mount without announcing an unchanged resource again', async () => {
       const { backend, proxy, consumer, mounted, changed } = await setupResourceProxy(5_000)
       const second = trackFastMCP(new FastMCP({ name: 'second' })).mount(proxy, 'v2')
