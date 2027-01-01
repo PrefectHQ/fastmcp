@@ -5,13 +5,14 @@ icon: arrow-down-to-line
 ---
 ## Install FastMCP
 
-We recommend using [uv](https://docs.astral.sh/uv/getting-started/installation/) to install and manage FastMCP.
+We recommend using [uv](https://docs.astral.sh/uv/getting-started/installation/) to install and manage FastMCP. Run `uv add fastmcp` from an existing uv project, or initialize a project first:
 
 ```bash
+uv init
 uv add fastmcp
 ```
 
-Or with pip:
+Or install into the active environment with pip:
 
 ```bash
 pip install fastmcp
@@ -29,7 +30,13 @@ See [Background Tasks](/servers/tasks) for details on the task system.
 
 ### Verify Installation
 
-To verify that FastMCP is installed correctly, you can run the following command:
+Run the version command through the environment where FastMCP is installed. In a uv project:
+
+```bash
+uv run fastmcp version
+```
+
+If you installed FastMCP with pip, activate that environment if needed and run:
 
 ```bash
 fastmcp version
@@ -38,7 +45,7 @@ fastmcp version
 You should see output like the following:
 
 ```bash
-$ fastmcp version
+$ uv run fastmcp version
 
 FastMCP version:                           4.0.0
 MCP version:                                2.0.0
