@@ -114,7 +114,7 @@ Argument transforms go in `arguments` on `ToolTransformConfig` (as `ArgTransform
 | `default_factory` | Callable that generates a default (requires `hide=True`) | No | Yes |
 | `type` | Change the argument's type | No | Yes |
 
-A call must fit the `type` you set as well as the original tool's own type, so `ArgTransform(type=Annotated[int, Field(ge=1, le=50)])` rejects `100` before anything runs. The argument is checked but not converted: the original tool or your `transform_fn` receives the value the client sent.
+A call must fit the `type` you set as well as the original tool's own type, so `ArgTransform(type=Annotated[int, Field(ge=1, le=50)])` rejects `100` before anything runs. The argument is checked but not converted, so the original tool receives the value the client sent. A [`transform_fn`](#custom-transform-functions) receives it converted to the new type.
 
 ## Hiding Arguments
 
