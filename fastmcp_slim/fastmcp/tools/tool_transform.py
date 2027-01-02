@@ -489,7 +489,9 @@ class TransformedTool(Tool):
         try:
             from fastmcp.server.dependencies import without_injected_parameters
 
-            body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+            body_fn = _wrap_body_errors(
+                self.fn, materialize_generators=True, tool_name=self.name
+            )
             fn = without_injected_parameters(body_fn)
             try:
                 if is_coroutine_function(fn):

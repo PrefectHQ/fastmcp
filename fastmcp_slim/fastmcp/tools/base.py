@@ -11,6 +11,7 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Self,
 )
 
 import mcp_types
@@ -199,6 +200,41 @@ def _serialize_to_jsonable(data: Any, annotation: Any = Any) -> Any:
     if b"NaN" in payload or b"Infinity" in payload:
         _reject_nonfinite(value)
     return value
+
+
+def _serialization_error(tool_name: str, error: Exception) -> ToolError:
+    bytes_hint = (
+        " To send bytes that aren't valid UTF-8 in structured "
+        "output, annotate dict values or list items as pydantic's "
+        "Base64Bytes. A pydantic model field typed Base64Bytes "
+        "expects input that is already base64-encoded."
+        if "utf-8" in str(error).lower()
+        else ""
+    )
+    return ToolError(
+        f"Could not serialize the return value of tool {tool_name!r} "
+        f"for its output schema: {error}. If this is unexpected, set the "
+        "tool's output_schema to None to disable automatic "
+        f"serialization.{bytes_hint}"
+    )
+
+
+@dataclasses.dataclass(frozen=True)
+class SerializedResult:
+    """A return value its annotation's serializer has already turned into JSON data.
+
+    An iterator can be read only once, and only while the call's dependencies
+    are open, so its serializer runs during the call instead of afterwards.
+    """
+
+    value: Any
+
+    @classmethod
+    def from_value(cls, value: Any, annotation: Any, tool_name: str) -> Self:
+        try:
+            return cls(_serialize_to_jsonable(value, annotation))
+        except (pydantic_core.PydanticSerializationError, UnicodeDecodeError) as e:
+            raise _serialization_error(tool_name, e) from e
 
 
 class ToolResult(BaseModel):
@@ -548,6 +584,11 @@ class Tool(FastMCPComponent):
                 fastmcp_app_name=_get_fastmcp_app_name(self),
             )
 
+        if isinstance(raw_value, SerializedResult):
+            return self._structured_result(
+                raw_value.value, _convert_to_content(raw_value.value)
+            )
+
         content = _convert_to_content(raw_value)
 
         # Bytes can't be represented as structured JSON content
@@ -577,25 +618,18 @@ class Tool(FastMCPComponent):
                 # (the MCP SDK's client-side validation rejects the result
                 # without it), so a silent content-only fallback would report
                 # success while breaking that contract.
-                bytes_hint = (
-                    " To send bytes that aren't valid UTF-8 in structured "
-                    "output, annotate dict values or list items as pydantic's "
-                    "Base64Bytes. A pydantic model field typed Base64Bytes "
-                    "expects input that is already base64-encoded."
-                    if "utf-8" in str(e).lower()
-                    else ""
-                )
-                raise ToolError(
-                    f"Could not serialize the return value of tool {self.name!r} "
-                    f"for its output schema: {e}. If this is unexpected, set the "
-                    "tool's output_schema to None to disable automatic "
-                    f"serialization.{bytes_hint}"
-                ) from e
+                raise _serialization_error(self.name, e) from e
             return ToolResult(content=content)
 
         if not is_content_result:
             content = _convert_to_content(structured)
 
+        return self._structured_result(structured, content)
+
+    def _structured_result(
+        self, structured: Any, content: list[ContentBlock]
+    ) -> ToolResult:
+        """Build a ToolResult from JSON data, following the output schema."""
         if self.output_schema is None:
             # No schema - only use structured_content for dicts
             if isinstance(structured, dict):

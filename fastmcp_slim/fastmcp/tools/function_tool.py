@@ -35,6 +35,7 @@ from fastmcp.decorators import get_fastmcp_meta
 from fastmcp.exceptions import ValidationError
 from fastmcp.tools.base import (
     InputRequiredToolResult,
+    SerializedResult,
     Tool,
     ToolResult,
 )
@@ -52,6 +53,8 @@ from fastmcp.utilities.types import (
     NotSet,
     NotSetT,
     get_cached_typeadapter,
+    has_own_serializer,
+    is_plain_iterator,
 )
 
 logger = get_logger(__name__)
@@ -71,37 +74,60 @@ class _ToolBodyError(Exception):
     """
 
 
-def _materialize_sync_generator(result: Any) -> Any:
-    """Consume a sync generator into a list, passing any other value through.
+def _materialize_sync_generator(
+    result: Any, return_type: Any = Any, tool_name: str = ""
+) -> Any:
+    """Consume a sync generator or other plain iterator into a list.
 
-    A generator body runs during iteration, not creation, so this must be
-    called inside the same invocation the generator was created in — ideally
-    on a worker thread, so a blocking body cannot stall the event loop.
+    Any other value passes through. An iterator's work runs during iteration,
+    not creation, so this must be called inside the same invocation the
+    iterator was created in — ideally on a worker thread, so a blocking body
+    cannot stall the event loop.
+
+    A serializer in the return annotation may need the iterator itself, such as
+    one that reads `csv.DictReader.fieldnames`. It runs here, on the original.
+    Generators have always been collected first, so they still are.
     """
-    if inspect.isgenerator(result):
-        return list(result)
-    return result
+    if not is_plain_iterator(result):
+        return result
+    if not inspect.isgenerator(result) and has_own_serializer(return_type):
+        return SerializedResult.from_value(result, return_type, tool_name)
+    return list(result)
 
 
 @lru_cache(maxsize=5000)
 def _wrap_body_errors(
-    fn: Callable[..., Any], *, materialize_generators: bool = False
+    fn: Callable[..., Any],
+    *,
+    materialize_generators: bool = False,
+    tool_name: str = "",
 ) -> Callable[..., Any]:
     """Wrap ``fn`` so a ``pydantic.ValidationError`` raised by its body is
     re-raised as ``_ToolBodyError``.
 
     The wrapper preserves ``fn``'s signature and annotations so the cached
     ``TypeAdapter`` validates arguments identically — only body execution is
-    affected. When requested, sync generators are consumed during this same
+    affected. When requested, sync iterators are consumed during this same
     invocation so dispatch and dependency lifetimes cover their bodies too.
     Argument validation happens before the wrapper is called, so it
     keeps raising a bare ``pydantic.ValidationError``.
     """
+
+    def materialize(result: Any) -> Any:
+        if not materialize_generators:
+            return result
+        return _materialize_sync_generator(
+            result, annotations.get("return", Any), tool_name
+        )
+
+    async def materialize_awaited(result: Any) -> Any:
+        return materialize(await result)
+
     if is_coroutine_function(fn):
 
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
-                return await fn(*args, **kwargs)
+                return materialize(await fn(*args, **kwargs))
             except PydanticValidationError as e:
                 raise _ToolBodyError(str(e)) from e
     else:
@@ -109,9 +135,10 @@ def _wrap_body_errors(
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             try:
                 result = fn(*args, **kwargs)
-                if materialize_generators:
-                    return _materialize_sync_generator(result)
-                return result
+                # A sync callable can wrap an async one, e.g. functools.partial.
+                if materialize_generators and inspect.isawaitable(result):
+                    return materialize_awaited(result)
+                return materialize(result)
             except PydanticValidationError as e:
                 raise _ToolBodyError(str(e)) from e
 
@@ -452,9 +479,11 @@ class FunctionTool(Tool):
         """
         from fastmcp.server.dependencies import without_injected_parameters
 
-        # A sync generator's body runs during iteration, not creation. Consume
-        # it inside the original invocation, before dispatch/DI can finish.
-        body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
+        # An iterator's work runs during iteration, not creation. Consume it
+        # inside the original invocation, before dispatch/DI can finish.
+        body_fn = _wrap_body_errors(
+            self.fn, materialize_generators=True, tool_name=self.name
+        )
         wrapper_fn = without_injected_parameters(
             body_fn, run_in_thread=self.run_in_thread
         )
@@ -574,16 +603,18 @@ class FunctionTool(Tool):
             raise _ToolBodyError(str(e)) from e
 
     @staticmethod
-    async def _materialize_generator(result: Any) -> Any:
-        """Consume generators/async generators into lists.
+    async def _materialize_generator(
+        result: Any, return_type: Any = Any, tool_name: str = ""
+    ) -> Any:
+        """Consume iterators/async generators into lists.
 
         Without this, async generators pass through as objects (repr string),
-        and sync generators get consumed during text serialization but are
+        and sync iterators get consumed during text serialization but are
         exhausted by the time structured content is built.
         """
         if inspect.isasyncgen(result):
             return [item async for item in result]
-        return _materialize_sync_generator(result)
+        return _materialize_sync_generator(result, return_type, tool_name)
 
 
 @overload

@@ -38,6 +38,7 @@ from uncalled_for import get_call_argument_parameters
 
 from fastmcp.exceptions import FastMCPError
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
+from fastmcp.tools.function_tool import FunctionTool
 from fastmcp_tasks.context import get_task_context, get_task_leg_number
 from fastmcp_tasks.input_store import store_outstanding, task_key_ttl_seconds
 
@@ -128,6 +129,7 @@ def _error_result(tool_name: str, exc: Exception) -> ToolResult:
 def reentrant_task_fn(
     fn: Callable[..., Awaitable[Any]],
     tool_name: str,
+    return_type: Any = Any,
 ) -> Callable[..., Awaitable[Any]]:
     """Wrap a task tool's callable to capture a guard leg's ask (end-and-reenter).
 
@@ -148,16 +150,17 @@ def reentrant_task_fn(
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         kwargs = {k: v for k, v in kwargs.items() if k not in dependency_owned}
         try:
-            pending = fn(*args, **kwargs)
+            result = fn(*args, **kwargs)
             # A tool body may be an async generator: calling it returns the
             # generator itself, not an awaitable, so awaiting it raises.
-            # The synchronous `tools/call` path consumes these through
+            if inspect.isawaitable(result):
+                result = await result
+            # The synchronous `tools/call` path consumes iterators through
             # FunctionTool._materialize_generator, so the task path has to
             # consume them the same way or the two paths disagree.
-            if inspect.isasyncgen(pending):
-                result = [item async for item in pending]
-            else:
-                result = await pending
+            result = await FunctionTool._materialize_generator(
+                result, return_type, tool_name
+            )
         except MCPError:
             # A protocol fault, not a tool error. SEP-2663 reserves `failed`
             # for exactly this, so it must escape the wrapper: the Docket

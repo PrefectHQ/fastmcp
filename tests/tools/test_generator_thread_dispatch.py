@@ -77,6 +77,24 @@ async def test_sync_factory_generator_obeys_thread_dispatch(
 
 
 @pytest.mark.parametrize("run_in_thread", [True, False])
+async def test_sync_iterator_obeys_thread_dispatch(run_in_thread: bool) -> None:
+    mcp = FastMCP()
+    loop_thread = threading.get_ident()
+
+    @mcp.tool(run_in_thread=run_in_thread)
+    def thread_ids() -> Iterator[int]:
+        return map(lambda _: threading.get_ident(), range(2))
+
+    async with Client(mcp) as client:
+        result = await client.call_tool("thread_ids")
+
+    assert isinstance(result.content[0], TextContent)
+    ids = json.loads(result.content[0].text)
+    assert len(ids) == 2
+    assert all((tid != loop_thread) == run_in_thread for tid in ids)
+
+
+@pytest.mark.parametrize("run_in_thread", [True, False])
 async def test_async_generator_stays_on_event_loop(run_in_thread: bool) -> None:
     mcp = FastMCP()
     loop_thread = threading.get_ident()
