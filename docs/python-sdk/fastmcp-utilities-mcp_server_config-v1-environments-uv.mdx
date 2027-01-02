@@ -24,13 +24,15 @@ Build complete uv run command with environment args and command to execute.
 
 **Args:**
 - `command`: Command to execute (e.g., ["fastmcp", "run", "server.py"])
+- `python_overrides_project`: Run the project with `python` instead of the
+version it defines
 
 **Returns:**
 - Complete command ready for subprocess.run, including "uv" prefix if needed.
 - If no environment configuration is set, returns the command unchanged.
 
 
-#### `prepare` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/environments/uv.py#L109" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
+#### `prepare` <sup><a href="https://github.com/PrefectHQ/fastmcp/blob/main/fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/environments/uv.py#L113" target="_blank"><Icon icon="github" style="width: 14px; height: 14px;" /></a></sup>
 
 ```python
 prepare(self, output_dir: Path | None = None) -> None
