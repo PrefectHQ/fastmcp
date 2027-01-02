@@ -37,6 +37,7 @@ from fastmcp.server.context import Context
 from fastmcp.server.transforms import GetToolNext
 from fastmcp.server.transforms.catalog import CatalogTransform
 from fastmcp.tools.base import Tool, ToolResult
+from fastmcp.utilities.json_schema import resolve_definition_ref
 from fastmcp.utilities.versions import VersionSpec
 
 
@@ -122,12 +123,10 @@ _NESTED_FIELD_LIMIT = 16
 
 
 def _resolve_ref(schema: Any, defs: dict[str, Any]) -> Any:
-    """Follow one local `$ref` (`#/$defs/Name`) into `defs`; otherwise return as-is."""
+    """Follow one local `$ref` into `defs`; otherwise return as-is."""
     if isinstance(schema, dict) and isinstance(schema.get("$ref"), str):
-        ref = schema["$ref"]
-        prefix = "#/$defs/"
-        if ref.startswith(prefix):
-            return defs.get(ref[len(prefix) :], schema)
+        target = resolve_definition_ref(defs, schema["$ref"])
+        return schema if target is None else target
     return schema
 
 

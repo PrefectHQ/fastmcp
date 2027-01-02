@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from collections.abc import Sequence
-from contextlib import suppress
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote
 
@@ -56,50 +56,99 @@ _MAX_INLINED_DEPTH = 128
 _MAX_INLINED_TEXT = 5_000_000
 _MAX_ROOT_REF_HOPS = 32
 
+# The digits are limited because `int` refuses very long strings.
+_ARRAY_INDEX = re.compile(r"0|[1-9][0-9]{0,17}")
+
 
 class _CannotInline(Exception):
     """A schema's local references can't be inlined within the limits."""
 
 
-def _resolve_local_ref(
-    schema: dict[str, Any], ref: str, _hops: list[int] | None = None
-) -> Any:
-    """Resolve a local `$ref` (`#...`) by walking its JSON pointer through *schema*.
+class UnresolvableReference(ValueError):
+    """A local `$ref` doesn't lead to anything in the schema."""
 
-    This uses the same pointer syntax as `jsonref` but doesn't normalize the
-    reference as a URL, so it can pick a different target than `jsonref` for
-    unusual pointers. `dereference_refs` therefore measures the result
-    `jsonref` actually built as well.
 
-    Like `jsonref`, a pointer that reaches a node that is itself a local
-    `$ref` continues through that reference's target, so
-    `#/$defs/Alias/properties/x` resolves when `Alias` refers to another
-    definition. The number of such references followed during one lookup is
-    limited, which also stops reference cycles. The root itself is never
-    followed, so a root-level `$ref` doesn't redirect its own pointers.
+class InvalidArrayIndex(UnresolvableReference):
+    """A `$ref` addresses an array element that doesn't exist."""
+
+
+def ref_pointer_segments(ref: str) -> list[str]:
+    """Split a local `$ref` (`#...`) into its decoded JSON Pointer segments.
+
+    The fragment is percent-decoded before it is split, then `~1` and `~0` are
+    unescaped, per RFC 6901. This is the only place that decodes a reference:
+    a definition called `a/b` is referenced as `a~1b` and one called
+    `Alias One` as `Alias%20One`, so reading the raw text misses both.
     """
+    pointer = unquote(ref[1:])
+    if not pointer:
+        return []
+    return [
+        part.replace("~1", "/").replace("~0", "~")
+        for part in pointer.lstrip("/").split("/")
+    ]
+
+
+def resolve_local_ref(
+    schema: Mapping[str, Any], ref: str, _hops: list[int] | None = None
+) -> Any:
+    """Return what a local `$ref` (`#...`) addresses in *schema*.
+
+    Raises `UnresolvableReference` when it addresses nothing. The target may
+    itself be a `$ref`; following those is up to the caller.
+
+    A pointer can pass through a node that is only an alias:
+    `#/$defs/Alias/properties/x` continues in the target of `Alias` when
+    `Alias` has no `properties` of its own. The number of such references
+    followed during one lookup is limited, which also stops reference cycles.
+    The root itself is never followed, so a root-level `$ref` doesn't redirect
+    its own pointers.
+
+    `jsonref` doesn't normalize or follow references in exactly the same way
+    for unusual pointers, so `dereference_refs` also measures the result
+    `jsonref` built.
+    """
+    if not ref.startswith("#"):
+        raise UnresolvableReference(f"Not a local reference: {ref}")
     hops = _hops if _hops is not None else [0]
-    fragment = ref[1:]
-    parts = unquote(fragment.lstrip("/")).split("/") if fragment else []
     node: Any = schema
-    for part in parts:
-        while node is not schema and isinstance(node, dict) and "$ref" in node:
-            inner = node["$ref"]
+    for part in ref_pointer_segments(ref):
+        while node is not schema and isinstance(node, Mapping) and part not in node:
+            inner = node.get("$ref")
             if not isinstance(inner, str) or not inner.startswith("#"):
                 break
             hops[0] += 1
             if hops[0] > _MAX_ROOT_REF_HOPS:
-                raise _CannotInline(f"Too many references in pointer: {ref}")
-            node = _resolve_local_ref(schema, inner, hops)
-        key: str | int = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(node, Sequence):
-            with suppress(ValueError):
-                key = int(key)
-        try:
-            node = node[key]
-        except (LookupError, TypeError) as e:
-            raise _CannotInline(f"Unresolvable reference: {ref}") from e
+                raise UnresolvableReference(f"Too many references in pointer: {ref}")
+            node = resolve_local_ref(schema, inner, hops)
+        if isinstance(node, Mapping) and part in node:
+            node = node[part]
+        elif isinstance(node, list):
+            if not _ARRAY_INDEX.fullmatch(part) or int(part) >= len(node):
+                raise InvalidArrayIndex(
+                    f"Invalid array index {part!r} in reference {ref!r}"
+                )
+            node = node[int(part)]
+        else:
+            raise UnresolvableReference(f"Unresolvable reference: {ref}")
     return node
+
+
+def resolve_definition_ref(definitions: Mapping[str, Any] | None, ref: str) -> Any:
+    """Return what a `$ref` addresses in a bare map of *definitions*, or None.
+
+    The map stands for `$defs`, or for `components/schemas` in references that
+    haven't been converted from OpenAPI. A reference to anything else, such as
+    `#`, finds nothing, because the rest of the document isn't known here.
+    """
+    if ref_target_name(ref, (("$defs",), ("components", "schemas"))) is None:
+        return None
+    definitions = definitions or {}
+    document = {"$defs": definitions, "components": {"schemas": definitions}}
+    try:
+        return resolve_local_ref(document, ref)
+    except UnresolvableReference:
+        return None
 
 
 def ref_target_name(
@@ -108,23 +157,20 @@ def ref_target_name(
     """Return the definition name a local JSON Pointer ``$ref`` addresses.
 
     The name is the first pointer segment after one of *roots* (``$defs`` by
-    default, ``components/schemas`` for raw OpenAPI documents), decoded the
-    way `_resolve_local_ref` decodes pointers: the fragment is percent-decoded
-    before it is split, and ``~1``/``~0`` are unescaped per RFC 6901. A
-    pointer may continue past the name into the definition's own contents, so
-    ``#/$defs/Container/properties/value`` still names ``Container``.
+    default, ``components/schemas`` for raw OpenAPI documents), decoded by
+    `ref_pointer_segments`. A pointer may continue past the name into the
+    definition's own contents, so ``#/$defs/Container/properties/value`` still
+    names ``Container``.
 
     Returns ``None`` when the pointer does not name a definition under one of
     *roots*. Reference collectors must use this instead of reading the raw
-    pointer text: a definition called ``a/b`` is referenced as ``a~1b``, one
-    called ``Alias One`` as ``Alias%20One``, and neither decoded name appears
-    in the raw text.
+    pointer text.
     """
-    parts = unquote(ref[1:].lstrip("/")).split("/")
+    parts = ref_pointer_segments(ref)
     for root in roots:
         depth = len(root)
         if parts[:depth] == list(root) and len(parts) > depth and parts[depth]:
-            return parts[depth].replace("~1", "/").replace("~0", "~")
+            return parts[depth]
     return None
 
 
@@ -137,7 +183,7 @@ def _within_inline_limits(root: dict[str, Any], *, follow_refs: bool) -> bool:
     is a cycle, which can't be expanded.
 
     With *follow_refs*, each local `$ref` also counts the target found by
-    `_resolve_local_ref`, which measures what inlining *root* would produce
+    `resolve_local_ref`, which measures what inlining *root* would produce
     without building it. The measurement covers the whole schema, including
     unused `$defs` entries and keywords next to `$ref`, because
     `dereference_refs` processes both. Without *follow_refs*, `$ref` values
@@ -161,7 +207,7 @@ def _within_inline_limits(root: dict[str, Any], *, follow_refs: bool) -> bool:
             if follow_refs and isinstance(node, dict):
                 ref = node.get("$ref")
                 if isinstance(ref, str) and ref.startswith("#"):
-                    children = [*children, _resolve_local_ref(root, ref)]
+                    children = [*children, resolve_local_ref(root, ref)]
             nodes, height = 1, 0
             for child in children:
                 if isinstance(child, dict | list):
@@ -180,7 +226,7 @@ def _within_inline_limits(root: dict[str, Any], *, follow_refs: bool) -> bool:
 
     try:
         measure(root, 0)
-    except (_CannotInline, RecursionError):
+    except (_CannotInline, UnresolvableReference, RecursionError):
         return False
     return True
 
@@ -518,7 +564,7 @@ def _dereference_refs(schema: dict[str, Any]) -> dict[str, Any]:
             return resolve_root_ref(schema)
         return dereferenced
 
-    except (JsonRefError, RecursionError, _CannotInline):
+    except (JsonRefError, RecursionError, _CannotInline, UnresolvableReference):
         # Self-referencing/circular schemas can't be fully dereferenced.
         # RecursionError covers circular $ref using JSON Pointer paths
         # (e.g. "#/properties/nodes/items") that bypass $defs-based cycle
@@ -575,7 +621,7 @@ def _merge_ref_siblings(
             # Process the definition jsonref inlined here for its nested siblings.
             # Prevent infinite recursion on circular references. jsonref drops
             # tabs and newlines from a pointer, so it may have picked a different
-            # target than _resolve_local_ref would.
+            # target than resolve_local_ref would.
             if (
                 isinstance(ref, str)
                 and ref.startswith("#/")
@@ -583,7 +629,7 @@ def _merge_ref_siblings(
                 and ref not in visited
             ):
                 dereferenced = _merge_ref_siblings(
-                    _resolve_local_ref(schema, ref),
+                    resolve_local_ref(schema, ref),
                     dereferenced,
                     schema,
                     visited | {ref},
@@ -670,8 +716,8 @@ def resolve_root_ref(schema: dict[str, Any]) -> dict[str, Any]:
             return schema
         visited.add(ref)
         try:
-            target = _resolve_local_ref(schema, ref)
-        except _CannotInline:
+            target = resolve_local_ref(schema, ref)
+        except UnresolvableReference:
             return schema
         if not isinstance(target, dict) or target is schema:
             return schema
@@ -1135,18 +1181,10 @@ def is_object_schema(
     if ref in seen_refs or len(seen_refs) >= _MAX_ROOT_REF_HOPS:
         return False
 
-    # Walk the JSON Pointer path from the root schema, unescaping each
-    # token per RFC 6901 (~1 → /, ~0 → ~).
-    pointer = ref.removeprefix("#/")
-    segments = pointer.split("/")
-    target: Any = root_schema
-    for segment in segments:
-        unescaped = segment.replace("~1", "/").replace("~0", "~")
-        if not isinstance(target, dict) or unescaped not in target:
-            return False
-        target = target[unescaped]
-
-    target_schema = target
+    try:
+        target_schema = resolve_local_ref(root_schema, ref)
+    except UnresolvableReference:
+        return False
     if not isinstance(target_schema, dict):
         return False
 

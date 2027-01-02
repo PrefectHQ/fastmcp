@@ -274,6 +274,37 @@ def _form_body_schema_spec(
     return spec
 
 
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "#/components/schemas/Order/properties/address",
+        "#/components/schemas/Order/allOf/0",
+        "#/components/schemas/Postal~1Address",
+    ],
+)
+async def test_form_property_ref_into_a_component(ref: str) -> None:
+    """Only the last part of the reference was looked up, as a component name."""
+    address = {"type": "object", "properties": {"city": {"type": "string"}}}
+    spec = _form_body_schema_spec(
+        {"type": "object", "properties": {"shipping": {"$ref": ref}}},
+        {
+            "Order": {
+                "type": "object",
+                "properties": {"address": address},
+                "allOf": [address],
+            },
+            "Postal/Address": address,
+            # A component that shares its name with the property.
+            "address": {"type": "string"},
+        },
+    )
+
+    request = await _submit_and_capture(spec, {"shipping": {"city": "Springfield"}})
+
+    [shipping] = _form_fields(request)["shipping"]
+    assert json.loads(shipping) == {"city": "Springfield"}
+
+
 @pytest.mark.parametrize("use_ref", [False, True], ids=["inline", "ref"])
 async def test_form_urlencoded_object_property_is_json_encoded(
     use_ref: bool,

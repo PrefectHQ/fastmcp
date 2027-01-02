@@ -11,13 +11,13 @@ from fastmcp.utilities.json_schema import (
     _SUBSCHEMA_VALUE_KEYS,
     _copy_schema,
     ref_target_name,
+    resolve_definition_ref,
 )
 from fastmcp.utilities.json_schema_type import _json_values_equal
 from fastmcp.utilities.logging import get_logger
 
 from .json_schema_converter import (
     convert_openapi_schema_to_json_schema,
-    resolve_definition_pointer,
 )
 from .models import HTTPRoute, JsonSchema, ResponseInfo
 
@@ -326,7 +326,7 @@ def _allof_members(
                     name = ref.removeprefix(prefix)
                     dependencies.add(name)
                     referenced = (
-                        resolve_definition_pointer(schema_defs, name)
+                        resolve_definition_ref(schema_defs, ref)
                         if name not in refs
                         else None
                     )

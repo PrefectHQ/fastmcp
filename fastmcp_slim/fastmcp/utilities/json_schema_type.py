@@ -84,7 +84,6 @@ from typing import (
     get_type_hints,
     overload,
 )
-from urllib.parse import unquote
 from uuid import UUID
 
 from pydantic import (
@@ -110,6 +109,12 @@ from pydantic.fields import FieldInfo
 from pydantic_core import SchemaError as _PydanticSchemaError
 from pydantic_core import core_schema
 from typing_extensions import TypedDict
+
+from fastmcp.utilities.json_schema import (
+    InvalidArrayIndex,
+    UnresolvableReference,
+    resolve_local_ref,
+)
 
 __all__ = ["JSONSchema", "json_schema_to_type"]
 
@@ -617,24 +622,16 @@ def _schema_digest(schema: Mapping[str, Any] | bool) -> tuple[str, int]:
 
 
 def _resolve_ref(ref: str, schemas: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Resolve JSON Schema reference to target schema."""
-    # Decode the URI fragment before splitting and unescaping JSON Pointer tokens.
-    path = unquote(ref).removeprefix("#/").split("/")
-    current: Any = schemas
-    for part in path:
-        part = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(current, list):
-            if re.fullmatch(r"0|[1-9][0-9]*", part) is None:
-                raise ValueError(f"Invalid array index {part!r} in reference {ref!r}")
-            try:
-                current = current[int(part)]
-            except (IndexError, ValueError) as exc:
-                raise ValueError(
-                    f"Invalid array index {part!r} in reference {ref!r}"
-                ) from exc
-        else:
-            current = current.get(part, {})
-    return current
+    """Resolve a reference to its target, or to `{}` when there is none.
+
+    An array index that doesn't exist raises instead.
+    """
+    try:
+        return resolve_local_ref(schemas, ref)
+    except InvalidArrayIndex:
+        raise
+    except UnresolvableReference:
+        return {}
 
 
 def _count(value: Any, *, maximum: bool = False) -> Any:

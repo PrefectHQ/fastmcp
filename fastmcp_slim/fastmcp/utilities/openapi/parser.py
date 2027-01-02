@@ -1,7 +1,6 @@
 """OpenAPI parsing logic for converting OpenAPI specs to HTTPRoute objects."""
 
 from typing import Any, Generic, TypeVar
-from urllib.parse import unquote
 
 from openapi_pydantic import (
     OpenAPI,
@@ -25,6 +24,7 @@ from openapi_pydantic.v3.v3_0 import Response as Response_30
 from openapi_pydantic.v3.v3_0 import Schema as Schema_30
 from pydantic import BaseModel, ValidationError
 
+from fastmcp.utilities.json_schema import ref_pointer_segments
 from fastmcp.utilities.logging import get_logger
 
 from .models import (
@@ -177,12 +177,13 @@ class OpenAPIParser(
                         f"External or non-local reference not supported: {ref_str}"
                     )
 
-                # The fragment is a percent-encoded JSON Pointer (RFC 6901).
-                # A trailing "/" is tolerated, as it was before decoding.
-                parts = unquote(ref_str[2:]).rstrip("/").split("/")
+                parts = ref_pointer_segments(ref_str)
+                # A trailing "/" is tolerated.
+                while parts and not parts[-1]:
+                    parts.pop()
                 target = self.openapi
 
-                for part in (p.replace("~1", "/").replace("~0", "~") for p in parts):
+                for part in parts:
                     if part.isdigit() and isinstance(target, list):
                         target = target[int(part)]
                     elif isinstance(target, BaseModel):
