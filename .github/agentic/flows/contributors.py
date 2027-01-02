@@ -10,10 +10,10 @@ from prefect import flow, get_run_logger
 from prefect.client.orchestration import get_client
 from prefect.client.schemas.filters import ArtifactFilter
 from prefect.client.schemas.sorting import ArtifactSort
-from prefect.variables import Variable
 
+from flows import settings
 from flows.assessment import settled_key
-from flows.github import CONFIG_VARIABLE, GitHub, can_write
+from flows.github import GitHub, can_write
 from flows.memory import (
     REPOSITORY,
     SECRET_BLOCK,
@@ -21,7 +21,6 @@ from flows.memory import (
     PdsError,
     changed_since,
     lookback,
-    memory_config,
     sync,
 )
 from flows.runtime import secret_sync
@@ -29,48 +28,16 @@ from flows.vouch import (
     PASSWORD_BLOCK,
     SpaceStore,
     sync_graph,
-    vouch_config,
 )
 
 # Maintainers vouch, mark skeptical, denounce or retract on the contributor graph page
 # (contributor_graph/main.py).
-#
-# `contributor-reassess` runs triage's own assessment again for every merge author
-# in the repository, for after its rules change; only edges that come out
-# different are written.
-
-
-@flow(name="contributor-reassess", log_prints=False)
-def contributor_reassess() -> dict:
-    from flows.memory import changed_since
-    from flows.vouch import sync_graph
-
-    config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
-    if config.mode == "off":
-        return {"skipped": "the contributor graph is off"}
-    github = GitHub(secret_sync("fastmcp-triage-gh-token"))
-    items = changed_since(
-        lambda path: all_pages(github, path), datetime(2000, 1, 1, tzinfo=UTC)
-    )
-    result = sync_graph(
-        SpaceStore(config, lambda: secret_sync(PASSWORD_BLOCK)),
-        items,
-        github.request,
-        config,
-        datetime.now(UTC),
-        complete=True,
-        maintainer=lambda login: writer(github, login),
-        reassess=True,
-    )
-    get_run_logger().info("Contributor graph reassessed: %s", result)
-    return result
-
-
 # Keep the triage memory index current.
 #
 # `triage-memory-sync` runs every 30 minutes and re-indexes items GitHub reports
 # as updated in the last two hours, so a missed run costs nothing. `backfill=True`
-# indexes the whole repository (about four minutes). Both do nothing while
+# indexes the whole repository and assesses every contributor again, for after either's
+# rules change (about four minutes). Both do nothing while
 # `fastmcp_triage_config.memory.mode` is "off".
 
 MAX_PAGES = 400  # 40,000 rows: all items, or all comments, with headroom
@@ -92,9 +59,9 @@ def all_pages(github: GitHub, path: str) -> list[dict]:
 @flow(name="triage-memory-sync", log_prints=False)
 def triage_memory_sync(lookback_hours: int = 2, backfill: bool = False) -> int:
     logger = get_run_logger()
-    config = memory_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().memory
     if config.mode == "off":
-        logger.info("Triage memory is off in %s", CONFIG_VARIABLE)
+        logger.info("Triage memory is off ")
         return 0
     github = GitHub(secret_sync("fastmcp-triage-gh-token"))
     index = Index(config, secret_sync(SECRET_BLOCK))
@@ -153,7 +120,7 @@ def update_contributors(
     The graph is a side job of this sync: if its space is unreachable, the
     memory index is still current and the next run catches up.
     """
-    config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+    config = settings.load().vouch
     if config.mode == "off":
         return
     try:

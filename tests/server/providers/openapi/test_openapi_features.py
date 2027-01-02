@@ -1,5 +1,6 @@
 """Tests for OpenAPI feature support in OpenAPIProvider."""
 
+import base64
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -7,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx2
 import pytest
 from httpx2 import Response
-from mcp_types import TextResourceContents
+from mcp_types import BlobResourceContents, TextResourceContents
 
 from fastmcp import FastMCP
 from fastmcp.client import Client
@@ -1141,6 +1142,53 @@ class TestResourceMimeType:
         assert isinstance(content, TextResourceContents)
         assert json.loads(content.text) == {"ok": True}
         assert content.mime_type == "application/hal+json"
+
+    @pytest.mark.parametrize(
+        "media_type, body, is_text",
+        [
+            ("application/yaml", b"name: demo\n", True),
+            ("application/atom+xml", b"<feed><title>demo</title></feed>", True),
+            ("application/x-ndjson", b'{"id": 1}\n{"id": 2}\n', True),
+            # Not valid in its charset, so decoding would lose bytes.
+            ("application/atom+xml; charset=utf-8", b"<feed>Z\xfcrich</feed>", False),
+            ("image/svg+xml", b"<svg/>", False),
+        ],
+    )
+    async def test_resource_text_media_types_are_text(self, media_type, body, is_text):
+        spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "Docs API", "version": "1.0.0"},
+            "paths": {
+                "/doc": {
+                    "get": {
+                        "operationId": "get_doc",
+                        "responses": {"200": {"description": "Doc"}},
+                    }
+                }
+            },
+        }
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(
+                200, content=body, headers={"content-type": media_type}
+            )
+
+        async with httpx2.AsyncClient(
+            base_url="https://api.example.com",
+            transport=httpx2.MockTransport(handler),
+        ) as client:
+            mcp = FastMCP.from_openapi(
+                spec, client=client, route_maps=[RouteMap(mcp_type=MCPType.RESOURCE)]
+            )
+            async with Client(mcp) as mcp_client:
+                [content] = await mcp_client.read_resource("resource://get_doc")
+
+        if is_text:
+            assert isinstance(content, TextResourceContents)
+            assert content.text == body.decode()
+        else:
+            assert isinstance(content, BlobResourceContents)
+            assert base64.b64decode(content.blob) == body
 
 
 class TestValidateOutput:

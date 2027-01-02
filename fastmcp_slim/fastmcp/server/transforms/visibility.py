@@ -8,7 +8,8 @@ Final filtering happens at the Provider level.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 import mcp_types
@@ -324,6 +325,13 @@ def _visibility_rules_key(context: Context) -> str | None:
     return f"{scope}:_visibility_rules"
 
 
+# A list cache must know which rules were actually applied, even if another
+# request changes them and changes them back before the list finishes.
+_visibility_observers: ContextVar[
+    tuple[Callable[[Context, list[dict[str, Any]]], None], ...]
+] = ContextVar("visibility_observers", default=())
+
+
 async def get_visibility_rules(context: Context) -> list[dict[str, Any]]:
     """Load visibility rule dicts from session state.
 
@@ -337,7 +345,12 @@ async def get_visibility_rules(context: Context) -> list[dict[str, Any]]:
     if key is None:
         return []
     result = await context.fastmcp._state_store.get(key=key)
-    return result.value if result is not None else []
+    rules = result.value if result is not None else []
+    # Include a mounted server's own cache lookup, which can satisfy its
+    # list without evaluating the transforms a second time.
+    for observe in _visibility_observers.get():
+        observe(context, rules)
+    return rules
 
 
 async def save_visibility_rules(
@@ -401,9 +414,11 @@ def create_visibility_transforms(rules: list[dict[str, Any]]) -> list[Visibility
                 ),
                 keys=(set(params["keys"]) if params.get("keys") is not None else None),
                 version=version,
-                tags=set(params["tags"]) if params.get("tags") else None,
+                tags=(set(params["tags"]) if params.get("tags") is not None else None),
                 components=(
-                    set(params["components"]) if params.get("components") else None
+                    set(params["components"])
+                    if params.get("components") is not None
+                    else None
                 ),
                 match_all=params.get("match_all", False),
             )
@@ -445,9 +460,6 @@ async def enable_components(
         components: Component types to match (e.g., {"tool", "prompt"}).
         match_all: If True, matches all components regardless of other criteria.
     """
-    # Normalize empty sets to None (empty = match all)
-    components = components if components else None
-
     # Load current rules
     rules = await get_visibility_rules(context)
 
@@ -461,14 +473,16 @@ async def enable_components(
             if version
             else None
         ),
-        "tags": list(tags) if tags else None,
-        "components": list(components) if components else None,
+        "tags": list(tags) if tags is not None else None,
+        "components": list(components) if components is not None else None,
         "match_all": match_all,
     }
 
     # Add and save (notifications sent by save_visibility_rules)
     rules.append(rule)
-    await save_visibility_rules(context, rules, components=components)
+    await save_visibility_rules(
+        context, rules, components=None if match_all else components
+    )
 
 
 async def disable_components(
@@ -499,9 +513,6 @@ async def disable_components(
         components: Component types to match (e.g., {"tool", "prompt"}).
         match_all: If True, matches all components regardless of other criteria.
     """
-    # Normalize empty sets to None (empty = match all)
-    components = components if components else None
-
     # Load current rules
     rules = await get_visibility_rules(context)
 
@@ -515,14 +526,16 @@ async def disable_components(
             if version
             else None
         ),
-        "tags": list(tags) if tags else None,
-        "components": list(components) if components else None,
+        "tags": list(tags) if tags is not None else None,
+        "components": list(components) if components is not None else None,
         "match_all": match_all,
     }
 
     # Add and save (notifications sent by save_visibility_rules)
     rules.append(rule)
-    await save_visibility_rules(context, rules, components=components)
+    await save_visibility_rules(
+        context, rules, components=None if match_all else components
+    )
 
 
 async def reset_visibility(context: Context) -> None:

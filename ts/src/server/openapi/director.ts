@@ -9,7 +9,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterInfo, ParameterMapping } from './types'
-import { isPlainObject, truthy, warn } from './internal'
+import { isJsonMediaType, isPlainObject, warn } from './internal'
 import { combineSchemasAndMapParams } from './schemas'
 import type { ResolvedLogger } from '../logger'
 
@@ -29,6 +29,14 @@ export interface DirectedRequest {
 function queryScalarToStr(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   return String(value)
+}
+
+/** JSON in ASCII only, because `fetch` rejects header values with other characters. */
+function jsonHeaderValue(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[\u007f-\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
 }
 
 /** Delimiter per OpenAPI style when explode=false. */
@@ -188,13 +196,13 @@ function unflattenArguments(
   const headerParams: Record<string, unknown> = {}
   const cookieParams: Record<string, unknown> = {}
   const bodyProps: Record<string, unknown> = {}
+  let body: unknown
 
   const buckets: Record<string, Record<string, unknown>> = {
     path: pathParams,
     query: queryParams,
     header: headerParams,
     cookie: cookieParams,
-    body: bodyProps,
   }
 
   const parameterMap = parameterMapOf(route)
@@ -207,10 +215,18 @@ function unflattenArguments(
       continue
     }
     const mapping = parameterMap[argName]
-    const sendsNull = mapping.location === 'body' && mapping.sendsNull
-    if (value === null && !sendsNull) continue
+    if (value === null && !mapping.sendsNull) continue
+    if (mapping.location === 'body') {
+      if (mapping.wholeBody) {
+        body = value
+      } else {
+        bodyProps[mapping.openapiName] = value
+        body = bodyProps
+      }
+      continue
+    }
+
     if (
-      mapping.location !== 'body' &&
       isPlainObject(value) &&
       !admitsObject(schemas.get(`${mapping.location}:${mapping.openapiName}`) ?? {}, route.requestSchemas)
     ) {
@@ -219,32 +235,6 @@ function unflattenArguments(
       )
     }
     buckets[mapping.location][mapping.openapiName] = value
-  }
-
-  // Body construction: an object-typed OR object-like (has at least one
-  // property, e.g. allOf-merged) body schema keeps the property map; a
-  // genuine non-object schema with exactly one property sends the value
-  // directly.
-  let body: unknown
-  if (Object.keys(bodyProps).length > 0) {
-    const contentSchema = route.requestBody?.contentSchema
-    if (contentSchema && Object.keys(contentSchema).length > 0) {
-      const contentType = Object.keys(contentSchema)[0]
-      const bodySchema = contentSchema[contentType]
-
-      if (
-        isPlainObject(bodySchema) &&
-        (bodySchema.type === 'object' || truthy(bodySchema.properties))
-      ) {
-        body = bodyProps
-      } else if (Object.keys(bodyProps).length === 1) {
-        body = Object.values(bodyProps)[0]
-      } else {
-        body = bodyProps
-      }
-    } else {
-      body = bodyProps
-    }
   }
 
   return { pathParams, queryParams, headerParams, cookieParams, body }
@@ -276,6 +266,10 @@ function serializeQueryParams(
   for (const [key, value] of Object.entries(queryParams)) {
     const paramInfo = paramLookup.get(key)
     if (paramInfo !== undefined) {
+      if (isJsonMediaType(paramInfo.contentType)) {
+        assign(key, JSON.stringify(value))
+        continue
+      }
       const style = paramInfo.style ?? 'form'
       // OpenAPI defaults explode to true for the form style only; space- and
       // pipe-delimited arrays default to false, joining with their delimiter
@@ -431,6 +425,27 @@ function buildUrl(
 }
 
 /**
+ * Serialize a header parameter value per OpenAPI `simple` style (default
+ * `explode = false`), or as ASCII-safe JSON when declared with a JSON media type.
+ */
+function serializeHeaderValue(param: ParameterInfo | undefined, value: unknown): string {
+  if (param !== undefined && isJsonMediaType(param.contentType)) {
+    return jsonHeaderValue(value)
+  }
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value)
+    if (param?.explode) {
+      return entries.map(([k, v]) => `${queryScalarToStr(k)}=${queryScalarToStr(v)}`).join(',')
+    }
+    return entries.flatMap(([k, v]) => [queryScalarToStr(k), queryScalarToStr(v)]).join(',')
+  }
+  if (Array.isArray(value)) {
+    return value.map(queryScalarToStr).join(',')
+  }
+  return queryScalarToStr(value)
+}
+
+/**
  * Build the complete HTTP request for a route from flat tool arguments,
  * handling all OpenAPI serialization rules.
  */
@@ -459,8 +474,11 @@ export function buildRequest(
   }
 
   const headers: Record<string, string> = {}
+  const headerParamLookup = new Map<string, ParameterInfo>(
+    route.parameters.filter((p) => p.location === 'header').map((p) => [p.name, p]),
+  )
   for (const [key, value] of Object.entries(headerParams)) {
-    headers[key] = queryScalarToStr(value)
+    headers[key] = serializeHeaderValue(headerParamLookup.get(key), value)
   }
   const cookiePairs = Object.entries(cookieParams).map(
     ([key, value]) => `${key}=${cookieValue(value)}`,

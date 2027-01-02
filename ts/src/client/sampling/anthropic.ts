@@ -3,7 +3,7 @@ import type {
   ContentBlockParam,
   ToolResultBlockParam,
 } from '@anthropic-ai/sdk/resources/messages'
-import type { CreateMessageRequestParams, SamplingMessage, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
+import type { CreateMessageRequestParams, SamplingMessage, TextContent, Tool, ToolChoice, ToolUseContent } from "@modelcontextprotocol/server";
 import type { AnySamplingResult } from '../results.js'
 import type { SamplingHandler } from '../handlers.js'
 import type { SamplingAdapter, SamplingAdapterOptions } from './types.js'
@@ -94,7 +94,10 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
   const stopReason = mapStopReason(message.stop_reason)
 
   if (stopReason === 'toolUse') {
-    const content = message.content.flatMap((block): ToolUseContent[] => {
+    const content = message.content.flatMap((block): (TextContent | ToolUseContent)[] => {
+      if (block.type === 'text') {
+        return [{ type: 'text', text: block.text }]
+      }
       if (block.type === 'tool_use') {
         return [{
           type: 'tool_use',
@@ -108,14 +111,18 @@ function buildResult(message: Anthropic.Message): AnySamplingResult {
     return { role: 'assistant', model: message.model, stopReason, content }
   }
 
-  const textBlock = message.content.find((b) => b.type === 'text')
-  const text = textBlock?.type === 'text' ? textBlock.text : ''
+  const text = message.content
+    .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+    .join('')
   return { role: 'assistant', model: message.model, stopReason, content: { type: 'text', text } }
 }
 
 // ---------------------------------------------------------------------------
 // Adapter
 // ---------------------------------------------------------------------------
+
+/** Used when neither the client nor the server picks a model. */
+const DEFAULT_MODEL = 'claude-opus-5-6'
 
 /**
  * The part of an `@anthropic-ai/sdk` client this adapter uses. Naming the SDK's own type here
@@ -140,24 +147,38 @@ export class AnthropicSamplingAdapter implements SamplingAdapter {
 
   asHandler(): SamplingHandler {
     return async (params: CreateMessageRequestParams): Promise<AnySamplingResult> => {
-      const model = resolveModel(
+      const chosenModel = resolveModel(
         params.modelPreferences,
         this._options.modelSelector,
-        this._options.defaultModel ?? 'claude-opus-4-5',
+        this._options.defaultModel,
       )
+      const usesDefaultModel = chosenModel === undefined
 
       const tools = params.tools?.length
         ? toAnthropicTools(params.tools)
         : undefined
-      const toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined
+      let toolChoice = tools ? toAnthropicToolChoice(params.toolChoice) : undefined
+      let system = params.systemPrompt
+      // The default model rejects a forced tool call, so ask for one instead.
+      if (usesDefaultModel && toolChoice?.type === 'any') {
+        toolChoice = { type: 'auto' }
+        system = [system, 'You must call at least one of the provided tools.']
+          .filter(Boolean)
+          .join('\n\n')
+      }
       const onToken = this._options.onToken
 
       const stream = this._client.messages.stream({
-        model,
+        model: chosenModel ?? DEFAULT_MODEL,
         messages: toAnthropicMessages(params.messages),
         max_tokens: params.maxTokens ?? 1024,
-        ...(params.systemPrompt !== undefined ? { system: params.systemPrompt } : {}),
-        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+        ...(system !== undefined ? { system } : {}),
+        // The default model always thinks, which counts toward `max_tokens`, and
+        // rejects `temperature`.
+        ...(usesDefaultModel ? { output_config: { effort: 'low' as const } } : {}),
+        ...(!usesDefaultModel && params.temperature !== undefined
+          ? { temperature: params.temperature }
+          : {}),
         ...(params.stopSequences?.length ? { stop_sequences: params.stopSequences } : {}),
         ...(tools ? { tools } : {}),
         ...(toolChoice ? { tool_choice: toolChoice } : {}),

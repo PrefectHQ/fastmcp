@@ -6,6 +6,8 @@ icon: "file-code"
 
 Most HTTP APIs already describe themselves. An OpenAPI spec names every operation, types every parameter, and shapes every response; that is exactly the information an MCP server needs to advertise tools. `createOpenAPIServer()` reads a spec and returns a ready `FastMCP`: every operation becomes a tool whose input schema is derived from the operation's parameters and request body, and whose handler calls the real API endpoint. You write no handlers and no schemas; the spec is the source of truth.
 
+Generation is a quick way to try an API with a model, or to expose a few operations that already match what a user would ask for. Don't mirror a whole API this way. Models do better with a few [tools](/servers/tools) designed around tasks than with one tool per endpoint, so exclude the operations you don't need with [route maps](#route-maps) and write tools for the tasks that take several calls. [Stop Converting Your REST APIs to MCP](https://jlowin.dev/blog/stop-converting-rest-apis-to-mcp) explains why.
+
 ```typescript
 import { createOpenAPIServer } from '@prefecthq/fastmcp-ts/server'
 import { readFileSync } from 'node:fs'
@@ -18,13 +20,15 @@ const server = createOpenAPIServer({
 await server.run()
 ```
 
-The generated server is a plain `FastMCP`, so everything else in this documentation applies to it unchanged: [run it](/servers/running) on stdio or HTTP, [mount it](/servers/composition) into a gateway, wrap it in [middleware](/servers/middleware), or gate it with [auth](/servers/auth/overview). This is the TypeScript counterpart of Python FastMCP's `FastMCP.from_openapi`, and the two implementations generate identical component names and schemas from the same spec, so a server can move between the two runtimes without its clients noticing.
+`createOpenAPIServer()` is the TypeScript counterpart of Python FastMCP's `FastMCP.from_openapi`. It returns a `FastMCP` server you can [run](/servers/running) over stdio or HTTP, [mount](/servers/composition) in a gateway, wrap in [middleware](/servers/middleware), or protect with [auth](/servers/auth/overview).
 
 `spec` accepts a parsed object or YAML/JSON text, in OpenAPI 3.0 or 3.1. References must be local to the document; an external `$ref` is rejected, because the generator will not fetch remote schemas at build time.
 
 ## Generated tools
 
 Each operation's tool advertises a single flat input schema. Path, query, header, and cookie parameters merge with the request body's properties into one object, so a model calling the tool fills in plain named arguments and the generator routes each one back to its proper location in the HTTP request. When a parameter name appears in more than one location, the non-body occurrences are disambiguated with a location suffix (`id__path`, `id__query`); body properties always keep their bare names.
+
+When a query or header parameter is declared with `content` of type `application/json` or a `+json` media type, the whole value is sent as one JSON string. For example, `[1, 2]` in a query parameter named `ids` becomes `?ids=%5B1%2C2%5D`, and a string keeps its JSON quotes.
 
 The generator also respects OpenAPI access modes. A property marked
 `readOnly: true` belongs to responses only, so it is omitted from the tool's
@@ -33,7 +37,11 @@ property marked `writeOnly: true` belongs to requests only, so it stays in
 the input schema but is omitted from the tool's output schema, and its name is removed from the output `required` list. The filter
 applies at every nesting level, including `$defs`.
 
-The output schema comes from the operation's success response (the first of 200, 201, 202, 204, or any other 2xx). MCP requires tool output schemas to be objects, so a response typed as an array or scalar is wrapped in `{ result: ... }` and the schema carries an `x-fastmcp-wrap-result` marker; at call time the response is wrapped to match. JSON responses become `structuredContent`, everything else is returned as text, and a non-2xx status becomes a tool error carrying the status code, reason, and response body.
+FastMCP derives the output schema from one success response. It checks for 200, 201, 202, 204, and 207 in that order, then falls back to another 2xx response. JSON responses become `structuredContent`. For a JSON array or scalar schema, FastMCP wraps the value in `{ result: ... }` and marks the schema with `x-fastmcp-wrap-result`. A non-2xx status becomes a tool error with the status code, reason, and response body.
+
+If the spec declares only `text/plain` with `type: string` for that success response, FastMCP omits the generated `outputSchema`. Read plain text from the text block in `content`. With `Content-Type: text/plain`, `1.10` keeps its trailing zero and `true` stays a string.
+
+If the same endpoint returns a JSON object or array, read it from `structuredContent.result`, even with `validateOutput: false`. Scalars served with a JSON media type use the same wrapper. The Python client uses `_meta.fastmcp.wrap_result` to unwrap these values without an output schema.
 
 Tool names come from the spec, in this order: the `operationId` (trimmed at the first `__`), an override from the `names` option, the operation's summary, or `{METHOD}_{path}` as a last resort. Names are slugified, capped at 56 characters, and deduplicated with numeric suffixes (`search`, `search_2`). To rename specific operations, map their operationIds:
 
@@ -59,6 +67,8 @@ const server = createOpenAPIServer({
   },
 })
 ```
+
+Everyone who can call the server uses the API with these credentials. If other people connect to it, [verify who they are](/servers/auth/overview) and limit the credentials to what all of them are allowed to do.
 
 The client sends with the global `fetch`. Pass `client.fetch` to substitute your own, for proxying, recording, or tests.
 
@@ -102,7 +112,7 @@ const server = createOpenAPIServer({
 })
 ```
 
-By default tools advertise the exact output schema derived from the spec. If the upstream API's responses drift from its spec (a common ailment), set `validateOutput: false` and tools advertise a permissive object schema instead, so structurally surprising responses still flow through as structured JSON.
+If the API returns data that differs from its spec, set `validateOutput: false` to let generated output schemas accept any object. An explicit `component.outputSchema` in `componentFn` takes precedence in either mode.
 
 Output schemas also omit `format` keywords: MCP validators treat `format` as a hard assertion on tool results, and real APIs routinely return values (an empty string for an unset URL, say) that a spec's `format: uri` would reject. Input schemas keep their formats.
 
@@ -112,6 +122,6 @@ A generated server file is an ordinary FastMCP entry point, so the [CLI](/cli) t
 
 ## Python parity
 
-Generation is contract-compatible with Python FastMCP: names, input schemas, output schemas, wrap markers, collision suffixes, and route-map semantics match, and the test suite pins them against snapshots generated by the Python implementation. A few behaviors differ. Python forwards inbound MCP HTTP request headers to the upstream API; the TypeScript server does not, because its request context does not yet expose inbound headers, so upstream credentials belong in `client.headers` or `client.auth`. And where Python renders error-response bodies through its own object formatting, TypeScript appends the raw response text; the `HTTP error {status}` prefix is identical in both.
+The TypeScript tests compare component names, input and output schemas, wrap markers, collision suffixes, and route mappings against snapshots from Python FastMCP. A few behaviors differ. Python forwards inbound MCP HTTP request headers to the upstream API; the TypeScript server does not, because its request context does not yet expose inbound headers, so upstream credentials belong in `client.headers` or `client.auth`. And where Python renders error-response bodies through its own object formatting, TypeScript appends the raw response text; the `HTTP error {status}` prefix is identical in both.
 
 Three generation behaviors are deliberate fixes of bugs the Python implementation still has: required fields inside an optional requestBody stay required, a lone body field of an object-like schema is JSON-wrapped, and output schemas drop `format` keywords.

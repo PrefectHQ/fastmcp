@@ -30,6 +30,8 @@ export interface ParameterInfo {
   required: boolean
   schema: JsonSchema
   description?: string
+  /** Media type declared by a content-based parameter. */
+  contentType?: string
   /** OpenAPI explode property for array/object serialization. */
   explode?: boolean
   /** OpenAPI style property (form, spaceDelimited, pipeDelimited, deepObject, ...). */
@@ -51,10 +53,17 @@ export interface ResponseInfo {
 
 /** Where a flattened tool argument goes when the HTTP request is built. */
 export type ParameterMapping =
-  | { location: ParameterLocation; openapiName: string }
+  | {
+      location: ParameterLocation
+      openapiName: string
+      /** Set on a JSON query or header parameter whose schema accepts null. */
+      sendsNull?: boolean
+    }
   | {
       location: 'body'
       openapiName: string
+      /** The argument holds the entire request body, including for dictionaries. */
+      wholeBody?: boolean
       /** Send an explicit null instead of omitting it: the body is JSON and the property's schema accepts null. */
       sendsNull: boolean
     }

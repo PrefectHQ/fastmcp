@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Client } from 'fastmcp-ts/client'
 import { createOpenAPIServer } from 'fastmcp-ts/server'
 import type { FastMCP, RouteMap } from 'fastmcp-ts/server'
 import { createTestClient } from '../../helpers/createTestClient'
@@ -70,9 +71,46 @@ function makeStub() {
         res.writeHead(200, { 'content-type': 'application/vnd.api+json; charset=utf-8' })
         res.end('{"kind":"vendor json resource"}')
         return
+      case '/res-empty':
+        // FastAPI can label an empty 204 response as JSON.
+        res.writeHead(204, { 'content-type': 'application/json' })
+        res.end()
+        return
       case '/res-csv':
         res.writeHead(200, { 'content-type': 'text/csv' })
         res.end('a,b\n1,2\n')
+        return
+      case '/res-yaml':
+        res.writeHead(200, { 'content-type': 'application/yaml' })
+        res.end('name: demo\n')
+        return
+      case '/res-atom':
+        res.writeHead(200, { 'content-type': 'application/atom+xml; charset=utf-8' })
+        res.end('<feed><title>demo</title></feed>')
+        return
+      case '/res-ndjson':
+        res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+        res.end('{"id":1}\n{"id":2}\n')
+        return
+      case '/res-atom-latin1':
+        res.writeHead(200, { 'content-type': 'application/atom+xml; charset=iso-8859-1' })
+        res.end(Buffer.from('<title>Z\u00fcrich</title>', 'latin1'))
+        return
+      case '/res-yaml-bad':
+        res.writeHead(200, { 'content-type': 'application/yaml' })
+        res.end(Buffer.from([0x61, 0x3a, 0x20, 0xff, 0x0a]))
+        return
+      case '/res-dtd':
+        res.writeHead(200, { 'content-type': 'application/xml-dtd' })
+        res.end('<!ELEMENT note (#PCDATA)>')
+        return
+      case '/res-entity':
+        res.writeHead(200, { 'content-type': 'application/xml-external-parsed-entity' })
+        res.end('<note>hi</note>')
+        return
+      case '/res-svg':
+        res.writeHead(200, { 'content-type': 'image/svg+xml' })
+        res.end('<svg/>')
         return
       case '/res-bin':
         res.writeHead(200, { 'content-type': 'application/octet-stream' })
@@ -146,7 +184,52 @@ const RUNTIME_SPEC: Record<string, unknown> = {
             schema: { type: 'array', items: { type: 'integer' } },
           },
           { name: 'flag', in: 'query', schema: { type: 'boolean' } },
+          {
+            name: 'filter',
+            in: 'query',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { status: { type: 'string' } } },
+              },
+            },
+          },
+          {
+            name: 'groups',
+            in: 'query',
+            content: {
+              'application/vnd.api+json; charset=utf-8': {
+                schema: { type: 'array', items: { type: 'integer' } },
+              },
+            },
+          },
           { name: 'X-Trace', in: 'header', schema: { type: 'string' } },
+          {
+            name: 'cursor',
+            in: 'query',
+            content: { 'application/json': { schema: { type: ['string', 'null'] } } },
+          },
+          {
+            name: 'X-Filter',
+            in: 'header',
+            content: {
+              'application/json': {
+                schema: {
+                  type: ['object', 'null'],
+                  properties: { status: { type: 'string' }, tags: { type: 'array', items: {} } },
+                },
+              },
+            },
+          },
+          {
+            name: 'X-Name',
+            in: 'header',
+            content: { 'application/vnd.api+json': { schema: { type: 'string' } } },
+          },
+          {
+            name: 'X-Plain',
+            in: 'header',
+            content: { 'text/plain': { schema: { type: 'string' } } },
+          },
         ],
         responses: {
           '200': {
@@ -270,6 +353,17 @@ const RUNTIME_SPEC: Record<string, unknown> = {
         },
       },
     },
+    '/res-empty': {
+      get: {
+        operationId: 'resEmpty',
+        responses: {
+          '204': {
+            description: 'no content',
+            content: { 'application/json': { schema: { type: 'object' } } },
+          },
+        },
+      },
+    },
     '/res-csv': {
       get: {
         operationId: 'resCsv',
@@ -278,6 +372,70 @@ const RUNTIME_SPEC: Record<string, unknown> = {
             description: 'ok',
             content: { 'text/csv': { schema: { type: 'string' } } },
           },
+        },
+      },
+    },
+    '/res-yaml': {
+      get: {
+        operationId: 'resYaml',
+        responses: {
+          '200': { description: 'ok', content: { 'application/yaml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-atom': {
+      get: {
+        operationId: 'resAtom',
+        responses: {
+          '200': { description: 'ok', content: { 'application/atom+xml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-ndjson': {
+      get: {
+        operationId: 'resNdjson',
+        responses: {
+          '200': { description: 'ok', content: { 'application/x-ndjson': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-atom-latin1': {
+      get: {
+        operationId: 'resAtomLatin1',
+        responses: {
+          '200': { description: 'ok', content: { 'application/atom+xml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-yaml-bad': {
+      get: {
+        operationId: 'resYamlBad',
+        responses: {
+          '200': { description: 'ok', content: { 'application/yaml': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-dtd': {
+      get: {
+        operationId: 'resDtd',
+        responses: {
+          '200': { description: 'ok', content: { 'application/xml-dtd': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-entity': {
+      get: {
+        operationId: 'resEntity',
+        responses: {
+          '200': { description: 'ok', content: { 'application/xml-external-parsed-entity': { schema: { type: 'string' } } } },
+        },
+      },
+    },
+    '/res-svg': {
+      get: {
+        operationId: 'resSvg',
+        responses: {
+          '200': { description: 'ok', content: { 'image/svg+xml': { schema: { type: 'string' } } } },
         },
       },
     },
@@ -323,6 +481,126 @@ const RESOURCE_MAPS: RouteMap[] = [
   { methods: ['GET'], pattern: '^/res-', mcpType: 'resource' },
   { methods: ['GET'], pattern: '^/items/', mcpType: 'resourceTemplate' },
 ]
+
+function respondWith(text: string, contentType = 'text/plain; charset=utf-8') {
+  return {
+    baseUrl: 'https://example.com',
+    fetch: async () => new Response(text, { headers: { 'content-type': contentType } }),
+  }
+}
+
+describe.each(['legacy', 'modern'] as const)('OpenAPI text responses (%s)', (era) => {
+  it.each(['1.10', 'true', 'v1'])('preserves %s before and after discovery', async (text) => {
+    const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(text) })
+    await using client = new Client(server, {
+      versionNegotiation: { mode: era === 'legacy' ? 'legacy' : { pin: '2026-07-28' } },
+    })
+    await client.connect()
+    expect(client.getProtocolEra()).toBe(era)
+    const before = await client.callTool('getText')
+    const tools = await client.listTools()
+    const after = await client.callTool('getText')
+
+    const tool = tools.find((tool) => tool.name === 'getText')
+    expect(tool).toBeDefined()
+    expect(tool).not.toHaveProperty('outputSchema')
+    for (const result of [before, after]) {
+      expect(result.content).toEqual([{ type: 'text', text }])
+      expect(result.structuredContent).toBeNull()
+    }
+  })
+})
+
+describe('OpenAPI response media types', () => {
+  it.each([
+    ['text/plain', '{"version":1}', { version: 1 }],
+    ['text/plain', '{"result":"1.10"}', { result: '1.10' }],
+    ['text/plain', '[1,2]', [1, 2]],
+    ['application/json', '"1.10"', '1.10'],
+    ['text/json', 'true', true],
+    ['text/vendor+json; charset=utf-8', '42', 42],
+  ] as const)('wraps %s body %s on a text route', async (type, body, expected) => {
+    const server = createOpenAPIServer({ spec: RUNTIME_SPEC, client: respondWith(body, type) })
+    await using client = new Client(server)
+    await client.connect()
+    await client.listTools()
+    const result = await client.callTool('getText')
+    expect(result.structuredContent).toEqual({ result: expected })
+    expect(result._meta?.fastmcp).toEqual({ wrap_result: true })
+  })
+
+  it('keeps JSON objects wrapped with output validation disabled', async () => {
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('{"version":1}'),
+      validateOutput: false,
+    })
+    await using client = new Client(server)
+    await client.connect()
+    const before = await client.callTool('getText')
+    await client.listTools()
+    const after = await client.callTool('getText')
+
+    for (const result of [before, after]) {
+      expect(result.structuredContent).toEqual({ result: { version: 1 } })
+      expect(result._meta?.fastmcp).toEqual({ wrap_result: true })
+    }
+  })
+
+  it('keeps JSON scalars structured when the response has no schema', async () => {
+    const responses = { '200': { description: 'ok', content: { 'text/plain': {} } } }
+    const server = createOpenAPIServer({
+      spec: {
+        ...RUNTIME_SPEC,
+        paths: { '/text': { get: { operationId: 'getText', responses } } },
+      },
+      client: respondWith('true'),
+    })
+    await using client = new Client(server)
+    await client.connect()
+    await client.listTools()
+    const result = await client.callTool('getText')
+    expect(result.structuredContent).toEqual({ result: true })
+    expect(result).not.toHaveProperty('_meta.fastmcp.wrap_result')
+  })
+
+  it('omits structured content even with output validation disabled', async ({ onTestFinished }) => {
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('1.10'),
+      validateOutput: false,
+    })
+    const { client, close } = await createTestClient(server)
+    onTestFinished(close)
+    await client.listTools()
+    const result = await client.callTool({ name: 'getText' })
+    expect(result.content).toEqual([{ type: 'text', text: '1.10' }])
+    expect(result).not.toHaveProperty('structuredContent')
+  })
+
+  it('honors an explicit output schema on a text route', async () => {
+    const outputSchema = {
+      type: 'object',
+      properties: { result: { type: 'boolean' } },
+      required: ['result'],
+      'x-fastmcp-wrap-result': true,
+    }
+    const server = createOpenAPIServer({
+      spec: RUNTIME_SPEC,
+      client: respondWith('true'),
+      componentFn: (_route, component) => {
+        if (component.kind === 'tool' && component.name === 'getText') {
+          component.outputSchema = outputSchema
+        }
+      },
+    })
+    await using client = new Client(server)
+    await client.connect()
+    const tools = await client.listTools()
+    expect(tools.find((tool) => tool.name === 'getText')?.outputSchema).toEqual(outputSchema)
+    expect((await client.callTool('getText')).structuredContent).toEqual({ result: true })
+  })
+})
 
 describe('OpenAPI runtime over the MCP wire', () => {
   const stub = makeStub()
@@ -390,6 +668,36 @@ describe('OpenAPI runtime over the MCP wire', () => {
     expect(request.headers['x-default']).toBe('client')
     expect(request.headers['x-trace']).toBe('from-arg')
     expect(request.headers.authorization).toBe('Bearer secret-token')
+  })
+
+  it('sends each JSON query parameter as one value alongside form parameters', async () => {
+    await call('getList', { filter: { status: 'active' }, groups: [1, 2], ids: [3, 4] })
+    const { query } = stub.lastRequest()
+    expect(query.getAll('filter')).toEqual(['{"status":"active"}'])
+    expect(query.has('status')).toBe(false)
+    expect(query.getAll('groups')).toEqual(['[1,2]'])
+    expect(query.getAll('ids')).toEqual(['3', '4'])
+  })
+
+  it('sends JSON headers as JSON', async () => {
+    const filter = { status: 'open', tags: ['a', 1] }
+    await call('getList', { 'X-Filter': filter, 'X-Name': 'Zoë 🐱', 'X-Plain': 'as is' })
+    const { headers } = stub.lastRequest()
+    expect(JSON.parse(headers['x-filter'] as string)).toEqual(filter)
+    // fetch rejects a header value outside Latin-1, so the JSON is escaped.
+    expect(headers['x-name']).toBe('"Zo\\u00eb \\ud83d\\udc31"')
+    expect(headers['x-plain']).toBe('as is')
+  })
+
+  it('sends null in JSON parameters whose schema allows it', async () => {
+    await call('getList', { cursor: null, 'X-Filter': null })
+    const { query, headers } = stub.lastRequest()
+    expect(query.get('cursor')).toBe('null')
+    expect(headers['x-filter']).toBe('null')
+
+    await call('getList')
+    expect(stub.lastRequest().query.has('cursor')).toBe(false)
+    expect(stub.lastRequest().headers).not.toHaveProperty('x-filter')
   })
 
   it('sends JSON bodies with the right content type', async () => {
@@ -467,10 +775,69 @@ describe('OpenAPI runtime over the MCP wire', () => {
     ])
   })
 
+  it('reads an empty 204 JSON response as empty text', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resEmpty' })
+    expect(result.contents).toEqual([
+      { uri: 'resource://resEmpty', mimeType: 'application/json', text: '' },
+    ])
+  })
+
   it('reads text resources with the declared MIME type', async () => {
     const result = await tc.client.readResource({ uri: 'resource://resCsv' })
     expect(result.contents).toEqual([
       { uri: 'resource://resCsv', mimeType: 'text/csv', text: 'a,b\n1,2\n' },
+    ])
+  })
+
+  it('reads YAML, +xml and NDJSON resources as text', async () => {
+    const cases = [
+      ['resource://resYaml', 'application/yaml', 'name: demo\n'],
+      ['resource://resAtom', 'application/atom+xml', '<feed><title>demo</title></feed>'],
+      ['resource://resNdjson', 'application/x-ndjson', '{"id":1}\n{"id":2}\n'],
+    ] as const
+    for (const [uri, mimeType, text] of cases) {
+      const result = await tc.client.readResource({ uri })
+      expect(result.contents).toEqual([{ uri, mimeType, text }])
+    }
+  })
+
+  it('decodes text resources with their declared charset', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resAtomLatin1' })
+    expect(result.contents).toEqual([
+      { uri: 'resource://resAtomLatin1', mimeType: 'application/atom+xml', text: '<title>Z\u00fcrich</title>' },
+    ])
+  })
+
+  it('keeps text resources that do not decode as base64 blobs', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resYamlBad' })
+    expect(result.contents).toEqual([
+      {
+        uri: 'resource://resYamlBad',
+        mimeType: 'application/yaml',
+        blob: Buffer.from([0x61, 0x3a, 0x20, 0xff, 0x0a]).toString('base64'),
+      },
+    ])
+  })
+
+  it('still reads XML DTD and entity resources as text', async () => {
+    const cases = [
+      ['resource://resDtd', 'application/xml-dtd', '<!ELEMENT note (#PCDATA)>'],
+      ['resource://resEntity', 'application/xml-external-parsed-entity', '<note>hi</note>'],
+    ] as const
+    for (const [uri, mimeType, text] of cases) {
+      const result = await tc.client.readResource({ uri })
+      expect(result.contents).toEqual([{ uri, mimeType, text }])
+    }
+  })
+
+  it('keeps SVG resources as base64 blobs', async () => {
+    const result = await tc.client.readResource({ uri: 'resource://resSvg' })
+    expect(result.contents).toEqual([
+      {
+        uri: 'resource://resSvg',
+        mimeType: 'image/svg+xml',
+        blob: Buffer.from('<svg/>').toString('base64'),
+      },
     ])
   })
 

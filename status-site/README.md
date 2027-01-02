@@ -1,10 +1,18 @@
-# Public backlog dashboard
+# FastMCP's public site
 
-The status page lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted
-on [wisp](https://wisp.place) under the prefect.io atproto account. The older
-copy at <https://prefecthq.github.io/fastmcp/> still works and is published from
-the `status` branch. Both read the same data from that branch, so their numbers
-match, and a merge to main that changes this folder updates both.
+The site lives at <https://sites.wisp.place/prefect.io/fastmcp/>, hosted on
+[wisp](https://wisp.place) under the prefect.io atproto account. It has three
+pages: the status page (this folder), the [triage floor](../triage-floor/README.md)
+at `/floor/`, and triage's rules at `/rules/`. `site.css` and `site.js` hold the
+colors, font and top bar they share. `deploy.sh` puts them together, and a merge to
+main that changes any of them deploys all of them.
+
+The rules page shows the list under "The rules triage follows" in the
+[contributing guide](../docs/development/contributing.mdx), read from main in the
+browser. Change a rule there and nowhere else.
+
+The site used to be at <https://prefecthq.github.io/fastmcp/>, and the floor at
+addresses of its own. They all forward here with `moved/index.html`.
 
 The landing page reads `backlog.json`; automation health remains at
 `operations.html` and reads `status.json`. Both use raw GitHub data in production
@@ -14,8 +22,7 @@ so the data can refresh without a deploy.
 series and refreshing creation/latest-closure outcomes from public GitHub
 records. The build job has read-only access; the publisher only copies its
 artifact. Both status publishers serialize writes through the same concurrency
-group. `maintenance-status.yml` publishes the static site alongside its existing
-maintenance snapshot twice daily, whenever `status-site/` changes on main, or on
+group. `maintenance-status.yml` publishes the maintenance snapshot twice daily or on
 manual dispatch.
 
 Every section heading links to itself (`#pbt-coverage`, `#incoming-and-closed`,
@@ -39,10 +46,20 @@ cycles. Daily closures use each currently closed item's latest closure timestamp
 and reason; they are not a complete event log. Openings and outcomes are counted
 from individual records, never inferred from differences in open counts.
 
-For a local preview, copy the public `backlog.json` into this folder and run
-`python -m http.server 8765 --directory status-site` from the repository root.
-Do not commit the copied data. Charts support touch, pointer inspection, and
+For a local preview, run
+`python -m http.server 8765 --directory "$(DRY_RUN=1 bash status-site/deploy.sh)"`
+from the repository root and open <http://127.0.0.1:8765>, which reads the published
+data. Charts support touch, pointer inspection, and
 arrow keys; Enter opens the selected activity day's linked items.
+
+## Goals for open issues and PRs
+
+`.github/goals.json` says how many open issues and PRs are okay. Each goal is a
+shared part plus a part for each SDK listed in `.github/languages.json`, so adding
+an SDK raises it. `slack` is how far past a goal the count can sit before
+triage looks into it. `backlog_status.py` works the goals out and publishes them in
+`backlog.json`, and the chart draws each as a dotted line. Counts include
+everything open: drafts, bot PRs and work in progress.
 
 ## Latest release and release list
 
@@ -68,9 +85,10 @@ python scripts/advisory_records.py  # print what would change, write nothing
 
 ## Downloads
 
-One panel shows downloads per day, per week, as a running total and as each
-version line's share. The PyPI numbers come from `downloads.json` (`fastmcp-downloads/1`): daily
-downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older,
+One panel shows downloads per day, per week, as a running total, as each
+version line's share, and by single version. The PyPI numbers come from `downloads.json` (`fastmcp-downloads/1`): daily
+downloads of the `fastmcp` package split into 4.x, 3.x, and 2.x and older, the
+daily counts of every version that was among the five most downloaded in any week,
 plus every published GitHub release so each one can be marked on the
 timeline. `pypi-downloads.yml` rebuilds it once a day from ClickHouse's public
 copy of the PyPI download logs, which keeps every day since late 2024 along
@@ -141,7 +159,7 @@ The operations page is a static dashboard over the public `status` branch's `sta
 
 For local preview, build a snapshot with `uv run scripts/maintenance_status.py .local/status-preview`, then run `uv run python -m http.server 4174 --directory .local/status-preview` from the repository root. The collector copies the dashboard assets alongside the data.
 
-The browser checks for a new snapshot every five minutes. This does not change the collector's twice-daily publication schedule. A snapshot older than 24 hours displays a warning. Public contributor information stays factual; private triage judgments are not loaded.
+The browser checks for a new snapshot every five minutes. This does not change the collector's twice-daily publication schedule. A snapshot older than 24 hours displays a warning. "Closed by the issue-link gate" counts PRs closed in the last 7 days that still carry `missing-issue-link`; the gate closes a PR as it adds that label, so open PRs never have it. Public contributor information stays factual; private triage judgments are not loaded.
 
 `scripts/rank_issues.py` prints the private ranking; `--public` uses the dashboard's scoring profile. Public scores exclude author reputation, cross-repository activity, and contributor-quality assessments before sorting; the JSON exporter allowlists issue fields and explanations. Never publish the private CLI's JSON output.
 

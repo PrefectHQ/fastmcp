@@ -4,7 +4,7 @@ description: "Answer server sampling requests with Anthropic, OpenAI, or Google"
 icon: "sparkles"
 ---
 
-Sampling is how a server borrows the client's LLM. When a tool calls [`ctx.sample()`](/servers/context#sampling-and-elicitation), it asks the connected client to run an inference and return the result — the server never holds an API key or talks to a provider itself. The client answers that request, and a sampling adapter is what turns the answer into a real model call. The adapter sits between MCP's provider-neutral request format and a specific provider's SDK, translating the messages, tools, and options in both directions.
+Sampling is how a server borrows the client's LLM. When a tool calls [`ctx.sample()`](/servers/context#asking-the-client-for-input), it asks the connected client to run an inference and return the result — the server never holds an API key or talks to a provider itself. The client answers that request, and a sampling adapter is what turns the answer into a real model call. The adapter sits between MCP's provider-neutral request format and a specific provider's SDK, translating the messages, tools, and options in both directions.
 
 ## How sampling works
 
@@ -71,10 +71,14 @@ const adapter = new AnthropicSamplingAdapter(new Anthropic(), {
 })
 ```
 
-The server can express a preference for which model to use through MCP's model preferences, and `modelSelector` decides how to honor it. Pass a string to pin every sampling call to one model regardless of what the server asks for, or pass a function that receives the server's preferences and returns the model name — the way to map abstract hints like cost or intelligence onto the concrete models a provider offers. Without a selector, each adapter falls back to a sensible default for its provider.
+The server can express a preference for which model to use through MCP's model preferences, and `modelSelector` decides how to honor it. Pass a string to pin every sampling call to one model regardless of what the server asks for, or pass a function that receives the server's preferences and returns the model name — the way to map abstract hints like cost or intelligence onto the concrete models a provider offers. Without a selector, the adapter uses the model the server names, then your `defaultModel`, then its own default.
 
 ```typescript
 const adapter = new AnthropicSamplingAdapter(new Anthropic(), {
-  modelSelector: (prefs) => (prefs?.speedPriority ? 'claude-haiku-4-5' : 'claude-opus-4-5'),
+  modelSelector: (prefs) => (prefs?.speedPriority ? 'claude-haiku-5-5' : 'claude-opus-5-6'),
 })
 ```
+
+The Anthropic and OpenAI adapters' own defaults, `claude-opus-5-6` and `gpt-5.5`, don't accept every setting a server can send. When an adapter uses its own default, it leaves out what the model would reject: `temperature` for Anthropic, and stop sequences for OpenAI. Claude Opus 5.6 also can't be forced to call a tool, so when a server requires a tool call the adapter asks for one in the system prompt, and the model can still answer with text. A model that you or the server chooses gets the request unchanged, so to have stop sequences honored, set `defaultModel` to an OpenAI model that supports them. Anthropic accepts `temperature` only for models before Claude 4.7, called through an `@anthropic-ai/sdk` version below 1.0.
+
+Claude Opus 5.6 also requires [30-day data retention](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide#data-retention). If your organization uses zero data retention, set `defaultModel` to `claude-opus-5-5`.

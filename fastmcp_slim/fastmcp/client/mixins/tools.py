@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import mcp_types
 from mcp.client.caching import CacheMode
+from mcp.shared.exceptions import MCPError
 from opentelemetry.trace import Status, StatusCode
 
 if TYPE_CHECKING:
@@ -20,12 +21,28 @@ from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.json_schema_type import json_schema_to_type_adapter
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import tool_arguments_to_jsonable
 from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 from fastmcp.utilities.versions import parse_version_key
 
 logger = get_logger(__name__)
 
 AUTO_PAGINATION_MAX_PAGES = 250
+
+
+def _fastmcp_request_version(meta: Mapping[str, Any] | None) -> str | None:
+    """The tool version pinned in request metadata, as the server reads it.
+
+    A version pin travels either through the `version` argument or directly in
+    `meta={"fastmcp": {"version": ...}}`; the server selects the tool version
+    from the merged request metadata. Result validation and hydration use this
+    helper so both forms resolve the same wire version.
+    """
+    fastmcp_meta = (meta or {}).get("fastmcp")
+    if not isinstance(fastmcp_meta, dict):
+        return None
+    version = fastmcp_meta.get("version")
+    return None if version is None else str(version)
 
 
 class ClientToolsMixin:
@@ -174,6 +191,7 @@ class ClientToolsMixin:
 
         Raises:
             RuntimeError: If called while the client is not connected.
+            ValueError: If an argument contains NaN or Infinity.
             MCPError: If the tool call requests results in a TimeoutError | JSONRPCError
         """
         with client_span(
@@ -184,6 +202,7 @@ class ClientToolsMixin:
             tool_name=name,
         ) as span:
             logger.debug(f"[{self.name}] called call_tool: {name}")
+            arguments = tool_arguments_to_jsonable(name, arguments)
 
             # Inject trace context into meta for propagation to server.
             # SDK v2: request `_meta` is `RequestParamsMeta` (a TypedDict), not
@@ -228,12 +247,9 @@ class ClientToolsMixin:
             # schema. Mark the call for the duration of the request so the
             # session can skip revalidation when the pinned version is a
             # different one; nothing else is affected. (#5721)
-            fastmcp_meta = (meta or {}).get("fastmcp")
-            pinned_version = (
-                fastmcp_meta.get("version") if isinstance(fastmcp_meta, dict) else None
-            )
+            pinned_version = _fastmcp_request_version(meta)
             pin_token = (
-                pinned_call.set(PinnedCall(self.session, str(pinned_version)))
+                pinned_call.set(PinnedCall(self.session, pinned_version))
                 if pinned_version is not None
                 else None
             )
@@ -345,6 +361,7 @@ class ClientToolsMixin:
             ToolError: If the tool call results in an error.
             MCPError: If the tool call request results in a TimeoutError | JSONRPCError
             RuntimeError: If called while the client is not connected.
+            ValueError: If an argument contains NaN or Infinity.
         """
         # Merge version into request-level meta (not arguments)
         request_meta = dict(meta) if meta else {}
@@ -353,6 +370,10 @@ class ClientToolsMixin:
                 **request_meta.get("fastmcp", {}),
                 "version": version,
             }
+
+        # The version pin may arrive through `meta` instead of the keyword;
+        # the server runs that version, so hydrate its result the same way.
+        pinned_version = _fastmcp_request_version(request_meta)
 
         result = await self.call_tool_mcp(
             name=name,
@@ -365,7 +386,7 @@ class ClientToolsMixin:
             name,
             result,
             raise_on_error=raise_on_error,
-            pinned_version=version,
+            pinned_version=pinned_version,
         )
 
 
@@ -447,7 +468,17 @@ async def _parse_call_tool_result(
             # schema check for *wrap detection*, but we still need the
             # schema for proper type coercion (e.g. list → set, str → datetime).
             if name not in tool_output_schemas:
-                await list_tools_fn()
+                try:
+                    await list_tools_fn()
+                except MCPError as e:
+                    logger.warning(
+                        "[%s] Returning structured content for tool %r without "
+                        "schema validation, because listing the server's tools "
+                        "failed: %s",
+                        client_name or "client",
+                        name,
+                        e,
+                    )
 
             # The cached schema describes the listed version only. A call
             # pinned to another version has no advertised schema, so coercing

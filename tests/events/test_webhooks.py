@@ -1171,3 +1171,94 @@ async def test_unsubscribe_during_a_read_sends_nothing(receiver):
         unsubscribe_on_read = True
         await events.deliver_webhooks()
     assert receiver.events == []
+
+
+class FailsHookA(Receiver):
+    """Accepts every POST except events sent to `HOOK`."""
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        response = super().__call__(request)
+        if request.url.path == "/hooks/a" and "type" not in self.messages[-1][1]:
+            return httpx2.Response(503)
+        return response
+
+
+async def test_a_long_failing_endpoint_backs_off_without_stopping_others():
+    receiver = FailsHookA()
+    receiver.secrets.append(new_webhook_secret())
+    delivery = MockedDelivery(receiver, retry_window=timedelta(days=1))
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        failing = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    async with connect(server, token="bob") as client:
+        await subscribe_webhook(
+            client,
+            "alert.fired",
+            url="https://localhost/hooks/b",
+            secret=receiver.secrets[0],
+        )
+    await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+    await events.deliver_webhooks()
+    assert [e["eventId"] for e in receiver.events] == ["a", "a"]
+
+    # The endpoint has been failing for over an hour: by now the event has
+    # been tried dozens of times, each retry waiting at most the backoff cap.
+    progress = await delivery._load(_Progress, f"progress-{failing.id}")
+    assert progress is not None and progress.attempts == 1
+    progress.attempts = 60
+    progress.failed_since = datetime.now(UTC) - timedelta(hours=2)
+    progress.next_attempt_at = None
+    sub = await delivery._load(_Subscription, f"sub-{failing.id}")
+    assert sub is not None
+    await delivery._save_progress(sub, progress)
+
+    await events.emit(AlertFired(key="b", severity="P1"), event_id="b")
+    await events.deliver_webhooks()
+
+    # The other subscriber still gets its event in the same pass.
+    assert ("/hooks/b", "b") in [
+        (r.url.path, e.get("eventId")) for r, e in receiver.messages
+    ]
+    progress = await delivery._load(_Progress, f"progress-{failing.id}")
+    assert progress is not None
+    assert progress.attempts == 61
+    assert progress.next_attempt_at is not None
+    assert progress.next_attempt_at - datetime.now(UTC) <= timedelta(minutes=2)
+
+
+class BreaksOneSubscription(MockedDelivery):
+    """Raises an unexpected error while delivering to `broken`."""
+
+    broken: str | None = None
+
+    async def _deliver_one(self, client_for, registration, subscription_id):
+        if subscription_id == self.broken:
+            raise RuntimeError("corrupt record")
+        await super()._deliver_one(client_for, registration, subscription_id)
+
+
+async def test_an_unexpected_error_in_one_subscription_spares_the_others(receiver):
+    delivery = BreaksOneSubscription(receiver)
+    server, events = make_server(delivery)
+    async with connect(server) as client:
+        broken = await subscribe_webhook(
+            client, "alert.fired", url=HOOK, secret=receiver.secrets[0]
+        )
+    async with connect(server, token="bob") as client:
+        await subscribe_webhook(
+            client,
+            "alert.fired",
+            url="https://localhost/hooks/b",
+            secret=receiver.secrets[0],
+        )
+    delivery.broken = broken.id
+    await events.emit(AlertFired(key="a", severity="P1"), event_id="a")
+    await events.deliver_webhooks()
+
+    assert [
+        (r.url.path, e["eventId"]) for r, e in receiver.messages if "type" not in e
+    ] == [("/hooks/b", "a")]
+    # The broken subscription's sending turn is still handed back.
+    assert await delivery._get(f"sending-{broken.id}") is None

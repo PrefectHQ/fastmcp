@@ -53,6 +53,7 @@ from fastmcp.utilities.types import (
     FastMCPBaseModel,
     NotSet,
     NotSetT,
+    ParameterJsonSchema,
     get_cached_typeadapter,
     issubclass_safe,
 )
@@ -66,6 +67,11 @@ _PROPERTY_PRESERVE_KEYS = _METADATA_KEYS | frozenset({"default", "examples", "ex
 def _is_preserved_property_key(key: str) -> bool:
     # `x-` extension keys are annotations (UI and vendor hints), not validation.
     return key in _PROPERTY_PRESERVE_KEYS or key.startswith("x-")
+
+
+def _without_titles(definition: Any) -> dict[str, Any]:
+    """Wrap a `$defs` entry in a schema with titles pruned, for comparison."""
+    return compress_schema({"items": definition}, prune_titles=True)
 
 
 def _strip_structural_schema_keys(schema: dict[str, Any]) -> dict[str, Any]:
@@ -143,27 +149,38 @@ def _structural_kind(schema: dict[str, Any]) -> tuple[Any, ...]:
     return ("type", schema_type)
 
 
+def _relocated_errors(
+    exc: PydanticValidationError,
+    relocate: Callable[[tuple[int | str, ...]], tuple[int | str, ...]],
+) -> list[InitErrorDetails]:
+    """The errors in `exc`, each with its location passed through `relocate`."""
+    return [
+        {
+            # Custom errors: pydantic only rebuilds built-in error types by name.
+            "type": PydanticCustomError(
+                cast(LiteralString, error["type"]),
+                cast(LiteralString, error["msg"]),
+            ),
+            "loc": relocate(error["loc"]),
+            "input": error["input"],
+        }
+        for error in exc.errors(include_url=False)
+    ]
+
+
 def _rename_error_locations(
     exc: PydanticValidationError, old_to_new: dict[str, str]
 ) -> PydanticValidationError:
     """Rebuild a parent tool's validation error using the transformed argument names."""
-    line_errors: list[InitErrorDetails] = []
-    for error in exc.errors(include_url=False):
-        loc = error["loc"]
+
+    def rename(loc: tuple[int | str, ...]) -> tuple[int | str, ...]:
         if loc and loc[0] in old_to_new:
-            loc = (old_to_new[loc[0]], *loc[1:])
-        # Custom errors: pydantic only rebuilds built-in error types by name.
-        line_errors.append(
-            {
-                "type": PydanticCustomError(
-                    cast(LiteralString, error["type"]),
-                    cast(LiteralString, error["msg"]),
-                ),
-                "loc": loc,
-                "input": error["input"],
-            }
-        )
-    return PydanticValidationError.from_exception_data(exc.title, line_errors)
+            return (old_to_new[loc[0]], *loc[1:])
+        return loc
+
+    return PydanticValidationError.from_exception_data(
+        exc.title, _relocated_errors(exc, rename)
+    )
 
 
 # Context variable to store current transformed tool
@@ -638,6 +655,8 @@ class TransformedTool(Tool):
             ToolResult object containing content and optional structured output.
         """
 
+        self._check_retyped_arguments(arguments)
+
         from fastmcp.server.dependencies import without_injected_parameters
 
         body_fn = _wrap_body_errors(self.fn, materialize_generators=True)
@@ -651,42 +670,26 @@ class TransformedTool(Tool):
         )
 
         # Fill in missing arguments with schema defaults to ensure
-        # ArgTransform defaults take precedence over function defaults
+        # ArgTransform defaults take precedence over function defaults.
+        # Without a transform_fn, the parent applies its own defaults: their
+        # schema form can lose the value (a SecretStr shows as "**********").
         arguments = arguments.copy()
         properties = self.parameters.get("properties", {})
-
+        forwards_directly = self.fn is self.forwarding_fn
+        transform_defaults = {
+            transform.name if isinstance(transform.name, str) else old_name
+            for old_name, transform in self.transform_args.items()
+            if not transform.hide and transform.default is not NotSet
+        }
         for param_name, param_schema in properties.items():
+            if param_name in arguments or "default" not in param_schema:
+                continue
+            if forwards_directly and param_name not in transform_defaults:
+                continue
+            # A transform_fn's validation target supplies these itself.
             if target is not None and param_name in target.defaulted:
                 continue
-            if param_name not in arguments and "default" in param_schema:
-                # Check if this parameter has a default_factory from transform_args
-                # We need to call the factory for each run, not use the cached schema value
-                has_factory_default = False
-                if self.transform_args:
-                    # Find the original parameter name that maps to this param_name
-                    for orig_name, transform in self.transform_args.items():
-                        if transform.hide:
-                            # Hidden parameters are not part of the schema and
-                            # their factory defaults are applied when forwarding
-                            # to the parent, so they must not fill visible ones.
-                            continue
-                        transform_name = (
-                            transform.name
-                            if transform.name is not NotSet
-                            else orig_name
-                        )
-                        if (
-                            transform_name == param_name
-                            and transform.default_factory is not NotSet
-                        ):
-                            # Type check to ensure default_factory is callable
-                            if callable(transform.default_factory):
-                                arguments[param_name] = transform.default_factory()
-                                has_factory_default = True
-                                break
-
-                if not has_factory_default:
-                    arguments[param_name] = deepcopy(param_schema["default"])
+            arguments[param_name] = deepcopy(param_schema["default"])
 
         # forward() passes on what the client sent for arguments the function
         # left unchanged; see `_as_sent`.
@@ -793,7 +796,7 @@ class TransformedTool(Tool):
         parameters = inspect.signature(exec_fn).parameters
         types = {
             name: arg_type
-            for name, arg_type in self._arg_transform_types(self.transform_args).items()
+            for name, arg_type in self._retyped_arguments(self.transform_args).items()
             if name in parameters
         }
         transform_defaults = {
@@ -851,17 +854,31 @@ class TransformedTool(Tool):
                 visible.append((old_name, transform))
         return visible
 
-    @classmethod
-    def _arg_transform_types(
-        cls,
-        transform_args: dict[str, ArgTransform] | None,
-    ) -> dict[str, Any]:
-        """Types set by `ArgTransform(type=...)`, keyed by visible argument name."""
-        return {
-            name: transform.type
-            for name, transform in cls._visible_arg_transforms(transform_args)
-            if transform.type is not NotSet
-        }
+    def _check_retyped_arguments(self, arguments: dict[str, Any]) -> None:
+        """Reject arguments that don't fit the type their `ArgTransform` advertises.
+
+        The parent only validates against its own types, which may accept more.
+        The arguments are checked but not converted: the parent still gets what
+        the caller sent, since it may need JSON (an OpenAPI tool does).
+        """
+        strict = _strict_input_validation()
+        errors: list[InitErrorDetails] = []
+        for name, arg_type in self._retyped_arguments(self.transform_args).items():
+            if name not in arguments:
+                continue
+            value = arguments[name]
+            if _is_json_data(value):
+                # A validator may change its input, which is still to be forwarded.
+                value = deepcopy(value)
+            try:
+                _validate_input(get_cached_typeadapter(arg_type), value, strict=strict)
+            except PydanticValidationError as exc:
+                errors += _relocated_errors(exc, lambda loc, name=name: (name, *loc))
+        if errors:
+            exc = PydanticValidationError.from_exception_data(
+                f"call[{self.name}]", errors
+            )
+            raise ValidationError(str(exc), log_level=logging.WARNING) from exc
 
     @classmethod
     def from_tool(
@@ -1025,8 +1042,8 @@ class TransformedTool(Tool):
                 final_schema = cls._merge_schema_with_precedence(
                     parsed_fn.input_schema,
                     schema,
-                    structural_override_properties=cls._arg_transform_type_override_names(
-                        transform_args
+                    structural_override_properties=frozenset(
+                        cls._retyped_arguments(transform_args)
                     ),
                     explicit_required_properties=cls._arg_transform_explicit_required_names(
                         transform_args
@@ -1041,8 +1058,8 @@ class TransformedTool(Tool):
                 final_schema = cls._merge_schema_with_precedence(
                     parsed_fn.input_schema,
                     schema,
-                    structural_override_properties=cls._arg_transform_type_override_names(
-                        transform_args
+                    structural_override_properties=frozenset(
+                        cls._retyped_arguments(transform_args)
                     ),
                     explicit_required_properties=cls._arg_transform_explicit_required_names(
                         transform_args
@@ -1189,10 +1206,11 @@ class TransformedTool(Tool):
                 # $ref values like "#/$defs/..." resolve at the schema root.
                 # Fail loudly on key collisions whose schemas differ, since
                 # silently overwriting would point earlier $ref values at the
-                # wrong type. Identical re-introductions are a no-op.
+                # wrong type. Function tools prune generated titles from their
+                # definitions, so titles don't count as a difference.
                 for def_name, def_schema in extracted_defs.items():
-                    existing = parent_defs.get(def_name)
-                    if existing is not None and existing != def_schema:
+                    existing = parent_defs.setdefault(def_name, def_schema)
+                    if _without_titles(existing) != _without_titles(def_schema):
                         raise ValueError(
                             f"$defs collision for '{def_name}': an ArgTransform "
                             f"introduces a definition with the same name as an "
@@ -1200,7 +1218,6 @@ class TransformedTool(Tool):
                             f"Rename one of the colliding types to avoid the "
                             f"conflict."
                         )
-                    parent_defs[def_name] = def_schema
 
         schema = {
             "type": "object",
@@ -1328,7 +1345,9 @@ class TransformedTool(Tool):
         extracted_defs: dict[str, Any] = {}
         if transform.type is not NotSet:
             # Use TypeAdapter to get proper JSON schema for the type
-            type_schema = get_cached_typeadapter(transform.type).json_schema()
+            type_schema = get_cached_typeadapter(transform.type).json_schema(
+                schema_generator=ParameterJsonSchema
+            )
             # Strip $defs from the type schema so they can be hoisted to the
             # root of the parent schema by the caller. Otherwise they would be
             # nested inside this property while $ref values still point to
@@ -1343,12 +1362,20 @@ class TransformedTool(Tool):
 
         return new_name, new_schema, is_required, extracted_defs
 
-    @classmethod
-    def _arg_transform_type_override_names(
-        cls,
+    @staticmethod
+    def _retyped_arguments(
         transform_args: dict[str, ArgTransform] | None,
-    ) -> frozenset[str]:
-        return frozenset(cls._arg_transform_types(transform_args))
+    ) -> dict[str, Any]:
+        """Types set by `ArgTransform(type=...)`, by the argument's visible name."""
+        types: dict[str, Any] = {}
+        for old_name, transform in (transform_args or {}).items():
+            if transform.hide or transform.type is NotSet:
+                continue
+            if transform.name is not NotSet and transform.name is not None:
+                types[transform.name] = transform.type
+            else:
+                types[old_name] = transform.type
+        return types
 
     @staticmethod
     def _arg_transform_explicit_required_names(

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 import anyio
 import pytest
@@ -136,10 +137,12 @@ async def test_a_read_event_that_does_not_fit_the_model_fails_the_poll():
 
 async def test_push_reads_on_the_interval():
     mailbox: list[EmailReceived] = []
-    server, _, _ = make_server(mailbox, poll_interval_ms=50)
+    server, _, polls = make_server(mailbox, poll_interval_ms=50)
     received = []
     async with client(server) as c:
-        subscription = subscribe_events(c, "email.received", delivery="push")
+        subscription = subscribe_events(
+            c, "email.received", cursor="0", max_age_ms=300_000, delivery="push"
+        )
 
         async def consume():
             async for event in subscription:
@@ -149,10 +152,59 @@ async def test_push_reads_on_the_interval():
         with anyio.fail_after(3):
             async with anyio.create_task_group() as tg:
                 tg.start_soon(consume)
-                while subscription.cursor is None:
+                while not polls:
                     await anyio.sleep(0.01)
                 mailbox.append(EmailReceived(message_id="m1", sender="a@x.io"))
     assert received == ["m1"]
+    assert len(polls) >= 2
+    assert polls[0].max_age_ms == 300_000
+    assert all(poll.max_age_ms is None for poll in polls[1:])
+
+
+@pytest.mark.parametrize("delivery", ["poll", "push"])
+@pytest.mark.parametrize("max_age_ms", [None, 300_000])
+async def test_reader_applies_max_age_across_backlog_pages(
+    delivery: Literal["poll", "push"], max_age_ms: int | None
+) -> None:
+    server = FastMCP("mail")
+    events = EventsExtension(poll_interval_ms=10)
+    server.add_extension(events)
+    events.event("email.received")(EmailReceived)
+    now = datetime.now(UTC)
+    timestamps = [now - timedelta(days=7), now - timedelta(days=6), now]
+
+    @events.reader(EmailReceived)
+    async def read_mailbox(poll: EventPoll) -> EventBatch:
+        position = int(poll.cursor or "0")
+        if position >= len(timestamps):
+            return EventBatch(cursor=str(position))
+        timestamp = timestamps[position]
+        too_old = poll.max_age_ms is not None and timestamp < now - timedelta(
+            milliseconds=poll.max_age_ms
+        )
+        message = EmailReceived(message_id=str(position), sender=None)
+        return EventBatch(
+            events=[]
+            if too_old
+            else [Event(data=message.model_dump(), event_id=message.message_id)],
+            cursor=str(position + 1),
+            has_more=position + 1 < len(timestamps),
+            truncated=too_old,
+        )
+
+    received: list[str] = []
+    async with client(server) as c:
+        subscription = subscribe_events(
+            c, "email.received", cursor="0", max_age_ms=max_age_ms, delivery=delivery
+        )
+        with anyio.fail_after(3):
+            async for event in subscription:
+                received.append(event.event_id)
+                if event.event_id == "2":
+                    break
+
+    assert received == (["0", "1", "2"] if max_age_ms is None else ["2"])
+    assert subscription.truncated is (max_age_ms is not None)
 
 
 def test_a_read_type_is_not_emitted_into():

@@ -1,4 +1,5 @@
-"""Intake: the flow that GitHub events start, the batch controller, and author assignment."""
+"""Intake: the flow GitHub events start. It admits issues, starts one item run for each,
+and carries out the labels their outcomes call for."""
 
 from __future__ import annotations
 
@@ -22,27 +23,23 @@ from prefect.client.schemas.sorting import ArtifactSort
 from prefect.context import FlowRunContext
 from prefect.events import emit_event
 from prefect.states import Completed
-from prefect.variables import Variable
 
+from flows import settings
 from flows.assessment import (
     Batch,
     claim_work,
     revalidate,
 )
-from flows.digest import maintainer_answered, record_next_step
+from flows.digest import record_next_step
 from flows.github import (
-    ASSIGN_PERMISSIONS,
-    CONFIG_VARIABLE,
     GATE_LABEL,
     LABEL_PERMISSIONS,
+    MAINTAINER_ASSOCIATIONS,
     REPOSITORY,
-    RERUN_PERMISSIONS,
-    BurstConfig,
     Intake,
     admission_labels,
     apply_writes,
     burst,
-    burst_config,
     burst_line,
     can_write,
     cleared_by_person,
@@ -54,17 +51,13 @@ from flows.github import (
     hold_reason,
     inventory,
     labels_of,
-    mode,
     next_steps,
     plain,
-    published_reviews,
     retain_markdown,
     review_client,
     settle,
-    subjects,
     summary,
     triage_labels,
-    upgrade_policy_outcomes,
     writable,
 )
 from flows.plans import (
@@ -77,106 +70,37 @@ from flows.runtime import (
     github_read,
     secret_sync,
 )
+from flows.settings import BurstConfig
 from flows.vouch import (
     PASSWORD_BLOCK,
     VOUCH,
     SpaceStore,
     burst_record,
     load_standing,
-    vouch_config,
 )
 
 # Assign an outside contributor whose gate-closed PR triage found worth reviewing.
 #
 # The issue-link gate closes an outside PR until its author is assigned to the issue
-# it fixes. Triage reproduces the issue, reviews that PR, and when the reviewer finds
-# it a sound, scoped fix from someone acting in good faith, it proposes assigning the
-# author (`assign_issue`). This module carries that proposal out instead of leaving
-# it in a maintainer's queue: the triage GitHub App assigns the author, and the
-# gate's own `issues.assigned` path reopens the PR for normal review. Assignment is a
-# commitment to review, never a merge.
+# it fixes. When the backlog pass finds it a sound, scoped fix, it assigns the author, and
+# the gate's own `issues.assigned` path reopens the PR for normal review. Assignment is a
+# commitment to review, never a merge. `live_refusal` is what has to hold on GitHub at
+# that moment, whatever the agents said.
 #
 # GitHub won't assign someone who never commented on the issue, and drops the
 # assignee without an error. Then the App does what a maintainer does by hand: it
 # labels the PR `bypass-issue-check` (the gate's own sticky override), clears the
-# gate's label, and reopens the PR.
-#
-# Only the reviewer's own proposal counts, and only when every check it names passed
-# and these hold on GitHub right now:
-#
-# - the issue is open, a person opened it, and nobody is assigned;
-# - the PR is closed by the gate (not merged), its author is the proposed assignee,
-#   its head is the commit the reviewer read, it says it fixes the issue, and the
-#   author isn't holding it back;
-# - the PR changes nothing under `.github/`;
-# - no maintainer has answered on the PR since the gate closed it (usually a decline);
-# - the contributor graph neither denounces the author nor is skeptical of them;
-# - unless the graph vouches for the author: their account is at least
-#   `MIN_ACCOUNT_DAYS` old, they aren't in a burst of new issues and PRs, and they
-#   don't already hold `MAX_OPEN_ASSIGNMENTS` open assignments.
-#
-# Every assignment made is recorded as a `fastmcp-triage-decision` artifact with its
-# evidence, and the daily audit judges each one and follows its outcome (merged,
-# abandoned, reverted, or unassigned by a person) so a maintainer can review them.
-#
-# Anything else stays a next step for a maintainer, as before. Writes follow
-# `fastmcp_triage_config.github_writes` under the `assign` feature, so assignment can
-# be turned off or dry-run without a deploy.
+# gate's label, and reopens the PR (`bypass`).
 
 BYPASS_LABEL = "bypass-issue-check"
-
-# Checks a reviewer must have passed, by name, before its proposal is carried out.
-REQUIRED_CHECKS = frozenset(
-    {"scope_contract", "prior_discussion", "public_history", "bot_feedback"}
-)
 MAX_OPEN_ASSIGNMENTS = 3
 # An account younger than this is held for a person unless the graph vouches for it:
 # fresh accounts are the cheapest way to farm assignments.
 MIN_ACCOUNT_DAYS = 30
 DECISION_TYPE = "fastmcp-triage-decision"
-# Bounds one run's writes, whatever the review returned.
-MAX_PER_RUN = 3
 
 Read = Callable[[str], object]
 Standing = Callable[[str], str]
-
-
-def proposals(review: dict) -> list[dict]:
-    """The reviewer's assignment proposals for issues filed under existing_review."""
-    found = []
-    for item in (review.get("bins") or {}).get("existing_review") or []:
-        if not isinstance(item, dict):
-            continue
-        number = item.get("issue_number")
-        verdict = item.get("adversarial_review")
-        if not isinstance(number, int) or not isinstance(verdict, dict):
-            continue
-        if verdict.get("decision") != "review_existing":
-            continue
-        for recommendation in verdict.get("recommendations") or []:
-            if (
-                isinstance(recommendation, dict)
-                and recommendation.get("action") == "assign_issue"
-                and recommendation.get("target_number") == number
-                and isinstance(recommendation.get("related_pr"), int)
-                and recommendation.get("assignee")
-                and recommendation.get("head_sha")
-            ):
-                found.append(
-                    {
-                        **recommendation,
-                        "review_run_id": item.get("triage_review_run_id"),
-                    }
-                )
-                break
-    return found
-
-
-def checks_passed(recommendation: dict) -> bool:
-    evidence = recommendation.get("norm_evidence") or []
-    passed = {e.get("check") for e in evidence if e.get("satisfied") is True}
-    failed = [e for e in evidence if e.get("satisfied") is not True]
-    return not failed and REQUIRED_CHECKS <= passed
 
 
 def touches_workflows(read: Read, number: int) -> bool:
@@ -214,31 +138,38 @@ def account_days(read: Read, login: str, now: datetime) -> int:
     return (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
 
 
-def refusal(
-    recommendation: dict,
-    read: Read,
-    standing: Standing,
-    burst_limits: BurstConfig,
-    now: datetime,
-    pending: int = 0,
-) -> str | None:
-    """Why this proposal can't be carried out now, or None when it can.
+def maintainer_answered(
+    read: Callable[[str], object], pull: dict, writers: dict[str, bool]
+) -> bool:
+    """Whether a maintainer commented on the PR after the gate closed it.
 
-    `pending` counts assignments to the same author this run already accepted.
+    That is a decision (usually a decline), so the PR stops waiting on one. A
+    maintainer whose org membership is private shows up as a plain contributor,
+    so anyone else's comment is checked against write access (`writers` caches it).
     """
-    if not checks_passed(recommendation):
-        return "the reviewer's checks didn't all pass"
-    return live_refusal(
-        read,
-        standing,
-        burst_limits,
-        now,
-        number=recommendation["target_number"],
-        pr_number=recommendation["related_pr"],
-        login=str(recommendation["assignee"]),
-        head_sha=recommendation["head_sha"],
-        pending=pending,
-    )
+    comments = read(f"repos/{REPOSITORY}/issues/{pull['number']}/comments?per_page=100")
+    if not isinstance(comments, list):
+        return False
+    closed = datetime.fromisoformat(pull["closed_at"])
+    for comment in comments:
+        user = comment.get("user") or {}
+        if user.get("type") != "User" or (
+            datetime.fromisoformat(comment["created_at"]) <= closed
+        ):
+            continue
+        if comment.get("author_association") in MAINTAINER_ASSOCIATIONS:
+            return True
+        login = user.get("login")
+        if not login or login == (pull.get("user") or {}).get("login"):
+            continue
+        if login not in writers:
+            try:
+                writers[login] = can_write(read, login)
+            except ValueError:
+                writers[login] = False
+        if writers[login]:
+            return True
+    return False
 
 
 def live_refusal(
@@ -301,87 +232,6 @@ def live_refusal(
     return None
 
 
-def plan_assignments(
-    review: dict,
-    read: Read,
-    standing: Standing,
-    burst_limits: BurstConfig,
-    now: datetime,
-) -> tuple[list[dict], list[dict]]:
-    """(assignments to make, proposals held with the reason), in review order."""
-    ready, held = [], []
-    accepted: dict[str, int] = {}
-    for recommendation in proposals(review):
-        entry = {
-            "issue_number": recommendation["target_number"],
-            "pr_number": recommendation["related_pr"],
-            "assignee": str(recommendation["assignee"]),
-        }
-        evidence = {
-            "head_sha": recommendation["head_sha"],
-            "review_run_id": recommendation.get("review_run_id"),
-            "reason": str(recommendation.get("reason") or "")[:1000],
-            "checks": sorted(
-                e.get("check")
-                for e in recommendation.get("norm_evidence") or []
-                if e.get("satisfied") is True
-            ),
-        }
-        if len(ready) >= MAX_PER_RUN:
-            held.append({**entry, "reason": "over this run's assignment bound"})
-            continue
-        try:
-            login = str(recommendation["assignee"]).lower()
-            why = refusal(
-                recommendation,
-                read,
-                standing,
-                burst_limits,
-                now,
-                accepted.get(login, 0),
-            )
-        except (RuntimeError, ValueError, OSError, KeyError, TypeError) as error:
-            why = f"a lookup failed ({type(error).__name__})"
-        if why:
-            held.append({**entry, "reason": why})
-        else:
-            ready.append({**entry, "evidence": evidence})
-            accepted[login] = accepted.get(login, 0) + 1
-    return ready, held
-
-
-def apply_assignments(
-    assignments: list[dict],
-    request: Callable[..., object],
-    read: Read,
-    rerun: Callable[[str], None] | None = None,
-) -> list[dict]:
-    """Assign each author, then read the issue back: GitHub drops an assignee it
-    won't accept without an error. A dropped one gets the gate's bypass instead."""
-    results = []
-    for entry in assignments:
-        number = entry["issue_number"]
-        request(
-            f"repos/{REPOSITORY}/issues/{number}/assignees",
-            {"assignees": [entry["assignee"]]},
-        )
-        current = read(f"repos/{REPOSITORY}/issues/{number}")
-        logins = (
-            {
-                str(a.get("login", "")).lower()
-                for a in (current or {}).get("assignees") or []
-            }
-            if isinstance(current, dict)
-            else set()
-        )
-        assigned = entry["assignee"].lower() in logins
-        result = {**entry, "assigned": assigned}
-        if not assigned:
-            result["bypassed"] = bypass(entry["pr_number"], request, read, rerun)
-        results.append(result)
-    return results
-
-
 def bypass(
     pr: int,
     request: Callable[..., object],
@@ -431,60 +281,6 @@ def failed_gate_runs(read: Read, head_sha: str) -> list[int]:
         if run.get("status") == "completed"
         and run.get("conclusion") in {"failure", "timed_out", "cancelled"}
     ]
-
-
-def next_step(result: dict) -> str:
-    who, pr = result["assignee"], result["pr_number"]
-    if result.get("assigned"):
-        return f"assigned @{who}, PR #{pr} reopens: review it"
-    if result.get("bypassed"):
-        return f"reopened PR #{pr} by @{who} (GitHub refused the assignment): review it"
-    return f"GitHub didn't take the assignment of @{who}: assign by hand or decline PR #{pr}"
-
-
-def assignment_summary(made: list[dict], held: list[dict], current_mode: str) -> str:
-    lines = [f"# Contributor assignments ({current_mode})", ""]
-    for entry in made:
-        if current_mode != "on":
-            verb = "Would assign"
-        else:
-            verb = (
-                "Assigned"
-                if entry.get("assigned")
-                else "Reopened the PR of"
-                if entry.get("bypassed")
-                else "GitHub dropped"
-            )
-        lines.append(
-            f"- {verb} @{entry['assignee']} to #{entry['issue_number']} "
-            f"(PR #{entry['pr_number']})"
-        )
-    for entry in held:
-        lines.append(
-            f"- Held @{entry['assignee']} on #{entry['issue_number']} "
-            f"(PR #{entry['pr_number']}): {entry['reason']}"
-        )
-    if not made and not held:
-        lines.append("Nothing proposed.")
-    return "\n".join(lines) + "\n"
-
-
-def decision_record(result: dict, standing: str, now: datetime) -> dict:
-    """What the audit needs to judge one assignment later and follow its outcome."""
-    return {
-        "action": "assign_issue",
-        "at": now.isoformat(),
-        "issue_number": result["issue_number"],
-        "pr_number": result["pr_number"],
-        "assignee": result["assignee"],
-        "assigned": bool(result.get("assigned")),
-        "bypassed": bool(result.get("bypassed")),
-        "standing": standing,
-        **(result.get("evidence") or {}),
-    }
-
-
-assignment_step = next_step
 
 
 def latest(key: str, owner: UUID | None = None) -> dict | None:
@@ -548,6 +344,22 @@ def maintainer(sender: str, read: Callable[[str], object] = github) -> bool:
         return False
 
 
+def contributed(number: int, read: Callable[[str], object] = github) -> bool:
+    """Whether this PR was opened by a person who can't write to the repository.
+
+    Triage looks at those again whoever pushes to them. A failed
+    lookup counts as contributed, so an API error never drops an event.
+    """
+    try:
+        pull = read(f"repos/{REPOSITORY}/pulls/{number}")
+        if not isinstance(pull, dict):
+            raise ValueError("Invalid pull request")
+        author = pull["user"]
+        return author["type"] == "User" and not can_write(read, author["login"])
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+        return True
+
+
 def vouched(sender: str, lookup=None) -> bool:
     """Whether the contributor graph vouches for `sender` (and nobody denounced
     them). Vouched people skip the burst guard. Off or unreachable: False."""
@@ -566,7 +378,7 @@ def sender_burst(config: Intake, read: Callable[[str], object] = github) -> dict
     if vouched(config.sender):
         return None
     try:
-        limits = burst_config(Variable.get(CONFIG_VARIABLE, default={}))
+        limits = settings.load().burst
         return burst(read, config.sender, trigger, limits, datetime.now(UTC))
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError, KeyError):
         return None
@@ -581,7 +393,7 @@ def note_burst(
     The graph is advisory: a failure here never stops the hold.
     """
     try:
-        config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+        config = settings.load().vouch
         if config.mode == "off":
             return
         user = read(f"users/{sender}")
@@ -638,7 +450,7 @@ def ignore_denounced(config: Intake, runtime: Runtime, owner: UUID) -> list[int]
         return list(config.pull_requests)
     try:
         writes = ignored_items(list(config.issues), live_item, standing)
-        current_mode = mode(Variable.get(CONFIG_VARIABLE, default={}), "ignore")
+        current_mode = settings.load().github_writes.ignore
         if writes and current_mode == "on":
             app = runtime.reviewer_app
             if app is None:
@@ -670,7 +482,8 @@ def ignore_denounced(config: Intake, runtime: Runtime, owner: UUID) -> list[int]
                     for w in writes
                 ),
             )
-        return [w["issue_number"] for w in writes]
+        # Not closed (a dry run, or writes off): triage it like anyone's.
+        return [w["issue_number"] for w in writes] if current_mode == "on" else []
     except Exception as error:  # noqa: BLE001 - reported, never fatal to intake
         get_run_logger().warning("Ignoring denounced authors failed: %s", error)
         return []
@@ -680,7 +493,7 @@ def hold_burst(config: Intake, runtime: Runtime, owner: UUID) -> None:
     """Hold a burst's issues instead of dropping them.
 
     `needs:triage` makes each one a debt on GitHub, where the digest lists it and
-    the hourly follow-through pass triages it a few at a time. Follow-through
+    the hourly health check triages it a few at a time. It
     starts intake without a sender, so the burst guard doesn't stop it there.
     """
     write_labels(
@@ -694,7 +507,6 @@ def hold_burst(config: Intake, runtime: Runtime, owner: UUID) -> None:
 def admit(
     config: Intake,
     runtime: Runtime,
-    controller_id: UUID,
     owner: UUID,
     read: Callable[[str], object] = github,
 ) -> dict:
@@ -734,6 +546,9 @@ def admit(
         pending = admitted + [
             item for item in pending if item["issue_number"] not in targets
         ]
+    # A cheap check that turns away spam and junk belongs here, before an item run reads
+    # the issue at length. It would go by the contributing guide and SECURITY.md, and
+    # leave anything it isn't sure of to the run.
     selected = pending[: config.max_items]
     batch = None
     handoff: dict[str, str] = {}
@@ -741,7 +556,7 @@ def admit(
         try:
             handoff = handoffs(read, [row["issue_number"] for row in selected])
         except Exception as error:  # noqa: BLE001 - best effort, never blocks intake
-            # Without it the follow-through pass just looks at these issues again.
+            # Without it the health check just looks at these issues again.
             logging.getLogger(__name__).warning(
                 "Hand-off revisions unavailable: %s", error
             )
@@ -778,7 +593,6 @@ def admit(
         "batch": batch,
         "handoff": handoff,
         "runtime": runtime.model_dump(mode="json"),
-        "controller_id": str(controller_id),
     }
     retain(owner, scope + "-admitted", plan)
     return plan
@@ -798,7 +612,6 @@ BINS = (
 def item_settings(runtime: Runtime) -> dict:
     app = runtime.reviewer_app
     return {
-        "publish_reviews": runtime.publish_reviews,
         "reviewer_app": app.model_dump(mode="json") if app else None,
     }
 
@@ -887,7 +700,6 @@ def finish(
     completed = []
     pending = plan["pending"]
     receipts = []
-    issues = []
     if plan["batch"]:
         timestamp = datetime.now(UTC).isoformat()
         selected = [
@@ -920,23 +732,16 @@ def finish(
             bins[done["destination"]].append(done["result"])
             if isinstance(done.get("evidence"), dict):
                 originals[number] = done["evidence"]
-        result = upgrade_policy_outcomes(
+        result = revalidate(
             {
                 "batch_id": plan["batch"]["id"],
                 "bins": bins,
                 "agent_runs": calls,
-                "usage": {"status": "unavailable"},
-            }
-        )
-        result = revalidate(
-            result,
+            },
             originals,
             {number: plan["batch"]["groups"][0]["branch"] for number in selected},
             read_evidence,
-        )
-        issues = subjects(
-            originals,
-            [item for item in plan["pending"] if item["issue_number"] in selected],
+            settings.load().reviewer,
         )
         pending, completed = settle(pending, selected, result)
         exhausted = [row["issue_number"] for row in pending if row["attempts"] >= 3]
@@ -967,10 +772,8 @@ def finish(
         "completed": completed,
         "receipts": receipts,
         "review": result,
-        "issues": issues,
     }
     metrics = {
-        "published_reviews": len(published_reviews(result)) if result else 0,
         "selected": len(plan["batch"]["groups"][0]["items"]) if plan["batch"] else 0,
         "triaged": len(completed),
         "pending": len(pending),
@@ -991,8 +794,8 @@ def finish(
 def commit(owner: UUID, scope: str, state: dict) -> dict:
     for receipt in state["receipts"]:
         retain(owner, f"{scope}-issue-{receipt['issue_number']}", receipt)
-        # One record per issue across every intake (event, follow-through, backlog),
-        # so the follow-through pass knows what triage last saw.
+        # One record per issue across every intake (event, health check, backlog),
+        # so the health check knows what triage last saw.
         if receipt.get("handoff_revision"):
             retain(owner, handled_key(receipt["issue_number"]), receipt)
     lines = ["# FastMCP intake coverage", "", "| Measure | Observed |", "| --- | --- |"]
@@ -1005,7 +808,7 @@ def commit(owner: UUID, scope: str, state: dict) -> dict:
             "",
             f"Next backlog page: {state['next_page']}. A completed intake run does not mean the backlog is exhausted.",
             "",
-            "Deferred metadata is a cooldown, not proof that linked PRs are unchanged. Full evidence is refreshed when an item is handled. Schedules are not enabled.",
+            "Deferred metadata is a cooldown, not proof that linked PRs are unchanged. Full evidence is refreshed when an item is handled.",
         ]
     )
     calls = (state.get("review") or {}).get("agent_runs") or []
@@ -1027,9 +830,7 @@ def as_deployed(runtime: Runtime, version: str | None) -> Runtime:
 
 
 @flow(name="fastmcp-triage-intake", timeout_seconds=7500)
-def triage_intake(
-    config: Intake, runtime: Runtime, controller_id: UUID
-) -> dict | State:
+def triage_intake(config: Intake, runtime: Runtime) -> dict | State:
     context = FlowRunContext.get()
     if context is None or context.flow_run is None:
         raise ValueError("Managed intake run required")
@@ -1049,10 +850,14 @@ def triage_intake(
     # A maintainer's own PR needs no triage, but an issue they file (often
     # through an agent) still gets assessed and labeled like anyone's.
     if config.sender and config.pull_requests and maintainer(config.sender):
-        return Completed(
-            data={"skipped": "maintainer_sender", "sender": config.sender},
-            message=f"Skipped: {config.sender} is a maintainer",
-        )
+        if not any(contributed(number) for number in config.pull_requests):
+            return Completed(
+                data={"skipped": "maintainer_pr", "sender": config.sender},
+                message=f"Skipped: {config.sender} is a maintainer",
+            )
+        # They pushed to a contributor's PR. The burst guard is about who opened
+        # items, so it doesn't apply to them.
+        config = config.model_copy(update={"sender": None})
     ignored = set(ignore_denounced(config, runtime, current.id))
     if ignored and ignored >= {*config.issues, *config.pull_requests}:
         return Completed(
@@ -1084,13 +889,11 @@ def triage_intake(
             message=f"Skipped: {config.sender} opened {found['count']} items",
         )
     with claim_work([config.scope()], current.id, deadline):
-        return triage(config, runtime, controller_id, current.id)
+        return triage(config, runtime, current.id)
 
 
-def triage(
-    config: Intake, runtime: Runtime, controller_id: UUID, owner: UUID
-) -> dict | State:
-    plan = admit(config, runtime, controller_id, owner)
+def triage(config: Intake, runtime: Runtime, owner: UUID) -> dict | State:
+    plan = admit(config, runtime, owner)
     if plan["phase"] == "committed":
         return plan
     if plan["batch"]:
@@ -1118,12 +921,7 @@ def triage(
             result = finish(plan, owner, config.scope(), runs, str(error))
             return Completed(name="Degraded", data=result, message=str(error))
     result = finish(plan, owner, config.scope(), runs)
-    assigned = (
-        write_assignments(owner, config.scope(), runtime, result["review"])
-        if result["review"]
-        else {}
-    )
-    announce(owner, result, assigned)
+    announce(owner, result)
     if result["review"]:
         write_labels(
             owner,
@@ -1146,88 +944,16 @@ def triage(
     return result
 
 
-def announce(owner: UUID, state: dict, assigned: dict[int, str] | None = None) -> None:
+def announce(owner: UUID, state: dict) -> None:
     """Record the next step for each issue now waiting on a maintainer.
 
-    `assigned` overrides the step for issues whose contributor triage just
-    assigned, since GitHub may not show the reopened PR yet. Nothing is posted
-    here: the digest agent reads these and decides what to say.
+    Nothing is posted here: the backlog pass and the digest agent read these.
     """
     if not state["review"]:
         return
-    steps = next_steps(state["review"], state.get("issues", []), live_item)
-    steps.update(assigned or {})
+    steps = next_steps(state["review"], live_item)
     for number, line in steps.items():
         record_next_step(owner, number, line)
-
-
-def write_assignments(
-    owner: UUID, scope: str, runtime: Runtime, review: dict
-) -> dict[int, str]:
-    """Carry out the reviewer's checked proposals to assign a gate-closed PR's
-    author, as the triage GitHub App (see `flows.triage`).
-
-    Returns the next step for each issue it assigned. A failure here is reported
-    on the run but never fails the intake.
-    """
-    try:
-        config = Variable.get(CONFIG_VARIABLE, default={})
-        current_mode = mode(config, "assign")
-        if current_mode == "off":
-            return {}
-        lookup = load_standing()
-
-        def standing(login: str) -> str:
-            return lookup(login)["standing"] if lookup else "unknown"
-
-        ready, held = plan_assignments(
-            review, github, standing, burst_config(config), datetime.now(UTC)
-        )
-        made = ready
-        if ready and current_mode == "on":
-            app = runtime.reviewer_app
-            if app is None:
-                raise ValueError("Assignments require the triage GitHub App")
-            key = secret_sync(app.private_key_block)
-
-            def rerun(head_sha: str) -> None:
-                runs = failed_gate_runs(github, head_sha)
-                if not runs:
-                    return
-                with review_client(app, key, permissions=RERUN_PERMISSIONS) as actions:
-                    for run in runs:
-                        actions.request(
-                            f"repos/{REPOSITORY}/actions/runs/{run}/rerun-failed-jobs",
-                            {},
-                        )
-
-            with review_client(app, key, permissions=ASSIGN_PERMISSIONS) as client:
-                made = apply_assignments(ready, client.request, github, rerun)
-            now = datetime.now(UTC)
-            with get_client(sync_client=True) as prefect:
-                for entry in made:
-                    prefect.create_artifact(
-                        ArtifactCreate(
-                            key=f"{DECISION_TYPE}-{entry['issue_number']}",
-                            flow_run_id=owner,
-                            type=DECISION_TYPE,
-                            data=decision_record(
-                                entry, standing(entry["assignee"]), now
-                            ),
-                        )
-                    )
-        if made or held:
-            retain_markdown(
-                owner,
-                scope + "-assignments",
-                assignment_summary(made, held, current_mode),
-            )
-        if current_mode != "on":
-            return {}
-        return {entry["issue_number"]: assignment_step(entry) for entry in made}
-    except Exception as error:  # noqa: BLE001 - reported, never fatal to intake
-        get_run_logger().warning("Assignments failed: %s", error)
-        return {}
 
 
 def write_labels(
@@ -1238,7 +964,7 @@ def write_labels(
     A failure here is reported on the run but never fails the intake.
     """
     try:
-        current_mode = mode(Variable.get(CONFIG_VARIABLE, default={}))
+        current_mode = settings.load().github_writes.labels
         if current_mode == "off":
             return
         writes = plan()
@@ -1291,7 +1017,7 @@ def live_item(number: int) -> dict | None:
 
 
 # Evidence that moved during the run is requeued by `settle`, and the hourly
-# follow-through pass sees the change and starts a fresh triage, so it is not
+# health check sees the change and starts a fresh triage, so it is not
 # worth an alert.
 REQUEUED = frozenset({"stale", "baseline_changed"})
 
@@ -1300,7 +1026,7 @@ def attention(review: dict, exhausted: set[int]) -> list[str]:
     reasons = []
     for item in review["bins"]["operational"]:
         number = item.get("issue_number")
-        # A controller-wide failure has no issue number and fails every selected issue.
+        # An intake-wide failure has no issue number and fails every selected issue.
         if item.get("status") in REQUEUED or not (
             number in exhausted or (number is None and exhausted)
         ):

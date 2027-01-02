@@ -61,9 +61,10 @@ runs:
         # to the thread method, which dumps stacks and os._exit()s the process.
         # Under a contended runner that turns a single slow test into a dead
         # xdist worker, failing whichever unrelated test that worker happened to
-        # be running. Give parallel Windows runs more headroom so ordinary
-        # scheduling jitter does not take a worker down.
-        if [ "$RUNNER_OS" == "Windows" ] && [ "$MAX_PROCS" != "0" ]; then
+        # be running. A serial run dies at the first slow test instead, and the
+        # tests that start a new interpreter are the slowest. Give Windows more
+        # headroom so ordinary scheduling jitter does not end a run.
+        if [ "$RUNNER_OS" == "Windows" ]; then
           TIMEOUT=$((TIMEOUT * 4))
         fi
 

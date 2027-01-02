@@ -18,6 +18,7 @@ Tools in FastMCP transform regular Python functions into capabilities that LLMs 
 
 This allows LLMs to perform tasks like querying databases, calling APIs, making calculations, or accessing files—extending their capabilities beyond what's in their training data.
 
+Design each tool around something a user wants done, not around one endpoint or query. A few tools that finish a task are easier for a model to choose from than many small ones it has to chain together. [Connect an LLM to a REST API](/tutorials/rest-api) works through an example.
 
 An agent can also use a tool to tell you where it got stuck. Add [Agent Feedback](/servers/agent-feedback) to collect reports about missing capabilities and workarounds.
 

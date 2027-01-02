@@ -16,6 +16,19 @@ from fastmcp.server.transforms.search.base import (
 )
 from fastmcp.tools.base import Tool
 
+# Splits `sendEmail` and `getHTTPStatus` into words. Requiring two lowercase
+# letters after an acronym keeps plurals such as `IDs` whole.
+_CAMEL_CASE_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2})")
+
+
+def _add_camel_case_words(text: str) -> str:
+    """Append the words inside each camelCase name to the text."""
+    for name in re.findall(r"[^\W_]+", text):
+        words = _CAMEL_CASE_BOUNDARY.sub(" ", name)
+        if words != name:
+            text += f" {words}"
+    return text
+
 
 def _tokenize(text: str) -> list[str]:
     """Normalize and extract Unicode alphanumeric tokens."""
@@ -37,7 +50,7 @@ class _BM25Index:
         self._n: int = 0
 
     def build(self, documents: list[str]) -> None:
-        self._doc_tokens = [_tokenize(doc) for doc in documents]
+        self._doc_tokens = [_tokenize(_add_camel_case_words(doc)) for doc in documents]
         self._doc_lengths = [len(tokens) for tokens in self._doc_tokens]
         self._n = len(documents)
         self._avg_dl = sum(self._doc_lengths) / self._n if self._n else 0.0

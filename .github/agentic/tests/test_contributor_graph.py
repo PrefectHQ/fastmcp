@@ -114,7 +114,7 @@ def test_a_maintainer_can_be_skeptical_of_someone_for_a_while(running, monkeypat
     )
     assert out.status_code == 200, out.text
     assert out.json()["person"]["standing"] == "skeptical"
-    found = Graph(store.records()).standing("carol")
+    found = Graph(store.records()).standing("carol", now=server.now())
     assert found["skeptical_by"] == ["nate"]
     assert found["until"] is not None
 

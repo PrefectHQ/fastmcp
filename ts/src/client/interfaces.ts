@@ -10,6 +10,7 @@ import type {
   GetPromptResult,
 } from './results.js'
 import type { ProgressHandler, ResourceUpdateHandler } from './handlers.js'
+import type { CacheMode } from '@modelcontextprotocol/client'
 import type { LoggingLevel } from "@modelcontextprotocol/server";
 
 export interface RequestOptions {
@@ -17,6 +18,15 @@ export interface RequestOptions {
   timeout?: number
   /** AbortSignal for caller-controlled cancellation. */
   signal?: AbortSignal
+}
+
+export interface CacheableRequestOptions extends RequestOptions {
+  /**
+   * How the request uses the client's response cache. `'use'` (the default for
+   * `Client`) returns a result the server marked as still fresh, `'refresh'` asks
+   * the server and stores the answer, and `'bypass'` asks without touching the cache.
+   */
+  cacheMode?: CacheMode
 }
 
 export interface CallToolOptions extends RequestOptions {

@@ -32,7 +32,7 @@ An MCP server exposes its capabilities through three primary components: Tools, 
 
 Tools are functions that the LLM can ask the server to execute. They are the action-oriented part of MCP.
 
-In the spirit of a REST API, you can think of **Tools as being like `POST` requests.** They are used to *perform an action*, *change state*, or *trigger a side effect*, like sending an email, adding a user to a database, or making a calculation.
+A tool can look up data, run a calculation, or take an action like sending an email. The LLM decides when to call it, so design each tool around a task a user would ask for. A tool doesn't need to match an endpoint in an existing API.
 
 With FastMCP, creating a tool is as simple as decorating a Python function.
 
@@ -55,7 +55,7 @@ def get_weather(city: str) -> dict:
 
 Resources are data sources that the LLM can read. They are used to load information into the LLM's context, providing it with knowledge it doesn't have from its training data.
 
-Following the REST API analogy, **Resources are like `GET` requests.** Their purpose is to *retrieve information* idempotently, ideally without causing side effects. A resource can be anything from a static text file to a dynamic piece of data from a database. Each resource is identified by a unique URI.
+Their purpose is to *retrieve information*, ideally without causing side effects. A resource can be anything from a static text file to a dynamic piece of data from a database. Each resource is identified by a unique URI.
 
 ```python
 from fastmcp import FastMCP

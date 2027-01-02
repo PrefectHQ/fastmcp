@@ -362,12 +362,10 @@ def python_releases(
     return out, set(data["releases"])
 
 
-def ts_releases(commits: dict, notes: dict, wanted: set[str]) -> list[Release]:
-    """fastmcp-ts versions not yet published. Hashing a tarball means downloading
-    it, so only `wanted` versions (the missing ones) are resolved."""
-    data = http_json(
-        f"https://registry.npmjs.org/{urllib.parse.quote(TS_PACKAGE, safe='')}"
-    )
+def ts_releases(
+    commits: dict, notes: dict, wanted: set[str], data: dict
+) -> list[Release]:
+    """Resolve only missing versions, using the same listing that selected them."""
     out = []
     for version, meta in data["versions"].items():
         if version not in wanted or meta.get("deprecated"):
@@ -410,12 +408,62 @@ def ts_releases(commits: dict, notes: dict, wanted: set[str]) -> list[Release]:
     return out
 
 
-def npm_versions() -> tuple[list[str], str | None]:
-    data = http_json(
-        f"https://registry.npmjs.org/{urllib.parse.quote(TS_PACKAGE, safe='')}"
+def npm_snapshot(
+    commits: dict, notes: dict, recorded: set[str]
+) -> tuple[list[Release], list[str], str | None]:
+    """Wait for the release that triggered this run before planning any writes.
+
+    npm can expose the version, dist-tag and tarball at different times.
+    A successful Changesets run that only updated the PR has no matching tag.
+    """
+    sha = os.environ.get("TS_RELEASE_SHA")
+    prefix = f"{TS_PACKAGE}@"
+    expected = next(
+        (
+            tag.removeprefix(prefix)
+            for tag, commit in commits.items()
+            if sha and sha == commit and tag.startswith(prefix)
+        ),
+        None,
     )
-    live = [v for v, m in data["versions"].items() if not m.get("deprecated")]
-    return live, data.get("dist-tags", {}).get("latest")
+    top = max(recorded, key=version_key, default=None)
+    url = f"https://registry.npmjs.org/{urllib.parse.quote(TS_PACKAGE, safe='')}"
+    # Leave five minutes of the workflow budget for reconciliation and writes.
+    deadline = time.monotonic() + 600
+    for attempt in range(21):
+        data = http_json(url)
+        versions = data["versions"]
+        latest = data.get("dist-tags", {}).get("latest")
+        live = [v for v, m in versions.items() if not m.get("deprecated")]
+        # History from the former repository is not rebuilt here.
+        wanted = {
+            v
+            for v in live
+            if v not in recorded and (top is None or version_key(v) > version_key(top))
+        }
+        retry = attempt < 20 and time.monotonic() + 30 <= deadline
+        if expected and (
+            expected not in versions
+            or (
+                expected in live
+                and not is_prerelease(expected)
+                and (not latest or version_key(latest) < version_key(expected))
+            )
+        ):
+            if not retry:
+                raise RuntimeError(
+                    f"npm did not expose {prefix}{expected} and its dist-tag"
+                )
+            reason = f"metadata for {prefix}{expected}"
+        else:
+            try:
+                return ts_releases(commits, notes, wanted, data), live, latest
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404 or not retry:
+                    raise
+                reason = f"tarball {exc.url}"
+        print(f"Waiting 30s for npm {reason}", file=sys.stderr)
+        time.sleep(30)
 
 
 # --- reconcile --------------------------------------------------------------
@@ -541,17 +589,9 @@ def main() -> int:
             [r.version for r in rel], listed, recorded
         )
         missing += [r for r in rel if f"{project}:{r.version}" not in versions]
-    ts_live, ts_latest = npm_versions()
     ts_have = {k.split(":", 1)[1] for k in versions if k.startswith(f"{TS_PROJECT}:")}
-    # only versions newer than the newest one published: older fastmcp-ts
-    # history lives in its former repository and is not rebuilt from here
-    ts_top = max(ts_have, key=version_key, default=None)
-    ts_new = {
-        v
-        for v in ts_live
-        if v not in ts_have and (ts_top is None or version_key(v) > version_key(ts_top))
-    }
-    missing += ts_releases(commits, notes, ts_new)
+    releases, ts_live, ts_latest = npm_snapshot(commits, notes, ts_have)
+    missing += releases
     published[TS_PROJECT] = [v for v in ts_live if v in ts_have] + [
         r.version for r in missing if r.project == TS_PROJECT
     ]

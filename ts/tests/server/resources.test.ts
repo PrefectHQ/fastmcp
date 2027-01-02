@@ -327,6 +327,82 @@ describeEachEra('Server — Resources', (combo) => {
         await close()
       }
     })
+
+    it('a template with a literal query matches its query values', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'search://items?q={q}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'search://items?q=abc' })
+        expect(received).toEqual({ q: 'abc' })
+        await expect(client.readResource({ uri: 'search://items?q=abc&x=1' })).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
+
+    it('a literal query followed by a query continuation matches only the declared keys', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'data://items?format=json{&page,limit}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'data://items?format=json&page=2' })
+        expect(received).toEqual({ page: '2' })
+        await client.readResource({ uri: 'data://items?format=json&limit=5&page=3' })
+        expect(received).toEqual({ page: '3', limit: '5' })
+        await expect(
+          client.readResource({ uri: 'data://items?format=xml&page=2' }),
+        ).rejects.toThrow()
+        await expect(
+          client.readResource({ uri: 'data://items?format=json&other=1' }),
+        ).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
+
+    it('a ? inside the fragment is not a literal query', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'demo://items/{id}{?page}#details?view=full' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'demo://items/a?page=2#details?view=full' })
+        expect(received).toEqual({ id: 'a', page: '2' })
+      } finally {
+        await close()
+      }
+    })
+
+    it('a wildcard literal-query value stops at the next query pair', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      let received: Record<string, string> | undefined
+      mcp.resource({ uri: 'search://items?q={q*}{&page}' }, (params) => {
+        received = params
+        return 'ok'
+      })
+      const { client, close } = await connectEra(mcp, combo)
+      try {
+        await client.readResource({ uri: 'search://items?q=abc&page=2' })
+        expect(received).toEqual({ q: 'abc', page: '2' })
+        await expect(
+          client.readResource({ uri: 'search://items?q=abc&other=1' }),
+        ).rejects.toThrow()
+      } finally {
+        await close()
+      }
+    })
   })
 
   // ---------------------------------------------------------------------------

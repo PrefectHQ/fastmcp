@@ -3,9 +3,11 @@
 import base64
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from logging import Logger
-from typing import Any, NotRequired, Self, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, Self, TypedDict
 
 import mcp_types
 import pydantic_core
@@ -32,11 +34,16 @@ from fastmcp.resources.base import (
     ResourceContent,
     ResourceResult,
 )
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.context import Context
+from fastmcp.server.dependencies import _task_dispatch, get_access_token
 from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.addressing import parse_hashed_backend_name
 from fastmcp.server.transforms.catalog import reading_catalog
+from fastmcp.server.transforms.visibility import (
+    _visibility_observers,
+    get_visibility_rules,
+)
 from fastmcp.tools.base import (
     InputRequiredToolResult,
     RawStructuredToolResult,
@@ -45,6 +52,9 @@ from fastmcp.tools.base import (
 )
 from fastmcp.utilities.logging import get_logger
 from fastmcp.utilities.types import CacheScope, FastMCPBaseModel
+
+if TYPE_CHECKING:
+    from fastmcp.server.server import FastMCP
 
 logger: Logger = get_logger(name=__name__)
 
@@ -82,18 +92,25 @@ _NO_SERVER_PRODUCER = "__no_server__"
 
 async def _tool_producer(
     context: MiddlewareContext[mcp_types.CallToolRequestParams],
-) -> str | None:
+) -> tuple[str, str] | None:
+    """The key and name of the tool that answers this call."""
+    name = context.message.name
     fastmcp_ctx = context.fastmcp_context
     if fastmcp_ctx is None:
-        return _NO_SERVER_PRODUCER
+        return _NO_SERVER_PRODUCER, name
     server = fastmcp_ctx.fastmcp
-    name = context.message.name
     version = _requested_version(context.message.meta)
     tool = await server.get_tool(name, version=version)
+    if (
+        tool is not None
+        and _task_dispatch(tool.task_config.mode, fastmcp_ctx) != "inline"
+    ):
+        # Let the tasks extension submit the call or report a missing capability.
+        return None
     if tool is None and (hashed := parse_hashed_backend_name(name)) is not None:
         digest, local_name = hashed
         tool = await server.get_tool_by_hash(digest, local_name, version=version)
-    return tool.key if tool is not None else None
+    return (tool.key, tool.name) if tool is not None else None
 
 
 async def _resource_producer(
@@ -459,7 +476,10 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_tools_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
+            return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss: `get` returns None when the key is
         # absent, so testing truthiness would re-list on every request for any caller whose
@@ -468,7 +488,10 @@ class ResponseCachingMiddleware(Middleware):
         if cached_value is not None:
             return cached_value
 
-        tools: Sequence[Tool] = await call_next(context)
+        with snapshot.observe():
+            tools: Sequence[Tool] = await call_next(context)
+        if snapshot.changed:
+            return tools
 
         # Turn any subclass of Tool into a Tool
         cacheable_tools = [_to_base_model(tool, Tool) for tool in tools]
@@ -495,14 +518,20 @@ class ResponseCachingMiddleware(Middleware):
         ):
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
+            return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_resources_cache.get(key=cache_key)
         if cached_value is not None:
             return cached_value
 
-        resources: Sequence[Resource] = await call_next(context)
+        with snapshot.observe():
+            resources: Sequence[Resource] = await call_next(context)
+        if snapshot.changed:
+            return resources
 
         # Turn any subclass of Resource into a Resource
         cacheable_resources = [
@@ -528,14 +557,20 @@ class ResponseCachingMiddleware(Middleware):
         if self._list_prompts_settings.get("enabled") is False or reading_catalog.get():
             return await call_next(context)
 
-        cache_key: str = _get_auth_partition_key()
+        snapshot = await _list_snapshot(context)
+        if snapshot is None:
+            return await call_next(context)
+        cache_key = snapshot.key
 
         # an empty list is a cached result, not a miss (see on_list_tools)
         cached_value = await self._list_prompts_cache.get(key=cache_key)
         if cached_value is not None:
             return cached_value
 
-        prompts: Sequence[Prompt] = await call_next(context)
+        with snapshot.observe():
+            prompts: Sequence[Prompt] = await call_next(context)
+        if snapshot.changed:
+            return prompts
 
         # Turn any subclass of Prompt into a Prompt
         cacheable_prompts = [_to_base_model(prompt, Prompt) for prompt in prompts]
@@ -556,14 +591,23 @@ class ResponseCachingMiddleware(Middleware):
     ) -> ToolResult:
         """Call a tool from the cache, if caching is enabled, and the result is in the cache. Otherwise,
         call the next middleware and store the result in the cache if caching is enabled."""
-        tool_name = context.message.name
-
-        if self._call_tool_settings.get(
-            "enabled"
-        ) is False or not self._matches_tool_cache_settings(tool_name=tool_name):
+        called_name = context.message.name
+        is_hashed = parse_hashed_backend_name(called_name) is not None
+        if (
+            self._call_tool_settings.get("enabled") is False
+            or not (is_hashed or self._matches_tool_cache_settings(called_name))
+            or _is_continuation_leg(context)
+        ):
             return await call_next(context)
 
-        if _is_continuation_leg(context):
+        resolved = await _tool_producer(context)
+        if resolved is None:
+            return await call_next(context)
+        producer, listed_name = resolved
+
+        # App interfaces call tools by hashed name; the settings name them as
+        # the server lists them.
+        if not self._matches_tool_cache_settings(called_name, listed_name):
             return await call_next(context)
 
         cache_key: str = _make_call_tool_cache_key(
@@ -575,7 +619,6 @@ class ResponseCachingMiddleware(Middleware):
             ),
         )
 
-        producer = await _tool_producer(context)
         cached_value = await self._call_tool_cache.get(key=cache_key)
         if cached_value is not None and _same_producer(cached_value.producer, producer):
             return cached_value.unwrap()
@@ -710,15 +753,22 @@ class ResponseCachingMiddleware(Middleware):
 
         return cached_value.unwrap()
 
-    def _matches_tool_cache_settings(self, tool_name: str) -> bool:
-        """Check if the tool matches the cache settings for tool calls."""
+    def _matches_tool_cache_settings(
+        self, tool_name: str, listed_name: str | None = None
+    ) -> bool:
+        """Check if the tool matches the cache settings for tool calls.
+
+        `listed_name` is the name the server lists the tool under, when the
+        call used another one.
+        """
+        names = {tool_name, listed_name}
 
         if included_tools := self._call_tool_settings.get("included_tools"):
-            if tool_name not in included_tools:
+            if names.isdisjoint(included_tools):
                 return False
 
         if excluded_tools := self._call_tool_settings.get("excluded_tools"):
-            if tool_name in excluded_tools:
+            if not names.isdisjoint(excluded_tools):
                 return False
 
         return True
@@ -778,6 +828,65 @@ def _get_auth_partition_key() -> str:
         return ANONYMOUS_AUTH_KEY
     grant = [token.token, token.client_id, sorted(token.scopes), token.claims]
     return _hash_cache_key(json.dumps(grant, sort_keys=True, default=str))
+
+
+@dataclass
+class _ListSnapshot:
+    key: str
+    rules: dict[int, list[dict[str, Any]]]
+    changed: bool = False
+
+    def _check(self, context: Context, rules: list[dict[str, Any]]) -> None:
+        if self.rules.get(id(context.fastmcp)) != rules:
+            self.changed = True
+
+    @contextmanager
+    def observe(self) -> Generator[None, None, None]:
+        token = _visibility_observers.set((*_visibility_observers.get(), self._check))
+        try:
+            yield
+        finally:
+            _visibility_observers.reset(token)
+
+
+async def _list_snapshot(context: MiddlewareContext[Any]) -> _ListSnapshot | None:
+    """Return the cache key for a list request, or None if it can't be cached.
+
+    A list also depends on the caller's session visibility rules, both on this
+    server and on every server mounted below it, which keeps rules of its own.
+    If any rules can't be read, the list bypasses the cache, so that the normal
+    path decides whether a failing mount is skipped or raises.
+    """
+    auth_key = _get_auth_partition_key()
+    if context.fastmcp_context is None:
+        return _ListSnapshot(auth_key, {})
+
+    rules: dict[int, list[dict[str, Any]]] = {}
+    pending: list[FastMCP] = [context.fastmcp_context.fastmcp]
+    while pending:
+        server = pending.pop()
+        if id(server) in rules:
+            continue
+        # Rules are read through the server's own context, as its list methods do.
+        try:
+            async with Context(fastmcp=server) as server_context:
+                rules[id(server)] = await get_visibility_rules(server_context)
+        except Exception:
+            logger.warning(
+                "Not caching this list: could not read session visibility rules of %r",
+                server.name,
+                exc_info=True,
+            )
+            return None
+        for provider in server.providers:
+            pending.extend(provider._served_servers())
+
+    key = auth_key
+    if any(rules.values()):
+        key = _hash_cache_key(
+            f"{auth_key}:{json.dumps(list(rules.values()), sort_keys=True)}"
+        )
+    return _ListSnapshot(key, rules)
 
 
 def _get_component_version_cache_key(msg: mcp_types.RequestParams) -> str:

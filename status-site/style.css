@@ -1,13 +1,6 @@
+/* The status page. The colors, font and top bar it shares with the other pages are in site.css. */
 :root {
-  color-scheme: light;
-  --bg: #ffffff;
-  --panel: #ffffff;
-  --surface: #f3f4f1;
-  --line: #e4e6e0;
-  --text: #2c322e;
-  --bright: #131614;
-  --muted: #5d665f;
-  --dim: #717a73;
+  --panel: var(--bg);
   --issue: #14795f;
   --pr: #7a4bc9;
   --opened: #2465c2;
@@ -23,6 +16,11 @@
   --dl-3-text: #a86a1c;
   --dl-older-text: #5d665f;
   --dl-ts: #7a4bc9;
+  --dl-v1: #257de0;
+  --dl-v2: #f47230;
+  --dl-v3: #00b894;
+  --dl-v4: #f2a600;
+  --dl-v5: #ee7fac;
   --pbt-0: #eceee8;
   --pbt-1: #d5efe8;
   --pbt-2: #8fd3c0;
@@ -34,23 +32,9 @@
   --sev-low: #e79a90;
   --up: #14795f;
   --down: #b13540;
-  font-family:
-    "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 14px;
-  line-height: 1.5;
-  background: var(--bg);
-  color: var(--text);
 }
 :root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #0c0d0c;
-  --panel: #0c0d0c;
-  --surface: #1a1d1b;
-  --line: #262a27;
-  --text: #d9dedb;
-  --bright: #f2f5f3;
-  --muted: #8a938e;
-  --dim: #7f8983;
+  --panel: var(--bg);
   --issue: #44aa99;
   --pr: #bc8cff;
   --opened: #58a6ff;
@@ -66,6 +50,11 @@
   --dl-3-text: #f0c07e;
   --dl-older-text: #8a938e;
   --dl-ts: #a777ee;
+  --dl-v1: #338ced;
+  --dl-v2: #e76624;
+  --dl-v3: #00a888;
+  --dl-v4: #d28e05;
+  --dl-v5: #e24d8b;
   --pbt-0: #1a1d1b;
   --pbt-1: #1f4a42;
   --pbt-2: #266a5a;
@@ -88,30 +77,23 @@ body {
 main {
   margin: 0 auto;
   max-width: 920px;
-  padding: 48px 20px 32px;
+  padding: 6px 20px 32px;
 }
 header {
+  position: relative;
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 16px;
   margin-bottom: 28px;
 }
-h1 {
-  margin: 0;
-  font-weight: 700;
-  color: var(--bright);
-  font-size: 20px;
-}
-h1 a {
-  text-decoration: none;
-}
-h1 span {
-  font-weight: 400;
-  color: var(--muted);
+/* The bar already says it on screen. */
+.unseen {
+  position: absolute;
+  clip-path: inset(50%);
 }
 header p {
-  margin: 4px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
 }
@@ -148,10 +130,6 @@ svg:focus-visible {
   outline: 2px solid var(--opened);
   outline-offset: 3px;
 }
-nav {
-  display: flex;
-  gap: 16px;
-}
 
 /* One panel per question the page answers, separated by a rule. */
 section {
@@ -182,14 +160,14 @@ h2 small {
   font-size: 12px;
   font-weight: 400;
 }
-nav button,
+header button,
 .ranges button {
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   padding: 4px 0;
 }
-nav button:hover,
+header button:hover,
 .ranges button:hover {
   background: none;
 }
@@ -283,6 +261,11 @@ nav button:hover,
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+.chart .goal {
+  stroke-width: 1.5;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
 .chart .cursor {
   stroke: var(--muted);
   stroke-width: 1;
@@ -312,6 +295,9 @@ nav button:hover,
   border-radius: 0;
   border-top: 2px dashed var(--muted);
   vertical-align: 3px;
+}
+.key.line.goal {
+  border-top-style: dotted;
 }
 .readout {
   min-height: 22px;
@@ -939,7 +925,7 @@ h2:hover .anchor,
 
 @media (max-width: 600px) {
   main {
-    padding: 28px 18px;
+    padding: 4px 18px 28px;
   }
   section {
     margin-top: 44px;

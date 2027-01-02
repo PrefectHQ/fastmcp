@@ -24,6 +24,7 @@ from pydantic import (
     SecretStr,
     StrictInt,
     field_validator,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -32,7 +33,7 @@ from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.transforms import ToolTransform
 from fastmcp.tools.base import Tool, ToolResult
-from fastmcp.tools.tool_transform import ToolTransformConfig
+from fastmcp.tools.tool_transform import ArgTransform, ToolTransformConfig
 
 
 class UserProfile(BaseModel):
@@ -383,6 +384,112 @@ class TestFieldLevelStrictness:
             result = await client.call_tool("echo", {"value": "5"})
             assert isinstance(result.content[0], TextContent)
             assert result.content[0].text == "5"
+
+    @pytest.mark.parametrize(
+        ("annotation", "value", "expected"),
+        [
+            (Annotated[Color, Field(strict=True)], "red", Color.RED),
+            (
+                Annotated[datetime.date, Field(strict=True)],
+                "2026-01-01",
+                datetime.date(2026, 1, 1),
+            ),
+            (
+                Annotated[uuid.UUID, Field(strict=True)],
+                "12345678-1234-5678-1234-567812345678",
+                uuid.UUID("12345678-1234-5678-1234-567812345678"),
+            ),
+            (Annotated[tuple[int, int], Field(strict=True)], [1, 2], (1, 2)),
+        ],
+    )
+    async def test_strict_field_accepts_json_value(self, annotation, value, expected):
+        mcp = FastMCP("TestServer")
+        received = []
+
+        async def tool_fn(arg):
+            received.append(arg)
+            return "ok"
+
+        tool_fn.__annotations__["arg"] = annotation
+        mcp.tool(tool_fn, name="check")
+
+        async with Client(mcp) as client:
+            await client.call_tool("check", {"arg": value})
+
+        assert received == [expected]
+
+    async def test_strict_model_config_accepts_json_values(self):
+        class Order(BaseModel):
+            model_config = ConfigDict(strict=True)
+            id: uuid.UUID
+            due: datetime.date
+            count: int
+
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def place(order: Order) -> str:
+            return f"{order.id} {order.due.isoformat()} {order.count}"
+
+        order = {"id": "12345678-1234-5678-1234-567812345678", "due": "2026-01-01"}
+        async with Client(mcp) as client:
+            result = await client.call_tool("place", {"order": {**order, "count": 2}})
+            assert result.data == "12345678-1234-5678-1234-567812345678 2026-01-01 2"
+            with pytest.raises(ToolError):
+                await client.call_tool("place", {"order": {**order, "count": "2"}})
+
+    async def test_retry_validates_the_arguments_as_sent(self):
+        class Page(BaseModel):
+            start: int = Field(ge=1)
+
+            @model_validator(mode="before")
+            @classmethod
+            def one_based(cls, data: Any) -> Any:
+                data["start"] += 1
+                return data
+
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def read(page: Page) -> int:
+            return page.start
+
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool("read", {"page": {"start": -1}})
+
+    async def test_generator_in_hidden_default_is_not_consumed(self):
+        """Python values reach the tool untouched, not serialized for a retry."""
+
+        def total(data: dict[str, Any]) -> list[int]:
+            return list(data["values"])
+
+        mcp = FastMCP("TestServer")
+        mcp.add_tool(
+            Tool.from_tool(
+                Tool.from_function(total),
+                transform_args={
+                    "data": ArgTransform(
+                        hide=True,
+                        default_factory=lambda: {"values": (i for i in range(3))},
+                    )
+                },
+            )
+        )
+
+        async with Client(mcp) as client:
+            result = await client.call_tool("total", {})
+        assert result.data == [0, 1, 2]
+
+    async def test_unserializable_argument_keeps_the_validation_error(self):
+        mcp = FastMCP("TestServer")
+
+        @mcp.tool
+        def echo(value: int) -> int:
+            return value
+
+        with pytest.raises(ValidationError):
+            await mcp.call_tool("echo", {"value": "\ud800"})
 
 
 class TestValidationErrorMessages:

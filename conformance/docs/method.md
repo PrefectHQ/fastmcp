@@ -13,7 +13,7 @@ A pattern names only what matters. Fields it leaves out are free to differ, such
 Comparing implementations with each other says that two of them differ, not which one is wrong, and the number of comparisons grows with the square of the number of languages.
 
 - **Servers are judged on the wire.** The driver writes the JSON-RPC itself, with no MCP library, so a client can't hide what a server really sent. It can also send what a correct client never would, such as a header that disagrees with the body.
-- **Clients are judged against the wire.** The driver already knows what a server answered, so each client calls the same server and must report the same thing. Other client cases use a scripted server that sends exactly what the case says, including answers no FastMCP server would give.
+- **Clients are judged against the wire.** The driver already knows what a server answered, so each client calls the same server and must report the same thing. Other client cases use a scripted server that sends exactly what the case says, including answers no FastMCP server would give. A client group gets one scripted server for each name.
 
 A failure therefore names one implementation and one side of it. Two languages work together because each agrees with the wire, and the run also drives every client against every server to confirm it.
 

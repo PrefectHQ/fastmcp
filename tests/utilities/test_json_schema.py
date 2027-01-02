@@ -281,6 +281,89 @@ class TestDereferenceRefs:
         assert country["default"] == "US"
         assert "$defs" not in result
 
+    def test_preserves_nested_siblings_under_definitions(self):
+        """Draft-07 `definitions` keep nested siblings like `$defs` does."""
+        schema = {
+            "definitions": {
+                "Country": {"type": "string", "enum": ["US", "UK"]},
+                "Address": {
+                    "type": "object",
+                    "properties": {
+                        "country": {"$ref": "#/definitions/Country", "default": "US"}
+                    },
+                },
+            },
+            "type": "object",
+            "properties": {"home": {"$ref": "#/definitions/Address"}},
+        }
+
+        result = dereference_refs(schema)
+
+        assert result["properties"]["home"]["properties"]["country"] == {
+            "type": "string",
+            "enum": ["US", "UK"],
+            "default": "US",
+        }
+
+    @pytest.mark.parametrize("defs_key", ["definitions", "$defs"])
+    def test_restores_siblings_from_the_target_jsonref_selected(self, defs_key: str):
+        """URL parsing drops the tab, so `B\\t` in a pointer means `B`."""
+        schema = {
+            defs_key: {
+                "B": {"type": "integer"},
+                "B\t": {"$ref": f"#/{defs_key}/B", "maximum": 10},
+            },
+            "type": "object",
+            "properties": {"x": {"$ref": f"#/{defs_key}/B\t"}},
+        }
+
+        assert dereference_refs(schema)["properties"]["x"] == {"type": "integer"}
+
+    def test_keeps_defs_when_a_sibling_refers_to_them(self):
+        """Removing `$defs` would leave the sibling's $ref dangling."""
+        schema = {
+            "$defs": {
+                "Base": {"type": "object", "properties": {"id": {"type": "string"}}},
+                "Tag": {"type": "string", "enum": ["a", "b"]},
+            },
+            "type": "object",
+            "properties": {
+                "item": {
+                    "$ref": "#/$defs/Base",
+                    "additionalProperties": {"$ref": "#/$defs/Tag"},
+                }
+            },
+        }
+
+        assert dereference_refs(schema) == schema
+
+    def test_required_beside_ref_adds_to_the_definition(self):
+        """Both `required` lists apply, so the sibling must not replace the other."""
+        schema = {
+            "$defs": {
+                "Card": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"const": "card", "type": "string"},
+                        "number": {"type": "string"},
+                    },
+                    "required": ["number"],
+                },
+            },
+            "type": "object",
+            "properties": {
+                "added": {"$ref": "#/$defs/Card", "required": ["kind"]},
+                "repeated": {"$ref": "#/$defs/Card", "required": ["number"]},
+                "alone": {"$ref": "#/$defs/Card"},
+            },
+        }
+        result = dereference_refs(schema)
+
+        properties = result["properties"]
+        assert properties["added"]["required"] == ["number", "kind"]
+        assert properties["repeated"]["required"] == ["number"]
+        assert properties["alone"]["required"] == ["number"]
+
     def test_strips_discriminator_mapping_after_inlining(self):
         """Discriminator.mapping refs dangle after $defs are inlined (#3679)."""
         schema = {

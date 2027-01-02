@@ -16,7 +16,17 @@ from urllib.parse import quote
 
 REPO = "PrefectHQ/fastmcp"
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
-HOLD = re.compile(r"\b(?:dnm|draft|do[ -]?not[ -]?merge|don['’]?t[ -]?merge)\b", re.I)
+# What marks a PR as held: the same rule as hold_reason in
+# .github/agentic/flows/github.py. A bare "draft" is ordinary prose, not a hold.
+STOP_PHRASE = re.compile(
+    r"\b(?:dnm|do[\s_-]*not[\s_-]*merge|don['’]?t[\s_-]*merge)\b", re.I
+)
+DRAFT_TAG = re.compile(r"[\[(]\s*(?:draft|wip)\s*[\])]", re.I)
+DRAFT_PREFIX = re.compile(r"^\s*(?:draft|wip)\s*[:\-–—|]", re.I)
+HOLD_LABEL = re.compile(
+    r"^(?:dnm|do[\s_-]*not[\s_-]*merge|don['’]?t[\s_-]*merge|draft|wip|on[\s_-]*hold)$",
+    re.I,
+)
 
 
 class GitHubReadError(RuntimeError):
@@ -106,8 +116,12 @@ def parse_time(value: str) -> datetime:
 
 
 def held(item: dict) -> bool:
-    labels = [label["name"] for label in item.get("labels", [])]
-    return bool(HOLD.search(" ".join([item["title"], item.get("body") or "", *labels])))
+    title, body = item["title"], item.get("body") or ""
+    return bool(
+        any(HOLD_LABEL.match(label["name"].strip()) for label in item.get("labels", []))
+        or any(STOP_PHRASE.search(t) or DRAFT_TAG.search(t) for t in (title, body))
+        or DRAFT_PREFIX.search(title)
+    )
 
 
 def inspect_pr(number: int, now: datetime) -> dict:

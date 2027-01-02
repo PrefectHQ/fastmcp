@@ -4,7 +4,7 @@ import {
   StreamableHTTPClientTransport,
   LOG_LEVEL_META_KEY,
 } from '@modelcontextprotocol/client'
-import type { ClientCapabilities } from '@modelcontextprotocol/client'
+import type { ClientCapabilities, ClientExtension } from '@modelcontextprotocol/client'
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import type { FastMCP } from 'fastmcp-ts/server'
 import { stdioPipePair } from './stdio.js'
@@ -76,7 +76,7 @@ export interface EraConnection {
 export async function connectEra(
   mcp: FastMCP,
   combo: EraCombo,
-  opts: { capabilities?: ClientCapabilities; httpHeaders?: Record<string, string> } = {},
+  opts: { capabilities?: ClientCapabilities; extensions?: ClientExtension[]; httpHeaders?: Record<string, string> } = {},
 ): Promise<EraConnection> {
   const versionNegotiation =
     combo.era === 'modern'
@@ -85,7 +85,7 @@ export async function connectEra(
 
   const client = new Client(
     { name: 'test-client', version: '0.0.0' },
-    { capabilities: opts.capabilities ?? {}, versionNegotiation },
+    { capabilities: opts.capabilities ?? {}, versionNegotiation, extensions: opts.extensions ?? [] },
   )
 
   if (combo.transport === 'stdio') {

@@ -72,6 +72,62 @@ describe('replaceRefWithDefs', () => {
     })
   })
 
+  it('rewrites the siblings of a property named $ref', () => {
+    expect(
+      replaceRefWithDefs({
+        type: 'object',
+        properties: {
+          $ref: { type: 'string' },
+          user: { $ref: '#/components/schemas/User' },
+          anyOf: { type: 'string' },
+        },
+      }),
+    ).toEqual({
+      type: 'object',
+      properties: {
+        $ref: { type: 'string' },
+        user: { $ref: '#/$defs/User' },
+        anyOf: { type: 'string' },
+      },
+    })
+  })
+
+  it('rewrites a property named $ref whose schema is a reference or an object', () => {
+    expect(
+      replaceRefWithDefs({
+        type: 'object',
+        properties: {
+          $ref: {
+            type: 'object',
+            properties: {
+              inner: { $ref: '#/components/schemas/Inner' },
+              $ref: { $ref: '#/components/schemas/Nested' },
+            },
+          },
+          other: { $ref: '#/components/schemas/Other' },
+        },
+      }),
+    ).toEqual({
+      type: 'object',
+      properties: {
+        $ref: {
+          type: 'object',
+          properties: {
+            inner: { $ref: '#/$defs/Inner' },
+            $ref: { $ref: '#/$defs/Nested' },
+          },
+        },
+        other: { $ref: '#/$defs/Other' },
+      },
+    })
+  })
+
+  it('still rewrites a properties map that is itself a reference', () => {
+    expect(
+      replaceRefWithDefs({ type: 'object', properties: { $ref: '#/components/schemas/ObjectFoo' } }),
+    ).toEqual({ type: 'object', properties: { $ref: '#/$defs/ObjectFoo' } })
+  })
+
   it('applies the fallback description only when the schema has none', () => {
     expect(replaceRefWithDefs({ type: 'string' }, 'from param')).toEqual({
       type: 'string',
@@ -151,7 +207,7 @@ describe('combineSchemasAndMapParams', () => {
       'name',
     ])
     expect(schema.required).toEqual(['petId__path', 'name'])
-    expect(map.petId).toEqual({ location: 'body', openapiName: 'petId', sendsNull: false })
+    expect(map.petId).toEqual({ location: 'body', openapiName: 'petId', wholeBody: false, sendsNull: false })
     expect(map.petId__path).toEqual({ location: 'path', openapiName: 'petId' })
   })
 
@@ -197,7 +253,7 @@ describe('combineSchemasAndMapParams', () => {
     const [schema, map] = combineSchemasAndMapParams(route)
     expect(schema.properties).toEqual({ body: { $ref: '#/$defs/Elsewhere' } })
     expect(schema.required).toEqual(['body'])
-    expect(map.body).toEqual({ location: 'body', openapiName: 'body', sendsNull: false })
+    expect(map.body).toEqual({ location: 'body', openapiName: 'body', wholeBody: true, sendsNull: false })
   })
 
   it('names a non-object body from its title', () => {
@@ -210,7 +266,7 @@ describe('combineSchemasAndMapParams', () => {
     const [schema, map] = combineSchemasAndMapParams(route)
     expect(Object.keys(schema.properties as Record<string, unknown>)).toEqual(['note_text'])
     expect(schema.required).toEqual(['note_text'])
-    expect(map.note_text).toEqual({ location: 'body', openapiName: 'note_text', sendsNull: false })
+    expect(map.note_text).toEqual({ location: 'body', openapiName: 'note_text', wholeBody: true, sendsNull: false })
   })
 
   it('falls back to body_data when the title slug is unusable', () => {
@@ -372,7 +428,7 @@ describe('extractOutputSchemaFromResponses', () => {
     expect(schema).toEqual({ type: 'object', properties: { ok: { type: 'boolean' } } })
   })
 
-  it('prefers JSON-compatible content types, then falls back to the first', () => {
+  it('prefers a JSON schema when plain text is also available', () => {
     expect(
       extractOutputSchemaFromResponses({
         '200': {
@@ -383,17 +439,14 @@ describe('extractOutputSchemaFromResponses', () => {
         },
       }),
     ).toEqual({ type: 'object', properties: {} })
+  })
 
+  it.each(['text/plain', 'Text/Plain; charset=utf-8'])('omits the schema for %s strings', (type) => {
     expect(
       extractOutputSchemaFromResponses({
-        '200': { contentSchema: { 'text/plain': { type: 'string' } } },
+        '200': { contentSchema: { [type]: { type: 'string' } } },
       }),
-    ).toEqual({
-      type: 'object',
-      properties: { result: { type: 'string' } },
-      required: ['result'],
-      'x-fastmcp-wrap-result': true,
-    })
+    ).toBeNull()
   })
 
   it('wraps non-object schemas and carries $defs on the wrapper', () => {
@@ -459,7 +512,7 @@ describe('readOnly/writeOnly direction filtering', () => {
     expect(schema.required).toEqual(['name', 'secret'])
     // Design decision 5: the parameter map keeps the filtered name so a
     // caller that sends it anyway still routes it to the body.
-    expect(map.id).toEqual({ location: 'body', openapiName: 'id', sendsNull: false })
+    expect(map.id).toEqual({ location: 'body', openapiName: 'id', wholeBody: false, sendsNull: false })
   })
 
   it('omits writeOnly properties from the output schema and prunes required', () => {

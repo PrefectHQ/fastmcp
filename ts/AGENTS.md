@@ -18,7 +18,7 @@ Releases are automated with changesets. On every push to `main`, the TypeScript 
 
 **Protocol eras:** FastMCP is dual-era. One server instance serves both the 2025 legacy revision and the modern 2026-07-28 revision — a hybrid HTTP router forks the legacy sessionful transport from the modern stateless `createMcpHandler` path — and a client negotiates which era to use per connection. This split is the backdrop for the era-gated behavior described throughout this document: server→client requests (sampling/elicitation/roots), session state, `ping`/`setLogLevel`, and resource subscriptions each behave differently per era. The library `Client` default is `{ mode: 'auto' }` — probe once, modern when offered, legacy fallback (see Client → version negotiation).
 
-**SDK foundation:** Built on the v2 scoped MCP SDK packages (`@modelcontextprotocol/{client,core,node,server,server-legacy}` at `2.0.0-beta.5`), replacing the 1.x `@modelcontextprotocol/sdk`. `ProtocolError` / `ProtocolErrorCode` replace `McpError` / `ErrorCode`. The frozen `@modelcontextprotocol/server-legacy` carries the 2025-era transports and backs the built-in OAuth authorization server.
+**SDK foundation:** Built on the v2 scoped MCP SDK packages (`@modelcontextprotocol/{client,core,node,server,server-legacy}`; versions in `package.json`), replacing the 1.x `@modelcontextprotocol/sdk`. `ProtocolError` / `ProtocolErrorCode` replace `McpError` / `ErrorCode`. The frozen `@modelcontextprotocol/server-legacy` carries the 2025-era transports and backs the built-in OAuth authorization server.
 
 **Multi-round-trip (MRTR / input-required):** A handler returns `inputRequired(...)` (re-exported from `fastmcp-ts/server`, alongside `acceptedContent` / `inputResponse`) to ask the caller for more input mid-call. The caller re-invokes with `ctx.inputResponses` populated; flow state is carried across rounds via `ctx.requestState<T>()` / `ctx.mintRequestState<T>(payload)` (HMAC-signed when `FastMCPOptions.requestState` is set). Tuned through `FastMCPOptions.inputRequired`. This is the era-transparent replacement for push-style `ctx.sample()` / `ctx.elicit()`, which are deprecated and era-gated (see Context).
 
@@ -181,7 +181,7 @@ The `stdio` transport accepts optional `stdin`/`stdout` stream overrides in `Run
 | Class | Purpose |
 |---|---|
 | `LoggingMiddleware` | Logs method, outcome, and elapsed time. With no `emit` function (the default), writes through the server's framework logger to stderr. Pass an `emit` function to keep the pre-v-next `[fastmcp]`-prefixed-string format |
-| `CachingMiddleware(ttl, keyFn?)` | TTL response cache; default key `method:authPartition:JSON(params)` partitions by identity (`anon` when unauthenticated, else SHA-256 of the bearer token — hash never raw); a custom `CacheKeyFn` **replaces** that partitioning (its owner then owns identity). Never caches `resources/subscribe`/`unsubscribe` (mutate session state) or `input_required` rounds (single-use flow token) |
+| `CachingMiddleware(ttl, keyFn?)` | TTL response cache; default key `method:authPartition:JSON(params)` partitions by identity (`anon` when unauthenticated, else SHA-256 of the bearer token — hash never raw); a custom `CacheKeyFn` **replaces** that partitioning (its owner then owns identity). Caches only the core read and call methods in `_cacheableMethods`, so never `resources/subscribe`/`unsubscribe` (mutate session state) or a method an extension added, and never `input_required` rounds (single-use flow token) |
 | `RateLimitingMiddleware(limit, windowMs)` | Fixed-window token bucket; throws `ProtocolError(ProtocolErrorCode.InvalidRequest)` when exceeded |
 | `SizeLimitingMiddleware(maxBytes)` | Throws `ProtocolError(ProtocolErrorCode.InternalError)` when serialised response exceeds limit |
 | `ErrorNormalizationMiddleware` | `onCallTool` errors → `{isError:true}`; re-throws `ProtocolError`; `onRequest` errors → `ProtocolError(ProtocolErrorCode.InternalError)` |
@@ -228,7 +228,7 @@ The `stdio` transport accepts optional `stdin`/`stdout` stream overrides in `Run
 **`parent.mount(child, prefix?): this`** — mirrors all tools, resources, and prompts from `child` into `parent`. The mirror is live: components registered on the child after `mount()` appear in the parent immediately. Mounting the same child twice is a no-op (guarded by `_mountedChildren: Set<FastMCP>`).
 
 - **Prefix**: tool and prompt names become `${prefix}_${originalName}`; resource display names are prefixed the same way; **resource URIs are never altered** — prefixing a scheme (`v1_data://`) violates RFC 3986 §3.1, and routing already works by original URI.
-- **Live updates**: `tool()`, `resource()`, and `prompt()` each fire `_toolRegisteredCallbacks` / `_resourceRegisteredCallbacks` / `_promptRegisteredCallbacks` after the map write. `mount()` pushes callbacks onto the child's arrays. Adding to the child triggers the parent's mirror, which in turn writes into the parent's maps and fires `_notify*ListChanged()` — so connected clients see the change immediately.
+- **Live updates**: `tool()`, `resource()`, and `prompt()` each fire `_toolRegisteredCallbacks` / `_resourceRegisteredCallbacks` / `_promptRegisteredCallbacks` after the map write. `mount()` pushes callbacks onto the child's arrays. Adding to the child triggers the parent's mirror, which in turn writes into the parent's maps and fires `_notify*ListChanged()` — so connected clients see the change immediately. Registering a name the child already has replaces the mirror, and `_removeTool()` / `_removeResource()` / `_removePrompt()` remove it through the matching `_*RemovedCallbacks`. Each mirror records its child in `mountedFrom`, so a name owned by anything else is still a collision.
 - **Cascading**: the parent's mirror calls `this.tool(...)` / `this.resource(...)` / `this.prompt(...)`, which fire the parent's own callbacks. Grandparent chains propagate naturally.
 - **Close**: `mount()` pushes a callback onto `parent._proxyCloseCallbacks` that drains `child._proxyCloseCallbacks`. When the parent closes, it drains its own proxy callbacks, which drain the child's — closing any underlying proxy SDK `Client` connections.
 
@@ -247,6 +247,10 @@ type ProxyTransport =
 **OpenTelemetry:** `_makeServer` builds a `TracedServer` (`src/server/telemetry.ts`), which overrides the SDK `Server`'s `_wrapHandler` hook to open one SERVER span around every registered request handler, attributed per the MCP semantic conventions. Wrapping the handler, not the middleware chain, also traces requests rejected before the chain runs (unknown tool, auth check). In-process calls (`mcp.callTool()`) and mounted children run inside the parent's handler and get no span of their own. `@opentelemetry/api` is a required peer dependency at the SDK's own range (`^1.9.0`), so the app's copy owns the global tracer registry; a second, newer copy would ignore a provider registered by an older one. Span names, the caller-error codes that do not mark a span as an error, and `_meta` trace-context extraction follow the SDK's own tracing (typescript-sdk#3115) so spans do not change when FastMCP hands off to it. When that ships, pass `openTelemetry: false` to the SDK so each request keeps exactly one span.
 
 ---
+
+**Extensions (`addExtension`):** `addExtension(extension)` takes any SDK `ServerExtension`. The SDK installs extensions only through `McpServer`, and we build a `Server`, so `_setupExtension` hands the extension its own `ServerExtensionContext`: `setRequestHandler` wraps each method in `contextStore` and `_middleware`, and `mcp` carries only `.server`. `setup()` runs in every `_makeServer()` (per request on modern HTTP), so extension state must live outside it. `addExtension` rebuilds `_primaryServer` at once, so a bad `setup` throws there. An async `setup` is refused because `_makeServer` is synchronous. `mount()` does not mirror extensions, as in Python's events. The SDK's `x-mcp-header` check needs an `McpServer`, so it does not run for event arguments, as it already doesn't for tools. Tests: `tests/server/extensions.test.ts`.
+
+**Tasks (`task` on a tool):** when any registered tool sets `task`, `_makeServer` installs the SDK's `TasksExtension` through `_setupExtension` and adds a `tools/call` middleware outside `_middleware`. For a client that declares the extension, the middleware creates the task and runs `next` in the background, so user middleware, validation and auth see an ordinary call and its real result. The auth check also runs before creation, so a refused caller gets the error and no task. A task belongs to the token's client ID, issuer and subject, or to the token hash when there is no subject, because a client ID can name an app with many users (Python's `current_principal` does the same). A server on a pinned stdio connection that had no `task` tool when it was built runs later ones inline, because capabilities are fixed by then. `TaskRunner` (`src/server/tasks.ts`) holds the one `InMemoryTaskStore` per FastMCP, because modern HTTP builds a server per request. It replaces the request's `signal`, `notify` and `log`, which are dead once the response is sent, and runs the `inputRequired` loop that the client's retries would otherwise drive, renaming a repeated input key because a task may use each key once. Mounted tools keep their config, so the parent serves their tasks. Tests: `tests/server/tasks.test.ts`.
 
 ## OpenAPI generation
 
@@ -444,6 +448,8 @@ The SDK client capabilities are included only when the corresponding handler or 
 
 **Skills (SEP-2640):** `client.listSkills()`, `getSkill(uri)`, and `readSkill(uri)` wrap the SDK's `SkillsClient` (`@modelcontextprotocol/client/ext/skills`), which owns paging, entry validation, and per-file size/digest/frontmatter verification. They stay on `Client` because the SDK client underneath is private. Each SDK call runs through `_reauthRetry` and the resource-scoped timeout. Opt-in is the caller's `capabilities.extensions[SKILLS_EXTENSION_ID]`, not an inferred capability. `_skills()` throws unless `supportsSkills()` holds: modern era (servers bind `skills/*` to 2026-07-28 only), client opted in, and the SDK's `SkillsClient.supported`. `readSkill` reads every file in the entry concurrently and returns `{ skill, files: SkillFile[] }`; it rejects `'dynamic'` entries, which list no files. Unlike Python's `read_skill`, there is no `_manifest` fallback (the SEP calls it non-conforming). `MultiServerClient` has no skills methods.
 
+**Tasks:** when the caller opts in with `capabilities.extensions[TASKS_EXTENSION_ID]`, `Client` and `MultiServerClient` install the SDK's `TasksClientExtension` on each connection, and `callToolRaw` goes through that connection's `TaskCaller` (`src/client/tasks.ts`). It hides the task: it polls to the end, answers input with the client's own handlers and `inputRequired` options, throws a failed task's error as a `ProtocolError`, and treats `timeout` as a limit on the whole call. The caller never gets a task ID, so giving up (abort, timeout, or a failed answer) sends `tasks/cancel` without waiting for it, except after an `UnauthorizedError`, when the cancel would only start another sign-in. `close()` ends waiting calls and gives their cancels up to a second before the connection closes. Polls start 20 ms apart and slow down to the server's interval, and a poll lost in transit is retried. On `Client`, each poll and answer runs through `_reauthRetry` by itself, so its round limit applies per request. Without the opt-in, nothing about `tools/call` changes. Tests: `tests/client/tasks.test.ts`.
+
 **Events (SEP-3415):** `client.listEvents()` and `subscribeEvents(options)` wrap the SDK's `EventsClientExtension` (`@modelcontextprotocol/client/ext/events`), which owns paging, delivery-mode selection (push, then poll; webhook is not configured), the poll loop, cursor tracking, deduplication, gap reporting, and error recovery. Opt-in is the caller's `capabilities.extensions[EVENTS_EXTENSION_ID]`, as for Skills, but the SDK refuses an installed extension's id in `capabilities.extensions`, so the constructor removes that entry and `_doConnect` installs a fresh `EventsClientExtension` on each SDK client (one client per instance). `supportsEvents()` is the SDK's `supported` (modern era and server advertisement). `listEvents()` and the initial `subscribe()` run through `_reauthRetry`; once subscribed, the SDK's own loop handles failures, and an auth failure ends the subscription rather than re-authorizing. `listEvents()` takes no `RequestOptions` and so ignores `defaultOptions` timeouts: the SDK's public `list()` does not forward request options. The SDK marks Events experimental, and the three methods carry `@experimental`. `MultiServerClient` has no events methods.
 
 **Log level control:** `client.setLogLevel(level, options?)` sets the log level; `level` is one of the RFC 5424 severity strings (`'debug' | 'info' | 'notice' | 'warning' | 'error' | 'critical' | 'alert' | 'emergency'`). On a legacy connection it sends `logging/setLevel` and the server filters forwarded notifications by it; on a modern connection the RPC is deprecated, so the level rides in per-request `_meta` instead (see Era-aware operations).
@@ -468,7 +474,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - `inputSchema` → `input_schema` (field rename required by Anthropic SDK)
 - `toolChoice: 'required'` → `{ type: 'any' }`
 - `end_turn` / `tool_use` / `max_tokens` / `stop_sequence` → `endTurn` / `toolUse` / `maxTokens` / `stopSequence`
-- Default model: `claude-opus-4-5`
+- Default model: `claude-opus-5-6`, used only when neither the client nor the server picks one. It rejects `temperature` and `tool_choice: any`, so on that path the adapter drops the temperature, asks for a tool call in the system prompt, and sends `effort: low`. A chosen model gets the request unchanged
 
 **`OpenAISamplingAdapter`** — uses `client.chat.completions.stream()` + `stream.on('content', cb)` + `stream.finalChatCompletion()`. Key translations:
 - **Critical:** `maxTokens` → `max_completion_tokens` (NOT `max_tokens`) — the older field is silently ignored by recent OpenAI models
@@ -476,7 +482,7 @@ The SDK client capabilities are included only when the corresponding handler or 
 - Image content → `{ type: 'image_url', image_url: { url: 'data:<mimeType>;base64,<data>' } }`
 - `tool_use` in messages → `tool_calls` array on the assistant message
 - `finish_reason: 'tool_calls'` → `stopReason: 'toolUse'` with `ToolUseContent[]`
-- Default model: `gpt-4o`
+- Default model: `gpt-5.5`, used only when neither the client nor the server picks one. On that path the adapter sends `reasoning_effort: none`, which `temperature` needs and tools accept, and drops `stop`, which the model rejects. A chosen model gets the request unchanged
 
 **`GoogleSamplingAdapter`** — uses `client.models.generateContentStream({ model, contents, config })`. Key translations:
 - All Gemini-specific options go inside `config`: `maxOutputTokens`, `temperature`, `stopSequences`, `systemInstruction`, `tools`, `toolConfig`
@@ -518,7 +524,7 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 
 **Resource routing:** `listResources()` and `listResourceTemplates()` populate an internal `Map<uri, serverName>`. `readResource(uri)` looks up that map for an O(1) dispatch. If the map is empty (i.e. `listResources()` was never called), it falls back to trying each server in order and returning the first success. Throws with a clear message if the URI is not found on any server.
 
-**Tool/prompt routing:** `callTool(namespacedName, ...)` and `getPrompt(namespacedName, ...)` split on the first `_` to extract `serverName` and `localName`, then dispatch to the matching `SdkClient`. Throws with the list of known servers if the prefix is unrecognised.
+**Tool/prompt routing:** `callTool(namespacedName, ...)` and `getPrompt(namespacedName, ...)` dispatch to the server whose name prefixes the item. When several do (`team` and `team_docs`), `_routeName` uses the routes recorded by the list calls, or lists from the matching servers until one has the item. If two servers produce the same name, the longest server name owns it, and `_mergeListings` leaves the other item out of the listing with a warning. Throws if no server name prefixes the item.
 
 **Per-server auth:** `McpServerEntry` accepts an `auth?` field (`BearerAuth | OAuth | AsyncHeaderAuth | string`, where `AsyncHeaderAuth` covers `ClientCredentials`, `JwtBearerAuth`, and `EnterpriseManagedAuth`). `resolveEntryTransport` resolves per-entry auth first, falling back to any auth passed at the `MultiServerClient` level. `BearerAuth` and the async token providers work per server; there is no interactive-OAuth (authorization-code) flow at the multi-server level.
 
@@ -529,6 +535,16 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 **Connect failure semantics:** If any server fails `connect()`, all connections that succeeded are closed and the error is re-thrown. No partial-connected state is observable.
 
 **`resolveEntryTransport(entry, auth?)`:** Exported from `transports.ts`. Handles all three entry types — `McpServerLike` (in-process via `InMemoryTransport` pair), `{ url }` (HTTP/SSE), and `{ command }` (stdio subprocess). Both `resolveTransport` (single-server McpConfig path) and `MultiServerClient._doConnect()` call it.
+
+---
+
+## ClientGroup
+
+**Design:** `ClientGroup` (`src/client/client-group.ts`) is the TypeScript port of Python's `ClientGroup`. It takes `Client`s the caller built, so each keeps its own handlers, auth, and protocol era, and it implements `IToolsClient` over them. It covers tools and skills only, as in Python.
+
+**Routing:** `listTools()` names tools `{server}_{tool}`, throws on a duplicate name, and replaces the route map. Calls route from that map, never by splitting the name. An unknown name triggers discovery only while no catalog is loaded. That discovery uses the call's own timeout and signal, so concurrent first calls each list rather than share one. `resolveTool(name, options?)` returns `{ serverName, client, upstreamName }`. An explicit `listTools()` defaults to `cacheMode: 'refresh'`, because it is how a caller picks up changed tools; the automatic discovery passes `'use'`. This matches Python. `cacheMode` is a `Client` option on every cacheable call.
+
+**Lifecycle:** Each group `connect()` takes one hold on every client and each `close()` releases one, so `Client`'s ref-counting keeps a client open while its caller holds it. The group counts its own connects so that an unmatched `close()` releases nothing. A `close()` while `connect()` is running makes that `connect()` release its clients and reject, as `Client` does. If any client fails to connect, the others are released and an `AggregateError` names every server that failed and holds the original errors. Routes survive the last `close()`, because calling a known tool needs only that tool's client.
 
 ---
 
@@ -577,7 +593,7 @@ await multi.callTool('github_list_repos', { org: 'PrefectHQ' })
 
 ---
 
-**Foundation:** Built on the v2 scoped MCP SDK packages — `@modelcontextprotocol/{client,core,node,server,server-legacy}` at `2.0.0-beta.5` — replacing the 1.x `@modelcontextprotocol/sdk`.
+**Foundation:** Built on the v2 scoped MCP SDK packages — `@modelcontextprotocol/{client,core,node,server,server-legacy}` (versions in `package.json`) — replacing the 1.x `@modelcontextprotocol/sdk`.
 
 **Module format:** ESM throughout (`"type": "module"`).
 

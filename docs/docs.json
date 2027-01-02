@@ -636,6 +636,18 @@
     {
       "source": "/servers/auth/authorization",
       "destination": "/servers/authorization"
+    },
+    {
+      "source": "/clients/client-group",
+      "destination": "/clients/client-groups"
+    },
+    {
+      "source": "/servers/running",
+      "destination": "/deployment/running-server"
+    },
+    {
+      "source": "/servers/auth/verifiers",
+      "destination": "/servers/auth/token-verification"
     }
   ],
   "search": {

@@ -2,10 +2,11 @@
 title: "RequestOptions"
 ---
 
-Defined in: [client/interfaces.ts:15](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L15)
+Defined in: [client/interfaces.ts:16](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L16)
 
 ## Extended by
 
+- [`CacheableRequestOptions`](/api/client/interfaces/CacheableRequestOptions)
 - [`CallToolOptions`](/api/client/interfaces/CallToolOptions)
 
 ## Properties
@@ -16,7 +17,7 @@ Defined in: [client/interfaces.ts:15](https://github.com/PrefectHQ/fastmcp/blob/
 signal?: AbortSignal;
 ```
 
-Defined in: [client/interfaces.ts:19](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L19)
+Defined in: [client/interfaces.ts:20](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L20)
 
 AbortSignal for caller-controlled cancellation.
 
@@ -28,6 +29,6 @@ AbortSignal for caller-controlled cancellation.
 timeout?: number;
 ```
 
-Defined in: [client/interfaces.ts:17](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L17)
+Defined in: [client/interfaces.ts:18](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/client/interfaces.ts#L18)
 
 Per-request timeout in seconds. Overrides client-level defaultOptions.

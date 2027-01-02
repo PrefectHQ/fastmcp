@@ -10,13 +10,13 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from flows.memory import PdsError, stamp, tid
+from flows.settings import Tier, VouchConfig
 
 # Who vouches for whom on fastmcp, and who they work with: a private graph.
 #
@@ -73,7 +73,6 @@ REFRESH_AFTER = timedelta(days=30)
 PASSWORD_BLOCK = "zds-sec-authority-app-password"
 
 Kind = Literal["vouch", "skeptical", "denounce", "retract", "hold"]
-StandingName = Literal["vouched", "skeptical", "denounced", "unknown"]
 # Strongest first: when several current edges disagree, the first kind here wins.
 PRECEDENCE: tuple[str, ...] = ("denounce", "skeptical", "vouch")
 STANDING_OF = {"denounce": "denounced", "skeptical": "skeptical", "vouch": "vouched"}
@@ -83,45 +82,10 @@ STANDING_OF = {"denounce": "denounced", "skeptical": "skeptical", "vouch": "vouc
 # later) is what the issue-link gate asks every contributor to do; "rejected"
 # counts the gate's own closes.
 RED_FLAGS: tuple[str, ...] = ("burst", "fast-follow")
-Tier = Literal["maintainer", "mcp-spec", "mcp-host", "downstream", "other"]
-TIERS: tuple[str, ...] = ("maintainer", "mcp-spec", "mcp-host", "downstream", "other")
+TIERS: tuple[str, ...] = get_args(Tier)
 
 # GitHub org login -> tier lives only in the config Variable, never in code:
 # `{"vouch": {"orgs": {"some-org": "mcp-host"}}}`. Unlisted orgs are "other".
-
-
-class VouchConfig(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-    mode: Literal["off", "on"] = "off"
-    pds: str | None = None
-    authority: str | None = None  # the space owner's DID
-    handle: str | None = None
-    orgs: dict[str, Tier] = Field(default_factory=dict)
-    # Affiliation lookups per sync run, so a backfill can't eat the token's budget.
-    refresh_per_run: int = Field(default=100, ge=0, le=1000)
-    # What a contributor's record must show before triage vouches. Write
-    # access is enough on its own; everyone else needs all of these.
-    min_merge_weeks: int = Field(default=3, ge=1)  # merges in this many ISO weeks
-    min_span_days: int = Field(default=30, ge=0)  # first to last merge
-    burst_per_day: int = Field(default=15, ge=1)  # issues + PRs opened in one day
-    prebaked_minutes: int = Field(default=10, ge=0)  # own issue, then PR this fast
-    fast_follow_hours: int = Field(default=6, ge=0)  # PR on someone else's new issue
-    assess_per_run: int = Field(default=40, ge=0, le=500)
-    # A merged PR with no red flags earns a vouch that runs this long past the
-    # newest merge, so someone whose fix a maintainer just merged isn't gated
-    # like a stranger. 0 turns it off (they stay held until their record is steady).
-    merge_vouch_days: int = Field(default=90, ge=0, le=730)
-    # How long triage stays skeptical of someone after it last saw a red flag.
-    skeptical_days: int = Field(default=180, ge=1, le=730)
-    burst_skeptical_days: int = Field(default=30, ge=1, le=365)
-
-
-def vouch_config(raw: object) -> VouchConfig:
-    value = raw.get("vouch") if isinstance(raw, dict) else None
-    try:
-        return VouchConfig.model_validate(value or {})
-    except ValidationError:
-        return VouchConfig()
 
 
 def subject(user: dict) -> dict:
@@ -457,7 +421,6 @@ def decide(
     maintainer: bool,
     now: datetime,
     config: VouchConfig | None = None,
-    newest_merge: datetime | None = None,
 ) -> dict | None:
     """The triage edge to write for `user`, or None when it already says so.
 
@@ -465,9 +428,8 @@ def decide(
     - a red flag (burst, fast-follow): skeptical for `skeptical_days`, naming
       the flags;
     - a clean, steady record: a vouch;
-    - otherwise new here: a vouch for `merge_vouch_days` past the newest merge
-      a maintainer made, or a hold once that has run out. A hold counts as no
-      edge but lets the next run see that triage looked.
+    - otherwise a hold, which counts as no edge but lets the next run see that
+      triage looked.
     """
     config = config or VouchConfig()
     edge = graph.triage_edge(int(user["id"])) or {}
@@ -482,27 +444,12 @@ def decide(
     elif not reasons:
         kind = "vouch"
         reason = f"{len(numbers)} merged PR{'s' if len(numbers) != 1 else ''}"
-    elif (
-        numbers
-        and newest_merge is not None
-        and config.merge_vouch_days
-        and newest_merge + timedelta(days=config.merge_vouch_days) > now
-    ):
-        kind = "vouch"
-        reason = f"new here; a maintainer merged #{max(numbers)}"
-        expires = newest_merge + timedelta(days=config.merge_vouch_days)
     else:
         kind, reason = "hold", "held: " + ", ".join(reasons)
-    # A merge vouch's end date follows from the merge, so a changed
-    # `merge_vouch_days` rewrites it; skepticism's runs from when triage saw it.
-    same_end = kind != "vouch" or edge.get("expiresAt") == (
-        stamp(expires) if expires else None
-    )
     if (
         edge.get("kind") == kind
         and edge.get("reason") == reason
         and set(numbers) <= set(edge.get("merged", []))
-        and same_end
         and not lapsed(edge, now)
     ):
         return None
@@ -516,16 +463,6 @@ def decide(
         merged=set(numbers) | set(edge.get("merged", [])),
         expires=expires,
     )
-
-
-def newest_merge(items: Iterable[dict]) -> datetime | None:
-    """When the newest of these PRs was merged, or None if none was."""
-    stamps = [
-        _parse(i["pull_request"]["merged_at"])
-        for i in items
-        if (i.get("pull_request") or {}).get("merged_at")
-    ]
-    return max(stamps, default=None)
 
 
 def burst_record(user: dict, found: dict, now: datetime, config: VouchConfig) -> dict:
@@ -549,13 +486,22 @@ def burst_record(user: dict, found: dict, now: datetime, config: VouchConfig) ->
 
 
 def needs_assessment(
-    graph: Graph, authors: dict[int, tuple[dict, set[int]]]
+    graph: Graph, authors: dict[int, tuple[dict, set[int]]], now: datetime
 ) -> list[dict]:
-    """Merge authors triage hasn't looked at since their newest merge."""
-    due = []
+    """Merge authors triage hasn't looked at since their newest merge, and anyone it
+    vouched for with an end date: it only vouches for good now, so those are looked at
+    again."""
+    due = [
+        {"id": person_id, "login": person.login}
+        for person_id, person in sorted(graph.people.items())
+        if (edge := person.edges.get(TRIAGE, {})).get("kind") == "vouch"
+        and edge.get("expiresAt")
+        and not lapsed(edge, now)
+    ]
+    waiting = {user["id"] for user in due}
     for person_id, (user, numbers) in sorted(authors.items()):
         edge = graph.triage_edge(person_id) or {}
-        if not numbers <= set(edge.get("merged", [])):
+        if person_id not in waiting and not numbers <= set(edge.get("merged", [])):
             due.append(user)
     return due
 
@@ -804,15 +750,13 @@ def sync_graph(
     now: datetime,
     complete: bool = False,
     maintainer: Callable[[str], bool] = lambda login: False,
-    reassess: bool = False,
 ) -> dict:
     """Assess authors with new merges, then refresh some affiliations.
 
-    `complete` means `items` is the whole repository (a backfill), so every
-    author is assessed from it without another request. Otherwise each author
-    due is looked up with search, up to `assess_per_run`. `reassess` assesses
-    every merge author in `items` again, for when the rules change; only
-    edges that come out different are written.
+    `complete` means `items` is the whole repository (a backfill), so every merge
+    author is assessed again from it without another request. Otherwise each author
+    due is looked up with search, up to `assess_per_run`. Only edges that come out
+    different are written.
     """
     if isinstance(store, SpaceStore):
         store.ensure_space()
@@ -820,8 +764,8 @@ def sync_graph(
     authors = merged_authors(items)
     due = (
         [user for _, (user, _) in sorted(authors.items())]
-        if reassess
-        else needs_assessment(graph, authors)
+        if complete
+        else needs_assessment(graph, authors, now)
     )
     by_number = {int(i["number"]): i for i in items}
 
@@ -855,7 +799,6 @@ def sync_graph(
                 maintainer(user["login"]),
                 now,
                 config,
-                newest_merge(own),
             )
         except (RuntimeError, ValueError, KeyError, OSError, httpx.HTTPError):
             continue
@@ -898,13 +841,11 @@ Standing = Callable[[str], dict]
 def load_standing() -> Standing | None:
     """A `login -> standing` lookup over the graph as it is now, or None when
     the graph is off or unreachable. Triage runs never fail on the graph."""
-    from prefect.variables import Variable
-
-    from flows.github import CONFIG_VARIABLE
+    from flows import settings
     from flows.runtime import secret_sync
 
     try:
-        config = vouch_config(Variable.get(CONFIG_VARIABLE, default={}))
+        config = settings.load().vouch
         if config.mode == "off":
             return None
         graph = Graph(SpaceStore(config, lambda: secret_sync(PASSWORD_BLOCK)).records())

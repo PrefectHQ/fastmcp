@@ -7,14 +7,16 @@ from unittest.mock import patch
 import pytest
 from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from opentelemetry.trace import Span, SpanKind, StatusCode
+from opentelemetry.trace import Span, SpanKind, Status, StatusCode
 
 import fastmcp
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import MCPError, NotFoundError, ToolError
+from fastmcp.server import create_proxy
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.context import reset_transport, set_transport
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
 from fastmcp.utilities.tests import asgi_client
 
 
@@ -91,6 +93,147 @@ class TestToolTracing:
         assert span.attributes is not None
         # NotFoundError is not a ToolError, so uses class name as fallback
         assert span.attributes["error.type"] == "NotFoundError"
+
+
+class TestToolErrorResultTracing:
+    """A tool failure returned as a result marks the span like a raised one."""
+
+    @pytest.mark.parametrize("proxied", [False, True], ids=["direct", "proxied"])
+    @pytest.mark.parametrize(
+        ("tool_name", "failed"),
+        [("succeeds", False), ("raises", True), ("returns_error", True)],
+    )
+    async def test_server_span_reports_tool_failure(
+        self,
+        trace_exporter: InMemorySpanExporter,
+        proxied: bool,
+        tool_name: str,
+        failed: bool,
+    ):
+        backend = FastMCP("backend")
+
+        @backend.tool
+        def succeeds() -> str:
+            return "fine"
+
+        @backend.tool
+        def raises() -> str:
+            raise ValueError("boom")
+
+        @backend.tool
+        def returns_error() -> ToolResult:
+            return ToolResult(content="boom", is_error=True)
+
+        server = create_proxy(backend, name="gateway") if proxied else backend
+
+        async with Client(server) as client:
+            trace_exporter.clear()
+            result = await client.call_tool_mcp(tool_name, {})
+
+        assert result.is_error is failed
+        spans = [
+            span
+            for span in trace_exporter.get_finished_spans()
+            if span.kind == SpanKind.SERVER
+            and span.attributes is not None
+            and span.attributes["mcp.method.name"] == "tools/call"
+        ]
+        assert len(spans) == (2 if proxied else 1)
+        for span in spans:
+            assert span.attributes is not None
+            raised_here = tool_name == "raises" and (
+                span.attributes["fastmcp.server.name"] == "backend"
+            )
+            expected_status = StatusCode.ERROR if failed else StatusCode.UNSET
+            assert span.status.status_code == expected_status
+            assert span.attributes.get("error.type") == (
+                "tool_error" if failed else None
+            )
+            # A returned failure has no exception to record; a raised one is
+            # still recorded exactly once, on the server where it was raised.
+            assert len(span.events) == (1 if raised_here else 0)
+
+    async def test_in_process_call_reports_returned_failure(
+        self, trace_exporter: InMemorySpanExporter
+    ):
+        mcp = FastMCP("test-server")
+
+        @mcp.tool
+        def returns_error() -> ToolResult:
+            return ToolResult(content="boom", is_error=True)
+
+        await mcp.call_tool("returns_error")
+
+        (span,) = trace_exporter.get_finished_spans()
+        assert span.status.status_code == StatusCode.ERROR
+        assert span.attributes is not None
+        assert span.attributes["error.type"] == "tool_error"
+
+    async def test_returned_failure_keeps_details_set_by_the_tool(
+        self, trace_exporter: InMemorySpanExporter
+    ):
+        mcp = FastMCP("test-server")
+
+        @mcp.tool
+        def returns_error() -> ToolResult:
+            span = trace.get_current_span()
+            span.set_attributes({"error.type": "db_timeout"})
+            span.set_status(Status(StatusCode.ERROR, "database unavailable"))
+            return ToolResult(content="boom", is_error=True)
+
+        await mcp.call_tool("returns_error")
+
+        (span,) = trace_exporter.get_finished_spans()
+        assert span.status.description == "database unavailable"
+        assert span.attributes is not None
+        assert span.attributes["error.type"] == "db_timeout"
+
+    @pytest.mark.parametrize(
+        ("behaviour", "client_error"),
+        [("retries", False), ("recovers", False), ("rejects", True)],
+    )
+    async def test_server_span_follows_the_result_middleware_returns(
+        self,
+        trace_exporter: InMemorySpanExporter,
+        behaviour: str,
+        client_error: bool,
+    ):
+        mcp = FastMCP("test-server")
+        attempts: list[None] = []
+
+        @mcp.tool
+        def flaky() -> ToolResult:
+            attempts.append(None)
+            return ToolResult(
+                content="x",
+                is_error=behaviour != "rejects" and len(attempts) == 1,
+            )
+
+        class ChangeOutcome(Middleware):
+            async def on_call_tool(self, context: MiddlewareContext, call_next):
+                if behaviour == "rejects":
+                    return ToolResult(content="denied", is_error=True)
+                result = await call_next(context)
+                if behaviour == "recovers":
+                    return ToolResult(content="recovered")
+                return await call_next(context) if result.is_error else result
+
+        mcp.add_middleware(ChangeOutcome())
+
+        async with Client(mcp) as client:
+            trace_exporter.clear()
+            result = await client.call_tool_mcp("flaky", {})
+
+        assert result.is_error is client_error
+        (span,) = [
+            span
+            for span in trace_exporter.get_finished_spans()
+            if span.kind == SpanKind.SERVER
+            and span.attributes is not None
+            and span.attributes["mcp.method.name"] == "tools/call"
+        ]
+        expected = StatusCode.ERROR if client_error else StatusCode.UNSET
+        assert span.status.status_code == expected
 
 
 class TestResourceTracing:

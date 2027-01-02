@@ -52,6 +52,29 @@ function registerConfirmTool(mcp: FastMCP): () => number {
 
 describeEachEra('Server — Tools', (combo) => {
   describe('declaration', () => {
+    it('name and description are inferred from the handler function name when not provided in config', async () => {
+      const mcp = new FastMCP({ name: 'test' })
+      mcp.tool({ input: z.object({ city: z.string() }) }, function getWeather({ city }) { return `Sunny in ${city}` })
+      mcp.tool({ name: 'forecast' }, function getForecast() { return 'Rain' })
+      const { client, close } = await setup(combo, mcp)
+      try {
+        const { tools } = await client.listTools()
+        expect(tools.map((t) => [t.name, t.description])).toEqual([
+          ['getWeather', 'get weather'],
+          ['forecast', 'forecast'],
+        ])
+        const result = await client.callTool({ name: 'getWeather', arguments: { city: 'Paris' } })
+        expect(result.content).toEqual([{ type: 'text', text: 'Sunny in Paris' }])
+      } finally {
+        await close()
+      }
+    })
+
+    it('throws when no name is given and the handler is anonymous', () => {
+      const mcp = new FastMCP({ name: 'test' })
+      expect(() => mcp.tool({}, () => 'ok')).toThrow('Tool name must be provided')
+    })
+
     it('a function registered as a tool is discoverable by clients via listTools', async () => {
       const mcp = new FastMCP({ name: 'test' })
       mcp.tool({ name: 'greet', description: 'Say hello' }, () => 'hello')

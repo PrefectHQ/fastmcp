@@ -17,6 +17,7 @@ from mcp_types import (
     ImageContent,
     ToolAnnotations,
 )
+from pydantic import BaseModel
 from pydantic.networks import AnyUrl
 
 from fastmcp.exceptions import ValidationError
@@ -485,7 +486,44 @@ def _binary_content(
     )
 
 
-class OpenAPIResource(Resource):
+def _declares_response_media_type(
+    route: HTTPRoute, status_code: int, media_type: str
+) -> bool:
+    """Match a concrete Content-Type against the applicable success response."""
+    responses = route.responses
+    response = responses.get(str(status_code))
+    if response is None:
+        response = next(
+            (info for code, info in responses.items() if code.lower() == "2xx"),
+            responses.get("default"),
+        )
+    if response is None:
+        return False
+
+    # A range in the spec can only match a concrete type/subtype.
+    if not re.fullmatch(r"[^\s/*,]+/[^\s/*,]+", media_type):
+        return False
+    major_type = media_type.partition("/")[0]
+    matches = (media_type, f"{major_type}/*", "*/*")
+    return any(
+        key.partition(";")[0].strip().lower() in matches
+        for key in response.content_schema
+    )
+
+
+class _OpenAPIResourceMimeType(BaseModel):
+    """Track whether the provider inferred the listing's MIME type."""
+
+    _inferred_mime_type: str | None = None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        # A component hook can explicitly pin even the inferred value.
+        if name == "mime_type":
+            self._inferred_mime_type = None
+
+
+class OpenAPIResource(_OpenAPIResourceMimeType, Resource):
     """Resource implementation for OpenAPI endpoints."""
 
     task_config: TaskConfig = TaskConfig(mode="forbidden")
@@ -560,16 +598,34 @@ class OpenAPIResource(Resource):
             return ResourceResult(
                 contents=[ResourceContent(content=text, mime_type=media_type)]
             )
-        elif any(ct in content_type for ct in ["text/", "application/xml"]):
+
+        mime_type = self.mime_type
+        if (
+            media_type
+            and self.mime_type == self._inferred_mime_type
+            and media_type != self.mime_type.partition(";")[0].strip().lower()
+            and _declares_response_media_type(
+                self._route, response.status_code, media_type
+            )
+        ):
+            mime_type = media_type
+
+        if any(ct in content_type for ct in ["text/", "application/xml"]):
             return ResourceResult(
-                contents=[
-                    ResourceContent(content=response.text, mime_type=self.mime_type)
-                ]
+                contents=[ResourceContent(content=response.text, mime_type=mime_type)]
             )
         else:
+            # The other types an OpenAPI tool returns as text. Images stay binary,
+            # including SVG.
+            text = None
+            if _is_text_media_type(media_type) and not media_type.startswith("image/"):
+                text = _decode_text_body(response, media_type)
             return ResourceResult(
                 contents=[
-                    ResourceContent(content=response.content, mime_type=self.mime_type)
+                    ResourceContent(
+                        content=response.content if text is None else text,
+                        mime_type=mime_type,
+                    )
                 ]
             )
 
@@ -581,7 +637,7 @@ def _path_argument_name(route: HTTPRoute, parameter_name: str) -> str:
     return parameter_name
 
 
-class OpenAPIResourceTemplate(ResourceTemplate):
+class OpenAPIResourceTemplate(_OpenAPIResourceMimeType, ResourceTemplate):
     """Resource template implementation for OpenAPI endpoints."""
 
     task_config: TaskConfig = TaskConfig(mode="forbidden")
@@ -638,7 +694,7 @@ class OpenAPIResourceTemplate(ResourceTemplate):
             if normalized_name in params:
                 arguments[argument_name] = params[normalized_name]
 
-        return OpenAPIResource(
+        resource = OpenAPIResource(
             client=self._client,
             route=self._route,
             director=self._director,
@@ -650,3 +706,5 @@ class OpenAPIResourceTemplate(ResourceTemplate):
             arguments=arguments,
             forward_client_headers=self._forward_client_headers,
         )
+        resource._inferred_mime_type = self._inferred_mime_type
+        return resource

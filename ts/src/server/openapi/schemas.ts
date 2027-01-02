@@ -10,7 +10,7 @@
  */
 
 import type { HTTPRoute, JsonSchema, ParameterMapping, ResponseInfo } from './types'
-import { deepEqual, isPlainObject, truthy } from './internal'
+import { deepEqual, isJsonMediaType, isPlainObject, truthy } from './internal'
 import { acceptsNull, convertOpenAPISchemaToJsonSchema } from './jsonSchema'
 
 export const EXTERNAL_REF_MESSAGE = 'External or non-local reference not supported'
@@ -40,9 +40,10 @@ export function replaceRefWithDefs(info: JsonSchema, description?: string): Json
     }
   } else if (truthy(schema.properties)) {
     const properties = schema.properties as Record<string, unknown>
-    if ('$ref' in properties) {
-      // A property literally named "$ref": the Python implementation treats the
-      // whole properties map as one schema in this case. Same here, for parity.
+    if (typeof properties.$ref === 'string') {
+      // A string `$ref` directly under `properties` is a reference standing in
+      // for the properties map. A property merely *named* `$ref` holds a
+      // schema, so it is rewritten like any other property.
       schema.properties = replaceRefWithDefs(properties as JsonSchema)
     } else {
       schema.properties = Object.fromEntries(
@@ -236,7 +237,6 @@ export function combineSchemasAndMapParams(
   const properties: Record<string, unknown> = {}
   const required: string[] = []
   const parameterMap: Record<string, ParameterMapping> = {}
-  const bodyArgNames: string[] = []
 
   const paramNamesByLocation = {
     path: new Set<string>(),
@@ -298,14 +298,13 @@ export function combineSchemasAndMapParams(
   for (const names of Object.values(paramNamesByLocation)) {
     for (const name of names) allNonBodyParams.add(name)
   }
-  const bodyParamNames = new Set(Object.keys(bodyProps))
   const paramCounts = new Map<string, number>()
   for (const param of route.parameters) {
     paramCounts.set(param.name, (paramCounts.get(param.name) ?? 0) + 1)
   }
   const collidingParams = new Set<string>()
   for (const name of allNonBodyParams) {
-    if (bodyParamNames.has(name)) collidingParams.add(name)
+    if (Object.hasOwn(bodyProps, name)) collidingParams.add(name)
   }
   for (const [name, count] of paramCounts) {
     if (count > 1) collidingParams.add(name)
@@ -335,28 +334,22 @@ export function combineSchemasAndMapParams(
   }
 
   // Request body properties are added without suffixes.
+  const bodyArgNames = Object.keys(bodyProps)
+  const wholeBody = bodyArgNames.length === 0
   if (requestBody && truthy(requestBody.contentSchema)) {
-    if ('$ref' in bodySchema && !truthy(bodyProps)) {
-      // The entire body is a reference: keep it as a single `body` property.
-      properties.body = bodySchema
-      if (requestBody.required) required.push('body')
-      bodyArgNames.push('body')
-    } else if (truthy(bodyProps)) {
-      for (const [propName, propSchema] of Object.entries(bodyProps)) {
-        properties[propName] = propSchema
-        bodyArgNames.push(propName)
-      }
+    if (!wholeBody) {
+      Object.assign(properties, bodyProps)
       // The body schema's own required list describes the body's internal
       // structure, so it is honored even when the requestBody itself is
       // optional (issue #82; Python drops it — deliberate divergence).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
     } else {
-      // Direct array/primitive body: name the parameter from the schema title.
-      let paramName = String(
-        typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
-      ).toLowerCase()
-      paramName = paramName.replace(/[^a-zA-Z0-9_]/g, '_')
-      if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+      // References always use `body`. Other whole bodies can use the schema title.
+      let paramName = 'body'
+      if (!('$ref' in bodySchema) && typeof bodySchema.title === 'string') {
+        paramName = bodySchema.title.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '_')
+        if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+      }
 
       properties[paramName] = bodySchema
       if (requestBody.required) required.push(paramName)
@@ -376,18 +369,31 @@ export function combineSchemasAndMapParams(
   }
 
   // Decided on the converted schema, where OpenAPI 3.0 `nullable` is already
-  // a JSON Schema null type. Only a JSON body can carry an explicit null;
-  // elsewhere null means "omitted", since clients often send null for
-  // optional arguments they did not set (Python parity, fastmcp#5633).
-  const contentType = Object.keys(requestBody?.contentSchema ?? {})[0] ?? ''
-  const mediaType = contentType.split(';')[0].trim().toLowerCase()
-  const isJsonBody = mediaType === 'application/json' || mediaType.endsWith('+json')
+  // a JSON Schema null type. Only a JSON body, query parameter or header can
+  // carry an explicit null; elsewhere null means "omitted", since clients often
+  // send null for optional arguments they did not set (Python parity,
+  // fastmcp#5633).
+  const isJsonBody = isJsonMediaType(Object.keys(requestBody?.contentSchema ?? {})[0])
   const flatProperties = isPlainObject(result.properties) ? result.properties : {}
   const defs = isPlainObject(result.$defs) ? result.$defs : {}
+  const jsonParams = new Set(
+    route.parameters
+      .filter((p) => ['query', 'header'].includes(p.location) && isJsonMediaType(p.contentType))
+      .map((p) => `${p.location}:${p.name}`),
+  )
+  for (const [name, mapping] of Object.entries(parameterMap)) {
+    if (
+      jsonParams.has(`${mapping.location}:${mapping.openapiName}`) &&
+      acceptsNull(flatProperties[name], defs)
+    ) {
+      mapping.sendsNull = true
+    }
+  }
   for (const name of bodyArgNames) {
     parameterMap[name] = {
       location: 'body',
       openapiName: name,
+      wholeBody,
       sendsNull: isJsonBody && acceptsNull(flatProperties[name], defs),
     }
   }
@@ -405,10 +411,21 @@ const JSON_COMPATIBLE_TYPES = [
   'text/json',
 ] as const
 
+export function isPlainText(contentType: string | null): boolean {
+  return contentType?.split(';', 1)[0].trim().toLowerCase() === 'text/plain'
+}
+
+export function declaresPlainText(response: ResponseInfo | undefined): boolean {
+  if (!response) return false
+  const types = Object.keys(response.contentSchema)
+  if (types.length !== 1 || !isPlainText(types[0])) return false
+  return response.contentSchema[types[0]]?.type === 'string'
+}
+
 /**
- * Extract the MCP tool output schema from OpenAPI responses: first success
- * response, JSON-compatible content type preferred, non-object schemas
- * wrapped in `{result}` with the `x-fastmcp-wrap-result` marker.
+ * Derive the tool's output schema from the first success response, preferring
+ * JSON. Return `null` if it declares only a `text/plain` string. Wrap other
+ * non-object schemas in `{result}` and set `x-fastmcp-wrap-result`.
  */
 export function extractOutputSchemaFromResponses(
   responses: Record<string, ResponseInfo>,
@@ -433,6 +450,7 @@ export function extractOutputSchemaFromResponses(
     }
   }
   if (responseInfo === undefined || !truthy(responseInfo.contentSchema)) return null
+  if (declaresPlainText(responseInfo)) return null
 
   let schema: JsonSchema | undefined
   for (const contentType of JSON_COMPATIBLE_TYPES) {

@@ -1,13 +1,15 @@
 import json
+import logging
+from contextlib import nullcontext
 from pathlib import Path
-from uuid import uuid4
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 
 import flows.pr_review as pr_review
 from flows.github import MARKER
-from flows.plans import OUTPUTS, STANDALONE_ROLES, PrReview
+from flows.plans import OUTPUTS, PrReview, covered_head, normalized
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -53,23 +55,6 @@ class Reviews:
         return self.reviews
 
 
-def test_config_reads_plan_and_app():
-    config = pr_review.review_config(
-        {
-            "pr_review": {
-                "plan": {"flow_id": str(uuid4()), "version_id": str(uuid4())},
-                "app": {
-                    "app_id": 1,
-                    "slug": "fastmcp-triage-reviewer",
-                    "private_key_block": "key",
-                },
-            }
-        }
-    )
-    assert config is not None and config.app.slug == "fastmcp-triage-reviewer"
-    assert pr_review.review_config({}) is None
-
-
 @pytest.mark.parametrize(
     ("changes", "why"),
     [
@@ -88,32 +73,11 @@ def test_config_reads_plan_and_app():
             {"base": {"sha": BASE, "ref": "events-sources"}},
             "not based on main or a release branch",
         ),
-        (
-            {"author_association": "CONTRIBUTOR"},
-            "contributor PR, reviewed with its issue",
-        ),
+        ({"author_association": "CONTRIBUTOR"}, None),
     ],
 )
 def test_skip_reason(changes, why):
     assert pr_review.skip_reason(pr(**changes)) == why
-
-
-def test_a_maintainer_with_private_membership_is_reviewed_on_open():
-    # The review app saw #6940's author, an org member, as a contributor.
-    contributor = pr(author_association="CONTRIBUTOR")
-
-    assert pr_review.skip_reason(contributor, writes=lambda login: True) is None
-    assert pr_review.skip_reason(contributor, writes=lambda login: False) == (
-        "contributor PR, reviewed with its issue"
-    )
-
-
-def test_a_failed_write_access_lookup_counts_as_no_access():
-    class Broken:
-        def request(self, path):
-            raise OSError("504")
-
-    assert pr_review.writer(Broken(), "someone") is False
 
 
 def test_a_review_that_github_fails_to_accept_is_posted_again():
@@ -166,28 +130,6 @@ def test_backports_are_judged_by_mains_skills():
     assert pr_review.skills_revision(backport) == "main"
 
 
-def test_catch_up_reviews_contributor_prs_but_still_honors_holds():
-    contributor = pr(author_association="CONTRIBUTOR")
-    assert pr_review.skip_reason(contributor, catch_up=True) is None
-    held = pr(author_association="CONTRIBUTOR", title="[DNM] Fix teardown")
-    assert pr_review.skip_reason(held, catch_up=True) == "held"
-    bot = pr(user={"login": "renovate[bot]", "type": "Bot"})
-    assert pr_review.skip_reason(bot, catch_up=True) == "bot author"
-
-
-def test_reviewed_at_reads_the_reviewers_latest_head():
-    bot = {"login": "fastmcp-triage-reviewer[bot]"}
-    github = Reviews(
-        [
-            {"id": 1, "user": bot, "commit_id": BASE},
-            {"id": 3, "user": bot, "commit_id": HEAD},
-            {"id": 4, "user": {"login": "someone"}, "commit_id": BASE},
-        ]
-    )
-    assert pr_review.reviewed_at(github, 7, bot["login"]) == HEAD
-    assert pr_review.reviewed_at(Reviews([]), 7, bot["login"]) is None
-
-
 def test_review_text_carries_marker_tier_and_change():
     body = pr_review.review_text(
         7,
@@ -229,9 +171,8 @@ def test_an_inconclusive_review_can_say_what_would_settle_it():
     assert "Rebase onto main." in body
 
 
-def test_role_is_standalone_and_its_plan_is_built():
+def test_the_committed_plan_runs_the_reviewer():
     assert OUTPUTS["pr_review"] is PrReview
-    assert "pr_review" in STANDALONE_ROLES
     plan = json.loads((WORKFLOWS / "fastmcp-stack-pr_review.plan.json").read_text())
     node = plan["nodes"]["pr_review"]
     assert node["model"]["id"] == "gpt-6.1-sol"
@@ -330,3 +271,141 @@ def test_review_state_reads_reviews_posted_before_the_hidden_line():
         "**Light · no findings.** Checked the parser.",
     )
     assert pr_review.review_state("free text") == (None, None, "free text")
+
+
+NEWER = "d" * 40
+NEW_BASE = "e" * 40
+DIFF = "diff --git a/a.py b/a.py\nindex 1..2 100644\n@@ -1 +1 @@\n-x\n+y\n"
+
+
+class Pull(Reviews):
+    """GitHub for one PR: its reviews, and the diff each head makes."""
+
+    def __init__(self, review: dict, diffs: dict[str, object], **changes):
+        super().__init__([review])
+        self.diffs, self.changes = diffs, changes
+        self.edits: list[tuple[str, dict]] = []
+
+    def request(self, path: str, body: dict | None = None, *, method=None) -> object:
+        if method == "PUT":
+            self.edits.append((path, body))
+            self.reviews[0]["body"] = body["body"]
+            return self.reviews[0]
+        return pr(head={"sha": NEWER}, base={"sha": NEW_BASE, "ref": "main"}) | (
+            self.changes
+        )
+
+    def diff(self, base: str, head: str) -> object:
+        answer = self.diffs[head]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def posted(outcome: str = "no_findings", number: int = 7) -> dict:
+    body = pr_review.review_text(number, OLD, BASE, result(outcome=outcome))
+    user = {"login": "fastmcp-triage-reviewer[bot]", "type": "Bot"}
+    return {"id": 3, "commit_id": OLD, "body": body, "user": user}
+
+
+def test_a_head_with_the_same_diff_keeps_the_review():
+    github = Pull(posted(), {OLD: DIFF, NEWER: DIFF})
+    review = github.reviews[0]
+    said = review["body"]
+    assert pr_review.still_stands(github, review, 7, NEW_BASE, NEWER)
+
+    for head in (HEAD, NEWER):
+        pr_review.extend(github, review, 7, head)
+        assert covered_head(review) == head
+    # One line for the newest head, and the review reads as it was posted without it.
+    assert review["body"].count("Also covers") == 1
+    assert normalized(review["body"].replace("\n", "\r\n")) == said
+    assert pr_review.review_state(review["body"])[1] == "no_findings"
+
+
+BINARY = "diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n"
+
+
+@pytest.mark.parametrize(
+    ("review", "diffs"),
+    [
+        (posted(), {OLD: DIFF, NEWER: DIFF.replace("+y", "+z")}),
+        # main changed the same file, so its hash moved
+        (posted(), {OLD: DIFF, NEWER: DIFF.replace("1..2", "3..4")}),
+        (posted(), {OLD: DIFF, NEWER: DIFF.replace("100644", "100755")}),
+        (posted(), {OLD: BINARY, NEWER: BINARY}),
+        (posted(), {OLD: "", NEWER: ""}),
+        (posted(), {OLD: None, NEWER: None}),
+        (posted(), {OLD: DIFF * 300, NEWER: DIFF * 300}),
+        (posted(), {OLD: DIFF, NEWER: OSError("406 too large")}),
+        (posted("inconclusive"), {OLD: DIFF, NEWER: DIFF}),
+        # Merging main in can be what clears a finding.
+        (posted("findings"), {OLD: DIFF, NEWER: DIFF}),
+        (posted(number=8), {OLD: DIFF, NEWER: DIFF}),
+        ({**posted(), "body": "edited away"}, {OLD: DIFF, NEWER: DIFF}),
+        ({**posted(), "commit_id": HEAD}, {OLD: DIFF, NEWER: DIFF}),
+    ],
+)
+def test_anything_else_gets_a_new_review(review, diffs):
+    assert not pr_review.still_stands(Pull(review, diffs), review, 7, NEW_BASE, NEWER)
+
+
+@pytest.mark.parametrize(
+    ("changes", "standing", "newer", "why"),
+    [
+        ({}, "unknown", DIFF, "the same changes were already reviewed"),
+        (
+            {"author_association": "NONE", "user": {"login": "x", "type": "User"}},
+            "unknown",
+            DIFF,
+            "the same changes were already reviewed",
+        ),
+        (
+            {"author_association": "NONE", "user": {"login": "x", "type": "User"}},
+            "unknown",
+            DIFF + "+z",
+            None,
+        ),
+        ({"draft": True}, "unknown", DIFF, "draft"),
+        ({}, "unknown", DIFF + "+z", None),
+    ],
+)
+def test_the_flow_runs_the_agent_only_for_new_changes(
+    monkeypatch, changes, standing, newer, why
+):
+    github = Pull(posted(), {OLD: DIFF, NEWER: newer}, **changes)
+    app = SimpleNamespace(slug="fastmcp-triage-reviewer", private_key_block="key")
+    review = SimpleNamespace(app=app, plan=None)
+
+    class Judged(Exception):
+        pass
+
+    def judge(*args):
+        raise Judged
+
+    for name, value in {
+        "settings": SimpleNamespace(load=lambda: SimpleNamespace(pr_review=review)),
+        "FlowRunContext": SimpleNamespace(
+            get=lambda: SimpleNamespace(flow_run=SimpleNamespace(id="run"))
+        ),
+        "get_run_logger": lambda: logging.getLogger("test"),
+        "review_client": lambda *args: nullcontext(github),
+        "secret_sync": lambda name: "key",
+        "author_standing": lambda login: standing,
+        "pr_context": lambda github, pr: {"files": []},
+        "previous_review": lambda *args: {},
+        "skills": lambda revision: {"pr_review_instructions": ""},
+        "judge": judge,
+    }.items():
+        monkeypatch.setattr(pr_review, name, value)
+    if why is None:
+        with pytest.raises(Judged):
+            pr_review.pr_review.fn(7)
+    else:
+        found = pr_review.pr_review.fn(7)
+        assert (found["reviewed"], found["why"]) == (False, why)
+    kept = why == "the same changes were already reviewed"
+    assert (covered_head(github.reviews[0]) == NEWER) == kept
+    assert len(github.edits) == kept
+    if kept:
+        assert pr_review.pr_review.fn(7)["why"] == "head already reviewed"

@@ -409,6 +409,7 @@
         ]
       },
       "python-sdk/fastmcp-utilities-mime",
+      "python-sdk/fastmcp-utilities-nonfinite",
       {
         "group": "openapi",
         "pages": [

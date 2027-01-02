@@ -1,6 +1,6 @@
 ## Description
 
-<!-- What does this PR do, and why? Link to the issue it addresses. Keep this section: a PR without it gets the needs:format label. -->
+<!-- What does this PR do, and why? Link to the issue it addresses. A pull request from outside the maintainer team is closed until that issue is assigned to you. -->
 
 Closes #
 
@@ -16,13 +16,13 @@ it in the final merged commit. See the contributor-credit policy in the guide. -
 
 - [ ] Bug fix (simple, well-scoped fix for a clearly broken behavior)
 - [ ] Documentation improvement
-- [ ] Enhancement (maintainers typically implement enhancements — see [CONTRIBUTING.md](https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md))
+- [ ] Enhancement (needs a design a maintainer approved in the issue first — see the [contributing guide](https://gofastmcp.com/development/contributing#choose-a-contribution))
 
 ## Checklist
 
-- [ ] This PR addresses an existing issue (or fixes a self-evident bug)
+- [ ] This PR links an existing issue that I'm assigned to, or that is labeled `prs welcome`
 - [ ] I have read [CONTRIBUTING.md](https://github.com/PrefectHQ/fastmcp/blob/main/CONTRIBUTING.md)
 - [ ] I have added tests that cover my changes
-- [ ] I have run `uv run prek run --all-files` and all checks pass
+- [ ] I have run `uv run prek run` on the files I changed and all checks pass
 - [ ] I have self-reviewed my changes
 - [ ] If I used an LLM, it followed the repo's contributing conventions (not generic output)
