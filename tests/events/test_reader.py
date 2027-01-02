@@ -152,10 +152,11 @@ async def test_push_reads_on_the_interval():
         with anyio.fail_after(3):
             async with anyio.create_task_group() as tg:
                 tg.start_soon(consume)
-                while subscription.cursor is None:
+                while not polls:
                     await anyio.sleep(0.01)
                 mailbox.append(EmailReceived(message_id="m1", sender="a@x.io"))
     assert received == ["m1"]
+    assert len(polls) >= 2
     assert polls[0].max_age_ms == 300_000
     assert all(poll.max_age_ms is None for poll in polls[1:])
 
