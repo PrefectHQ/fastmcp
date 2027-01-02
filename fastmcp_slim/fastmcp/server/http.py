@@ -28,6 +28,7 @@ from starlette.types import ASGIApp, Lifespan, Receive, Scope, Send
 
 from fastmcp.server.auth import AuthProvider
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
+from fastmcp.server.landing import LandingPageMiddleware
 from fastmcp.server.session_scoped_event_store import SessionScopedEventStore
 from fastmcp.utilities.logging import get_logger
 
@@ -803,6 +804,11 @@ def create_streamable_http_app(
         server_middleware.insert(0, host_origin_guard)
     if middleware:
         server_middleware.extend(middleware)
+    # Innermost, so the host guard and the caller's middleware also cover the page.
+    if server.landing_page is not False:
+        server_middleware.append(
+            Middleware(LandingPageMiddleware, server=server, path=streamable_http_path)
+        )
 
     # Create a lifespan manager to start and stop the session manager
     @asynccontextmanager

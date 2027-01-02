@@ -22,6 +22,7 @@ from fastmcp import FastMCP
 from fastmcp.server.auth.auth import AccessToken, TokenVerifier
 from fastmcp.server.auth.oauth_proxy import OAuthProxy
 from fastmcp.server.auth.oauth_proxy.models import OAuthTransaction
+from fastmcp.utilities.ui import FASTMCP_LOGO_URL
 
 
 class _Verifier(TokenVerifier):
@@ -390,7 +391,7 @@ class TestConsentPageServerIcon:
             assert response.status_code == 200
 
             # Check that HTML contains FastMCP logo
-            assert "gofastmcp.com/assets/brand/blue-logo.png" in response.text
+            assert FASTMCP_LOGO_URL in response.text
 
             # Check that alt text is still the server name
             assert 'alt="Server Without Icon"' in response.text

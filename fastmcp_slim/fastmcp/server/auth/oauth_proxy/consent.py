@@ -564,10 +564,12 @@ class ConsentMixin:
             icons = fastmcp.icons
             server_icon_url = icons[0].src if icons else None
             server_website_url = fastmcp.website_url
+            branding = fastmcp.branding
         else:
             server_name = None
             server_icon_url = None
             server_website_url = None
+            branding = None
 
         html = create_consent_html(
             client_id=txn["client_id"],
@@ -582,6 +584,7 @@ class ConsentMixin:
             csp_policy=self._consent_csp_policy,
             is_cimd_client=is_cimd_client,
             cimd_domain=cimd_domain,
+            branding=branding,
         )
         response = create_secure_html_response(html)
         self._set_consent_state_cookie(response, csrf_token, txn_id, issued_at)

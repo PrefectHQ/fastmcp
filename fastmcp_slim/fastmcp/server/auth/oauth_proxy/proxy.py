@@ -3195,6 +3195,10 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         3. Generate our own client code bound to PKCE challenge
         4. Redirect to client's callback with client code and original state
         """
+        from fastmcp.server.server import FastMCP
+
+        app_server = getattr(request.app.state, "fastmcp_server", None)
+        server = app_server if isinstance(app_server, FastMCP) else None
         try:
             idp_code = request.query_params.get("code")
             txn_id = request.query_params.get("state")
@@ -3203,6 +3207,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             if not idp_code and not error:
                 logger.error("IdP callback missing code or transaction ID")
                 html_content = create_error_html(
+                    server=server,
                     error_title="OAuth Error",
                     error_message="Missing authorization code or transaction ID from the identity provider.",
                 )
@@ -3230,6 +3235,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                             txn_id,
                         )
                         html_content = create_error_html(
+                            server=server,
                             error_title="OAuth Error",
                             error_message="Invalid redirect URI",
                         )
@@ -3251,6 +3257,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     )
                 # No trusted redirect_uri available — show local error page
                 html_content = create_error_html(
+                    server=server,
                     error_title="OAuth Error",
                     error_message=f"Authentication failed: {error_description or 'Unknown error'}",
                     error_details={"Error Code": error},
@@ -3259,6 +3266,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             if not txn_id or not transaction_model:
                 logger.error("IdP callback with invalid transaction ID: %s", txn_id)
                 html_content = create_error_html(
+                    server=server,
                     error_title="OAuth Error",
                     error_message="Invalid or expired authorization transaction. Please try authenticating again.",
                 )
@@ -3272,6 +3280,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                     txn_id,
                 )
                 html_content = create_error_html(
+                    server=server,
                     error_title="OAuth Error",
                     error_message="Invalid redirect URI",
                 )
@@ -3290,6 +3299,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                 if not consent_token:
                     logger.error("Transaction %s missing consent_token", txn_id)
                     html_content = create_error_html(
+                        server=server,
                         error_title="Authorization Error",
                         error_message="Invalid authorization flow. Please try authenticating again.",
                     )
@@ -3304,6 +3314,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
                         txn_id,
                     )
                     html_content = create_error_html(
+                        server=server,
                         error_title="Authorization Error",
                         error_message=(
                             "Authorization session mismatch. This can happen if you "
@@ -3376,6 +3387,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
             except Exception as e:
                 logger.error("IdP token exchange failed: %s", e)
                 html_content = create_error_html(
+                    server=server,
                     error_title="OAuth Error",
                     error_message=f"Token exchange with identity provider failed: {e}",
                 )
@@ -3427,6 +3439,7 @@ class OAuthProxy(OAuthProvider, ConsentMixin):
         except Exception as e:
             logger.error("Error in IdP callback handler: %s", e, exc_info=True)
             html_content = create_error_html(
+                server=server,
                 error_title="OAuth Error",
                 error_message="Internal server error during OAuth callback processing. Please try again.",
             )

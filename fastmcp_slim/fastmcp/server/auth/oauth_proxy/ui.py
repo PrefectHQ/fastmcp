@@ -5,6 +5,9 @@ This module contains HTML generation functions for consent and error pages.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from fastmcp.server.branding import Branding
 from fastmcp.utilities.ui import (
     BUTTON_STYLES,
     DETAIL_BOX_STYLES,
@@ -15,6 +18,9 @@ from fastmcp.utilities.ui import (
     create_logo,
     create_page,
 )
+
+if TYPE_CHECKING:
+    from fastmcp.server.server import FastMCP
 
 
 def create_consent_html(
@@ -32,6 +38,7 @@ def create_consent_html(
     csp_policy: str | None = None,
     is_cimd_client: bool = False,
     cimd_domain: str | None = None,
+    branding: Branding | None = None,
 ) -> str:
     """Create a styled HTML consent page for OAuth authorization requests.
 
@@ -198,6 +205,7 @@ def create_consent_html(
         + BUTTON_STYLES
         + TOOLTIP_STYLES
         + cimd_badge_styles
+        + (branding.styles() if branding else "")
     )
 
     # Determine CSP policy to use
@@ -228,6 +236,7 @@ def create_error_html(
     error_details: dict[str, str] | None = None,
     server_name: str | None = None,
     server_icon_url: str | None = None,
+    server: FastMCP | None = None,
 ) -> str:
     """Create a styled HTML error page for OAuth errors.
 
@@ -237,11 +246,19 @@ def create_error_html(
         error_details: Optional dictionary of error details to show (e.g., `{"Error Code": "invalid_client"}`)
         server_name: Optional server name to display
         server_icon_url: Optional URL to server icon/logo
+        server: Server whose name, icon, and branding the page uses
 
     Returns:
         Complete HTML page as a string
     """
     import html as html_module
+
+    branding = None
+    if server is not None:
+        branding = server.branding
+        server_name = server_name or server.name
+        if server_icon_url is None and server.icons:
+            server_icon_url = server.icons[0].src
 
     error_message_escaped = html_module.escape(error_message)
 
@@ -297,6 +314,7 @@ def create_error_html(
             color: #111827;
         }
         """
+        + (branding.styles() if branding else "")
     )
 
     # Simple CSP policy for error pages (no forms needed)

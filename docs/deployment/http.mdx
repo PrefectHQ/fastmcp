@@ -412,6 +412,63 @@ event_store = EventStore(
 app = mcp.http_app(event_store=event_store)
 ```
 
+## Landing Page
+
+<VersionBadge version="4.3.0" />
+
+People often paste a server's URL into a browser to see what it is. FastMCP answers that visit with a landing page that shows the server's name, description, URL, and the steps to add it to FastMCP Gateway or to ChatGPT, Codex, Claude, Claude Code, Grok Build (Cursor), and other clients. MCP clients are unaffected: the page is served only to a `GET` that accepts HTML and carries no MCP headers.
+
+The page is on by default and uses the details you already give your server.
+
+```python
+from fastmcp import FastMCP
+
+mcp = FastMCP(
+    "Reminders",
+    description="Reminders for AI agents.",
+    website_url="https://example.com",
+)
+
+if __name__ == "__main__":
+    mcp.run(transport="http")
+```
+
+Open `http://127.0.0.1:8000/mcp` to see it.
+
+### Customizing the page
+
+`Branding` sets the look of every page the server renders, including the [OAuth consent page](/servers/auth/oauth-proxy). `LandingPage` controls what the landing page shows. The following server uses a purple accent and leaves out the FastMCP Gateway steps.
+
+```python
+from fastmcp import FastMCP
+from fastmcp.server.branding import Branding
+from fastmcp.server.landing import LandingPage
+
+branding = Branding(accent_color="#7c3aed")
+landing_page = LandingPage(show_gateway=False)
+
+mcp = FastMCP("Reminders", branding=branding, landing_page=landing_page)
+```
+
+The page loads without sign-in, even on a server with `auth`, so keep private details out of the server's name and description. `LandingPage(extra_html=...)` adds your own HTML to the card. It is inserted as written, so only pass content you trust.
+
+### Replacing or disabling the page
+
+Pass an async function to return your own response, or `False` to turn the page off.
+
+```python
+from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import RedirectResponse, Response
+
+
+async def redirect_to_docs(request: Request) -> Response:
+    return RedirectResponse("https://example.com/docs")
+
+
+mcp = FastMCP("Reminders", landing_page=redirect_to_docs)
+```
+
 ## Integration with Web Frameworks
 
 If you already have a web application running, you can add MCP capabilities by mounting a FastMCP server as a sub-application. This allows you to expose MCP tools alongside your existing API endpoints, sharing the same domain and infrastructure. The MCP server becomes just another route in your application, making it easy to manage and deploy.

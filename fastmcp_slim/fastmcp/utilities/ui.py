@@ -7,12 +7,24 @@ consent pages, and other user-facing interfaces.
 
 from __future__ import annotations
 
+import base64
 import html
 
 from starlette.responses import HTMLResponse
 
 # FastMCP branding
-FASTMCP_LOGO_URL = "https://gofastmcp.com/assets/brand/blue-logo.png"
+# The mark from docs/assets/brand/favicon-light.svg, without its background. It is
+# inlined so that pages need no request to gofastmcp.com.
+_FASTMCP_LOGO_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 196 196" fill="#212121">
+<path d="M145.747 44.611L145.355 44.3877L144.96 44.611L86.0283 78.5276V171.267L86.4014 171.499L99.6674 179.667V86.3859L159 52.2379L145.747 44.611Z"/>
+<path d="M121.616 30.2714L121.224 30.0454L120.832 30.2714L61.8975 64.188V156.928L62.2732 157.156L75.5393 165.325V72.0463L134.869 37.8983L121.616 30.2714Z"/>
+<path d="M97.4894 16.3818L97.0973 16.1558L96.7025 16.3818L37.7705 50.3038V142.066L51.4096 150.463V58.1567L110.742 24.0086L97.4894 16.3818Z"/>
+<path d="M131.23 113.671L124.979 117.266L124.584 117.494V117.5L116.796 121.987L110.547 125.581L110.152 125.807V141.51L144.564 121.709V121.698L158.999 113.394V97.6851L139.277 109.034L131.23 113.671Z"/>
+</svg>"""
+FASTMCP_LOGO_URL = "data:image/svg+xml;base64," + (
+    base64.b64encode(_FASTMCP_LOGO_SVG.encode()).decode()
+)
 
 # Base CSS styles shared across all FastMCP pages
 BASE_STYLES = """
