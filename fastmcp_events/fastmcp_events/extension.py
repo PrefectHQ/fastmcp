@@ -624,6 +624,8 @@ class EventsExtension(ServerExtension):
                 arguments=arguments, cursor=params.cursor, max_age_ms=params.max_age_ms
             )
         )
+        # The requested age limit applies to replay, including later pages.
+        max_age_ms = params.max_age_ms if batch.has_more else None
         # A backlog's cursor is the position after all of it, so a client that
         # stops partway must still hold the position it asked from.
         resumable = batch.events and params.cursor is not None
@@ -668,8 +670,10 @@ class EventsExtension(ServerExtension):
                         break
             try:
                 batch = await registration.poll(
-                    EventPoll(arguments=arguments, cursor=cursor)
+                    EventPoll(arguments=arguments, cursor=cursor, max_age_ms=max_age_ms)
                 )
+                if not batch.has_more:
+                    max_age_ms = None
             except MCPError as error:
                 payload = error.error.model_dump(exclude_none=True)
                 if error.error.code in _TERMINAL_CODES:
