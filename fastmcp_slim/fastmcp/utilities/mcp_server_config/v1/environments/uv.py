@@ -103,10 +103,10 @@ class UVEnvironment(Environment):
         return any(
             [
                 self.python is not None,
-                self.dependencies is not None,
+                bool(self.dependencies),
                 self.requirements is not None,
                 self.project is not None,
-                self.editable is not None,
+                bool(self.editable),
             ]
         )
 

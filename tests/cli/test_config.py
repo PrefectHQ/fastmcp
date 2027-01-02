@@ -93,6 +93,52 @@ class TestEnvironment:
         )
         assert config.environment._must_run_with_uv()
 
+    @pytest.mark.parametrize(
+        "environment",
+        [
+            {},
+            {"dependencies": []},
+            {"editable": []},
+            {"dependencies": [], "editable": []},
+        ],
+    )
+    def test_build_command_without_environment_setup(self, environment):
+        """Empty package lists do not require a managed environment."""
+        config = MCPServerConfig(source={"path": "server.py"}, environment=environment)
+        command = ["fastmcp", "run", "server.py"]
+
+        assert config.environment.build_command(command) == command
+
+    @pytest.mark.parametrize(
+        ("environment", "expected_flags"),
+        [
+            ({"dependencies": [], "python": "3.12"}, ["--python", "3.12"]),
+            ({"editable": [], "dependencies": ["requests"]}, ["--with", "requests"]),
+            (
+                {"dependencies": [], "editable": ["."]},
+                ["--with-editable", str(Path(".").resolve())],
+            ),
+            ({"editable": [], "project": "."}, ["--project", str(Path(".").resolve())]),
+            (
+                {"dependencies": [], "requirements": "requirements.txt"},
+                ["--with-requirements", str(Path("requirements.txt").resolve())],
+            ),
+        ],
+    )
+    def test_build_command_preserves_configured_environment(
+        self, environment, expected_flags
+    ):
+        """Empty package lists do not suppress other explicit environment settings."""
+        config = MCPServerConfig(source={"path": "server.py"}, environment=environment)
+        command = ["fastmcp", "run", "server.py"]
+
+        assert config.environment.build_command(command) == [
+            "uv",
+            "run",
+            *expected_flags,
+            *command,
+        ]
+
     def test_build_uv_run_command(self):
         """Test build_uv_run_command() method."""
         config = MCPServerConfig(
