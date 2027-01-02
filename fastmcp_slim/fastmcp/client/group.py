@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime
-from collections.abc import Mapping
+from collections.abc import Awaitable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType, TracebackType
-from typing import Any
+from typing import Any, TypeVar
 
 import anyio
 import mcp_types
@@ -20,6 +20,38 @@ from fastmcp.mcp_config import MCPConfig
 from fastmcp.skills.models import MCPSkill
 from fastmcp.skills.skill import Skill
 from fastmcp.utilities.async_utils import gather
+
+T = TypeVar("T")
+
+
+async def _gather_listings(
+    server_names: Iterable[str], listings: Iterable[Awaitable[T]], kind: str
+) -> list[T]:
+    """List from every server, raising the first failure as the server sent it.
+
+    `gather` wraps that failure in an `ExceptionGroup`, which `except MCPError`
+    does not catch. The note on the error names the server that failed.
+    """
+
+    async def list_from(name: str, listing: Awaitable[T]) -> T:
+        try:
+            return await listing
+        except Exception as error:
+            note = f"ClientGroup could not list {kind} from {name!r}"
+            # A dead session raises the same error object on every request.
+            if note not in getattr(error, "__notes__", []):
+                error.add_note(note)
+            raise
+
+    try:
+        return await gather(
+            list_from(name, listing)
+            for name, listing in zip(server_names, listings, strict=True)
+        )
+    except ExceptionGroup as group:
+        error = group.exceptions[0]
+    # Raised outside the handler, so the group is not chained as its context.
+    raise error
 
 
 @dataclass(frozen=True)
@@ -261,8 +293,10 @@ class ClientGroup:
         tools: list[mcp_types.Tool] = []
         routes: dict[str, ToolRoute] = {}
         clients = list(self._clients.items())
-        tool_lists = await gather(
-            client.list_tools(cache_mode=cache_mode) for _, client in clients
+        tool_lists = await _gather_listings(
+            (name for name, _ in clients),
+            (client.list_tools(cache_mode=cache_mode) for _, client in clients),
+            "tools",
         )
 
         for (server_name, client), server_tools in zip(
@@ -299,8 +333,10 @@ class ClientGroup:
             for name, client in self._clients.items()
             if client._skills_unavailable_reason() is None
         ]
-        skill_lists = await gather(
-            client.list_skills(cache_mode=cache_mode) for _, client in clients
+        skill_lists = await _gather_listings(
+            (name for name, _ in clients),
+            (client.list_skills(cache_mode=cache_mode) for _, client in clients),
+            "skills",
         )
         return {
             name: skills for (name, _), skills in zip(clients, skill_lists, strict=True)

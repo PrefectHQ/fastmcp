@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 import pytest
+from mcp import MCPError
 
 from fastmcp import Client, ClientGroup, FastMCP
 from fastmcp.skills import Skill, SkillsClientExtension
@@ -60,3 +63,18 @@ async def test_get_skill_requires_a_connection():
     group = ClientGroup({"a": skills_client(skill_server("review"))})
     with pytest.raises(RuntimeError, match="not connected"):
         await group.get_skill("a", "skill://review/SKILL.md")
+
+
+async def test_failed_skill_listing_raises_the_server_error():
+    broken = skills_client(skill_server("deploy"))
+    group = ClientGroup({"broken": broken})
+
+    async def fail(**kwargs: object) -> None:
+        raise MCPError(code=-32000, message="Rate limit exceeded")
+
+    async with group:
+        with patch.object(broken, "list_skills", fail):
+            with pytest.raises(MCPError, match="Rate limit exceeded") as raised:
+                await group.list_skills()
+
+    assert raised.value.__notes__ == ["ClientGroup could not list skills from 'broken'"]
