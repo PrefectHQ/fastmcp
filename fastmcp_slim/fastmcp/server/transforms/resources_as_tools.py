@@ -5,7 +5,10 @@ clients that only support tools to access resource functionality.
 
 The generated tools route through `ctx.fastmcp` at runtime, so all server
 middleware (auth, visibility, rate limiting, etc.) applies to resource
-operations exactly as it would for direct `resources/read` calls.
+operations. Each read passes through middleware as both a `tools/call` and a
+`resources/read`, so it counts twice toward rate limits. Middleware that only
+handles tool calls, such as `ResponseLimitingMiddleware`, applies to these
+reads but not to direct `resources/read` calls.
 
 Example:
     ```python
