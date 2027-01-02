@@ -320,6 +320,27 @@ describe('buildRequest', () => {
     })
   })
 
+  it('sends a dictionary as the entire JSON body alongside a path parameter', () => {
+    const route = makeRoute({
+      method: 'POST',
+      path: '/products/{id}',
+      parameters: [{ name: 'id', location: 'path', required: true, schema: { type: 'string' } }],
+      requestBody: {
+        required: true,
+        contentSchema: {
+          'application/json': {
+            type: 'object',
+            title: 'Labels',
+            additionalProperties: { type: 'string' },
+          },
+        },
+      },
+    })
+    const request = buildRequest(route, { id: '42', labels: { color: 'red' } }, BASE)
+    expect(request.url).toBe(BASE + '/products/42')
+    expect(request.body).toBe(JSON.stringify({ color: 'red' }))
+  })
+
   it('sends a single non-object JSON body property as an encoded JSON string', () => {
     const request = buildRequest(fixtureRoute('POST', '/notes'), { note_text: 'hello' }, BASE)
     // The schema is a string primitive under application/json, so the value
@@ -337,11 +358,10 @@ describe('buildRequest', () => {
           'application/json-patch+json': { type: 'array', items: { type: 'object' } },
         },
       },
-      parameterMap: { ops: { location: 'body', openapiName: 'ops', sendsNull: false } },
+      parameterMap: { ops: { location: 'body', openapiName: 'ops', wholeBody: true, sendsNull: false } },
     })
     const request = buildRequest(route, { ops: [{ op: 'add' }] }, BASE)
     expect(request.headers['content-type']).toBe('application/json-patch+json')
-    // Single body prop and non-object schema -> the array value directly.
     expect(JSON.parse(request.body as string)).toEqual([{ op: 'add' }])
   })
 
@@ -386,7 +406,7 @@ describe('buildRequest', () => {
         required: true,
         contentSchema: { 'text/plain': { type: 'string' } },
       },
-      parameterMap: { text: { location: 'body', openapiName: 'text', sendsNull: false } },
+      parameterMap: { text: { location: 'body', openapiName: 'text', wholeBody: true, sendsNull: false } },
     })
     const request = buildRequest(route, { text: 'raw body' }, BASE)
     expect(request.body).toBe('raw body')
@@ -402,7 +422,7 @@ describe('buildRequest', () => {
           required: true,
           contentSchema: { [contentType]: { type: 'string' } },
         },
-        parameterMap: { text: { location: 'body', openapiName: 'text', sendsNull: false } },
+        parameterMap: { text: { location: 'body', openapiName: 'text', wholeBody: true, sendsNull: false } },
       })
       const request = buildRequest(route, { text: 'say "hi"\nbye' }, BASE)
       expect(request.body).toBe('"say \\"hi\\"\\nbye"')
