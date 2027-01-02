@@ -1,5 +1,14 @@
 # @prefecthq/fastmcp-ts
 
+## 1.22.1
+
+### Patch Changes
+
+- 6612963: Update the task runner used by `fastmcp install` to Listr2 11.
+- 6905e1f: Prevent an older ClientGroup tool listing from overwriting routes from a newer successful listing.
+- f6f3ecd: Preserve `outputSchema` and `annotations` on proxied tools, refresh them when the backend updates tool metadata, and project non-object structured tool outputs across protocol revisions.
+- c200e30: OpenAPI tools now send dictionary request bodies directly, without wrapping them in the tool argument name.
+
 ## 1.22.0
 
 **OpenAPI migration.** Read YAML, XML types ending in `+xml`, JavaScript and NDJSON resource bodies from `.text` instead of base64-decoding `.blob`. SVG and bodies that cannot be decoded still use `.blob`.
