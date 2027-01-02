@@ -85,7 +85,7 @@
     "fake-indexeddb": "^6.2.5",
     "get-bin-path": "^11.0.1",
     "jsdom": "^31.0.0",
-    "openai": "^6.34.0",
+    "openai": "^7.0.0",
     "tsup": "^8.5.1",
     "tsx": "^4.21.0",
     "typedoc": "^0.28.0",
