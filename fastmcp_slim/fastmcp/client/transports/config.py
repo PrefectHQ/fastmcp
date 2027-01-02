@@ -1,6 +1,7 @@
 import contextlib
 import copy
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
 
 from mcp import ClientSession
@@ -31,6 +32,21 @@ if TYPE_CHECKING:
     from fastmcp.server.server import FastMCP
 
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class MCPConfigConnectionReport:
+    """Which configured servers were mounted on a multi-server aggregate.
+
+    Every configured name is in exactly one of `included` (mounted) and `skipped`
+    (not mounted), in config order. `included` does not mean the server was
+    reached or still works. With a pinned modern protocol mode, no protocol
+    request is made at connect time, so a server that cannot answer, or does not
+    support that version, can be listed as included.
+    """
+
+    included: tuple[str, ...]
+    skipped: tuple[str, ...]
 
 
 class MCPConfigTransport(ClientTransport):
@@ -89,6 +105,7 @@ class MCPConfigTransport(ClientTransport):
         self._active_sessions = 0
         self._request_state_security: RequestStateSecurity | None = None
         self._resolved_legacy_only = False
+        self._last_connection_report: MCPConfigConnectionReport | None = None
 
         if not self.config.mcpServers:
             raise ValueError("No MCP servers defined in the config")
@@ -127,6 +144,22 @@ class MCPConfigTransport(ClientTransport):
         if len(self.config.mcpServers) == 1:
             return self.transport.legacy_only
         return self._resolved_legacy_only
+
+    @property
+    def last_connection_report(self) -> MCPConfigConnectionReport | None:
+        """Which servers the latest multi-server aggregate mounted.
+
+        Starting a connection clears it, and a connection sets it once its
+        aggregate is ready, before the client finishes initializing, so it can
+        remain after initialization fails. An attempt that fails or is cancelled
+        while building the aggregate publishes nothing. It is always `None` for a
+        single-server config.
+
+        Clients sharing this transport, such as those from `Client.new()`, share
+        it. With overlapping connections it can hold another attempt's report,
+        even after yours failed.
+        """
+        return self._last_connection_report
 
     def get_session_id(self) -> str | None:
         """Return the single server's session ID; a composite has none."""
@@ -182,12 +215,13 @@ class MCPConfigTransport(ClientTransport):
             else "legacy"
         )
 
+        self._last_connection_report = None
         stack = contextlib.AsyncExitStack()
         await stack.__aenter__()
         self._active_sessions += 1
         try:
             prepared_transports = self._prepare_transports()
-            composite, backend_versions = await self._build_composite(
+            composite, backend_versions, report = await self._build_composite(
                 FastMCP,
                 timeout,
                 stack,
@@ -212,7 +246,7 @@ class MCPConfigTransport(ClientTransport):
                 await stack.aclose()
                 stack = contextlib.AsyncExitStack()
                 await stack.__aenter__()
-                composite, _ = await self._build_composite(
+                composite, _, report = await self._build_composite(
                     FastMCP,
                     timeout,
                     stack,
@@ -228,6 +262,7 @@ class MCPConfigTransport(ClientTransport):
             async with FastMCPTransport(mcp=composite).connect_session(
                 transport_options=transport_options, **session_kwargs
             ) as session:
+                self._last_connection_report = report
                 yield session
         finally:
             self._active_sessions -= 1
@@ -242,7 +277,7 @@ class MCPConfigTransport(ClientTransport):
         backend_mode: str,
         prepared_transports: dict[str, ClientTransport] | None = None,
         transport_options: TransportOptions | None = None,
-    ) -> tuple["FastMCP[Any]", list[str]]:
+    ) -> tuple["FastMCP[Any]", list[str], MCPConfigConnectionReport]:
         """Connect configured backends and mount their proxies on one router."""
         composite = fastmcp_type(
             name="MCPRouter", request_state_security=self._request_state_security
@@ -306,11 +341,17 @@ class MCPConfigTransport(ClientTransport):
 
         # Connection order may prioritize known legacy-only transports, but
         # mounted component order remains the order declared by the user.
+        included: list[str] = []
+        skipped: list[str] = []
         for name in self.config.mcpServers:
             if proxy := proxies.get(name):
                 composite.mount(proxy, namespace=name if self.name_as_prefix else None)
+                included.append(name)
+            else:
+                skipped.append(name)
 
-        return composite, backend_versions
+        report = MCPConfigConnectionReport(tuple(included), tuple(skipped))
+        return composite, backend_versions, report
 
     def _prepare_transports(self) -> dict[str, ClientTransport]:
         """Create backend transports before connecting so capabilities are inspectable."""
