@@ -147,6 +147,86 @@ describe('ClientGroup', () => {
       expect((await group.callTool('a_added')).content).toEqual(text('new'))
     })
 
+    it('lets an explicit refresh replace concurrent cached discovery', async () => {
+      const server = new FastMCP({
+        name: 'a',
+        version: '1.0.0',
+        cacheHints: { 'tools/list': { ttlMs: 60_000, cacheScope: 'private' } },
+      })
+      server.tool({ name: 'ping', description: 'ping' }, () => 'pong')
+      const client = new Client(await serveHttp(server))
+      await using group = await ClientGroup.connect({ a: client })
+      await client.listTools()
+      server.tool({ name: 'added', description: 'added' }, () => 'new')
+
+      const refresh = group.listTools()
+      expect((await group.callTool('a_ping')).content).toEqual(text('pong'))
+      expect((await refresh).map((tool) => tool.name)).toContain('a_added')
+      expect((await group.callTool('a_added')).content).toEqual(text('new'))
+    })
+
+    it('keeps newly discovered tools when a concurrent refresh finishes first', async () => {
+      const server = makeServer('a', 'ping')
+      const client = new Client(server)
+      await using group = await ClientGroup.connect({ a: client })
+      const list = client.listTools.bind(client)
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      vi.spyOn(client, 'listTools')
+        .mockImplementationOnce(async (options) => {
+          const tools = await list(options)
+          server.tool({ name: 'added', description: 'added' }, () => 'new')
+          return tools
+        })
+        .mockImplementationOnce(async (options) => {
+          await held
+          return list(options)
+        })
+
+      const refresh = group.listTools()
+      const discovered = group.callTool('a_added')
+      try {
+        expect((await refresh).map((tool) => tool.name)).toEqual(['a_ping'])
+      } finally {
+        release()
+      }
+      expect((await discovered).content).toEqual(text('new'))
+    })
+
+    it('keeps routes from a newer listing when an older response arrives later', async () => {
+      let capture!: () => void
+      let release!: () => void
+      const captured = new Promise<void>((resolve) => (capture = resolve))
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let firstListing = true
+      const server = makeServer('a', 'ping').use({
+        onListTools: async (_ctx, next) => {
+          const result = await next()
+          if (firstListing) {
+            firstListing = false
+            capture()
+            await held
+          }
+          return result
+        },
+      })
+      await using group = await ClientGroup.connect({ a: new Client(server) })
+
+      const older = group.listTools()
+      try {
+        await captured
+        server.tool({ name: 'added', description: 'added' }, () => 'new')
+        expect((await group.listTools()).map((tool) => tool.name)).toEqual(['a_ping', 'a_added'])
+        expect((await group.callTool('a_added')).content).toEqual(text('new'))
+      } finally {
+        release()
+        await older
+      }
+
+      expect((await older).map((tool) => tool.name)).toEqual(['a_ping'])
+      expect((await group.callTool('a_added')).content).toEqual(text('new'))
+    })
+
     it('needs every client connected to list tools', async () => {
       const connected = new Client(makeServer('a', 'ping'))
       await using _ = connected
