@@ -277,6 +277,22 @@ async def test_tool_task_cancel():
         final = await task.wait(timeout=2.0)
         assert final.status == "cancelled"
 
+        with pytest.raises(
+            TimeoutError, match="reached cancelled instead of completed"
+        ):
+            await task.wait(state="completed", timeout=2.0)
+
+
+async def test_tool_task_wait_stops_on_unexpected_terminal_state(
+    tool_task_server: FastMCP,
+) -> None:
+    async with Client(tool_task_server) as client:
+        task = await call_tool_task(client, "echo", {"message": "test"})
+        with pytest.raises(
+            TimeoutError, match="reached completed instead of input_required"
+        ):
+            await task.wait(state="input_required", timeout=2.0)
+
 
 async def test_required_mode_without_optin_raises_32021():
     """A legacy client never negotiates the tasks capability, so a required-mode

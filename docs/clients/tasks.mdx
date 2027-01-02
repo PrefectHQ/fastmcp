@@ -62,7 +62,7 @@ print(f"{status.status}: {status.status_message}")
 
 ### Waiting with Control
 
-`task.wait()` polls until a terminal state (or a specific one you name), without answering any input the task asks for — use it when you want to observe an `input_required` pause yourself rather than have it answered automatically.
+`task.wait()` polls until a terminal state (or a specific one you name), without answering any input the task asks for — use it when you want to observe an `input_required` pause yourself rather than have it answered automatically. If a poll finds the task finished in a different state, `wait()` raises `TimeoutError` immediately and names both states.
 
 ```python
 # Wait up to 30 seconds for completion
