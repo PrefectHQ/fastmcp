@@ -26,7 +26,8 @@ export class ClientGroup implements IToolsClient {
   private _toolRoutes = new Map<string, ToolRoute>()
   private _catalogLoaded = false
   private _listRequest = 0
-  private _lastAppliedListRequest = 0
+  private _lastRefresh = 0
+  private _lastCachedList = 0
 
   constructor(clients: Record<string, Client>) {
     this.clients = new Map(Object.entries(clients))
@@ -110,6 +111,7 @@ export class ClientGroup implements IToolsClient {
   async listTools(options?: CacheableRequestOptions): Promise<Tool[]> {
     this._assertConnected()
     const request = ++this._listRequest
+    const refreshAtStart = this._lastRefresh
     const listings = await Promise.all(
       [...this.clients].map(async ([serverName, client]) => ({
         serverName,
@@ -131,12 +133,17 @@ export class ClientGroup implements IToolsClient {
         tools.push({ ...tool, name })
       }
     }
-    // Each call returns its own listing, but a late reply must not undo newer routes.
-    if (request > this._lastAppliedListRequest) {
-      this._lastAppliedListRequest = request
-      this._toolRoutes = routes
-      this._catalogLoaded = true
+    // A cache hit can bootstrap discovery while a refresh is pending. It must
+    // neither suppress that refresh nor overwrite it if the cache hit arrives late.
+    if (options?.cacheMode === 'use') {
+      if (refreshAtStart !== this._lastRefresh || request < this._lastCachedList) return tools
+      this._lastCachedList = request
+    } else {
+      if (request < this._lastRefresh) return tools
+      this._lastRefresh = request
     }
+    this._toolRoutes = routes
+    this._catalogLoaded = true
     return tools
   }
 

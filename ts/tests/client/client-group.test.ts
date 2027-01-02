@@ -147,6 +147,24 @@ describe('ClientGroup', () => {
       expect((await group.callTool('a_added')).content).toEqual(text('new'))
     })
 
+    it('lets an explicit refresh replace concurrent cached discovery', async () => {
+      const server = new FastMCP({
+        name: 'a',
+        version: '1.0.0',
+        cacheHints: { 'tools/list': { ttlMs: 60_000, cacheScope: 'private' } },
+      })
+      server.tool({ name: 'ping', description: 'ping' }, () => 'pong')
+      const client = new Client(await serveHttp(server))
+      await using group = await ClientGroup.connect({ a: client })
+      await client.listTools()
+      server.tool({ name: 'added', description: 'added' }, () => 'new')
+
+      const refresh = group.listTools()
+      expect((await group.callTool('a_ping')).content).toEqual(text('pong'))
+      expect((await refresh).map((tool) => tool.name)).toContain('a_added')
+      expect((await group.callTool('a_added')).content).toEqual(text('new'))
+    })
+
     it('keeps routes from a newer listing when an older response arrives later', async () => {
       let capture!: () => void
       let release!: () => void
