@@ -51,12 +51,12 @@ class ConditionalSerializer(BaseModel):
 
 
 class HookSerializer(ConditionalSerializer):
-    def for_subscription(self, as_object: bool = True) -> "HookSerializer":
+    def filter_event(self, as_object: bool = True) -> "HookSerializer":
         return self.model_copy(update={"as_object": as_object})
 
 
 class ObjectRootHook(ObjectPayload):
-    def for_subscription(self, replace: bool = False) -> "ObjectRootHook":
+    def filter_event(self, replace: bool = False) -> "ObjectRootHook":
         return ObjectRootHook({"changed": 2}) if replace else self
 
 

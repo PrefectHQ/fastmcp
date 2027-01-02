@@ -145,7 +145,7 @@ class EventsExtension(ServerExtension):
 
     Each event type is a Pydantic model: its fields are the payload, its
     docstring the description, and the keyword parameters of its optional
-    `for_subscription` method the subscription arguments. Its events come
+    `filter_event` method the subscription arguments. Its events come
     from a reader that reads an upstream's history from a cursor, or are
     logged by a source (a long-lived listener on an outside stream that the
     extension runs) or by `emit()`. Sources and `emit()` append to a log that poll, push and
@@ -174,7 +174,7 @@ class EventsExtension(ServerExtension):
         repo: str
         status: str
 
-        def for_subscription(self, repo: str | None = None) -> "BuildFinished | None":
+        def filter_event(self, repo: str | None = None) -> "BuildFinished | None":
             return self if repo is None or self.repo == repo else None
 
 
@@ -243,10 +243,15 @@ class EventsExtension(ServerExtension):
 
         The model's fields are the payload schema, its docstring the
         description, and the keyword parameters of its optional
-        `for_subscription` method the subscription arguments, validated
-        before anything is read. `for_subscription` runs for each event and
+        `filter_event` method the subscription arguments, validated
+        before anything is read. `filter_event` runs for each event and
         subscription, and returns the event as is, a changed copy, or `None`
         to skip it.
+
+        An optional `validate_subscription` class method takes the same
+        arguments, validated and with defaults filled in, before anything is
+        read. It raises `ValueError` to refuse a combination of them, which
+        the client receives as an `InvalidParams` error with that message.
 
         Register a `reader()` to serve the type from an upstream's history,
         or log its events from a `source()` or with `emit()`.
@@ -287,7 +292,7 @@ class EventsExtension(ServerExtension):
         only the current position. FastMCP validates the subscription
         arguments first and passes them in `poll.arguments`, so the reader can
         narrow an expensive upstream query; it then checks every event against
-        the model and applies `for_subscription`, so the reader only reads.
+        the model and applies `filter_event`, so the reader only reads.
 
         A type with a reader is not emitted into: its history is the
         upstream's.

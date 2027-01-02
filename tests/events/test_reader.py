@@ -31,7 +31,7 @@ class EmailReceived(BaseModel):
     message_id: str
     sender: str | None
 
-    def for_subscription(
+    def filter_event(
         self, sender: str | None = None, redact: bool = False
     ) -> EmailReceived | None:
         if sender is not None and self.sender != sender:
@@ -86,7 +86,7 @@ async def test_strict_reader_validates_python_dates_before_the_hook():
         model_config = ConfigDict(strict=True)
         day: date
 
-        def for_subscription(self) -> Day:
+        def filter_event(self) -> Day:
             return self
 
     data: dict[str, object] = {"day": date(2026, 12, 14)}
@@ -105,7 +105,7 @@ async def test_strict_reader_validates_python_dates_before_the_hook():
         assert caught.value.error.code == INVALID_PARAMS
 
 
-async def test_the_reader_reads_and_for_subscription_shapes():
+async def test_the_reader_reads_and_filter_event_shapes():
     mailbox: list[EmailReceived] = []
     server, _, polls = make_server(mailbox)
     async with client(server) as c:

@@ -20,7 +20,7 @@ A client picks one of three ways to receive a subscription's events. With poll d
 
 An event type is a Pydantic model of its payload, registered with `@events.event()`. The model's fields become the payload schema clients see, and its docstring becomes the description.
 
-A model can also have a `for_subscription` method, which decides what one subscription receives of each event. Its keyword parameters are the arguments a client subscribes with. FastMCP builds the event type's input schema from them, the same way it builds a tool's input schema from the tool's parameters, so a parameter without a default is required and a subscription with an unknown or invalid argument is rejected before anything is delivered. The method returns the event to deliver it, a changed copy to deliver that instead, or `None` to skip it.
+A model can also have a `filter_event` method, which decides what one subscription receives of each event. Its keyword parameters are the arguments a client subscribes with. FastMCP builds the event type's input schema from them, the same way it builds a tool's input schema from the tool's parameters, so a parameter without a default is required and a subscription with an unknown or invalid argument is rejected before anything is delivered. The method returns the event to deliver it, a changed copy to deliver that instead, or `None` to skip it.
 
 ```python
 from __future__ import annotations
@@ -45,7 +45,7 @@ class AlertFired(BaseModel):
     severity: Literal["low", "high"]
     message: str | None
 
-    def for_subscription(
+    def filter_event(
         self,
         project: str | None = None,
         severity: Literal["low", "high"] | None = None,
@@ -62,7 +62,47 @@ class AlertFired(BaseModel):
 
 A client that subscribes with `{"project": "api"}` receives only that project's alerts. One that also passes `"include_message": false` receives them without the message, while other subscriptions still get the message.
 
-FastMCP calls `for_subscription` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `for_subscription` takes no arguments, and every subscriber receives every event unchanged.
+FastMCP calls `filter_event` once for each event and each subscription, at the moment it delivers. Each call gets its own copy of the event, so a change you make reaches only that subscription. Nothing about a subscription is stored on the server for this, and an event a subscription skips still moves its cursor forward. Keep the method fast and free of I/O; it must be a plain method, not `async`. A model without `filter_event` takes no arguments, and every subscriber receives every event unchanged.
+
+This method was called `for_subscription` through FastMCP 4.2.11. The old name still works, with a deprecation warning.
+
+### Validating a subscription
+
+Each argument is validated by itself, so a subscription can pass validation and still never match an event. The client then waits without knowing anything is wrong. Add a `validate_subscription` class method to refuse it when the client subscribes. It must accept every argument of `filter_event` under the same name. It receives them validated and with defaults filled in, so it needs no defaults of its own, and raises `ValueError` when they don't make sense together. Here, a client has to name some clocks or ask for all of them:
+
+```python
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from fastmcp import FastMCP
+from fastmcp_events import EventsExtension
+
+mcp = FastMCP("Clocks")
+events = EventsExtension()
+mcp.add_extension(events)
+
+
+@events.event("clock.fired")
+class ClockFired(BaseModel):
+    """A clock went off. Subscribe with a list of clocks, or with all=true."""
+
+    clock: str
+
+    @classmethod
+    def validate_subscription(cls, clocks: list[str] | None, all: bool) -> None:
+        if not clocks and not all:
+            raise ValueError("List clocks by name, or set all=true.")
+
+    def filter_event(
+        self, clocks: list[str] | None = None, all: bool = False
+    ) -> ClockFired | None:
+        return self if all or self.clock in (clocks or []) else None
+```
+
+The client receives an `InvalidParams` error (`-32602`) with your message, whether it polls, opens a push stream or subscribes a webhook. The input schema that clients list doesn't include the rule, so state it in the event's description as well.
+
+FastMCP keeps no record of which subscriptions it has validated, and calls `validate_subscription` again on later polls and reads. Keep it fast and free of I/O, and base the answer only on the arguments. Tightening the rule later also refuses clients that subscribed under the old one.
 
 ## Where events come from
 
@@ -195,7 +235,7 @@ class EmailReceived(BaseModel):
     message_id: str
     sender: str | None
 
-    def for_subscription(
+    def filter_event(
         self, sender: str | None = None, redact: bool = False
     ) -> EmailReceived | None:
         if sender is not None and self.sender != sender:
@@ -214,9 +254,9 @@ def read_inbox(poll: EventPoll) -> EventBatch:
     return EventBatch(events=received, cursor=str(len(INBOX)))
 ```
 
-The reader only reads. FastMCP checks the subscription arguments against `for_subscription` and applies it to every event the reader returns, just as it does for emitted events, so filtering and redaction live in one place however the events arrive. Each event's `data` is validated against the model on the way out, so clients always get the payload schema they were promised: keys the model doesn't declare are dropped, and data that doesn't fit fails the poll. An event type with a reader can't also be emitted into, because its history belongs to the upstream.
+The reader only reads. FastMCP checks the subscription arguments against `filter_event` and applies it to every event the reader returns, just as it does for emitted events, so filtering and redaction live in one place however the events arrive. Each event's `data` is validated against the model on the way out, so clients always get the payload schema they were promised: keys the model doesn't declare are dropped, and data that doesn't fit fails the poll. An event type with a reader can't also be emitted into, because its history belongs to the upstream.
 
-The reader gets the subscription's arguments, checked and with defaults filled in, as `poll.arguments`. Use them to narrow an expensive upstream query. When the upstream does all the filtering, `for_subscription` only declares the arguments and returns the event as it is:
+The reader gets the subscription's arguments, checked and with defaults filled in, as `poll.arguments`. Use them to narrow an expensive upstream query. When the upstream does all the filtering, `filter_event` only declares the arguments and returns the event as it is:
 
 ```python
 from __future__ import annotations
@@ -232,7 +272,7 @@ class CommitPushed(BaseModel):
     repo: str
     sha: str
 
-    def for_subscription(
+    def filter_event(
         self, repo: Annotated[str, Field(description="owner/name")]
     ) -> CommitPushed:
         return self
@@ -335,7 +375,7 @@ class IncidentOpened(BaseModel):
 
     region: str
 
-    def for_subscription(self, region: Region) -> IncidentOpened | None:
+    def filter_event(self, region: Region) -> IncidentOpened | None:
         return self if self.region == region else None
 ```
 
