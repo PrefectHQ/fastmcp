@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastmcp import FastMCP
 from fastmcp.client import Client
 from fastmcp.client.transports import FastMCPTransport
+from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.server import create_proxy
 from fastmcp.server.providers import FastMCPProvider
 from fastmcp.server.providers.wrapped_provider import _WrappedProvider
@@ -223,3 +224,149 @@ class TestMountProviderStructure:
         # Lifespan is executed at least once (may be multiple times for proxy connections)
         assert len(lifespan_check) >= 1
         assert all(x == "start" for x in lifespan_check)
+
+
+class TestProxyMultiResourceReadNamespacing:
+    """Mounted multi-resource reads project child URIs into the namespace.
+
+    The listing already exposes a namespaced proxy's child resources
+    (``data://api/bundle/a``); the read result must agree with it instead of
+    labeling every item with the requested parent URI, and the projected
+    child URIs must themselves resolve through the gateway.
+    """
+
+    @staticmethod
+    def _make_backend() -> FastMCP:
+        backend = FastMCP("Backend")
+
+        @backend.resource(uri="data://bundle")
+        def bundle() -> ResourceResult:
+            return ResourceResult(
+                contents=[
+                    ResourceContent("a", uri="data://bundle/a"),
+                    ResourceContent("b", uri="data://bundle/b"),
+                ]
+            )
+
+        @backend.resource(uri="data://bundle/a")
+        def bundle_a() -> str:
+            return "a"
+
+        @backend.resource(uri="data://single")
+        def single() -> str:
+            return "single"
+
+        @backend.resource(uri="data://collection/{name}")
+        def collection(name: str) -> ResourceResult:
+            return ResourceResult(
+                contents=[
+                    ResourceContent(f"{name}-0", uri=f"data://collection/{name}/0"),
+                    ResourceContent(f"{name}-1", uri=f"data://collection/{name}/1"),
+                ]
+            )
+
+        return backend
+
+    async def test_read_child_uris_match_the_listing(self):
+        proxy = create_proxy(FastMCPTransport(self._make_backend()))
+        main_app = FastMCP("MainApp")
+        main_app.mount(proxy, "api")
+
+        async with Client(main_app) as client:
+            listed = {str(r.uri) for r in await client.list_resources()}
+            assert "data://api/bundle/a" in listed
+
+            items = await client.read_resource("data://api/bundle")
+            assert [str(item.uri) for item in items] == [
+                "data://api/bundle/a",
+                "data://api/bundle/b",
+            ]
+
+            # End-to-end follow-up: read a URI the parent read actually
+            # returned, through the same namespaced gateway, and confirm it
+            # succeeds and its content corresponds to that parent item.
+            child = await client.read_resource(str(items[0].uri))
+            assert [str(item.uri) for item in child] == [str(items[0].uri)]
+            assert child[0].text == items[0].text
+
+    async def test_single_resource_control_uses_request_uri(self):
+        proxy = create_proxy(FastMCPTransport(self._make_backend()))
+        main_app = FastMCP("MainApp")
+        main_app.mount(proxy, "api")
+
+        async with Client(main_app) as client:
+            items = await client.read_resource("data://api/single")
+            assert [str(item.uri) for item in items] == ["data://api/single"]
+            assert items[0].text == "single"
+
+    async def test_template_read_projects_child_uris(self):
+        proxy = create_proxy(FastMCPTransport(self._make_backend()))
+        main_app = FastMCP("MainApp")
+        main_app.mount(proxy, "api")
+
+        async with Client(main_app) as client:
+            items = await client.read_resource("data://api/collection/demo")
+            assert [str(item.uri) for item in items] == [
+                "data://api/collection/demo/0",
+                "data://api/collection/demo/1",
+            ]
+
+    async def test_nested_namespaces_project_once_per_layer(self):
+        proxy = create_proxy(FastMCPTransport(self._make_backend()))
+        inner = FastMCP("Inner")
+        inner.mount(proxy, "inner")
+        outer = FastMCP("Outer")
+        outer.mount(inner, "outer")
+
+        async with Client(outer) as client:
+            items = await client.read_resource("data://outer/inner/bundle")
+            assert [str(item.uri) for item in items] == [
+                "data://outer/inner/bundle/a",
+                "data://outer/inner/bundle/b",
+            ]
+
+    async def test_hostless_item_uri_passes_through_namespace(self):
+        """Hostless URIs are listed unprefixed, so they stay unprefixed."""
+        backend = FastMCP("Backend")
+
+        @backend.resource(uri="data://ids")
+        def ids() -> ResourceResult:
+            return ResourceResult(
+                contents=[
+                    ResourceContent("a", uri="urn:example:a"),
+                    ResourceContent("b", uri="data://ids/b"),
+                ]
+            )
+
+        proxy = create_proxy(FastMCPTransport(backend))
+        main_app = FastMCP("MainApp")
+        main_app.mount(proxy, "api")
+
+        async with Client(main_app) as client:
+            items = await client.read_resource("data://api/ids")
+            assert [str(item.uri) for item in items] == [
+                "urn:example:a",
+                "data://api/ids/b",
+            ]
+
+    async def test_add_provider_namespace_projects_child_uris(self):
+        """A namespaced ProxyProvider (not a mounted server) projects too."""
+        from fastmcp.server.providers.proxy import ProxyProvider
+
+        gw = FastMCP("Gateway")
+        gw.add_provider(
+            ProxyProvider(lambda: Client(FastMCPTransport(self._make_backend()))),
+            namespace="api",
+        )
+
+        async with Client(gw) as client:
+            items = await client.read_resource("data://api/bundle")
+            assert [str(item.uri) for item in items] == [
+                "data://api/bundle/a",
+                "data://api/bundle/b",
+            ]
+            items = await client.read_resource("data://api/collection/demo")
+            assert [str(item.uri) for item in items] == [
+                "data://api/collection/demo/0",
+                "data://api/collection/demo/1",
+            ]

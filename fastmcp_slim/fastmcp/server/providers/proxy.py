@@ -342,6 +342,61 @@ async def _relay_read_resource(
     return await _relay_modern_call(client, ctx, read)
 
 
+def _resource_item_uri(item_uri: str, backend_uri: str) -> str | None:
+    """Use the same HTTP URI spelling as the proxy's resource listing.
+
+    Fixed resources are validated by AnyUrl when listed. Normalize the
+    HTTP(S) item the same way before namespace projection, including
+    equivalent spellings of the requested URI. Leave other schemes (notably
+    namespaced file URIs with double slashes) as supplied by the backend.
+    """
+    if item_uri == backend_uri:
+        return None
+    if item_uri.lower().startswith(("http://", "https://")):
+        try:
+            item_uri = str(AnyUrl(item_uri))
+            if item_uri == str(AnyUrl(backend_uri)):
+                return None
+        except ValidationError:
+            pass
+    return item_uri if item_uri != backend_uri else None
+
+
+def _resource_contents_from_backend(
+    result: mcp_types.ReadResourceResult,
+    backend_uri: str,
+) -> list[ResourceContent]:
+    """Convert a backend read's wire contents, preserving per-item URIs.
+
+    A distinct item keeps its identity using the proxy listing's HTTP URI
+    spelling. An item that repeats the request URI leaves ``uri`` unset, keeping the request-URI
+    fallback on the wire.
+    """
+    contents: list[ResourceContent] = []
+    for item in result.contents:
+        if isinstance(item, TextResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=item.text,
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=_resource_item_uri(str(item.uri), backend_uri),
+                )
+            )
+        elif isinstance(item, BlobResourceContents):
+            contents.append(
+                ResourceContent(
+                    content=base64.b64decode(item.blob),
+                    mime_type=item.mime_type,
+                    meta=item.meta,
+                    uri=_resource_item_uri(str(item.uri), backend_uri),
+                )
+            )
+        else:
+            raise ResourceError(f"Unsupported content type: {type(item)}")
+    return contents
+
+
 def _stash_proxy_request_context(client: Client, ctx: Context) -> None:
     """Stash the proxy's ``RequestContext`` on a ``ProxyClient`` before a backend call.
 
@@ -732,27 +787,7 @@ class ProxyResource(Resource):
             if isinstance(result, mcp_types.InputRequiredResult):
                 return InputRequiredResourceResult(result)
 
-            # Process all items in the result list, not just the first one
-            contents: list[ResourceContent] = []
-            for item in result.contents:
-                if isinstance(item, TextResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=item.text,
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                elif isinstance(item, BlobResourceContents):
-                    contents.append(
-                        ResourceContent(
-                            content=base64.b64decode(item.blob),
-                            mime_type=item.mime_type,
-                            meta=item.meta,
-                        )
-                    )
-                else:
-                    raise ResourceError(f"Unsupported content type: {type(item)}")
+            contents = _resource_contents_from_backend(result, backend_uri)
 
             return ResourceResult(
                 contents=contents,
@@ -894,28 +929,7 @@ class ProxyTemplate(ResourceTemplate):
                 _cached_content=InputRequiredResourceResult(result),
             )
 
-        # Process all items in the result list, not just the first one
-        contents: list[ResourceContent] = []
-        for item in result.contents:
-            if isinstance(item, TextResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=item.text,
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            elif isinstance(item, BlobResourceContents):
-                contents.append(
-                    ResourceContent(
-                        content=base64.b64decode(item.blob),
-                        mime_type=item.mime_type,
-                        meta=item.meta,
-                    )
-                )
-            else:
-                raise ResourceError(f"Unsupported content type: {type(item)}")
-
+        contents = _resource_contents_from_backend(result, parameterized_uri)
         cached_content = ResourceResult(
             contents=contents,
             meta=_forwardable_server_meta(result.meta, self._identity) or None,

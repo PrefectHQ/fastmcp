@@ -465,6 +465,41 @@ class TestResponseCachingMiddlewareIntegration:
 
         assert calls == 1
 
+    async def test_resource_item_uris_survive_cache(
+        self, caching_server: FastMCP
+    ) -> None:
+        """Per-item URIs round-trip through a cached multi-item read (#7877)."""
+        expected = ResourceResult(
+            contents=[
+                ResourceContent("first", mime_type="text/plain", uri="data://x/a"),
+                ResourceContent(
+                    b"\x01\x02", mime_type="application/octet-stream", uri="data://x/b"
+                ),
+            ],
+            meta={"result": "sample"},
+        )
+        calls = 0
+
+        @caching_server.resource("data://cached-uris")
+        def sample() -> ResourceResult:
+            nonlocal calls
+            calls += 1
+            return expected
+
+        async with Client(caching_server) as client:
+            for _ in range(2):
+                result = await client.read_resource_mcp("data://cached-uris")
+                assert (
+                    result.contents
+                    == expected.to_mcp_result("data://cached-uris").contents
+                )
+                assert [str(item.uri) for item in result.contents] == [
+                    "data://x/a",
+                    "data://x/b",
+                ]
+
+        assert calls == 1
+
     async def test_list_operations_preserve_component_metadata(self):
         """Base component fields should survive conversion through the cache."""
         from fastmcp.server.extensions import ServerExtension
@@ -800,6 +835,19 @@ class TestCacheableResourceResult:
         unwrapped = entry.unwrap()
         assert unwrapped.ttl_ms is None
         assert unwrapped.cache_scope is None
+
+    def test_wrap_and_unwrap_preserves_item_uris(self):
+        """Per-item URIs ride the cache wrap/unwrap round-trip (#7877)."""
+        resource_result = ResourceResult(
+            contents=[
+                ResourceContent("hello", uri="data://x/a"),
+                ResourceContent(b"\x00", uri="data://x/b"),
+            ]
+        )
+        cached = CacheableResourceResult.wrap(resource_result)
+        assert [item.uri for item in cached.contents] == ["data://x/a", "data://x/b"]
+        unwrapped = cached.unwrap()
+        assert [item.uri for item in unwrapped.contents] == ["data://x/a", "data://x/b"]
 
     async def test_middleware_cached_second_read_preserves_ttl_zero(self):
         mcp = FastMCP("CachingTestServer", cache_ttl=3600)
