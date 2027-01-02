@@ -28,7 +28,7 @@
 # label — either applies a sticky "bypass-issue-check" label and reopens.
 # Maintainers can also vouch for a person, for good or for a while, on the
 # contributor graph page; their PRs are then exempt like a collaborator's.
-# Triage vouches there on its own for 90 days after a clean merge.
+# Triage vouches there on its own for people with a steady record here.
 # PRs from someone a maintainer denounces there are closed quietly with the
 # "ignored" label; reopening one as a maintainer overrides that.
 
@@ -40,16 +40,15 @@ on:
     # BASE repo. NEVER check out or execute PR-head code here — it would run
     # with these permissions. This workflow only reads the PR payload and
     # calls the API; it never checks anything out.
-    # ready_for_review matters because the job skips drafts: without it a
-    # draft opened with no issue link would never be checked when it later
-    # becomes reviewable.
-    types: [opened, edited, reopened, ready_for_review, labeled, unlabeled]
+    # Drafts are checked like any other PR.
+    types: [opened, edited, reopened, labeled, unlabeled]
   issues:
     # Assignment makes waiting PRs compliant, so it needs a separate event
     # path that clears their checks and reopens previously gated PRs.
     types: [assigned]
   schedule:
-    # Hourly sweep for PRs whose events GitHub never delivered.
+    # Hourly sweep of every open PR, for events GitHub never delivered and for
+    # authors who are no longer assigned or vouched for.
     - cron: "17 * * * *"
 
 # Dry run: when 'false' the check still runs and logs its verdict but makes
@@ -72,15 +71,14 @@ jobs:
     # filters, and on pull_request_target events. The workflow also listens
     # to `issues.assigned` (handled by reopen-on-assignment below), and without
     # this guard the job would also fire there — `github.event.pull_request` is
-    # null on an issues event, so `...draft == false` coerces to true and the
-    # script then dereferences a missing PR and crashes. Beyond the event type,
-    # skip drafts, bots, and already-bypassed PRs, and allow the primary
+    # null on an issues event, and the script would dereference a missing PR
+    # and crash. Beyond the event type, skip bots and already-bypassed PRs,
+    # and allow the primary
     # actions plus the one maintainer-override action we care about (removing
     # the missing-issue-link label).
     if: >-
       github.event_name == 'schedule' || (
       github.event_name == 'pull_request_target' &&
-      github.event.pull_request.draft == false &&
       !endsWith(github.actor, '[bot]') &&
       github.event.pull_request.user.type != 'Bot' &&
       !contains(github.event.pull_request.labels.*.name, 'bypass-issue-check') &&
@@ -219,24 +217,20 @@ jobs:
               }
             }
 
-            // One event checks its PR. The hourly sweep checks every open PR opened
-            // in the last SWEEP_DAYS: GitHub sometimes delivers no event for a PR
-            // (none at all for #6985, #6986, #6989 and #6990), and without a second
-            // look such a PR stays open and unchecked for good. A maintainer's reopen
+            // One event checks its PR. The hourly sweep checks every open PR:
+            // GitHub sometimes delivers no event for a PR (none at all for #6985,
+            // #6986, #6989 and #6990), and what let a PR in, an assignment or a
+            // vouch, can end without any event on the PR. A maintainer's reopen
             // or label removal on a closed PR is read back from the PR's events once
             // the PR is open; removing the label alone leaves a closed PR closed.
-            const SWEEP_DAYS = 7;
-            async function recentPullRequests() {
-              const since = Date.now() - SWEEP_DAYS * 24 * 60 * 60 * 1000;
+            async function openPullRequests() {
               const found = [];
               for await (const { data } of github.paginate.iterator(github.rest.pulls.list, {
                 owner, repo, state: 'open', sort: 'created', direction: 'desc', per_page: 100,
               })) {
                 for (const pr of data) {
-                  if (Date.parse(pr.created_at) < since) return found;
                   const names = pr.labels.map(l => l.name);
                   if (
-                    pr.draft ||
                     pr.user.type === 'Bot' ||
                     names.includes('bypass-issue-check')
                   ) continue;
@@ -247,8 +241,8 @@ jobs:
             }
 
             if (context.eventName === 'schedule') {
-              const prs = await recentPullRequests();
-              console.log(`Sweep: ${prs.length} open PR(s) opened in the last ${SWEEP_DAYS} days`);
+              const prs = await openPullRequests();
+              console.log(`Sweep: ${prs.length} open PR(s)`);
               const errors = [];
               for (const pr of prs) {
                 try {
@@ -298,7 +292,7 @@ jobs:
                     github.rest.issues.listComments,
                     { owner, repo, issue_number: prNumber, per_page: 100 },
                   );
-                  const stale = comments.find(c => c.body && c.body.includes(MARKER));
+                  const stale = comments.findLast(c => c.body && c.body.includes(MARKER));
                   if (!stale) return;
                   await mutate(`minimize stale comment ${stale.id}`, () => github.graphql(`
                     mutation($id: ID!) {
@@ -377,9 +371,11 @@ jobs:
               // The contributor graph answers what maintainers think of someone
               // right now: vouched (trusted), skeptical (watched), denounced
               // (ignored) or unknown; an edge with an end date stops counting
-              // after it. Any failure counts as "unknown", so the gate behaves
-              // as it did before the graph existed.
+              // after it. When the graph can't be read, a PR's own event counts the
+              // author as "unknown", and the sweep leaves the PR for the next hour:
+              // one bad minute must not close every trusted person's work.
               // It is asked by account id, which never changes or gets reused.
+              // This run's log is public and the graph is not: never log an answer.
               async function graphStanding(user) {
                 const url = process.env.CONTRIBUTOR_GRAPH_URL;
                 const token = process.env.CONTRIBUTOR_GRAPH_TOKEN;
@@ -391,20 +387,18 @@ jobs:
                     { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
                   );
                   if (!response.ok) {
-                    console.log(`Contributor graph answered HTTP ${response.status} — treating ${username} as unknown`);
-                    return 'unknown';
+                    throw new Error(`HTTP ${response.status}`);
                   }
-                  const { standing, until } = await response.json();
-                  console.log(`Contributor graph: ${username} is ${standing}${until ? ` until ${until}` : ''}`);
+                  const { standing } = await response.json();
                   return standing || 'unknown';
                 } catch (e) {
+                  if (action === 'sweep') throw new Error(`Contributor graph unreachable (${e.message})`);
                   console.log(`Contributor graph unreachable (${e.message}) — treating ${username} as unknown`);
                   return 'unknown';
                 }
               }
               const standing = await graphStanding(pr.user);
               if (standing === 'vouched') {
-                console.log(`PR author ${pr.user.login} is vouched for — exempt`);
                 await clearEnforcement();
                 return;
               }
@@ -468,7 +462,6 @@ jobs:
               // Closed quietly, linked issue or not: no comment, no failing
               // check. A maintainer reopening the PR overrides this (above).
               if (standing === 'denounced') {
-                console.log(`PR author ${pr.user.login} is denounced — closing without a comment`);
                 await mutate(`label PR #${prNumber} "${IGNORED_LABEL}"`, async () => {
                   try {
                     await github.rest.issues.getLabel({ owner, repo, name: IGNORED_LABEL });
@@ -532,7 +525,7 @@ jobs:
               }
 
               const prAuthor = pr.user.login.toLowerCase();
-              let sawRealIssue = false;
+              const linked = [];
               let assignedToAny = false;
               for (const num of numbers) {
                 let issue;
@@ -549,7 +542,7 @@ jobs:
                   // error must not be read as "not assigned" and close the PR.
                   throw new Error(`Cannot fetch issue #${num} (HTTP ${e.status ?? 'unknown'}): ${e.message}`);
                 }
-                sawRealIssue = true;
+                linked.push(num);
 
                 // GitHub returns labels as objects here, but the REST schema
                 // permits bare strings — normalize both rather than assume.
@@ -572,7 +565,7 @@ jobs:
                 console.log(`PR author ${pr.user.login} is NOT assigned to #${num} (assignees: ${assignees.join(', ') || 'none'})`);
               }
 
-              if (!sawRealIssue) {
+              if (linked.length === 0) {
                 console.log('Referenced issue(s) do not exist');
                 await enforceFailure('no-link');
                 return;
@@ -591,36 +584,28 @@ jobs:
               async function enforceFailure(kind) {
                 await addLabel();
 
-                const steps = kind === 'no-link'
-                  ? [
-                      `1. Find or [open an issue](https://github.com/${owner}/${repo}/issues/new/choose) describing the change — if you open it, you have first claim on it.`,
-                      "2. Add `Fixes #<issue>`, `Closes #<issue>`, or `Resolves #<issue>` to **this** PR's description — edit it in place, don't open a new PR.",
-                    ]
-                  : [
-                      "1. If you opened the linked issue, this PR reopens automatically once you are assigned, by a maintainer or by triage when it has checked your fix. If someone else opened it, the PR reopens only if it is assigned to you — please don't comment to ask.",
-                    ];
+                const newIssue = `https://github.com/${owner}/${repo}/issues/new/choose`;
+                const next = kind === 'no-link'
+                  ? `If it fixes a bug, [open an issue](${newIssue}) with a small example of normal use that breaks, then add \`Fixes #<issue>\` to this description. We read every issue, and we'll look at this change along with yours.`
+                  : `We'll read ${linked.map(n => `#${n}`).join(' and ')} and look at this change along with it. A small example there of normal use that breaks helps most, or what you were doing if you hit it yourself.`;
 
                 const commentBody = [
                   MARKER,
-                  '**This pull request was closed because it must link to an issue assigned to you.** ' +
-                    'Once this PR links to an issue and that issue is assigned to you, it will ' +
-                    'reopen automatically. Please update this PR rather than opening a new one.',
+                  `Thanks for the pull request. We close outside pull requests by default and reopen the ones we can take on, so this isn't a judgment of your work.`,
                   '',
-                  `Per the [contributing guide](https://gofastmcp.com/development/contributing#issues-and-assignment), an external PR must reference an issue that's assigned to its author. To get there:`,
+                  next,
                   '',
-                  ...steps,
-                  '',
-                  "Once you're assigned and the link is present, this PR reopens automatically — no further action needed.",
-                  '',
-                  `*Maintainers: reopen this PR or remove the \`${LABEL}\` label to bypass this check.*`,
+                  `If it's a fix we want, we assign the issue to you and this pull request reopens by itself. Please keep it here rather than opening a new one. The [contributing guide](https://gofastmcp.com/development/contributing#issues-and-assignment) has the details.`,
                 ].join('\n');
 
                 const comments = await github.paginate(
                   github.rest.issues.listComments,
                   { owner, repo, issue_number: prNumber, per_page: 100 },
                 );
-                const existing = comments.find(c => c.body && c.body.includes(MARKER));
-                if (!existing) {
+                const existing = comments.findLast(c => c.body && c.body.includes(MARKER));
+                // Closing an open PR always says why, also when an earlier note is there
+                // from a time it was let back in.
+                if (!existing || pr.state === 'open') {
                   await mutate(`comment on PR #${prNumber}`, () => github.rest.issues.createComment({
                     owner, repo, issue_number: prNumber, body: commentBody,
                   }));
@@ -638,7 +623,8 @@ jobs:
                   }));
                 }
 
-                if (enforce) {
+                // Closing a PR is the sweep doing its job, so it fails no run.
+                if (enforce && action !== 'sweep') {
                   core.setFailed(
                     kind === 'no-link'
                       ? 'PR must reference a tracked issue using an auto-close keyword (e.g. "Fixes #123").'
@@ -784,7 +770,7 @@ jobs:
                   github.rest.issues.listComments,
                   { owner, repo, issue_number: prNumber, per_page: 100 },
                 );
-                const stale = comments.find(comment => comment.body && comment.body.includes(MARKER));
+                const stale = comments.findLast(comment => comment.body && comment.body.includes(MARKER));
                 if (stale) {
                   await mutate(`minimize stale comment ${stale.id}`, () => github.graphql(`
                     mutation($id: ID!) {

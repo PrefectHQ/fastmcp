@@ -1,10 +1,10 @@
-"""Daily fastmcp downloads from PyPI, split by major version, plus GitHub releases.
+"""Daily fastmcp downloads from PyPI, by major line and version, plus GitHub releases.
 
 Download counts come from ClickHouse's public copy of the PyPI download logs
 (https://clickhouse.com/blog/clickhouse-pypi-stats), which keeps every day since
 late 2024 and the version of each download. pypistats.org keeps only 180 days
 and no versions, and BigQuery needs a billed project. The ClickHouse numbers
-track pypistats.org's "without mirrors" totals to within a few percent.
+match pypistats.org's "with mirrors" totals; mirrors are about 1% of them.
 
 Releases are the GitHub releases of PrefectHQ/fastmcp, so the status page can
 mark each one on the downloads timeline.
@@ -36,15 +36,47 @@ GROUP BY day, line
 ORDER BY day
 FORMAT JSONEachRow
 """
+# One row per version that was among the five most downloaded in any week. The
+# server returns at most 10,000 rows, fewer than one per version per day.
+VERSIONS_QUERY = """
+WITH counts AS (
+    SELECT date, version, sum(count) AS downloads
+    FROM pypi.pypi_downloads_per_day_by_version
+    WHERE project = 'fastmcp'
+    GROUP BY date, version
+)
+SELECT version, groupArray(toString(date)) AS days, groupArray(downloads) AS downloads
+FROM counts
+WHERE version IN (
+    SELECT version FROM (
+        SELECT toMonday(date) AS week, version, sum(downloads) AS total
+        FROM counts
+        GROUP BY week, version
+        ORDER BY total DESC
+        LIMIT 5 BY week
+    )
+)
+GROUP BY version
+ORDER BY version
+FORMAT JSONEachRow
+"""
 
 
-def fetch_downloads() -> list[dict]:
+def query(sql: str) -> list[dict]:
     request = urllib.request.Request(
-        CLICKHOUSE, data=QUERY.encode(), headers={"User-Agent": "fastmcp-status"}
+        CLICKHOUSE, data=sql.encode(), headers={"User-Agent": "fastmcp-status"}
     )
     with urllib.request.urlopen(request, timeout=120) as response:
-        rows = [json.loads(line) for line in response.read().decode().splitlines()]
-    return group_downloads(rows)
+        return [json.loads(line) for line in response.read().decode().splitlines()]
+
+
+def group_versions(rows: list[dict], days: list[str]) -> dict[str, list[int]]:
+    """Each version's downloads, one number per entry in `days`."""
+    versions = {}
+    for row in rows:
+        counts = dict(zip(row["days"], row["downloads"], strict=True))
+        versions[row["version"]] = [int(counts.get(day, 0)) for day in days]
+    return versions
 
 
 def group_downloads(rows: list[dict]) -> list[dict]:
@@ -98,12 +130,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    daily = fetch_downloads()
+    daily = group_downloads(query(QUERY))
+    versions = group_versions(query(VERSIONS_QUERY), [d["day"] for d in daily])
     report = {
         "schema": SCHEMA,
         "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
         "lines": list(LINES),
         "daily": daily,
+        "versions": versions,
         "releases": fetch_releases(),
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

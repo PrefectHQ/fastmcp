@@ -20,7 +20,7 @@ What triage may change on GitHub. `dry_run` records what it would have done. One
 | --- | --- | --- |
 | `labels` | `"dry_run"` | Labels on issues. |
 | `ignore` | `"dry_run"` | Closing issues from people maintainers denounced. |
-| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, guidance, questions to reporters and duplicates. |
+| `backlog` | `"dry_run"` | The backlog pass's closes, assignments, questions to authors and reporters, and duplicates. |
 
 ## pr_review
 
@@ -43,6 +43,7 @@ The backlog pass.
 | `per_run` | `4` | Items decided in one run while no more is open than the goals allow. It rises with how far over they are. |
 | `revisit_days` | `14` | Days before a decided item is looked at again, even if nothing about it changed. It shrinks with how far over the goals are. |
 | `close_toward_goal` | `true` | While more is open than the goals allow, close what nothing shows is needed now. |
+| `reopen_pull_requests` | `false` | Reopen closed pull requests, by assigning their author or because someone replied. Off until a maintainer turns it on; issues still reopen. |
 
 ## burst
 
@@ -108,7 +109,6 @@ The contributor graph: who triage trusts, and who it is careful with.
 | `prebaked_minutes` | `10` | A pull request this soon after the person's own issue is a red flag. |
 | `fast_follow_hours` | `6` | A pull request this soon after someone else's issue is a red flag. |
 | `assess_per_run` | `40` | People assessed in one sync. |
-| `merge_vouch_days` | `90` | Days one clean merge vouches for its author. 0 turns that off. |
 | `skeptical_days` | `180` | Days triage stays careful after a red flag. |
 | `burst_skeptical_days` | `30` | The same after a burst. |
 

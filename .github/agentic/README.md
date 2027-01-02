@@ -4,7 +4,7 @@ the automation that triages [FastMCP](https://github.com/PrefectHQ/fastmcp)'s is
 pull requests. it runs as Python flows on Prefect Cloud, and every run checks out a
 pinned commit of this repository.
 
-**live:** the [triage floor](https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/) shows open
+**live:** the [triage floor](https://sites.wisp.place/prefect.io/fastmcp/floor/) shows open
 work, what triage decided about it, and who holds it.
 
 ## use
@@ -34,6 +34,11 @@ uv run python -m flows.settings  # rebuild docs/settings.md after changing a set
 production installs the exact versions in `uv.lock`: the deploy writes them into every
 deployment and code node. to change a version, change the lockfile (`uv lock --upgrade`) and
 deploy.
+
+to see what a pull request's version of the backlog pass would decide, run
+[preview agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/preview-agentic.yml)
+with its number and a few open items. it answers on the pull request and changes nothing else.
+the branch has to be in this repository.
 
 merging doesn't deploy. run [deploy agentic triage](https://github.com/PrefectHQ/fastmcp/actions/workflows/deploy-agentic.yml)
 to deploy the tip of `main`, or pass an older commit as `ref` to roll back.

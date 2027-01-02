@@ -1,5 +1,5 @@
 # Publishes triage activity as public atproto records for the live triage floor
-# (https://sites.wisp.place/fastmcp-triage.prefect.io/triage-floor/). Viewers subscribe over
+# (https://sites.wisp.place/prefect.io/fastmcp/floor/). Viewers subscribe over
 # Jetstream, so the floor updates within seconds without anyone polling GitHub.
 #
 # SECURITY: pull_request_target runs with secrets, so this workflow never checks
@@ -66,7 +66,7 @@ jobs:
           ATPROTO_HANDLE: ${{ vars.TRIAGE_FLOOR_ATPROTO_HANDLE }}
           ATPROTO_PDS: ${{ vars.TRIAGE_FLOOR_ATPROTO_PDS }}
           ATPROTO_PASSWORD: ${{ secrets.TRIAGE_FLOOR_ATPROTO_PASSWORD }}
-          # Only scheduled and manual runs read triage's next-step records
+          # Only scheduled and manual runs read triage's records
           # (scripts/triage_floor_queue.py); PR and issue events never get it.
           PREFECT_API_KEY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.PREFECT_API_KEY || '' }}
         run: |

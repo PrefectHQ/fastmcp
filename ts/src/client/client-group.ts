@@ -25,6 +25,9 @@ export class ClientGroup implements IToolsClient {
   private _connecting = new Set<symbol>()
   private _toolRoutes = new Map<string, ToolRoute>()
   private _catalogLoaded = false
+  private _listRequest = 0
+  private _lastAppliedListRequest = 0
+  private _pendingRefreshes = 0
 
   constructor(clients: Record<string, Client>) {
     this.clients = new Map(Object.entries(clients))
@@ -103,20 +106,29 @@ export class ClientGroup implements IToolsClient {
   /**
    * Lists every client's tools as `{server}_{tool}` and refreshes the routes.
    * Asks every server by default. Pass `cacheMode: 'use'` to accept lists that
-   * are still fresh in the clients' response caches.
+   * are still fresh in the clients' response caches. During a pending refresh,
+   * overlapping listings also ask the servers to avoid restoring stale routes.
    */
   async listTools(options?: CacheableRequestOptions): Promise<Tool[]> {
     this._assertConnected()
-    const listings = await Promise.all(
-      [...this.clients].map(async ([serverName, client]) => ({
-        serverName,
-        client,
-        serverTools: await client.listTools({
-          ...options,
-          cacheMode: options?.cacheMode ?? 'refresh',
-        }),
-      })),
-    )
+    const request = ++this._listRequest
+    // A cached list cannot safely supersede an in-flight server refresh.
+    // Ask the server during that overlap so both snapshots are comparable.
+    let cacheMode = options?.cacheMode ?? 'refresh'
+    if (cacheMode === 'use' && this._pendingRefreshes > 0) cacheMode = 'refresh'
+    if (cacheMode !== 'use') this._pendingRefreshes++
+    let listings
+    try {
+      listings = await Promise.all(
+        [...this.clients].map(async ([serverName, client]) => ({
+          serverName,
+          client,
+          serverTools: await client.listTools({ ...options, cacheMode }),
+        })),
+      )
+    } finally {
+      if (cacheMode !== 'use') this._pendingRefreshes--
+    }
 
     const tools: Tool[] = []
     const routes = new Map<string, ToolRoute>()
@@ -128,8 +140,11 @@ export class ClientGroup implements IToolsClient {
         tools.push({ ...tool, name })
       }
     }
-    this._toolRoutes = routes
-    this._catalogLoaded = true
+    if (request > this._lastAppliedListRequest) {
+      this._lastAppliedListRequest = request
+      this._toolRoutes = routes
+      this._catalogLoaded = true
+    }
     return tools
   }
 

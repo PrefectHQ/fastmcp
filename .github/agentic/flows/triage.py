@@ -30,10 +30,11 @@ from flows.assessment import (
     claim_work,
     revalidate,
 )
-from flows.digest import maintainer_answered, record_next_step
+from flows.digest import record_next_step
 from flows.github import (
     GATE_LABEL,
     LABEL_PERMISSIONS,
+    MAINTAINER_ASSOCIATIONS,
     REPOSITORY,
     Intake,
     admission_labels,
@@ -135,6 +136,40 @@ def account_days(read: Read, login: str, now: datetime) -> int:
     if not created:
         raise ValueError("Unreadable account")
     return (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
+
+
+def maintainer_answered(
+    read: Callable[[str], object], pull: dict, writers: dict[str, bool]
+) -> bool:
+    """Whether a maintainer commented on the PR after the gate closed it.
+
+    That is a decision (usually a decline), so the PR stops waiting on one. A
+    maintainer whose org membership is private shows up as a plain contributor,
+    so anyone else's comment is checked against write access (`writers` caches it).
+    """
+    comments = read(f"repos/{REPOSITORY}/issues/{pull['number']}/comments?per_page=100")
+    if not isinstance(comments, list):
+        return False
+    closed = datetime.fromisoformat(pull["closed_at"])
+    for comment in comments:
+        user = comment.get("user") or {}
+        if user.get("type") != "User" or (
+            datetime.fromisoformat(comment["created_at"]) <= closed
+        ):
+            continue
+        if comment.get("author_association") in MAINTAINER_ASSOCIATIONS:
+            return True
+        login = user.get("login")
+        if not login or login == (pull.get("user") or {}).get("login"):
+            continue
+        if login not in writers:
+            try:
+                writers[login] = can_write(read, login)
+            except ValueError:
+                writers[login] = False
+        if writers[login]:
+            return True
+    return False
 
 
 def live_refusal(
@@ -511,6 +546,9 @@ def admit(
         pending = admitted + [
             item for item in pending if item["issue_number"] not in targets
         ]
+    # A cheap check that turns away spam and junk belongs here, before an item run reads
+    # the issue at length. It would go by the contributing guide and SECURITY.md, and
+    # leave anything it isn't sure of to the run.
     selected = pending[: config.max_items]
     batch = None
     handoff: dict[str, str] = {}

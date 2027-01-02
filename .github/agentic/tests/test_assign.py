@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
-from flows.backlog import apply, decision
+from flows.backlog import REOPENING_OFF, apply, assign_checker, decision
 from flows.github import BurstConfig, addressed, gated_pulls, handoff_revision
-from flows.plans import Disposition
+from flows.plans import CodeRead, Disposition, Stakes
 from flows.triage import failed_gate_runs, live_refusal
 
 NOW = datetime(2026, 12, 12, 20, tzinfo=UTC)
@@ -156,9 +157,11 @@ def assign(request, state: dict, rerun=None) -> tuple[bool, dict]:
         confidence="high",
         why="a sound fix",
         needed_by="#7274: hit it while deploying a server.",
+        stakes=Stakes(affected="Anyone.", loses="A deploy.", matters="a lot"),
         pr=7275,
         assignee="yosefther",
         public_note="Assigned @yosefther.",
+        code=[CodeRead(path="a.py", line="def deploy():", shows="Where it starts.")],
     )
     entry = {"act": "assign", "held": None, "disposition": verdict}
     done = apply(entry, request, reader(state), "issue", rerun)
@@ -320,3 +323,12 @@ def test_decision_outcomes_follow_github() -> None:
     assert outcome(state(closed, ["yosefther"]), record, now)["outcome"] == "abandoned"
     refused = {**record, "assigned": False}
     assert outcome(state(closed, []), refused, now) == {"outcome": "not_assigned"}
+
+
+def test_nothing_is_assigned_while_reopening_is_off() -> None:
+    check = assign_checker(
+        reader(github()), lambda login: "unknown", BurstConfig(), NOW, reopening=False
+    )
+    verdict = SimpleNamespace(number=7274, pr=7275, assignee="yosefther")
+    evidence = {"kind": "issue", "fix_pulls": {"7275": {"head_sha": HEAD}}}
+    assert check(verdict, evidence, 0) == REOPENING_OFF

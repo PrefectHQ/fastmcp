@@ -5,12 +5,11 @@ next and what they need to do, and each item carries how long it has been in
 that group. The floor shows the groups as they are, so it can point at the
 items that are stuck instead of at an average.
 
-A verdict the backlog pass settled on decides an item's group, because it read the whole
-item. Other PRs go by their author, labels and the triage reviewer's latest review, and
-other issues by their triage next-step record (`fastmcp-triage-next-<n>`). What the
-maintainer put on hold waits on nobody. An open issue with no record and no
-`needs:triage` label lands in "no next step recorded", which is itself a problem the
-floor shows.
+Everything here is true now, never something triage once wrote down. A verdict the
+backlog pass settled on decides an item's group for as long as the item is as it was when
+judged (`current`). Every other PR goes by its author, labels and the triage reviewer's
+latest review, and every other issue waits for a verdict. What the maintainer put on hold
+waits on nobody.
 
 Each item also says what it needs, in triage's words: the question and the answer
 triage recommends, or the change it settled on (`needs`). Anyone can pick an item up
@@ -112,37 +111,21 @@ SECTION_OF = {group: section for section in SECTIONS for group in section["group
 
 # id: (what the group holds, what has to happen)
 GROUPS = {
-    "close": (
-        "issues and PRs triage would close",
-        "say yes to closing it, or keep it",
-    ),
     "merge": (
         "PRs triage would merge",
         "say yes to merging it, or say what's wrong",
-    ),
-    "takeover": (
-        "outside PRs worth landing that their author won't finish",
-        "finish the PR here, with credit to its author",
     ),
     "gate-assign": (
         "contributor fixes closed by the issue-link gate",
         "assign the author so the PR reopens, or decline it",
     ),
-    "guide": (
-        "issues whose contributor fix needs changes first",
-        "tell the author what to change",
-    ),
     "ask": (
         "issues missing something only their reporter has",
         "ask the reporter for it",
     ),
-    "decision": (
-        "questions only a maintainer can answer",
-        "answer yes or no",
-    ),
     "reproduced": (
-        "reproduced bugs nobody is fixing",
-        "write the fix or ask for one",
+        "issues worth fixing that nobody has started",
+        "open to anyone",
     ),
     "pr-clean": (
         "outside PRs the triage reviewer passed",
@@ -156,10 +139,6 @@ GROUPS = {
         "outside PRs where the author answered review",
         "look at the new push or reply",
     ),
-    "fix-pr-closed": (
-        "issues whose fix PR is closed",
-        "reopen the PR, fix it here, or close the issue",
-    ),
     "own-prs": (
         "maintainers' own open PRs",
         "finish, merge or close",
@@ -170,20 +149,12 @@ GROUPS = {
     ),
     "bot-prs": ("bot PRs", "merge or close"),
     "other": (
-        "issues with a next step the floor does not sort",
-        "read the issue's next step",
-    ),
-    "lost": (
-        "open issues with no next step recorded",
-        "run triage on them or close them",
-    ),
-    "repair": (
-        "triage records the reviewer sent back for repair",
-        "triage re-runs them",
+        "issues waiting for a verdict",
+        "the hourly pass decides them",
     ),
     "not-assessed": (
-        "issues triage has not assessed yet",
-        "triage assesses them",
+        "issues triage hasn't looked at yet",
+        "triage looks at them; the hourly check starts any that were missed",
     ),
     "pr-unreviewed": (
         "outside PRs with no triage review on their latest commit",
@@ -202,13 +173,9 @@ GROUPS = {
         "issues only their reporter can move",
         "the reporter answers; the issue closes after seven days without a reply",
     ),
-    "guided": (
-        "issues whose contributor was told what to change",
-        "the contributor pushes the change and comments on the issue",
-    ),
     "drafts": (
         "outside draft PRs",
-        "the author marks them ready; triage closes a draft after 14 quiet days",
+        "the author marks them ready",
     ),
     "gated": (
         "PRs missing an issue link",
@@ -219,7 +186,7 @@ GROUPS = {
         "nothing until the hold is lifted",
     ),
     "waiting": (
-        "issues waiting on a reporter, an author or a dependency",
+        "issues and PRs triage is keeping open for something else to happen first",
         "nothing until what they wait for arrives",
     ),
     "has-pr": (
@@ -231,31 +198,6 @@ GROUPS = {
         "nothing; the bot updates them",
     ),
 }
-
-
-def issue_group(line: str, open_prs: set[int]) -> str:
-    """The group for an issue from its next-step line."""
-    if "is gate-closed: assign" in line:
-        return "gate-assign"
-    if line.startswith("Reviewer found the triage record needs repair"):
-        return "repair"
-    if line.startswith("Reviewer recommends a fix, but reproduction"):
-        return "decision"
-    if line.startswith("Assigned work requires coordination"):
-        return "assigned"
-    if line.startswith("reproduced:"):
-        return "reproduced"
-    if re.match(r"(Should|Will you|close\?)", line):
-        return "decision"
-    if line == "review the linked contribution":
-        # an issue with an open PR that closes it was grouped before this
-        return "fix-pr-closed"
-    if line.startswith("review PR") or (
-        line.startswith("For issue #") and " PR #" in line
-    ):
-        refs = {int(m) for m in re.findall(r"#(\d+)", line)}
-        return "has-pr" if refs & open_prs else "fix-pr-closed"
-    return "other"
 
 
 def triage_review(reviews: list[dict], head: str) -> str | None:
@@ -273,21 +215,15 @@ def triage_review(reviews: list[dict], head: str) -> str | None:
     return None
 
 
-# The backlog pass's verdicts that ask a maintainer something, or wait on nobody.
+# Where an upheld verdict leaves an item: {verdict: (while triage acts, once it has)}.
+# One that isn't here leaves the item where its own state puts it.
 VERDICT_GROUPS = {
-    "DECIDE": "decision",
-    "CLOSE": "close",
-    "DEFER": "on-hold",
-    "TAKEOVER": "takeover",
+    "KEEP": (None, "waiting"),
+    "ASK": (None, "pr-findings"),
 }
-# On an issue the other verdicts say who acts next too. A PR's own state does that better.
 ISSUE_VERDICT_GROUPS = {
-    **VERDICT_GROUPS,
-    "FIX": "reproduced",
-    "ASSIGN": "gate-assign",
-    "GUIDE": "guide",
-    "ASK": "ask",
-    "WAIT": "waiting",
+    "ASSIGN": ("gate-assign", None),
+    "ASK": ("ask", "asked"),
 }
 
 
@@ -298,16 +234,18 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
     are private notes and never leave the record.
     """
     verdict = verdict or {}
-    if verdict.get("upheld") and group == (
-        "merge"
-        if verdict.get("verdict") == "MERGE"
-        else ISSUE_VERDICT_GROUPS.get(verdict.get("verdict") or "")
-    ):
-        text = verdict.get("question") or verdict.get("change")
-        if group == "close":
-            text = verdict.get("public_note")
-        elif case := verdict.get("case"):
-            text = f"{case['problem']} {case['behavior_change']}"
+    if not verdict.get("upheld"):
+        return None
+    if verdict.get("verdict") == "MERGE" and group == "merge":
+        case = verdict.get("case") or {}
+        if "ask" not in case:
+            return None
+        text = (
+            f"{case['ask']} Today: {case['today']} After: {case['after']} "
+            f"Triage would say yes: {case['because']}"
+        )
+    elif verdict.get("verdict") == "KEEP" and group in ("reproduced", "waiting"):
+        text = verdict.get("change")
     else:
         return None
     text = REPO_LINK.sub(r"#\1", (text or "").strip())
@@ -316,20 +254,31 @@ def needs(row: dict, group: str, verdict: dict | None = None) -> str | None:
     return text if len(text) <= NEEDS_LENGTH else text[: NEEDS_LENGTH - 1] + "…"
 
 
+def current(row: dict, verdict: dict | None) -> dict | None:
+    """The verdict, if the item hasn't changed since. The backlog pass goes by the same
+    stamp (`due`), so an item whose verdict doesn't count here is judged again."""
+    judged = (verdict or {}).get("item_updated_at")
+    return (
+        verdict if judged and parse_time(judged) == parse_time(row["updated"]) else None
+    )
+
+
 def verdict_group(
-    verdict: dict | None, groups: dict[str, str] = VERDICT_GROUPS
+    verdict: dict | None, groups: dict[str, tuple[str | None, str | None]]
 ) -> tuple[str, str | None] | None:
     """The group an upheld backlog verdict puts an item in, if it decides one."""
     if not verdict or not verdict.get("upheld"):
         return None
-    if verdict.get("done"):
-        # Triage told the author or asked the reporter. Its other finished verdicts are visible on GitHub.
-        told = {"GUIDE": "guided", "ASK": "asked"}.get(verdict.get("verdict") or "")
-        return (told, verdict.get("at")) if told and "GUIDE" in groups else None
-    if verdict.get("close_reason") in ("not_now", "nobody_hit", "competing"):
-        return None  # triage closes these itself or leaves them; it asks nobody
-    group = groups.get(verdict.get("verdict") or "")
+    acting, acted = groups.get(verdict.get("verdict") or "", (None, None))
+    group = acted if verdict.get("done") else acting
     return (group, verdict.get("at")) if group else None
+
+
+def issue_verdict_group(verdict: dict | None) -> tuple[str, str | None] | None:
+    """`verdict_group` for an issue. One that is kept is open to anyone or waits for
+    something, and a record that doesn't say which is judged again."""
+    kept = {True: "waiting", False: "reproduced"}.get((verdict or {}).get("waits"))
+    return verdict_group(verdict, ISSUE_VERDICT_GROUPS | {"KEEP": (None, kept)})
 
 
 def pr_group(
@@ -345,9 +294,7 @@ def pr_group(
         return "gated", None
     if row["bot"]:
         return "bot-prs", None
-    if found := verdict_group(verdict):
-        return found
-    # A merge is about one commit, so a new push takes it back.
+    # A merge is about one commit, so only a new push takes it back.
     latest = detail or {}
     unready = row["draft"] or latest.get("conflicts")
     if (
@@ -356,10 +303,12 @@ def pr_group(
         and (verdict or {}).get("head_sha") == latest.get("head")
         and not (verdict or {}).get("held")
     ):
-        if found := verdict_group(verdict, {"MERGE": "merge"}):
+        if found := verdict_group(verdict, {"MERGE": ("merge", None)}):
             return found
     if row["as"] in MAINTAINERS:
         return "own-prs", None
+    if found := verdict_group(current(row, verdict), VERDICT_GROUPS):
+        return found
     if row["draft"]:
         return "drafts", None
     if not detail:
@@ -438,15 +387,22 @@ def prefect(path: str, body: dict | None = None) -> Any:
         raise RuntimeError(f"Prefect {path} failed with HTTP {exc.code}") from None
 
 
-def records(kind: str) -> dict[int, dict]:
-    """The latest record of one type for every item: {number: data}."""
+def records(kind: str, keys: list[str] | None = None) -> dict[int, dict]:
+    """The latest record of one type for every item: {number: data}. `keys` picks some,
+    for a type that holds others too.
+
+    Triage always has some, so finding none means they weren't read. The record already
+    published then stays, and the floor says how old it is."""
+    chosen: dict[str, dict] = {"type": {"any_": [kind]}}
+    if keys is not None:
+        chosen["key"] = {"any_": keys}
     out: dict[int, dict] = {}
     offset = 0
     while True:
         page = prefect(
             "artifacts/latest/filter",
             {
-                "artifacts": {"type": {"any_": [kind]}},
+                "artifacts": chosen,
                 "limit": 200,
                 "offset": offset,
             },
@@ -457,8 +413,11 @@ def records(kind: str) -> dict[int, dict]:
             if number.isdigit() and isinstance(data, dict):
                 out[int(number)] = data
         if len(page) < 200:
-            return out
+            break
         offset += 200
+    if not out:
+        raise RuntimeError(f"no {kind} records came back")
+    return out
 
 
 def written_since(kind: str, since: datetime) -> dict[int, list[dict]]:
@@ -567,7 +526,15 @@ def receipts(
 ) -> dict:
     """Every open item, and every one triage closed today, against the receipt checks."""
     rules = guide()
-    origins = {n: behind(written.get(n, []), wrote) for n, wrote in writes.items()}
+    # Assigning the author of a fix reopens their PR, whose receipt is on the issue.
+    fixes: dict[int, list[dict]] = {}
+    for receipt in (receipt for found in written.values() for receipt in found):
+        if receipt.get("verdict") == "ASSIGN" and receipt.get("pr"):
+            fixes.setdefault(receipt["pr"], []).append(receipt)
+    origins = {
+        n: behind(written.get(n, []) + fixes.get(n, []), wrote)
+        for n, wrote in writes.items()
+    }
     open_rows = {row["n"]: row for row in rows}
     failures: dict[int, list[str]] = {}
     for group in record["groups"]:
@@ -673,7 +640,7 @@ def maintainer_logins(open_items: list[dict]) -> set[str]:
 
 def classify(
     open_items: list[dict],
-    steps: dict[int, dict],
+    seen: set[int],
     details: dict[int, dict],
     maintainers: set[str] = frozenset(),
     verdicts: dict[int, dict] | None = None,
@@ -681,15 +648,12 @@ def classify(
 ) -> dict[int, tuple[str, str | None]]:
     """{number: (group, wait start or None)} for every open item.
 
-    What is true on GitHub right now wins over an issue's next-step record,
-    which can be days old: an issue with an open PR that closes it follows
-    that PR, and an issue assigned to someone other than a maintainer waits
-    on them, whatever the record last said. `maintainers` holds the logins
-    that can write to the repo (see `maintainer_logins`)
+    `seen` holds the issues triage has looked at. An issue with an open PR that closes it
+    follows that PR, and one assigned to someone other than a maintainer waits on them.
+    `maintainers` holds the logins that can write to the repo (see `maintainer_logins`)
     and `verdicts` the backlog pass's records, and `held` the PRs on hold.
     """
     verdicts = verdicts or {}
-    open_prs = {row["n"] for row in open_items if row["pr"]}
     linked = {n for row in open_items if row["pr"] for n in row.get("links", ())}
     maintainers = set(maintainers) | {
         row["a"] for row in open_items if row["as"] in MAINTAINERS
@@ -707,16 +671,12 @@ def classify(
             out[n] = ("has-pr", None)
         elif set(row.get("asg", ())) - maintainers:
             out[n] = ("assigned", None)
-        elif found := verdict_group(verdicts.get(n), ISSUE_VERDICT_GROUPS):
+        elif found := issue_verdict_group(current(row, verdicts.get(n))):
             out[n] = found
-        elif (steps.get(n) or {}).get("line"):
-            out[n] = (issue_group(steps[n]["line"], open_prs), steps[n].get("at"))
-        elif "needs:triage" in row["labels"]:
-            out[n] = ("not-assessed", None)
-        elif row["as"] in MAINTAINERS:
+        elif row["as"] in MAINTAINERS and n not in seen:
             out[n] = ("own-issues", None)
         else:
-            out[n] = ("lost", None)
+            out[n] = ("other" if n in seen else "not-assessed", None)
     return out
 
 
@@ -812,8 +772,10 @@ def main() -> int:
     now = datetime.now(UTC)
     snap = snapshot(now)
     open_items = [row for row in snap["open"] if "security" not in row["labels"]]
-    steps = records("fastmcp-triage-next")
     verdicts = records("fastmcp-triage-disposition")
+    # Triage leaves one of these on each issue it finishes looking at.
+    handled = [f"fastmcp-triage-handled-{row['n']}" for row in open_items]
+    seen = set(records("fastmcp-triage-intake", handled)) | set(verdicts)
     details = {
         row["n"]: pr_detail(row["n"], row["a"])
         for row in open_items
@@ -828,7 +790,7 @@ def main() -> int:
     }
     groups = classify(
         open_items,
-        steps,
+        seen,
         details,
         maintainer_logins(open_items),
         verdicts,

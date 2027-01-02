@@ -14,7 +14,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8,<10",
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     "ty>=0.0.1",
     { include-group = "memory-server" },
 ]

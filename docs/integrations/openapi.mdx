@@ -606,3 +606,5 @@ Only operations whose success responses all declare a JSON document get an outpu
 result = await client.call_tool("download_report", {"report_id": "q3"})
 # result.content[0] is an EmbeddedResource whose blob holds the base64-encoded file
 ```
+
+When you read a resource, check the returned content's `mime_type`. A report endpoint that declares both JSON and CSV can list `application/json` and return `text/csv` for a CSV download. Setting `mime_type` in `mcp_component_fn` overrides the inferred type for non-JSON reads.

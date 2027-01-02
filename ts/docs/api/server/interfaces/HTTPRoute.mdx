@@ -2,7 +2,7 @@
 title: "HTTPRoute"
 ---
 
-Defined in: [server/openapi/types.ts:70](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L70)
+Defined in: [server/openapi/types.ts:72](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L72)
 
 Intermediate representation of a single OpenAPI operation.
 
@@ -14,7 +14,7 @@ Intermediate representation of a single OpenAPI operation.
 description?: string;
 ```
 
-Defined in: [server/openapi/types.ts:75](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L75)
+Defined in: [server/openapi/types.ts:77](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L77)
 
 ***
 
@@ -24,7 +24,7 @@ Defined in: [server/openapi/types.ts:75](https://github.com/PrefectHQ/fastmcp/bl
 extensions: Record<string, unknown>;
 ```
 
-Defined in: [server/openapi/types.ts:86](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L86)
+Defined in: [server/openapi/types.ts:88](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L88)
 
 `x-` extension fields found on the operation.
 
@@ -36,7 +36,7 @@ Defined in: [server/openapi/types.ts:86](https://github.com/PrefectHQ/fastmcp/bl
 flatParamSchema: JsonSchema;
 ```
 
-Defined in: [server/openapi/types.ts:89](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L89)
+Defined in: [server/openapi/types.ts:91](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L91)
 
 Pre-calculated flat input schema advertised on the MCP tool.
 
@@ -48,7 +48,7 @@ Pre-calculated flat input schema advertised on the MCP tool.
 method: HttpMethod;
 ```
 
-Defined in: [server/openapi/types.ts:72](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L72)
+Defined in: [server/openapi/types.ts:74](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L74)
 
 ***
 
@@ -58,7 +58,7 @@ Defined in: [server/openapi/types.ts:72](https://github.com/PrefectHQ/fastmcp/bl
 openapiVersion?: string;
 ```
 
-Defined in: [server/openapi/types.ts:87](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L87)
+Defined in: [server/openapi/types.ts:89](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L89)
 
 ***
 
@@ -68,7 +68,7 @@ Defined in: [server/openapi/types.ts:87](https://github.com/PrefectHQ/fastmcp/bl
 operationId?: string;
 ```
 
-Defined in: [server/openapi/types.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L73)
+Defined in: [server/openapi/types.ts:75](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L75)
 
 ***
 
@@ -78,7 +78,7 @@ Defined in: [server/openapi/types.ts:73](https://github.com/PrefectHQ/fastmcp/bl
 parameterMap: Record<string, ParameterMapping>;
 ```
 
-Defined in: [server/openapi/types.ts:91](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L91)
+Defined in: [server/openapi/types.ts:93](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L93)
 
 Maps flat argument names back to their OpenAPI locations.
 
@@ -90,7 +90,7 @@ Maps flat argument names back to their OpenAPI locations.
 parameters: ParameterInfo[];
 ```
 
-Defined in: [server/openapi/types.ts:77](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L77)
+Defined in: [server/openapi/types.ts:79](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L79)
 
 ***
 
@@ -100,7 +100,7 @@ Defined in: [server/openapi/types.ts:77](https://github.com/PrefectHQ/fastmcp/bl
 path: string;
 ```
 
-Defined in: [server/openapi/types.ts:71](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L71)
+Defined in: [server/openapi/types.ts:73](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L73)
 
 ***
 
@@ -110,7 +110,7 @@ Defined in: [server/openapi/types.ts:71](https://github.com/PrefectHQ/fastmcp/bl
 requestBody?: RequestBodyInfo;
 ```
 
-Defined in: [server/openapi/types.ts:78](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L78)
+Defined in: [server/openapi/types.ts:80](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L80)
 
 ***
 
@@ -120,7 +120,7 @@ Defined in: [server/openapi/types.ts:78](https://github.com/PrefectHQ/fastmcp/bl
 requestSchemas: Record<string, JsonSchema>;
 ```
 
-Defined in: [server/openapi/types.ts:82](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L82)
+Defined in: [server/openapi/types.ts:84](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L84)
 
 Schema definitions needed by the input (parameters + request body).
 
@@ -132,7 +132,7 @@ Schema definitions needed by the input (parameters + request body).
 responses: Record<string, ResponseInfo>;
 ```
 
-Defined in: [server/openapi/types.ts:80](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L80)
+Defined in: [server/openapi/types.ts:82](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L82)
 
 Only the primary success response, keyed by its status code string.
 
@@ -144,7 +144,7 @@ Only the primary success response, keyed by its status code string.
 responseSchemas: Record<string, JsonSchema>;
 ```
 
-Defined in: [server/openapi/types.ts:84](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L84)
+Defined in: [server/openapi/types.ts:86](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L86)
 
 Schema definitions needed by the output (responses).
 
@@ -156,7 +156,7 @@ Schema definitions needed by the output (responses).
 summary?: string;
 ```
 
-Defined in: [server/openapi/types.ts:74](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L74)
+Defined in: [server/openapi/types.ts:76](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L76)
 
 ***
 
@@ -166,4 +166,4 @@ Defined in: [server/openapi/types.ts:74](https://github.com/PrefectHQ/fastmcp/bl
 tags: string[];
 ```
 
-Defined in: [server/openapi/types.ts:76](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L76)
+Defined in: [server/openapi/types.ts:78](https://github.com/PrefectHQ/fastmcp/blob/main/ts/src/server/openapi/types.ts#L78)

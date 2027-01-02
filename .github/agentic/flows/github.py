@@ -425,11 +425,9 @@ def retain_artifact(
 #   outcome, so a run that fails still leaves the issue where the health check and
 #   maintainers look (#6814).
 #
-# Two labels start a closing clock (scripts/close_unanswered_issues.py): `needs MRE`
-# after 7 days and `potential-duplicate` after 3. These writes never add either. Asking
-# for a reproducer or flagging a duplicate becomes the issue's next step, and a
-# maintainer decides, or the hourly backlog pass flags the duplicate itself once a
-# second reviewer agrees.
+# `needs MRE` starts a closing clock (scripts/close_unanswered_issues.py). These writes
+# never add it: asking for a reproducer is the issue's next step, and the hourly backlog
+# pass does it once a second reviewer agrees.
 #
 # Writes go out as the triage GitHub App, never a person, and
 # `fastmcp_triage_config.github_writes` ("off", "dry_run", "on", or a mapping like
@@ -437,7 +435,6 @@ def retain_artifact(
 # turning writes on or off needs no deploy.
 
 MRE_LABEL = "needs MRE"
-DUPLICATE_LABEL = "potential-duplicate"
 TRIAGE_LABEL = "needs:triage"
 AREA_LABELS = frozenset(get_args(Area))
 LANGUAGE_LABELS = language_labels()
@@ -526,7 +523,7 @@ def triage_labels(
                 )
             if (
                 waiting
-                and not present & {TRIAGE_LABEL, MRE_LABEL, DUPLICATE_LABEL}
+                and not present & {TRIAGE_LABEL, MRE_LABEL}
                 and not cleared(number)
             ):
                 writes.append({"issue_number": number, "label": TRIAGE_LABEL})
@@ -551,7 +548,7 @@ def admission_labels(
         current = live(number)
         if (
             writable(current)
-            and not labels_of(current) & {TRIAGE_LABEL, MRE_LABEL, DUPLICATE_LABEL}
+            and not labels_of(current) & {TRIAGE_LABEL, MRE_LABEL}
             and first_time(number)
             and not cleared(number)
         ):
@@ -654,8 +651,7 @@ def burst_line(found: dict) -> str:
 ATTENTION_BINS = ("existing_review", "decisions", "pruning", "evidence")
 
 
-# A recorded next step holds the whole question or change: the digest, the floor and the
-# backlog pass read it from the record, and cut it to fit where they show it.
+# What triage found on an issue, which the backlog pass reads as evidence.
 STEP_LENGTH = 400
 
 
@@ -887,19 +883,21 @@ def evidence_revision(evidence: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+CLOSING_REFERENCE = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*"
+    r"(?:https://(?:redirect\.)?github\.com/PrefectHQ/fastmcp/issues/"
+    r"|PrefectHQ/fastmcp#|#)([1-9][0-9]{0,18})(?![\w/])",
+    re.I,
+)
+
+
 def directly_addresses(body: str, issue_number: int) -> bool:
-    reference = (
-        rf"(?:https://(?:redirect\.)?github\.com/PrefectHQ/fastmcp/issues/"
-        rf"|PrefectHQ/fastmcp\#|\#){issue_number}(?![\w/])"
-    )
-    return (
-        re.search(
-            rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*{reference}",
-            body,
-            re.I,
-        )
-        is not None
-    )
+    return str(issue_number) in CLOSING_REFERENCE.findall(body)
+
+
+def closing_issues(body: str) -> list[int]:
+    """Limit the issues a PR can queue after excluding incidental mentions."""
+    return sorted({int(number) for number in CLOSING_REFERENCE.findall(body)})[:5]
 
 
 def held(pr: dict) -> bool:
@@ -1020,11 +1018,6 @@ def route_intake(evidence: dict) -> dict:
             "Preserve human intervention; do not repeat an automatic closure verdict",
             human_intervention=True,
         )
-    if "potential-duplicate" in labels:
-        return result(
-            "duplicate_review",
-            "Existing duplicate workflow owns its cooldown and closure; verify the proposed match",
-        )
     if "needs MRE" in labels:
         applications = [
             event
@@ -1129,7 +1122,7 @@ def inventory(read: Callable[[str], object], config: Intake, page: int) -> dict:
             # by the time intake runs there's no contribution left to verify.
             if pull.get("state") == "closed":
                 continue
-            numbers.update(referenced_issues(pull.get("body") or ""))
+            numbers.update(closing_issues(pull.get("body") or ""))
         rows = [read(f"{root}/issues/{number}") for number in sorted(numbers)]
         pages = {"scoped": len(rows), "pull_requests": len(set(config.pull_requests))}
         next_page = 1
@@ -1227,9 +1220,8 @@ def addressed(pulls: list[dict]) -> dict[int, list[dict]]:
     found: dict[int, list[dict]] = {}
     for pull in contributions(pulls):
         body = pull.get("body") or ""
-        for number in referenced_issues(body):
-            if directly_addresses(body, number):
-                found.setdefault(number, []).append(pull)
+        for number in closing_issues(body):
+            found.setdefault(number, []).append(pull)
     return found
 
 
@@ -1240,7 +1232,7 @@ def followed(open_items: list[dict]) -> set[int]:
     for item in open_items:
         if "pull_request" in item:
             body = item.get("body") or ""
-            found |= {n for n in referenced_issues(body) if directly_addresses(body, n)}
+            found.update(closing_issues(body))
     return found
 
 

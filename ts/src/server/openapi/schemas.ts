@@ -237,7 +237,6 @@ export function combineSchemasAndMapParams(
   const properties: Record<string, unknown> = {}
   const required: string[] = []
   const parameterMap: Record<string, ParameterMapping> = {}
-  const bodyArgNames: string[] = []
 
   const paramNamesByLocation = {
     path: new Set<string>(),
@@ -299,14 +298,13 @@ export function combineSchemasAndMapParams(
   for (const names of Object.values(paramNamesByLocation)) {
     for (const name of names) allNonBodyParams.add(name)
   }
-  const bodyParamNames = new Set(Object.keys(bodyProps))
   const paramCounts = new Map<string, number>()
   for (const param of route.parameters) {
     paramCounts.set(param.name, (paramCounts.get(param.name) ?? 0) + 1)
   }
   const collidingParams = new Set<string>()
   for (const name of allNonBodyParams) {
-    if (bodyParamNames.has(name)) collidingParams.add(name)
+    if (Object.hasOwn(bodyProps, name)) collidingParams.add(name)
   }
   for (const [name, count] of paramCounts) {
     if (count > 1) collidingParams.add(name)
@@ -336,28 +334,22 @@ export function combineSchemasAndMapParams(
   }
 
   // Request body properties are added without suffixes.
+  const bodyArgNames = Object.keys(bodyProps)
+  const wholeBody = bodyArgNames.length === 0
   if (requestBody && truthy(requestBody.contentSchema)) {
-    if ('$ref' in bodySchema && !truthy(bodyProps)) {
-      // The entire body is a reference: keep it as a single `body` property.
-      properties.body = bodySchema
-      if (requestBody.required) required.push('body')
-      bodyArgNames.push('body')
-    } else if (truthy(bodyProps)) {
-      for (const [propName, propSchema] of Object.entries(bodyProps)) {
-        properties[propName] = propSchema
-        bodyArgNames.push(propName)
-      }
+    if (!wholeBody) {
+      Object.assign(properties, bodyProps)
       // The body schema's own required list describes the body's internal
       // structure, so it is honored even when the requestBody itself is
       // optional (issue #82; Python drops it when the spec says so).
       if (Array.isArray(bodySchema.required)) required.push(...(bodySchema.required as string[]))
     } else {
-      // Direct array/primitive body: name the parameter from the schema title.
-      let paramName = String(
-        typeof bodySchema.title === 'string' ? bodySchema.title : 'body',
-      ).toLowerCase()
-      paramName = paramName.replace(/[^a-zA-Z0-9_]/g, '_')
-      if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+      // References always use `body`. Other whole bodies can use the schema title.
+      let paramName = 'body'
+      if (!('$ref' in bodySchema) && typeof bodySchema.title === 'string') {
+        paramName = bodySchema.title.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '_')
+        if (!paramName || /^\d/.test(paramName)) paramName = 'body_data'
+      }
 
       properties[paramName] = bodySchema
       if (requestBody.required) required.push(paramName)
@@ -401,6 +393,7 @@ export function combineSchemasAndMapParams(
     parameterMap[name] = {
       location: 'body',
       openapiName: name,
+      wholeBody,
       sendsNull: isJsonBody && acceptsNull(flatProperties[name], defs),
     }
   }
