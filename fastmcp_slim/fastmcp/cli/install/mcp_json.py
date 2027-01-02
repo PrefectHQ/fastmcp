@@ -30,6 +30,7 @@ def install_mcp_json(
     python_version: str | None = None,
     with_requirements: Path | None = None,
     project: Path | None = None,
+    python_overrides_project: bool = False,
 ) -> bool:
     """Generate MCP configuration JSON for manual installation.
 
@@ -44,6 +45,8 @@ def install_mcp_json(
         python_version: Optional Python version to use
         with_requirements: Optional requirements file to install from
         project: Optional project directory to run within
+        python_overrides_project: Run the project with python_version instead of
+            the version it defines
 
     Returns:
         True if generation was successful, False otherwise
@@ -63,7 +66,10 @@ def install_mcp_json(
             server_spec = str(file.resolve())
 
         # Build the full command
-        full_command = env_config.build_command(["fastmcp", "run", server_spec])
+        full_command = env_config.build_command(
+            ["fastmcp", "run", server_spec],
+            python_overrides_project=python_overrides_project,
+        )
 
         # Build MCP server configuration
         server_config: dict[str, str | list[str] | dict[str, str]] = {
@@ -172,21 +178,31 @@ async def mcp_json_command(
     with_editable = with_editable or []
     with_packages = with_packages or []
     env_vars = env_vars or []
-    file, server_object, name, packages, env_dict = await process_common_args(
-        server_spec, server_name, with_packages, env_vars, env_file
+    file, server_object, name, environment, env_dict = await process_common_args(
+        server_spec,
+        server_name,
+        with_packages,
+        env_vars,
+        env_file,
+        python=python,
+        with_requirements=with_requirements,
+        project=project,
+        with_editable=with_editable,
     )
 
     success = install_mcp_json(
         file=file,
         server_object=server_object,
         name=name,
-        with_editable=with_editable,
-        with_packages=packages,
+        with_editable=environment.editable,
+        with_packages=environment.dependencies,
         env_vars=env_dict,
         copy=copy,
-        python_version=python,
-        with_requirements=with_requirements,
-        project=project,
+        python_version=environment.python,
+        with_requirements=environment.requirements,
+        project=environment.project,
+        # An explicit --python also applies to a project from the config
+        python_overrides_project=bool(python and not project),
     )
 
     if not success:

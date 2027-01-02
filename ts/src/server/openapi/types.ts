@@ -62,6 +62,8 @@ export type ParameterMapping =
   | {
       location: 'body'
       openapiName: string
+      /** The argument holds the entire request body, including for dictionaries. */
+      wholeBody?: boolean
       /** Send an explicit null instead of omitting it: the body is JSON and the property's schema accepts null. */
       sendsNull: boolean
     }

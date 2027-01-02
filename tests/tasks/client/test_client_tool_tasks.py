@@ -10,12 +10,16 @@ transport, since tasks are modern-only.
 from __future__ import annotations
 
 import asyncio
-from typing import cast
+import datetime
+import math
+import re
+from typing import Any, cast
 
 import pytest
 from fastmcp_tasks.models import MISSING_REQUIRED_CLIENT_CAPABILITY
 from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolRequestParams, ContentBlock, ImageContent
+from pydantic import BaseModel
 
 from fastmcp import Context, FastMCP
 from fastmcp.client import Client
@@ -87,7 +91,7 @@ async def test_tool_task_result_validates_output_schema(
 
 @pytest.mark.parametrize(
     ("meta_version", "version", "expected_data"),
-    [("1.0", None, None), ("2.0", "1.0", 7)],
+    [("1.0", None, 7), ("2.0", "1.0", 7)],
 )
 async def test_tool_task_result_validates_the_wire_version(
     meta_version: str, version: str | None, expected_data: int | None
@@ -313,3 +317,64 @@ async def test_task_handle_carries_the_pinned_call_flag() -> None:
         result = await task.result()
 
     assert result.data == 7
+
+
+class _Reading(BaseModel):
+    low: float
+    note: str | None = None
+
+
+@pytest.mark.parametrize(
+    ("reading", "path", "value"),
+    [
+        (math.nan, "reading", "nan"),
+        (math.inf, "reading", "inf"),
+        (-math.inf, "reading", "-inf"),
+        ([1.0, math.nan], "reading[1]", "nan"),
+        ({"values": [{"low": math.nan}]}, "reading.values[0].low", "nan"),
+        (_Reading(low=math.nan), "reading.low", "nan"),
+    ],
+)
+async def test_call_tool_task_refuses_nonfinite_arguments(
+    reading: Any, path: str, value: str
+) -> None:
+    received: list[Any] = []
+    mcp = FastMCP("nonfinite-tasks")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def record(reading: Any) -> Any:
+        received.append(reading)
+        return reading
+
+    message = f"Argument '{path}' of tool 'record' is {value}; JSON cannot represent"
+    async with Client(mcp, mode="auto") as client:
+        with pytest.raises(ValueError, match=re.escape(message)):
+            await call_tool_task(client, "record", {"reading": reading})
+
+    assert received == []
+
+
+async def test_call_tool_task_sends_valid_arguments_as_before() -> None:
+    received: list[Any] = []
+    mcp = FastMCP("valid-task-args")
+    mcp.add_extension(TasksExtension())
+
+    @mcp.tool(task=True)
+    async def record(reading: Any) -> None:
+        received.append(reading)
+
+    cases: list[tuple[Any, Any]] = [
+        (None, None),
+        ("NaN", "NaN"),
+        ({"low": 0.5, "note": None}, {"low": 0.5, "note": None}),
+        (_Reading(low=0.5), {"low": 0.5}),
+        (datetime.date(2026, 1, 2), "2026-01-02"),
+        ((n / 2 for n in range(3)), [0.0, 0.5, 1.0]),
+    ]
+    async with Client(mcp, mode="auto") as client:
+        for value, _ in cases:
+            task = await call_tool_task(client, "record", {"reading": value})
+            await task.result()
+
+    assert received == [expected for _, expected in cases]

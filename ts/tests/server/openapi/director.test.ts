@@ -243,6 +243,69 @@ describe('buildRequest', () => {
     expect(request.headers.cookie).toBe('session=true')
   })
 
+  it('serializes object header parameters using OpenAPI simple style (issue #8173)', () => {
+    const spec = {
+      openapi: '3.1.0',
+      info: { title: 'Demo', version: '1.0.0' },
+      paths: {
+        '/items': {
+          get: {
+            operationId: 'listItems',
+            parameters: [
+              {
+                name: 'X-Filter',
+                in: 'header',
+                schema: {
+                  type: 'object',
+                  properties: { role: { type: 'string' }, region: { type: 'string' } },
+                },
+              },
+              {
+                name: 'X-Filter-Explode',
+                in: 'header',
+                explode: true,
+                schema: {
+                  type: 'object',
+                  properties: { role: { type: 'string' }, region: { type: 'string' } },
+                },
+              },
+              {
+                name: 'X-Tags',
+                in: 'header',
+                schema: { type: 'array', items: { type: 'string' } },
+              },
+              {
+                name: 'X-Meta',
+                in: 'header',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object', properties: { role: { type: 'string' } } },
+                  },
+                },
+              },
+            ],
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+    }
+    const [route] = parseOpenAPIToHttpRoutes(spec)
+    const request = buildRequest(
+      route,
+      {
+        'X-Filter': { role: 'admin', region: 'us' },
+        'X-Filter-Explode': { role: 'admin', region: 'us' },
+        'X-Tags': ['alpha', 'beta'],
+        'X-Meta': { role: 'admin' },
+      },
+      BASE,
+    )
+    expect(request.headers['X-Filter']).toBe('role,admin,region,us')
+    expect(request.headers['X-Filter-Explode']).toBe('role=admin,region=us')
+    expect(request.headers['X-Tags']).toBe('alpha,beta')
+    expect(request.headers['X-Meta']).toBe('{"role":"admin"}')
+  })
+
   it('sends object bodies as JSON with the declared content type', () => {
     const request = buildRequest(
       fixtureRoute('POST', '/pets'),
@@ -255,6 +318,27 @@ describe('buildRequest', () => {
       name: 'Rex',
       category: { id: 2, name: 'dogs' },
     })
+  })
+
+  it('sends a dictionary as the entire JSON body alongside a path parameter', () => {
+    const route = makeRoute({
+      method: 'POST',
+      path: '/products/{id}',
+      parameters: [{ name: 'id', location: 'path', required: true, schema: { type: 'string' } }],
+      requestBody: {
+        required: true,
+        contentSchema: {
+          'application/json': {
+            type: 'object',
+            title: 'Labels',
+            additionalProperties: { type: 'string' },
+          },
+        },
+      },
+    })
+    const request = buildRequest(route, { id: '42', labels: { color: 'red' } }, BASE)
+    expect(request.url).toBe(BASE + '/products/42')
+    expect(request.body).toBe(JSON.stringify({ color: 'red' }))
   })
 
   it('sends a single non-object JSON body property as an encoded JSON string', () => {
@@ -274,11 +358,10 @@ describe('buildRequest', () => {
           'application/json-patch+json': { type: 'array', items: { type: 'object' } },
         },
       },
-      parameterMap: { ops: { location: 'body', openapiName: 'ops', sendsNull: false } },
+      parameterMap: { ops: { location: 'body', openapiName: 'ops', wholeBody: true, sendsNull: false } },
     })
     const request = buildRequest(route, { ops: [{ op: 'add' }] }, BASE)
     expect(request.headers['content-type']).toBe('application/json-patch+json')
-    // Single body prop and non-object schema -> the array value directly.
     expect(JSON.parse(request.body as string)).toEqual([{ op: 'add' }])
   })
 
@@ -323,7 +406,7 @@ describe('buildRequest', () => {
         required: true,
         contentSchema: { 'text/plain': { type: 'string' } },
       },
-      parameterMap: { text: { location: 'body', openapiName: 'text', sendsNull: false } },
+      parameterMap: { text: { location: 'body', openapiName: 'text', wholeBody: true, sendsNull: false } },
     })
     const request = buildRequest(route, { text: 'raw body' }, BASE)
     expect(request.body).toBe('raw body')
@@ -339,7 +422,7 @@ describe('buildRequest', () => {
           required: true,
           contentSchema: { [contentType]: { type: 'string' } },
         },
-        parameterMap: { text: { location: 'body', openapiName: 'text', sendsNull: false } },
+        parameterMap: { text: { location: 'body', openapiName: 'text', wholeBody: true, sendsNull: false } },
       })
       const request = buildRequest(route, { text: 'say "hi"\nbye' }, BASE)
       expect(request.body).toBe('"say \\"hi\\"\\nbye"')

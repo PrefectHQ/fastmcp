@@ -38,6 +38,7 @@ from fastmcp.client.telemetry import client_span
 from fastmcp.exceptions import ToolError
 from fastmcp.telemetry import inject_trace_context
 from fastmcp.utilities.logging import get_logger
+from fastmcp.utilities.nonfinite import tool_arguments_to_jsonable
 from fastmcp.utilities.tasks import TASKS_EXTENSION_ID
 from fastmcp.utilities.timeout import normalize_timeout_to_seconds
 from fastmcp_tasks.client_models import (
@@ -407,16 +408,12 @@ class ToolTask:
         *,
         raise_on_error: bool = True,
         pinned_version: str | None = None,
-        validation_version: str | None = None,
     ) -> None:
         self._client = client
         self._tool_name = tool_name
         self._create_result = create_result
         self._raise_on_error = raise_on_error
         self._pinned_version = pinned_version
-        self._validation_version = (
-            pinned_version if validation_version is None else validation_version
-        )
         self._cached_result: FastMCPCallToolResult | None = None
 
     @property
@@ -512,8 +509,8 @@ class ToolTask:
 
         if not mcp_result.is_error:
             pin_token = (
-                pinned_call.set(PinnedCall(self._session, self._validation_version))
-                if self._validation_version is not None
+                pinned_call.set(PinnedCall(self._session, self._pinned_version))
+                if self._pinned_version is not None
                 else None
             )
             try:
@@ -563,6 +560,9 @@ async def call_tool_task(
     `version` targets a specific component version, the same as
     `client.call_tool(..., version=...)`: the server tasks that version rather
     than the highest. It is carried in the request metadata FastMCP reads.
+
+    Raises `ValueError` before sending if any argument contains `NaN` or
+    `Infinity`, matching `client.call_tool`.
     """
     read_timeout_seconds = normalize_timeout_to_seconds(timeout)
     combined_meta: dict[str, Any] = dict(meta) if meta else {}
@@ -571,21 +571,23 @@ async def call_tool_task(
         fastmcp_meta["version"] = version
         combined_meta["fastmcp"] = fastmcp_meta
 
-    # Match call_tool_mcp's wire pin for validation. Result parsing still
-    # uses the public version argument, as it does for transparent calls.
+    # The version pin may arrive through `meta` as well as the keyword; the
+    # server runs the version it reads off the wire, so validation and result
+    # hydration both follow it, as they do for transparent calls.
     fastmcp_meta = combined_meta.get("fastmcp")
     wire_version = (
         fastmcp_meta.get("version") if isinstance(fastmcp_meta, dict) else None
     )
-    validation_version = str(wire_version) if wire_version is not None else None
+    pinned_version = str(wire_version) if wire_version is not None else None
     with client_span("tools/call", "tools/call", name, tool_name=name):
+        jsonable_arguments = tool_arguments_to_jsonable(name, arguments or {})
         # Propagate the trace into the tasked submission, like a foreground call.
         propagated = inject_trace_context(combined_meta)
         request_meta = cast("mcp_types.RequestParamsMeta | None", propagated or None)
         raw = await client._await_with_session_monitoring(
             client.session.call_tool(
                 name=name,
-                arguments=arguments or {},
+                arguments=jsonable_arguments,
                 read_timeout_seconds=read_timeout_seconds,
                 meta=request_meta,
                 allow_claimed=True,
@@ -597,8 +599,7 @@ async def call_tool_task(
             name,
             raw,
             raise_on_error=raise_on_error,
-            pinned_version=version,
-            validation_version=validation_version,
+            pinned_version=pinned_version,
         )
     if isinstance(raw, CallToolResult) and raw.is_error:
         # The server rejected the call. Raise its error, as `call_tool` does.
