@@ -648,3 +648,67 @@ async def test_required_json_object_with_omitted_properties_sends_empty_object(
     assert json.loads(requests[0].content) == expected
     if expected == {}:
         assert requests[0].content == b"{}"
+
+
+async def test_unmarked_body_describes_the_fields_it_needs() -> None:
+    """A body without `required: true` can be left out, so no field is required.
+
+    The fields it needs say so in their description, and a field that is only a
+    `$ref` keeps the description of the schema it points to.
+    """
+    spec = {
+        "openapi": "3.1.0",
+        "info": {"title": "Items", "version": "1.0"},
+        "servers": [{"url": "https://offline.example.test"}],
+        "paths": {
+            "/items": {
+                "post": {
+                    "operationId": "create_item",
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {
+                                            "type": "string",
+                                            "description": "The name.",
+                                        },
+                                        "size": {
+                                            "$ref": "#/components/schemas/Item%20Size"
+                                        },
+                                        "color": {"type": "string"},
+                                        "note": {
+                                            "type": "string",
+                                            "description": "A note.",
+                                        },
+                                    },
+                                    "required": ["name", "size", "color"],
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {"description": "OK"}},
+                }
+            }
+        },
+        "components": {
+            "schemas": {"Item Size": {"type": "integer", "description": "The size."}}
+        },
+    }
+    async with Client(FastMCP.from_openapi(spec)) as client:
+        [tool] = await client.list_tools()
+
+    assert tool.input_schema["required"] == []
+    assert tool.input_schema["properties"] == {
+        "name": {
+            "type": "string",
+            "description": "The name. (Required in the request body)",
+        },
+        "size": {
+            "type": "integer",
+            "description": "The size. (Required in the request body)",
+        },
+        "color": {"type": "string", "description": "(Required in the request body)"},
+        "note": {"type": "string", "description": "A note."},
+    }

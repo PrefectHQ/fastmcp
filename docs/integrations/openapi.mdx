@@ -583,6 +583,8 @@ Earlier versions sent string bodies as raw text even when the schema declared JS
 
 A request body becomes a flat set of tool arguments, which is the shape LLM tool-calling APIs fill in most reliably. Schemas composed with `allOf` are resolved first, following `$ref` members, so fields inherited from a parent schema appear alongside the ones a schema declares itself.
 
+When the spec doesn't mark the request body as required, the body can be left out, so all of its fields are optional arguments. The fields its schema requires end their description with "(Required in the request body)".
+
 Schemas that use a `discriminator` are flattened the same way. FastMCP merges in the fields of every subtype named in the discriminator's `mapping`, marks them optional, and names the accepted values on the discriminator's own description. Given a `Pet` body discriminated by `petType` and mapped onto `Cat` and `Dog`, the tool takes the discriminator plus whichever fields that variant uses:
 
 ```python
